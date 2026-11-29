@@ -8,15 +8,24 @@ import {
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setActiveAccountKey } from "../../db/init.ts";
+import { metaRepo } from "../../db/metaRepo.ts";
 import { generateKeyPair, type KeyPair } from "../../e2ee/crypto.ts";
-import { getMyKeyPair } from "../../e2ee/keys.ts";
+import {
+	clearLocalKeys,
+	getMyKeyPair,
+	PASSKEY_LOCK_META,
+} from "../../e2ee/keys.ts";
 import { RecoveryModal } from "./RecoveryModal.tsx";
 
 let backupOnServer: string | null = null;
 
 vi.mock("../../api.ts", () => ({
 	uploadPublicKey: vi.fn(),
-	getPublicKey: vi.fn(),
+	getPublicKey: vi.fn(() => ({
+		publicKey: "",
+		identityPublicKey: "",
+		masterKeyVersion: 1,
+	})),
 	getKeyBackup: vi.fn(() => {
 		if (backupOnServer === null) throw new Error("http 404: no key backup");
 		return { backup: backupOnServer };
@@ -49,18 +58,14 @@ function passwordInput(): HTMLInputElement {
 	return input;
 }
 
-function footerButtons(): [HTMLButtonElement, HTMLButtonElement] {
-	// The modal header also renders a close button; the footer pair comes last.
-	const all = [...document.querySelectorAll("button")];
-	const decline = all[all.length - 2];
-	const recover = all[all.length - 1];
-	if (
-		!(decline instanceof HTMLButtonElement) ||
-		!(recover instanceof HTMLButtonElement)
-	) {
-		throw new Error("footer buttons not found");
+function footerButton(text: string): HTMLButtonElement {
+	const button = [...document.querySelectorAll("button")].find(
+		(item) => item.textContent === text,
+	);
+	if (!(button instanceof HTMLButtonElement)) {
+		throw new Error(`button not found: ${text}`);
 	}
-	return [decline, recover];
+	return button;
 }
 
 let scopeCounter = 0;
@@ -71,8 +76,18 @@ beforeEach(async () => {
 	setActiveAccountKey(`alice-${scopeCounter++}:test`);
 	backupOnServer = null;
 	vi.clearAllMocks();
+	vi.spyOn(window, "confirm").mockReturnValue(true);
 	keys = await generateKeyPair();
+	await metaRepo.setNoNotify("e2ee.publicKey", keys.publicKey);
+	await metaRepo.setNoNotify("e2ee.privateKey", keys.privateKey);
+	await metaRepo.setNoNotify("e2ee.keyVersion", 1);
 });
+
+// The recovery prompt is shown on a device that has no usable local key.
+async function uploadAndClear(password: string) {
+	await uploadKeyBackup("tok", password);
+	await clearLocalKeys();
+}
 
 describe("RecoveryModal", () => {
 	it("stays closed without a matching recovery event", () => {
@@ -104,7 +119,7 @@ describe("RecoveryModal", () => {
 	});
 
 	it("recovers the key pair with the right password", async () => {
-		await uploadKeyBackup("tok", "right-pass", keys);
+		await uploadAndClear("right-pass");
 		render(
 			<MantineProvider>
 				<RecoveryModal activeToken="tok" />
@@ -115,7 +130,7 @@ describe("RecoveryModal", () => {
 		});
 
 		fireEvent.change(passwordInput(), { target: { value: "right-pass" } });
-		fireEvent.click(footerButtons()[1]);
+		fireEvent.click(footerButton("backup.recoveryRecover"));
 
 		await waitFor(async () => {
 			expect(await getMyKeyPair()).toEqual(keys);
@@ -123,7 +138,7 @@ describe("RecoveryModal", () => {
 	});
 
 	it("shows an error on a wrong password", async () => {
-		await uploadKeyBackup("tok", "right-pass", keys);
+		await uploadAndClear("right-pass");
 		render(
 			<MantineProvider>
 				<RecoveryModal activeToken="tok" />
@@ -134,7 +149,7 @@ describe("RecoveryModal", () => {
 		});
 
 		fireEvent.change(passwordInput(), { target: { value: "wrong-pass" } });
-		fireEvent.click(footerButtons()[1]);
+		fireEvent.click(footerButton("backup.recoveryRecover"));
 
 		await waitFor(() => {
 			expect(screen.queryByText("backup.recoveryWrongPassword")).toBeTruthy();
@@ -143,7 +158,7 @@ describe("RecoveryModal", () => {
 	});
 
 	it("recovers on Enter", async () => {
-		await uploadKeyBackup("tok", "right-pass", keys);
+		await uploadAndClear("right-pass");
 		render(
 			<MantineProvider>
 				<RecoveryModal activeToken="tok" />
@@ -162,7 +177,7 @@ describe("RecoveryModal", () => {
 	});
 
 	it("declining discards the backup", async () => {
-		await uploadKeyBackup("tok", "right-pass", keys);
+		await uploadAndClear("right-pass");
 		render(
 			<MantineProvider>
 				<RecoveryModal activeToken="tok" />
@@ -172,7 +187,7 @@ describe("RecoveryModal", () => {
 			emitRecoveryNeeded("tok");
 		});
 
-		fireEvent.click(footerButtons()[0]);
+		fireEvent.click(footerButton("backup.recoveryDecline"));
 
 		await waitFor(() => {
 			expect(backupOnServer).toBeNull();
@@ -180,7 +195,37 @@ describe("RecoveryModal", () => {
 		// Let the post-recovery UI settle (key save + reload) inside the
 		// test lifetime so no setState outlives the jsdom teardown.
 		await waitFor(() => {
-			expect(footerButtons()[0].disabled).toBe(false);
+			expect(footerButton("backup.recoveryDecline").disabled).toBe(false);
+		});
+	});
+
+	it("warns that recovery removes the local PIN/passkey lock", async () => {
+		await metaRepo.setNoNotify(PASSKEY_LOCK_META, "{}");
+		render(
+			<MantineProvider>
+				<RecoveryModal activeToken="tok" />
+			</MantineProvider>,
+		);
+		act(() => {
+			emitRecoveryNeeded("tok");
+		});
+
+		expect(await screen.findByText("backup.recoveryRemovesLock")).toBeTruthy();
+	});
+
+	it("offers a safe way to postpone recovery", async () => {
+		render(
+			<MantineProvider>
+				<RecoveryModal activeToken="tok" />
+			</MantineProvider>,
+		);
+		act(() => {
+			emitRecoveryNeeded("tok");
+		});
+
+		fireEvent.click(await screen.findByText("backup.recoveryLater"));
+		await waitFor(() => {
+			expect(document.querySelectorAll("input").length).toBe(0);
 		});
 	});
 });

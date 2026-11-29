@@ -55,7 +55,10 @@ func (s *Store) CreateThread(ctx context.Context, chatID, parentMessageID, paren
 		return nil, ErrThreadExists
 	}
 
-	id := GenerateID()
+	// The thread id is derived from the parent message: every server that
+	// receives a thread message can recreate the missing thread row without a
+	// separate mapping. Message ids are globally unique, so this is too.
+	id := parentMessageID
 	thread := &model.Thread{
 		ID:                id,
 		ChatID:            chatID,
@@ -78,7 +81,8 @@ func (s *Store) CreateThread(ctx context.Context, chatID, parentMessageID, paren
 
 	// OnConflict DoNothing reports success with zero rows on a conflict
 	// when the index exists; without the index the pre-check above is the
-	// guard. Re-read to distinguish the two.
+	// guard. Re-read to distinguish the two, and return the stored row: the
+	// local copy may differ from what a concurrent creator wrote.
 	var check model.Thread
 	if err := s.db.WithContext(ctx).First(&check, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -88,17 +92,49 @@ func (s *Store) CreateThread(ctx context.Context, chatID, parentMessageID, paren
 		return nil, err
 	}
 
-	return thread, nil
+	return &check, nil
+}
+
+// UpsertRemoteThread creates a thread row reported by a peer. It never
+// overwrites a local row; the boolean reports whether the row was created so
+// the caller can fan out the "thread created" event exactly once.
+func (s *Store) UpsertRemoteThread(ctx context.Context, thread *model.Thread) (bool, error) {
+	if thread == nil || thread.ID == "" || thread.ChatID == "" {
+		return false, ErrThreadNotFound
+	}
+	if thread.CreatedAt.IsZero() {
+		thread.CreatedAt = time.Now().UTC()
+	}
+	result := s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(thread)
+	if result.Error != nil {
+		return false, result.Error
+	}
+	return result.RowsAffected > 0, nil
 }
 
 func (s *Store) GetThread(ctx context.Context, threadID string) (model.Thread, bool) {
-	var thread model.Thread
-
-	if err := s.db.WithContext(ctx).First(&thread, "id = ?", threadID).Error; err != nil {
+	thread, err := s.GetThreadE(ctx, threadID)
+	if err != nil {
 		return model.Thread{}, false
 	}
 
 	return thread, true
+}
+
+// GetThreadE reports a storage failure instead of folding it into "no such
+// thread": the transport answered 404 for a database outage otherwise.
+func (s *Store) GetThreadE(ctx context.Context, threadID string) (model.Thread, error) {
+	var thread model.Thread
+
+	if err := s.db.WithContext(ctx).First(&thread, "id = ?", threadID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return model.Thread{}, ErrThreadNotFound
+		}
+
+		return model.Thread{}, err
+	}
+
+	return thread, nil
 }
 
 func (s *Store) GetThreadByParentMessage(ctx context.Context, chatID, parentMessageID string) (model.Thread, bool) {

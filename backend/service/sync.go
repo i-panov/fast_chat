@@ -79,16 +79,33 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		log().Error("failed to ensure self-chat", "err", err)
 	}
 
+	// The cursor must be older than every row the response could miss. Taking
+	// it after the queries would let rows committed during the request fall
+	// behind it and disappear from every later delta. Overlap is harmless:
+	// the client applies rows idempotently.
+	serverNow := time.Now().UTC()
+
 	// Tombstones are read before the chat list: if a chat is hidden between
 	// the two queries, this delta must not contain the chat at all. The other
 	// order would return the chat together with its tombstone, and the client
 	// would recreate an empty chat whose history is no longer synced.
-	deletedChats, chatsPage, err := s.buildDeletedChats(ctx, userID, since, sinceID, limit)
+	deletedChats, deletedChatsPage, err := s.buildDeletedChats(ctx, userID, since, sinceID, limit)
 	if err != nil {
 		return SyncResponse{}, err
 	}
 
-	chats := s.store.GetUserChats(ctx, userID)
+	chats, err := s.store.GetUserChatsE(ctx, userID)
+	if err != nil {
+		return SyncResponse{}, err
+	}
+
+	// The reverse interleaving is possible too: the chat was unhidden (a new
+	// message, a reopened dialog) after the tombstone was read, so the same
+	// response could carry both. The client drops the chat on the tombstone
+	// and loses the history it already had, so a chat that is visible now
+	// wins over a tombstone of the same chat: the tombstone is already
+	// cleared in the database.
+	deletedChats = dropVisibleChatTombstones(deletedChats, chats)
 
 	chatIDs, memberIDs := collectChatAndMemberIDs(chats)
 
@@ -127,11 +144,11 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		cursorPage{msgPage.NextSince, msgPage.NextID, msgPage.HasMore},
 		cursorPage{threadPage.NextSince, threadPage.NextID, threadPage.HasMore},
 		cursorPage{deletedPage.NextSince, deletedPage.NextID, deletedPage.HasMore},
-		cursorPage{chatsPage.NextSince, chatsPage.NextID, chatsPage.HasMore},
+		cursorPage{deletedChatsPage.NextSince, deletedChatsPage.NextID, deletedChatsPage.HasMore},
 	)
 
 	return SyncResponse{
-		ServerNow:       time.Now().UTC(),
+		ServerNow:       serverNow,
 		Chats:           s.buildChats(ctx, chats, nil, onlineStatus),
 		Messages:        messages,
 		ThreadMessages:  threadMessages,
@@ -141,6 +158,30 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		NextSince:       nextSince,
 		NextSinceID:     nextSinceID,
 	}, nil
+}
+
+// dropVisibleChatTombstones removes tombstones of chats the user can see right
+// now: the two lists are read at different instants, and a chat unhidden in
+// between must not be deleted on the client by the stale tombstone.
+func dropVisibleChatTombstones(tombs []SyncDeletedChatDTO, chats []*model.Chat) []SyncDeletedChatDTO {
+	if len(tombs) == 0 || len(chats) == 0 {
+		return tombs
+	}
+
+	visible := make(map[string]struct{}, len(chats))
+	for _, chat := range chats {
+		visible[chat.ID] = struct{}{}
+	}
+
+	out := make([]SyncDeletedChatDTO, 0, len(tombs))
+	for _, tomb := range tombs {
+		if _, ok := visible[tomb.ChatID]; ok {
+			continue
+		}
+		out = append(out, tomb)
+	}
+
+	return out
 }
 
 // cursorPage is one paged list's contribution to the combined next cursor.
@@ -172,7 +213,9 @@ func nextSyncCursor(pages ...cursorPage) (string, string) {
 	if best == nil {
 		return "", ""
 	}
-	return best.cursor.UTC().Format(time.RFC3339), best.cursorID
+	// Full precision: a truncated second lets a keyset page repeat itself
+	// forever when more than `limit` rows share the same second.
+	return best.cursor.UTC().Format(time.RFC3339Nano), best.cursorID
 }
 
 // ParseSince parses an RFC3339 since timestamp from a query parameter, falling
@@ -268,6 +311,7 @@ func (s *Service) enrichSyncChat(
 		}
 		memberView := MemberView{ID: memberID, Nick: nick, Online: online}
 		if user, ok := users[memberID]; ok {
+			// nosemgrep: go.lang.correctness.eqeq-is-bad -- empty-string check, not a self-comparison
 			if nick == "" {
 				nick = user.DisplayName
 				if nick == "" {
@@ -281,7 +325,7 @@ func (s *Service) enrichSyncChat(
 			if user.AvatarFileID != "" {
 				memberView.AvatarURL = "/api/files/" + user.AvatarFileID
 			}
-		} else if nick == "" {
+		} else if nick == "" { // nosemgrep: go.lang.correctness.eqeq-is-bad -- empty-string check, not a self-comparison
 			memberView.Nick = memberID
 		}
 		view.Members = append(view.Members, memberView)

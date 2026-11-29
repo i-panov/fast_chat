@@ -29,6 +29,7 @@ import {
 import { ActiveCallOverlay } from "../components/chat/ActiveCallOverlay.tsx";
 import { AppHeader } from "../components/chat/AppHeader.tsx";
 import { AudioPlayerBar } from "../components/chat/AudioPlayerBar.tsx";
+import { BackupSetupGate } from "../components/chat/BackupSetupGate.tsx";
 import { CallButton } from "../components/chat/CallButton.tsx";
 import { ChatList } from "../components/chat/ChatList.tsx";
 import { CreateGroupModal } from "../components/chat/CreateGroupModal.tsx";
@@ -62,6 +63,20 @@ import { chatFromPath, chatTitle, privateChatRef } from "../utils/chat.ts";
 import { emitNotification } from "../utils/notify.ts";
 
 type ChatPageState = ReturnType<typeof useChatPage>;
+
+// Reading the jump target through helpers keeps the branch count of the page
+// component in check (the compiler counts optional chaining and ??).
+function scrollTargetId(
+	target: { messageId: string; nonce: number } | null,
+): string | null {
+	return target?.messageId ?? null;
+}
+
+function scrollTargetNonce(
+	target: { messageId: string; nonce: number } | null,
+): number | undefined {
+	return target?.nonce;
+}
 
 // The columns of the page share the same colors.
 const PANEL_BACKGROUND = "var(--mantine-color-dark-8)";
@@ -311,12 +326,14 @@ function ChatSidebar({
 				width: fullWidth ? "100%" : "300px",
 				minWidth: fullWidth ? 0 : "300px",
 				flex: fullWidth ? 1 : undefined,
+				minHeight: 0,
+				overflow: "hidden",
 				borderRadius: 0,
 				borderRight: PANEL_BORDER,
 				background: PANEL_BACKGROUND,
 			}}
 		>
-			<Stack h="100%" gap={0}>
+			<Stack h="100%" gap={0} style={{ minHeight: 0 }}>
 				<SearchBox
 					query={s.searchQuery}
 					results={s.searchResults}
@@ -422,10 +439,14 @@ function ActiveChatView({
 	s,
 	userId,
 	onBack,
+	scrollToMessageId,
+	scrollToMessageNonce,
 }: {
 	s: ChatPageState;
 	userId: string;
 	onBack?: () => void;
+	scrollToMessageId?: string | null;
+	scrollToMessageNonce?: number;
 }) {
 	const { t } = useTranslation();
 	const showAuthorForGroup = s.activeChat?.type === "group";
@@ -615,6 +636,7 @@ function ActiveChatView({
 			)}
 			<MessageSelectionProvider value={selection}>
 				<MessageList
+					key={s.activeChatId ?? "none"}
 					messages={s.activeMessages}
 					userId={userId}
 					chatId={s.activeChatId}
@@ -622,6 +644,8 @@ function ActiveChatView({
 					onDelete={s.handleDeleteMessage}
 					onStartEdit={s.handleStartEdit}
 					onReply={s.handleReply}
+					scrollToMessageId={scrollToMessageId}
+					scrollToMessageNonce={scrollToMessageNonce}
 					editTTL={s.config?.messageEditTTL ?? 0}
 					deleteTTL={s.config?.messageDeleteTTL ?? 0}
 					hasMore={s.hasMore}
@@ -647,9 +671,13 @@ function ActiveChatView({
 					onCancelSend={(chatId, messageId) => {
 						void s.handleCancelSendMessage(chatId, messageId);
 					}}
-					onPin={(chatId, messageId) => {
-						void togglePin(chatId, messageId);
-					}}
+					onPin={
+						canPin
+							? (chatId, messageId) => {
+									void togglePin(chatId, messageId);
+								}
+							: undefined
+					}
 					onBlock={(fromId) => {
 						if (token !== undefined) void blockUser(token, fromId);
 					}}
@@ -703,10 +731,19 @@ function ActiveChatView({
 				userId={userId}
 				message={forwarding}
 				onForward={(targetChatId) => {
-					if (forwarding !== null) {
-						void s.handleForwardMessage(targetChatId, forwarding);
-					}
-					setForwarding(null);
+					if (forwarding === null) return;
+					// Forwarding can fail (undecryptable source, download or
+					// upload error): keep the modal open and say so instead of
+					// closing on a silent no-op.
+					void s
+						.handleForwardMessage(targetChatId, forwarding)
+						.then((ok) => {
+							if (ok) setForwarding(null);
+							else emitNotification(t("error.send"));
+						})
+						.catch(() => {
+							emitNotification(t("error.send"));
+						});
 				}}
 			/>
 			<PinnedMessagesModal
@@ -724,13 +761,21 @@ function ActiveChatView({
 	);
 }
 
-// eslint-disable-next-line max-lines-per-function -- the page owns the layout, routing and call windows in one place.
+// eslint-disable-next-line max-lines-per-function, complexity -- the page owns layout, routing, calls and security gates until it is decomposed.
 export function ChatPage() {
 	const s = useChatPage();
 	const { selectChat, handleOpenThread } = s;
 	const { t } = useTranslation();
 	const isMobile = useMediaQuery("(max-width: 48em)") === true;
 	const [messageSearchOpen, setMessageSearchOpen] = useState(false);
+	// A nonce distinguishes repeated jumps to the same message: openChat
+	// clears the target and the next line sets it again in one batch, which
+	// does not change MessageList's state.
+	const [scrollTarget, setScrollTarget] = useState<{
+		messageId: string;
+		nonce: number;
+	} | null>(null);
+	const scrollNonceRef = useRef(0);
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [deletingChat, setDeletingChat] = useState(false);
 
@@ -824,6 +869,9 @@ export function ChatPage() {
 	const openChat = useCallback(
 		(chatId: string) => {
 			selectChat(chatId);
+			// A pending jump belongs to the chat that requested it; a manual
+			// switch must not inherit a stale target.
+			setScrollTarget(null);
 			const chat = s.chats.find((c) => c.id === chatId);
 			if (chat !== undefined) {
 				navigateToChat(chat);
@@ -863,25 +911,39 @@ export function ChatPage() {
 	// intentional: an unknown reference must not clear a valid selection.
 	// Going back to /chat clears the selection; the first render of /chat does
 	// not, because a selection can be set before its path is written.
+	// The effect only follows a *changed* address (or an empty selection): a
+	// chat picked by a hook (createChat/group creation) re-writes its path in
+	// the effect below, and overriding it here would bounce the selection back
+	// to the chat still named in the URL.
 	const previousPathRef = useRef(pathname);
 	useEffect(() => {
+		const pathChanged = previousPathRef.current !== pathname;
+		previousPathRef.current = pathname;
 		const chat = chatFromPath(pathname, s.chats, s.user?.id ?? "");
 		if (chat !== undefined) {
-			if (chat.id !== s.activeChatId) selectChat(chat.id);
-		} else if (pathname === "/chat" && previousPathRef.current !== "/chat") {
+			if (
+				chat.id !== s.activeChatId &&
+				(pathChanged || s.activeChatId === null)
+			) {
+				selectChat(chat.id);
+			}
+		} else if (pathname === "/chat" && pathChanged) {
 			selectChat(null);
 		}
-		previousPathRef.current = pathname;
 	}, [pathname, s.chats, s.user?.id, s.activeChatId, selectChat]);
 
 	// Selection made outside openChat (a new group, a chat started from the
-	// search) still has to appear in the address bar.
+	// search) still has to appear in the address bar. The address may still
+	// name another chat, so the comparison is against the chat the path
+	// resolves to, not against "/chat".
 	useEffect(() => {
-		if (pathname !== "/chat" || s.activeChatId === null) return;
+		if (s.activeChatId === null) return;
 		if (lastOpenedChatRef.current === s.activeChatId) return;
+		const fromPath = chatFromPath(pathname, s.chats, s.user?.id ?? "");
+		if (fromPath?.id === s.activeChatId) return;
 		const chat = s.chats.find((c) => c.id === s.activeChatId);
 		if (chat !== undefined) navigateToChat(chat, true);
-	}, [pathname, s.activeChatId, s.chats, navigateToChat]);
+	}, [pathname, s.activeChatId, s.chats, s.user?.id, navigateToChat]);
 
 	// Leaving or deleting a group clears the selection while the address still
 	// names the group; go back to the list instead of keeping a dead link.
@@ -935,13 +997,24 @@ export function ChatPage() {
 
 	return (
 		<ChatContext.Provider value={s}>
-			<Stack h="100%" gap={0}>
+			<Stack
+				h="var(--app-height, 100dvh)"
+				gap={0}
+				style={{ minHeight: 0, overflow: "hidden" }}
+			>
 				<MultiDeviceKeyModal activeToken={s.activeAccount?.token ?? null} />
 				<MessageSearchModal
 					open={messageSearchOpen}
 					onClose={() => setMessageSearchOpen(false)}
 					userId={s.user.id}
-					onSelect={openChat}
+					onSelect={(chatId, messageId) => {
+						openChat(chatId);
+						scrollNonceRef.current += 1;
+						setScrollTarget({
+							messageId,
+							nonce: scrollNonceRef.current,
+						});
+					}}
 				/>
 				<AccountSwitcher
 					open={s.switcherOpen}
@@ -949,12 +1022,21 @@ export function ChatPage() {
 					onLogout={s.logout}
 				/>
 				<RecoveryModal activeToken={s.activeAccount?.token ?? null} />
+				<BackupSetupGate activeToken={s.activeAccount?.token ?? null} />
 				<AppHeader
+					accountKey={s.user.id}
 					onSwitcherToggle={() => s.setSwitcherOpen(true)}
 					onOpenMessageSearch={() => setMessageSearchOpen(true)}
 				/>
 				<AudioPlayerBar />
-				<div style={{ display: "flex", flex: 1, minHeight: 0 }}>
+				<div
+					style={{
+						display: "flex",
+						flex: 1,
+						minHeight: 0,
+						overflow: "hidden",
+					}}
+				>
 					{(!isMobile || !mobileChatOpen) && (
 						<ErrorBoundary>
 							<ChatSidebar
@@ -972,6 +1054,7 @@ export function ChatPage() {
 							style={{
 								flex: 1,
 								minHeight: 0,
+								overflow: "hidden",
 								borderRadius: 0,
 								background: "var(--mantine-color-dark-9)",
 							}}
@@ -979,7 +1062,11 @@ export function ChatPage() {
 							{s.activeThread !== null ? (
 								<ThreadView />
 							) : (
-								<Stack h="100%" gap={0}>
+								<Stack
+									h="100%"
+									gap={0}
+									style={{ minHeight: 0, overflow: "hidden" }}
+								>
 									{s.pendingChatWith !== null ? (
 										<PendingChatView
 											s={s}
@@ -996,6 +1083,8 @@ export function ChatPage() {
 										<ActiveChatView
 											s={s}
 											userId={s.user.id}
+											scrollToMessageId={scrollTargetId(scrollTarget)}
+											scrollToMessageNonce={scrollTargetNonce(scrollTarget)}
 											onBack={isMobile ? closeMobileChat : undefined}
 										/>
 									)}

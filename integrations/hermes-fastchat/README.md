@@ -4,34 +4,40 @@ Connects a Hermes Agent to a Fast Chat bot. Hermes plugins are Python, so the
 plugin uses the standalone Python Bot SDK from `sdk/python`; no Node bridge is
 required.
 
-## Install the Python SDK
-
-From the Fast Chat repository:
-
-Use the `uv` that Hermes runs with, so the SDK lands in the same environment:
-
-```bash
-uv pip install -e sdk/python
-```
-
-If the SDK is published separately:
-
-```bash
-uv pip install fastchat-bot
-```
-
 ## Install the plugin
 
-Copy this directory into the Hermes plugin directory:
+The adapter imports `fastchat_bot` straight from this checkout's `sdk/python`:
+it resolves the path from its own `__file__` when the plugin is loaded through
+a symlink. There is no separate SDK install, edits in the repository are live,
+and a Hermes dependency rebuild cannot drop the package.
+
+`plugin.yaml` declares `python_runtime: external`, so Hermes PM leaves the
+plugin's Python dependencies alone (the SDK is not published on PyPI). PyNaCl,
+the SDK's only third-party dependency, is already part of the Hermes runtime.
+
+Symlink the plugin directory into Hermes (this is a supported development
+layout: `hermes plugins remove` deletes only the link, never the checkout):
 
 ```bash
 mkdir -p ~/.hermes/plugins
-cp -R integrations/hermes-fastchat ~/.hermes/plugins/fastchat
+ln -s "$PWD/integrations/hermes-fastchat" ~/.hermes/plugins/fastchat
+hermes plugins validate ~/.hermes/plugins/fastchat
 hermes plugins enable fastchat
 ```
 
-Or install it as a pip-distributed plugin with the entry point from
-`pyproject.toml`.
+Restart the gateway after changing `adapter.py` or `plugin.yaml`; Python caches
+loaded modules in the running process.
+
+`hermes plugins doctor` copies the plugin into a temporary directory before
+loading it, so the checkout-relative SDK path no longer resolves there. Point
+the probe at the checkout explicitly:
+
+```bash
+FASTCHAT_SDK_PATH="$PWD/sdk/python" hermes plugins doctor ~/.hermes/plugins/fastchat
+```
+
+If the checkout is not present, the adapter falls back to a normally installed
+`fastchat_bot` package.
 
 ## Create a bot
 
@@ -86,7 +92,10 @@ hermes gateway
 - outgoing files, images, voice and video are uploaded through the Fast Chat
   Bot API and sent as file messages;
 - `fastchat_send_location` tool lets the agent send latitude/longitude; it
-  uses the adapter's env credentials and never accepts token/base URL from the model;
+  uses the adapter's env credentials and never accepts token/base URL from the model.
+  The tool only targets the chat whose message is currently being processed
+  (or the only known chat); a `chat_id` from another conversation is rejected.
+  The credential registry is process-wide, bounded and entries expire after 24 h;
 - `/help` and slash commands work through the normal Hermes gateway flow.
 
 The adapter uses `asyncio.to_thread` around the Python Bot SDK, so it does not

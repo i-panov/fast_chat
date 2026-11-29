@@ -19,6 +19,7 @@ import (
 var (
 	ErrEmptyMessage        = errors.New("empty message")
 	ErrMessageTooLong      = errors.New("message too long")
+	ErrMessageIDInvalid    = errors.New("message id is too long")
 	ErrInvalidCoordinates  = errors.New("invalid coordinates")
 	ErrTooManyFiles        = errors.New("too many files")
 	ErrThreadNotFound      = errors.New("thread not found")
@@ -62,15 +63,26 @@ const (
 	EncryptedMaxLen  = 100000
 	MaxMessageFiles  = 10
 	MaxReadByMembers = 100
+	// MaxMessageIDLen bounds the client-supplied message id. Ids are global
+	// primary keys, so an unbounded value would bloat the table and every
+	// index it appears in.
+	MaxMessageIDLen = 128
 
-	// MaxEncryptedPayloadLen is the maximum size of encryptedPayload JSON.
-	// A typical 2-person chat payload is ~200 bytes; 32KB is generous.
-	MaxEncryptedPayloadLen = 32768
+	// MaxEncryptedPayloadLen bounds encryptedPayload JSON. One envelope per
+	// member is ~200 bytes, so 64 KiB keeps large E2EE groups workable while
+	// still rejecting absurd payloads.
+	MaxEncryptedPayloadLen = 65536
 	// xchachaNonceLen is libsodium crypto_aead_xchacha20poly1305_ietf_NPUBBYTES.
 	xchachaNonceLen = 24
-	// sealedBoxLen is the full sealed box for a 32-byte message key:
-	// ephemeral public key (32) + MAC (16) + message key (32).
-	sealedBoxLen = 80
+	// easyBoxLen is crypto_box_easy for a 32-byte message key: MAC (16) +
+	// message key (32), with the sender's key carried separately.
+	easyBoxLen = 48
+	// x25519KeyLen is a raw X25519 public key.
+	x25519KeyLen = 32
+	// ed25519KeyLen and ed25519SigLen describe the account identity key and
+	// its detached signature over the sender binding.
+	ed25519KeyLen = 32
+	ed25519SigLen = 64
 )
 
 // Realtime event names and payload keys used by the message domain.
@@ -221,11 +233,16 @@ func ValidateEncryptedPayload(encrypted bool, payload string) error {
 	}
 
 	var data struct {
-		V         int    `json:"v"`
-		Nonce     string `json:"nonce"`
-		Envelopes []struct {
-			KeyID string `json:"keyId"`
-			Box   string `json:"box"`
+		V           int    `json:"v"`
+		Nonce       string `json:"nonce"`
+		SenderKey   string `json:"senderKey"`
+		IdentityKey string `json:"identityKey"`
+		IdentitySig string `json:"identitySig"`
+		Envelopes   []struct {
+			KeyID      string `json:"keyId"`
+			KeyVersion int    `json:"keyVersion"`
+			Box        string `json:"box"`
+			Nonce      string `json:"nonce"`
 		} `json:"envelopes"`
 	}
 
@@ -233,8 +250,20 @@ func ValidateEncryptedPayload(encrypted bool, payload string) error {
 		return ErrInvalidEncryptedPayload
 	}
 
-	if data.V != 1 {
+	if data.V != 3 {
 		return ErrUnsupportedPayloadVersion
+	}
+
+	senderKey, err := decodeEncryptedBase64(data.SenderKey)
+	if err != nil || len(senderKey) != x25519KeyLen {
+		return ErrInvalidEncryptedPayload
+	}
+	identityKey, keyErr := decodeEncryptedBase64(data.IdentityKey)
+	identitySig, sigErr := decodeEncryptedBase64(data.IdentitySig)
+	if keyErr != nil || sigErr != nil ||
+		len(identityKey) != ed25519KeyLen || len(identitySig) != ed25519SigLen {
+
+		return ErrInvalidEncryptedPayload
 	}
 
 	// XChaCha20 nonce is exactly 24 bytes (libsodium
@@ -248,14 +277,20 @@ func ValidateEncryptedPayload(encrypted bool, payload string) error {
 		return ErrMissingEnvelopes
 	}
 
-	// Sealed boxes for the 32-byte message key are 80 bytes: 32-byte ephemeral key + 16-byte MAC + 32-byte key.
-	for _, e := range data.Envelopes {
-		if e.KeyID == "" {
+	for _, envelope := range data.Envelopes {
+		if envelope.KeyID == "" {
 			return ErrEmptyKeyID
 		}
-		boxRaw, err := decodeEncryptedBase64(e.Box)
-		if err != nil || len(boxRaw) != sealedBoxLen {
+		if envelope.KeyVersion < 1 {
+			return ErrInvalidEncryptedPayload
+		}
+		boxRaw, err := decodeEncryptedBase64(envelope.Box)
+		if err != nil || len(boxRaw) != easyBoxLen {
 			return ErrInvalidBox
+		}
+		nonceRaw, nonceErr := decodeEncryptedBase64(envelope.Nonce)
+		if nonceErr != nil || len(nonceRaw) != xchachaNonceLen {
+			return ErrInvalidNonce
 		}
 	}
 
@@ -285,6 +320,12 @@ func decodeEncryptedBase64(value string) ([]byte, error) {
 // plain and thread sends. The text is trimmed in place.
 func (s *Service) ValidateSendInput(input *SendMessageInput) error {
 	input.Text = strings.TrimSpace(input.Text)
+
+	// The client id becomes a global primary key: a 1MB body must not be
+	// able to store a message id (and its indexes) of that size.
+	if len(input.ID) > MaxMessageIDLen || len(input.ReplyToID) > MaxMessageIDLen {
+		return ErrMessageIDInvalid
+	}
 
 	if input.Text == "" && len(input.FileIDs) == 0 && len(input.FileHashes) == 0 && input.Location == nil {
 		return ErrEmptyMessage
@@ -452,8 +493,6 @@ func (s *Service) GetThreadMessages(ctx context.Context, threadID, userID string
 // SendMessage persists a message in a chat. The chat is authoritative: a
 // thread id only selects the container, so the chat a message is written under
 // is always chat.ID.
-//
-//nolint:gocyclo,cyclop // bot mode, payload, blocking and attachments share validation.
 func (s *Service) SendMessage(
 	ctx context.Context,
 	chat *model.Chat,
@@ -463,12 +502,29 @@ func (s *Service) SendMessage(
 	input *SendMessageInput,
 ) (*model.Message, error) {
 
+	msg, _, err := s.SendMessageWithResult(ctx, chat, threadID, fromID, fromNick, input)
+
+	return msg, err
+}
+
+// SendMessageWithResult also reports whether the row was newly created. The
+// transport uses it to avoid a second federated POST and push fan-out when an
+// offline retry reuses the same message id.
+func (s *Service) SendMessageWithResult(
+	ctx context.Context,
+	chat *model.Chat,
+	threadID string,
+	fromID string,
+	fromNick string,
+	input *SendMessageInput,
+) (*model.Message, bool, error) {
+
 	if err := ValidateEncryptedPayload(input.Encrypted, input.EncryptedPayload); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	if err := s.ValidateSendInput(input); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if chat.BotID != "" {
 		mode := chat.BotEncryptionMode
@@ -477,21 +533,17 @@ func (s *Service) SendMessage(
 		}
 		if mode == EncryptionModeE2EE {
 			if !input.Encrypted {
-				return nil, ErrBotEncryptionRequired
+				return nil, false, ErrBotEncryptionRequired
 			}
 			if input.Location != nil {
-				return nil, ErrBotMarkupInvalid
+				return nil, false, ErrBotMarkupInvalid
 			}
 		} else if input.Encrypted {
-			return nil, ErrBotEncryptionForbidden
+			return nil, false, ErrBotEncryptionForbidden
 		}
 	}
-	if chat.Type == callChatTypePrivate {
-		for _, memberID := range chat.Members {
-			if memberID != fromID && s.IsBlockedBetween(ctx, fromID, memberID) {
-				return nil, ErrUserBlocked
-			}
-		}
+	if err := s.ensureNotBlocked(ctx, chat, fromID); err != nil {
+		return nil, false, err
 	}
 
 	// Resolve the attachments the sender is allowed to use. The client sends
@@ -504,19 +556,19 @@ func (s *Service) SendMessage(
 			mode = bot.EncryptionMode
 		}
 		if mode == EncryptionModeE2EE && !s.filesEncrypted(ctx, fileIDs) {
-			return nil, ErrBotEncryptionRequired
+			return nil, false, ErrBotEncryptionRequired
 		}
 	}
 
 	if len(fileIDs) > MaxMessageFiles {
-		return nil, ErrTooManyFiles
+		return nil, false, ErrTooManyFiles
 	}
 
 	// Resolve drops foreign references: re-check emptiness on what is actually
 	// attached, or a text-less message naming only someone else's files would
 	// be stored empty.
 	if input.Text == "" && len(fileIDs) == 0 && input.Location == nil {
-		return nil, ErrEmptyMessage
+		return nil, false, ErrEmptyMessage
 	}
 
 	msg, created, err := s.store.AddMessage(
@@ -524,24 +576,20 @@ func (s *Service) SendMessage(
 		input.ID, input.ReplyToID, input.Location, input.Encrypted, input.EncryptedPayload,
 	)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// A retry from the offline outbox reuses the id it already got. The stored
 	// row comes back as the answer, but the members already received this event
 	// the first time, so broadcasting it again would repeat a message they have
-	// already seen under the same id.
-	if !created {
-		return msg, nil
+	// already seen under the same id. The attachments are still repaired: a
+	// previous attempt may have failed between the row insert and the link.
+	if len(fileIDs) > 0 {
+		msg.Files = s.linkMessageFiles(ctx, msg.ID, fileIDs)
 	}
 
-	if len(fileIDs) > 0 {
-		if err := s.store.AddMessageFiles(ctx, msg.ID, fileIDs); err != nil {
-			log().Info("failed to link files to message", "err", err)
-		}
-
-		files, _ := s.store.GetMessageFiles(ctx, msg.ID) //nolint:errcheck // best-effort: failure is not actionable
-		msg.Files = files
+	if !created {
+		return msg, false, nil
 	}
 
 	s.notifyMessageSent(ctx, chat, msg, threadID, fromID)
@@ -552,7 +600,26 @@ func (s *Service) SendMessage(
 		}
 	}
 
-	return msg, nil
+	return msg, true, nil
+}
+
+// linkMessageFiles attaches the resolved uploads to a stored message and
+// returns them for the response. A link failure is logged at Warn: the message
+// is then delivered without attachments, and a retry with the same id repairs
+// the missing links.
+func (s *Service) linkMessageFiles(ctx context.Context, messageID string, fileIDs []string) []model.FileInfo {
+	if err := s.store.AddMessageFiles(ctx, messageID, fileIDs); err != nil {
+		log().Warn("failed to link files to message", "messageID", messageID, "err", err)
+	}
+
+	files, err := s.store.GetMessageFiles(ctx, messageID)
+	if err != nil {
+		log().Warn("failed to load message files", "messageID", messageID, "err", err)
+
+		return nil
+	}
+
+	return files
 }
 
 // notifyMessageSent broadcasts a new message to all chat members. Delivery
@@ -564,7 +631,7 @@ func (s *Service) notifyMessageSent(ctx context.Context, chat *model.Chat, msg *
 	// A new message brings a chat back to a member who deleted it for
 	// themselves: otherwise the push arrives, but the chat stays hidden and
 	// its history is never synced again.
-	if err := s.store.ClearChatDeletes(ctx, chat.ID, chat.Members...); err != nil {
+	if err := s.store.ClearChatDeletesForChat(ctx, chat.ID); err != nil {
 		log().Warn("failed to unhide chat after a new message", "chat", chat.ID, "err", err)
 	}
 
@@ -610,7 +677,7 @@ func (s *Service) notifyMessageSent(ctx context.Context, chat *model.Chat, msg *
 // and setting files. It returns the updated message plus the resolved edit
 // payload so the transport can fan out federation/push payloads unchanged.
 //
-//nolint:gocyclo,cyclop // edit validation, bot mode, files, location and threads share one flow.
+//nolint:gocyclo,gocognit,cyclop // edit validation, bot mode, files, location and threads share one flow.
 func (s *Service) EditMessage(
 	ctx context.Context,
 	chatID string,
@@ -632,6 +699,16 @@ func (s *Service) EditMessage(
 		return model.Message{}, EditPayload{}, ErrNotYourMessage
 	}
 
+	// One read serves the block check and the bot-mode checks below: the chat
+	// cannot change between them, and loading it twice per edit is waste.
+	chat, hasChat := s.store.GetChat(ctx, chatID)
+
+	if hasChat {
+		if err := s.ensureNotBlocked(ctx, chat, userID); err != nil {
+			return model.Message{}, EditPayload{}, err
+		}
+	}
+
 	if editTTL < 0 {
 		return model.Message{}, EditPayload{}, ErrEditingNotAllowed
 	}
@@ -645,7 +722,7 @@ func (s *Service) EditMessage(
 		return model.Message{}, EditPayload{}, err
 	}
 
-	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.BotID != "" {
+	if hasChat && chat.BotID != "" {
 		mode := chat.BotEncryptionMode
 		if bot, found := s.store.GetBot(ctx, chat.BotID); found {
 			mode = bot.EncryptionMode
@@ -672,7 +749,7 @@ func (s *Service) EditMessage(
 	// does not own are dropped: a file id that leaked from another chat must
 	// not become a way to pull the content into a message.
 	fileIDs := s.ResolveMessageFiles(ctx, userID, edit.FileIDs, edit.FileHashes)
-	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.BotID != "" {
+	if hasChat && chat.BotID != "" {
 		mode := chat.BotEncryptionMode
 		if bot, found := s.store.GetBot(ctx, chat.BotID); found {
 			mode = bot.EncryptionMode
@@ -708,31 +785,72 @@ func (s *Service) EditMessage(
 		if err := s.store.SetMessageFiles(ctx, messageID, fileIDs); err != nil {
 			log().Info("failed to set message files", "err", err)
 		}
+	}
 
-		files, _ := s.store.GetMessageFiles(ctx, messageID) //nolint:errcheck // best-effort: failure is not actionable
+	// The client replaces the whole cached row on message_updated, so the
+	// response must carry the full state. Sending only the fields the edit
+	// touched would erase attachments and reactions downstream.
+	files, ferr := s.store.GetMessageFiles(ctx, messageID)
+	if ferr != nil {
+		log().Info("failed to load message files after edit", "err", ferr)
+	} else {
 		updated.Files = files
 	}
+
+	reactionSeed := []model.Message{updated}
+	s.attachReactions(ctx, reactionSeed, userID)
+	updated.Reactions = reactionSeed[0].Reactions
 
 	return updated, *edit, nil
 }
 
 // BroadcastMessageUpdated fans out an edit/update event to every chat member.
-func (s *Service) BroadcastMessageUpdated(_ context.Context, chat *model.Chat, threadID string, message *model.Message) {
-	if threadID != "" {
-		eventData := map[string]any{
-			keyThreadID: threadID,
-			keyMessage:  message,
-		}
-		for _, memberID := range chat.Members {
-			s.sendEvent(memberID, sse.Event{Event: eventThreadMessageUpd, Data: eventData})
-		}
-
-		return
-	}
+// The reactions aggregate is viewer-specific (Me marks the reader's own emoji),
+// so it is recomputed per member instead of pushing the editor's copy to
+// everyone.
+func (s *Service) BroadcastMessageUpdated(ctx context.Context, chat *model.Chat, threadID string, message *model.Message) {
+	rows, haveRows := s.reactionRowsFor(ctx, message)
 
 	for _, memberID := range chat.Members {
-		s.sendEvent(memberID, sse.Event{Event: eventMessageUpdated, Data: message})
+		payload := message
+		if haveRows {
+			copied := *message
+			copied.Reactions = reactionSummaries(rows, memberID)
+			payload = &copied
+		}
+
+		if threadID != "" {
+			s.sendEvent(memberID, sse.Event{
+				Event: eventThreadMessageUpd,
+				Data: map[string]any{
+					keyThreadID: threadID,
+					keyMessage:  payload,
+				},
+			})
+
+			continue
+		}
+
+		s.sendEvent(memberID, sse.Event{Event: eventMessageUpdated, Data: payload})
 	}
+}
+
+// reactionRowsFor loads the raw reaction rows of a message that carries an
+// aggregate, so per-viewer summaries can be rebuilt without one query per
+// member. A message without reactions needs none.
+func (s *Service) reactionRowsFor(ctx context.Context, message *model.Message) ([]model.MessageReaction, bool) {
+	if message == nil || len(message.Reactions) == 0 {
+		return nil, false
+	}
+
+	rows, err := s.store.GetMessageReactionRows(ctx, message.ID)
+	if err != nil {
+		log().Warn("failed to reload reactions for the broadcast", "messageID", message.ID, "err", err)
+
+		return nil, false
+	}
+
+	return rows, true
 }
 
 // DeleteMessage loads, authorizes and deletes a message, broadcasting the
@@ -759,7 +877,14 @@ func (s *Service) DeleteMessage(ctx context.Context, chat *model.Chat, messageID
 		return ErrDeleteForbidden
 	}
 
-	for _, memberID := range chat.Members {
+	// The delete must stay possible, but a blocked pair must not exchange
+	// notifications: only the author's own streams hear about it then.
+	members := chat.Members
+	if s.ensureNotBlocked(ctx, chat, userID) != nil {
+		members = []string{userID}
+	}
+
+	for _, memberID := range members {
 		s.sendEvent(memberID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{keyChatID: chat.ID, keyMessageID: messageID}})
 	}
 
@@ -788,19 +913,24 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 		validIDs[i] = messages[i].ID
 	}
 
-	if err := s.store.MarkMessagesRead(ctx, validIDs, userID); err != nil {
+	// One instant for the stored row and the broadcast receipt: the client
+	// compares the two.
+	now := time.Now().UTC()
+
+	if err := s.store.MarkMessagesReadAt(ctx, validIDs, userID, now); err != nil {
 		return err
 	}
 
-	// Collect unique authors (excluding self).
+	// Collect unique authors (excluding self and anyone in a block with the
+	// reader): a read receipt is a signal, and a block must silence it too.
 	authors := make(map[string]bool)
 	for i := range messages {
-		if messages[i].FromID != userID {
-			authors[messages[i].FromID] = true
+		if messages[i].FromID == userID || s.IsBlockedBetween(ctx, userID, messages[i].FromID) {
+			continue
 		}
+		authors[messages[i].FromID] = true
 	}
 
-	now := time.Now().UTC()
 	for authorID := range authors {
 		var authorMsgIDs []string
 		for i := range messages {
@@ -850,6 +980,7 @@ func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, me
 	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventThreadCreated, Data: thread})
 	}
+	s.RelayThreadCreated(ctx, chat, thread, "")
 
 	return thread, nil
 }
@@ -911,4 +1042,147 @@ func parseLocationPatch(raw json.RawMessage) (*model.Location, bool, error) {
 	}
 
 	return &loc, false, nil
+}
+
+// FederatedThread describes a thread creation relayed by a peer.
+type FederatedThread struct {
+	Peer              string
+	ID                string
+	ParentMessageID   string
+	ParentMessageText string
+	ParentMessageFrom string
+	CreatedAt         time.Time
+}
+
+// ApplyFederatedThread creates the replica of a thread a peer reported. The
+// parent message must already be present (the relay always follows it); a
+// mismatch is retried rather than turning into a permanent dangling thread.
+func (s *Service) ApplyFederatedThread(ctx context.Context, chat *model.Chat, in *FederatedThread) (*model.Thread, error) {
+	if chat == nil || in.ID == "" || in.ParentMessageID == "" {
+		return nil, ErrThreadNotFound
+	}
+
+	parent, err := s.store.GetMessage(ctx, chat.ID, in.ParentMessageID)
+	if err != nil {
+		return nil, ErrMessageNotFound
+	}
+
+	createdAt := in.CreatedAt
+	if createdAt.IsZero() || createdAt.After(time.Now().UTC()) {
+		createdAt = time.Now().UTC()
+	}
+
+	thread := &model.Thread{
+		ID:                in.ID,
+		ChatID:            chat.ID,
+		ParentMessageID:   in.ParentMessageID,
+		ParentMessageText: parent.Text,
+		ParentMessageFrom: parent.FromNick,
+		CreatedAt:         createdAt,
+	}
+	created, err := s.store.UpsertRemoteThread(ctx, thread)
+	if err != nil {
+		return nil, err
+	}
+	if created {
+		for _, memberID := range chat.Members {
+			s.sendEvent(memberID, sse.Event{Event: eventThreadCreated, Data: thread})
+		}
+	}
+
+	// On the owner server the thread must reach the other member servers.
+	s.RelayThreadCreated(ctx, chat, thread, in.Peer)
+
+	return thread, nil
+}
+
+// RelayThreadCreated forwards a thread creation to the other servers that
+// hold the chat. exceptPeer skips the server the event came from.
+func (s *Service) RelayThreadCreated(
+	ctx context.Context,
+	chat *model.Chat,
+	thread *model.Thread,
+	exceptPeer string,
+) {
+
+	if s == nil || s.cfg == nil || s.fed == nil || chat == nil || thread == nil {
+		return
+	}
+
+	body := map[string]any{
+		"id":                thread.ID,
+		"parentMessageId":   thread.ParentMessageID,
+		"parentMessageText": thread.ParentMessageText,
+		"parentMessageFrom": thread.ParentMessageFrom,
+		"createdAt":         thread.CreatedAt,
+	}
+	path := "/api/federated/chats/" + chat.ID + "/threads"
+
+	targets := make(map[string]struct{})
+	if chat.RemoteServer != "" {
+		targets[chat.RemoteServer] = struct{}{}
+	} else if chat.Type == chatTypeGroup {
+		for _, memberID := range chat.Members {
+			domain := s.remoteServerFromID(memberID)
+			if domain != "" {
+				targets[domain] = struct{}{}
+			}
+		}
+	}
+
+	for domain := range targets {
+		if domain == s.cfg.Server.Domain || domain == exceptPeer {
+			continue
+		}
+		s.queueFederation(ctx, domain, "POST", path, body)
+	}
+}
+
+// ensureFederatedThread recreates the thread row of an inbound thread message
+// when the separate creation event was missed. The thread id is derived from
+// the parent message, so the parent can be found without extra metadata; an
+// older random id falls back to a row with an unresolved parent instead of
+// dropping the message.
+func (s *Service) ensureFederatedThread(ctx context.Context, chat *model.Chat, threadID, parentID string, createdAt time.Time) error {
+	if threadID == "" {
+		return nil
+	}
+	if existing, ok := s.store.GetThread(ctx, threadID); ok {
+		if existing.ChatID != chat.ID {
+			return ErrThreadNotFound
+		}
+		return nil
+	}
+
+	if parentID == "" {
+		parentID = threadID
+	}
+	parentText, parentFrom := "", ""
+	if parent, err := s.store.GetMessage(ctx, chat.ID, parentID); err == nil {
+		parentText = parent.Text
+		parentFrom = parent.FromNick
+	}
+	if createdAt.IsZero() || createdAt.After(time.Now().UTC()) {
+		createdAt = time.Now().UTC()
+	}
+
+	thread := &model.Thread{
+		ID:                threadID,
+		ChatID:            chat.ID,
+		ParentMessageID:   parentID,
+		ParentMessageText: parentText,
+		ParentMessageFrom: parentFrom,
+		CreatedAt:         createdAt,
+	}
+	created, err := s.store.UpsertRemoteThread(ctx, thread)
+	if err != nil {
+		return err
+	}
+	if created {
+		for _, memberID := range chat.Members {
+			s.sendEvent(memberID, sse.Event{Event: eventThreadCreated, Data: thread})
+		}
+	}
+
+	return nil
 }
