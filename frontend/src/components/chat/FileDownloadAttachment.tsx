@@ -1,12 +1,14 @@
 import { Loader, Text, UnstyledButton } from "@mantine/core";
 import { Download } from "lucide-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { FileKey } from "../../e2ee/file-crypto.ts";
 import type { FileInfo } from "../../types/api.ts";
 import { useAuth } from "../../useAuth.tsx";
 import { BORDER_RADIUS_SM } from "../../utils/constants.ts";
 import { downloadFile } from "../../utils/downloadFile.ts";
 import { formatSize } from "../../utils/files.ts";
+import { emitNotification } from "../../utils/notify.ts";
 
 interface Props {
 	file: FileInfo;
@@ -14,6 +16,7 @@ interface Props {
 }
 
 export function FileDownloadAttachment({ file, fileKeys }: Props) {
+	const { t } = useTranslation();
 	const { activeAccount } = useAuth();
 	const [downloading, setDownloading] = useState(false);
 
@@ -30,13 +33,21 @@ export function FileDownloadAttachment({ file, fileKeys }: Props) {
 				cursor: "pointer",
 			}}
 			onClick={() => {
+				// Repeated taps must not start parallel full downloads and
+				// decryptions of the same attachment.
+				if (downloading) return;
 				setDownloading(true);
 				void downloadFile(
 					file.url,
 					file.originalName,
 					activeAccount?.token,
-					fileKeys?.[file.hash ?? ""],
-				).finally(() => setDownloading(false));
+					file.hash !== undefined
+						? (fileKeys?.[file.hash] ?? fileKeys?.[file.id])
+						: fileKeys?.[file.id],
+					file.mimeType,
+				)
+					.catch(() => emitNotification(t("error.downloadFailed")))
+					.finally(() => setDownloading(false));
 			}}
 		>
 			{downloading ? <Loader size="sm" /> : <Download size={24} />}

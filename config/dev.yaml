@@ -4,7 +4,9 @@ server:
     static_dir: ../frontend/dist
 
 database:
-    path: /tmp/fastchat.db
+    # Local data file. Kept under ./data (mode 0700 at startup) so a reboot
+    # does not wipe it like /tmp and other users cannot read it.
+    path: ./data/fastchat.db
 
 uploads:
     dir: uploads
@@ -19,6 +21,17 @@ email:
 federation:
     scheme: http
     key_path: ./data/federation
+    # Локальные соседи живут на loopback, а защита от SSRF такие адреса
+    # блокирует. В продакшене флаг остаётся выключенным.
+    allow_private_addresses: true
+
+ice:
+    # Публичный STUN помогает браузеру найти свой внешний адрес.
+    stun:
+        - "stun:stun.l.google.com:19302"
+    # TURN нужен для сетей, где прямое соединение невозможно. Локально он
+    # не поднимается: без него звонок работает только внутри одной сети.
+    turn: []
 
 push:
     vapid_subject: mailto:admin@fastchat.local
@@ -26,3 +39,7 @@ push:
 auth:
     token_expiry: 24h
     token_expiry_warning: 5m
+    # Максимум активных устройств на аккаунт. 0 означает значение по
+    # умолчанию 50; отрицательное значение запрещено. Безлимитного режима
+    # сейчас нет: при превышении лимита отзывается самая старая сессия.
+    max_sessions_per_user: 50

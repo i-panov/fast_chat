@@ -1,0 +1,22 @@
+name: fastchat
+kind: platform
+version: 0.1.0
+description: Fast Chat messaging platform adapter for Hermes Agent
+author: Fast Chat
+license: MIT
+# The adapter imports fastchat_bot from this checkout's sdk/python (see
+# adapter.py). PM must not try to install it from an index: the package is not
+# published on PyPI, and an environment rebuild would drop the install anyway.
+python_runtime: external
+requires_env:
+  - name: FASTCHAT_BOT_TOKEN
+    description: "Bot token from Fast Chat (@root_bot: /newbot)"
+    secret: true
+optional_env:
+  - name: FASTCHAT_BOT_BASE_URL
+    description: "Fast Chat server URL"
+    password: false
+capabilities: []
+provides_hooks: []
+provides_tools:
+  - fastchat_send_location

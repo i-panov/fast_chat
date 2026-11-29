@@ -3,9 +3,11 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -30,38 +32,18 @@ var (
 	ErrRemoveLastMember   = errors.New("cannot remove the last member")
 	ErrNotGroupChat       = errors.New("not a group chat")
 	ErrDeleteNonGroup     = errors.New("cannot delete non-group chat")
+	ErrDeleteGroupForUser = errors.New("group chats are deleted for everyone")
+	ErrDeleteSelfChat     = errors.New("the favorites chat cannot be deleted")
+	ErrSelfPrivateChat    = errors.New("private chat with self must use EnsureSelfChat")
+	ErrNotMember          = errors.New("user is not a member of the chat")
 )
 
 func (s *Store) CreateChat(ctx context.Context, member1, member2, remoteServer string) (*model.Chat, error) {
-	var chatIDs []string
-
-	s.db.WithContext(ctx).Model(&ChatMember{}).
-		Select("chat_id").
-		Where("user_id IN ?", []string{member1, member2}).
-		Group("chat_id").
-		Having("COUNT(DISTINCT user_id) = 2").
-		Pluck("chat_id", &chatIDs)
-
-	if len(chatIDs) > 0 {
-		var chat model.Chat
-
-		chatIDQuery := s.db.WithContext(ctx).Model(&model.Chat{}).
-			Select("id").
-			Where("id IN ? AND type = ?", chatIDs, chatTypePrivate)
-
-		var foundID string
-		if err := chatIDQuery.Limit(1).Row().Scan(&foundID); err == nil {
-			if err := s.db.WithContext(ctx).First(&chat, "id = ?", foundID).Error; err == nil {
-				chat.Members = []string{member1, member2}
-
-				if remoteServer != "" && chat.RemoteServer == "" {
-					s.db.WithContext(ctx).Model(&model.Chat{}).Where("id = ?", chat.ID).Update("remote_server", remoteServer)
-					chat.RemoteServer = remoteServer
-				}
-
-				return &chat, nil
-			}
-		}
+	// A self-pair would never match findPrivateChat (COUNT DISTINCT = 2 is
+	// unreachable) and mint a duplicate private chat per call. Self chats
+	// live under EnsureSelfChat with a deterministic id and "self" type.
+	if member1 == member2 {
+		return nil, ErrSelfPrivateChat
 	}
 
 	id := GenerateID()
@@ -69,25 +51,104 @@ func (s *Store) CreateChat(ctx context.Context, member1, member2, remoteServer s
 		ID:           id,
 		Type:         chatTypePrivate,
 		RemoteServer: remoteServer,
-		CreatedAt:    time.Now(),
+		CreatedAt:    time.Now().UTC(),
 	}
 
-	if err := s.db.WithContext(ctx).Create(chat).Error; err != nil {
+	// A self-pair carries one membership row: two identical rows would hit
+	// the (chat_id, user_id) primary key.
+	memberIDs := []string{member1}
+	if member2 != "" && member2 != member1 {
+		memberIDs = append(memberIDs, member2)
+	}
+
+	members := make([]ChatMember, 0, len(memberIDs))
+	for _, memberID := range memberIDs {
+		members = append(members, ChatMember{ChatID: id, UserID: memberID})
+	}
+
+	// Lookup and insert share one write transaction: _txlock=immediate
+	// serializes them, so two simultaneous "open the dialog" calls cannot
+	// both see "no chat" and mint a duplicate pair whose messages split.
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		existing, ok, findErr := s.findPrivateChat(ctx, tx, member1, member2, remoteServer)
+		if findErr != nil {
+			return findErr
+		}
+		if ok {
+			chat = existing
+
+			return nil
+		}
+
+		if createErr := tx.Create(chat).Error; createErr != nil {
+			return createErr
+		}
+
+		return tx.Create(&members).Error
+	})
+	if err != nil {
 		return nil, err
 	}
 
-	members := []ChatMember{
-		{ChatID: id, UserID: member1},
-		{ChatID: id, UserID: member2},
+	if chat.Members == nil {
+		chat.Members = memberIDs
 	}
 
-	if err := s.db.WithContext(ctx).Create(&members).Error; err != nil {
-		return nil, err
+	return chat, nil
+}
+
+// findPrivateChat returns the existing private chat of the two members.
+// ok=false means no such chat (or a lookup miss); err reports a database
+// failure, which the caller must not mistake for "no chat".
+func (s *Store) findPrivateChat(ctx context.Context, db *gorm.DB, member1, member2, remoteServer string) (*model.Chat, bool, error) {
+	var chatIDs []string
+
+	if err := db.WithContext(ctx).Model(&ChatMember{}).
+		Select("chat_id").
+		Where("user_id IN ?", []string{member1, member2}).
+		Group("chat_id").
+		Having("COUNT(DISTINCT user_id) = 2").
+		Pluck("chat_id", &chatIDs).Error; err != nil {
+		return nil, false, err
+	}
+
+	if len(chatIDs) == 0 {
+		return nil, false, nil
+	}
+
+	var foundID string
+	chatIDQuery := db.WithContext(ctx).Model(&model.Chat{}).
+		Select("id").
+		Where("id IN ? AND type = ?", chatIDs, chatTypePrivate)
+
+	if scanErr := chatIDQuery.Limit(1).Row().Scan(&foundID); scanErr != nil {
+		// Only a miss means "no private chat": a transient failure must
+		// surface, or the caller mints a duplicate chat on top of it.
+		if errors.Is(scanErr, sql.ErrNoRows) {
+			return nil, false, nil
+		}
+		return nil, false, scanErr
+	}
+
+	var chat model.Chat
+	if firstErr := db.WithContext(ctx).First(&chat, "id = ?", foundID).Error; firstErr != nil {
+		if errors.Is(firstErr, gorm.ErrRecordNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, firstErr
 	}
 
 	chat.Members = []string{member1, member2}
 
-	return chat, nil
+	if remoteServer != "" && chat.RemoteServer == "" {
+		if err := db.WithContext(ctx).Model(&model.Chat{}).Where("id = ?", chat.ID).Update("remote_server", remoteServer).Error; err != nil {
+			return nil, false, err
+		}
+
+		chat.RemoteServer = remoteServer
+	}
+
+	return &chat, true, nil
 }
 
 func (s *Store) CreateGroupChat(ctx context.Context, name, ownerID string, memberIDs []string, remoteServer string) (*model.Chat, error) {
@@ -123,11 +184,7 @@ func (s *Store) CreateGroupChat(ctx context.Context, name, ownerID string, membe
 		Name:         name,
 		OwnerID:      ownerID,
 		RemoteServer: remoteServer,
-		CreatedAt:    time.Now(),
-	}
-
-	if err := s.db.WithContext(ctx).Create(chat).Error; err != nil {
-		return nil, err
+		CreatedAt:    time.Now().UTC(),
 	}
 
 	members := make([]ChatMember, 0, len(dedup))
@@ -135,7 +192,13 @@ func (s *Store) CreateGroupChat(ctx context.Context, name, ownerID string, membe
 		members = append(members, ChatMember{ChatID: id, UserID: m})
 	}
 
-	if err := s.db.WithContext(ctx).Create(&members).Error; err != nil {
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(chat).Error; err != nil {
+			return err
+		}
+
+		return tx.Create(&members).Error
+	}); err != nil {
 		return nil, err
 	}
 
@@ -154,12 +217,20 @@ func (s *Store) EnsureSelfChat(ctx context.Context, userID string) (*model.Chat,
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&model.Chat{ID: chatID, Type: chatTypeSelf, CreatedAt: time.Now()}).Error; err != nil {
+			Create(&model.Chat{ID: chatID, Type: chatTypeSelf, CreatedAt: time.Now().UTC()}).Error; err != nil {
 			return err
 		}
 
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&ChatMember{ChatID: chatID, UserID: userID}).Error
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&ChatMember{ChatID: chatID, UserID: userID}).Error; err != nil {
+			return err
+		}
+
+		// Favorites have a deterministic id: after an admin delete the chat
+		// is recreated under the same id, and the stale tombstone would hide
+		// it forever.
+		return tx.Where("chat_id = ? AND user_id = ?", chatID, userID).
+			Delete(&model.DeletedChat{}).Error
 	})
 
 	if err != nil {
@@ -172,7 +243,9 @@ func (s *Store) EnsureSelfChat(ctx context.Context, userID string) (*model.Chat,
 	}
 
 	var members []string
-	s.db.WithContext(ctx).Model(&ChatMember{}).Where("chat_id = ?", chatID).Pluck("user_id", &members)
+	if err := s.db.WithContext(ctx).Model(&ChatMember{}).Where("chat_id = ?", chatID).Pluck("user_id", &members).Error; err != nil {
+		return nil, err
+	}
 	chat.Members = members
 
 	return &chat, nil
@@ -194,21 +267,38 @@ func (s *Store) AddChatMember(ctx context.Context, chatID, userID string, maxMem
 
 	// The count check and insert run in a single write transaction so
 	// concurrent AddChatMember calls cannot exceed maxMembers. SQLite
-	// serializes write transactions, making this atomic.
+	// serializes write transactions, making this atomic. The insert is an
+	// upsert so two concurrent adds of the same user do not race into a
+	// UNIQUE failure after both passing the fast-path Contains above.
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&ChatMember{}).Where("chat_id = ?", chatID).Count(&count).Error; err != nil {
 			return err
 		}
 
-		if count >= int64(maxMembers) {
+		if maxMembers > 0 && count >= int64(maxMembers) {
 			return ErrTooManyMembers
 		}
 
-		return tx.Create(&ChatMember{ChatID: chatID, UserID: userID}).Error
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&ChatMember{ChatID: chatID, UserID: userID}).Error; err != nil {
+			return err
+		}
+
+		// A member who left or was removed earlier has a tombstone. Joining
+		// again must unhide the chat, otherwise GetUserChats keeps it out of
+		// the list and stops syncing its messages.
+		return tx.Where("chat_id = ? AND user_id = ?", chatID, userID).
+			Delete(&model.DeletedChat{}).Error
 	})
 }
 
+// RemoveChatMember drops the membership and leaves a tombstone for the
+// removed user.
+//
+// The tombstone is what tells a client that was offline during the removal
+// that the chat is gone: without it the chat would stay in the local list
+// forever, because the sync delta only carries the chats a user belongs to.
 func (s *Store) RemoveChatMember(ctx context.Context, chatID, userID string) error {
 	chat, ok := s.GetChat(ctx, chatID)
 	if !ok {
@@ -219,11 +309,111 @@ func (s *Store) RemoveChatMember(ctx context.Context, chatID, userID string) err
 		return ErrRemoveFromPrivate
 	}
 
-	if len(chat.Members) <= 1 {
-		return ErrRemoveLastMember
+	// The last-member guard lives inside the write transaction: checking the
+	// snapshot above lets two concurrent removes from a two-member group
+	// both see len==2 and empty the chat.
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&ChatMember{}).Where("chat_id = ?", chatID).Count(&count).Error; err != nil {
+			return err
+		}
+
+		if count == 0 {
+			return ErrChatNotFound
+		}
+
+		if count <= 1 {
+			return ErrRemoveLastMember
+		}
+
+		result := tx.Where("chat_id = ? AND user_id = ?", chatID, userID).Delete(&ChatMember{})
+		if result.Error != nil {
+			return result.Error
+		}
+
+		if result.RowsAffected == 0 {
+			// Silently succeeding here made the service broadcast
+			// "member removed" and a federation DELETE for someone who was
+			// never in the group.
+			return ErrNotMember
+		}
+
+		return writeChatDeleteTombs(tx, chatID, []string{userID}, time.Now().UTC())
+	})
+}
+
+// ReplaceChatMembers sets the membership of a chat to exactly the given
+// list. It is used by the federation catch-up, where the peer is
+// authoritative for the chat: a member that joined or left has to be applied
+// even when the change happened while this server was offline.
+//
+// Every member that is dropped leaves a tombstone, the same way a local
+// removal does: without it the chat of a removed member would stay in the
+// local list forever, because the sync delta only carries the chats a user
+// belongs to.
+func (s *Store) ReplaceChatMembers(ctx context.Context, chatID string, members []string) error {
+	wanted := make(map[string]struct{}, len(members))
+	for _, memberID := range members {
+		if memberID == "" {
+			continue
+		}
+
+		wanted[memberID] = struct{}{}
 	}
 
-	return s.db.WithContext(ctx).Where("chat_id = ? AND user_id = ?", chatID, userID).Delete(&ChatMember{}).Error
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var chat model.Chat
+		if err := tx.First(&chat, "id = ?", chatID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrChatNotFound
+			}
+
+			return err
+		}
+
+		var current []ChatMember
+		if err := tx.Where("chat_id = ?", chatID).Find(&current).Error; err != nil {
+			return err
+		}
+
+		removed := make([]string, 0, len(current))
+
+		for _, member := range current {
+			if _, ok := wanted[member.UserID]; ok {
+				delete(wanted, member.UserID)
+				continue
+			}
+
+			if err := tx.Where("chat_id = ? AND user_id = ?", chatID, member.UserID).
+				Delete(&ChatMember{}).Error; err != nil {
+				return err
+			}
+
+			removed = append(removed, member.UserID)
+		}
+
+		if len(wanted) > 0 {
+			rows := make([]ChatMember, 0, len(wanted))
+			added := make([]string, 0, len(wanted))
+			for memberID := range wanted {
+				rows = append(rows, ChatMember{ChatID: chatID, UserID: memberID})
+				added = append(added, memberID)
+			}
+
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
+				return err
+			}
+
+			// Catch-up can add a member who was removed while this server was
+			// offline; the old tombstone must not hide the chat afterwards.
+			if err := tx.Where("chat_id = ? AND user_id IN ?", chatID, added).
+				Delete(&model.DeletedChat{}).Error; err != nil {
+				return err
+			}
+		}
+
+		return writeChatDeleteTombs(tx, chatID, removed, time.Now().UTC())
+	})
 }
 
 func (s *Store) findGroupChat(ctx context.Context, chatID string) (*model.Chat, error) {
@@ -317,15 +507,119 @@ func (s *Store) DeleteChat(ctx context.Context, chatID string) error {
 		return ErrDeleteNonGroup
 	}
 
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now := time.Now()
+	return s.deleteChatTx(ctx, chat, nil)
+}
 
-		if err := writeChatDeleteTombs(tx, chatID, chat.Members, now); err != nil {
+// HideChatForUser removes a private chat from one member's list. The chat
+// itself stays for the other side; the tombstone is the same record the sync
+// delta uses to tell clients that the chat is gone. Groups are deleted for
+// everyone and favorites are not deletable.
+func (s *Store) HideChatForUser(ctx context.Context, chatID, userID string) error {
+	chat, ok := s.GetChat(ctx, chatID)
+	if !ok {
+		return ErrChatNotFound
+	}
+
+	if chat.Type == chatTypeGroup {
+		return ErrDeleteGroupForUser
+	}
+
+	if chat.Type == chatTypeSelf {
+		return ErrDeleteSelfChat
+	}
+
+	if !slices.Contains(chat.Members, userID) {
+		return ErrChatNotFound
+	}
+
+	tomb := model.DeletedChat{
+		ChatID:    chatID,
+		UserID:    userID,
+		DeletedAt: time.Now().UTC(),
+	}
+
+	return s.db.WithContext(ctx).
+		Clauses(clause.OnConflict{UpdateAll: true}).
+		Create(&tomb).Error
+}
+
+// ClearChatDeletesForChat clears tombstones only for users who are members
+// now. The caller's chat snapshot may predate a concurrent removal; using it
+// would erase the tombstone of a user who was just removed and make the chat
+// reappear for them forever.
+func (s *Store) ClearChatDeletesForChat(ctx context.Context, chatID string) error {
+	return s.db.WithContext(ctx).
+		Where("chat_id = ? AND user_id IN (SELECT user_id FROM chat_members WHERE chat_id = ?)", chatID, chatID).
+		Delete(&model.DeletedChat{}).Error
+}
+
+// ClearChatDeletes removes the tombstones after a chat is reopened: a member
+// who deleted the chat gets it back when the other side starts it again.
+func (s *Store) ClearChatDeletes(ctx context.Context, chatID string, userIDs ...string) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
+
+	return s.db.WithContext(ctx).
+		Where("chat_id = ? AND user_id IN ?", chatID, userIDs).
+		Delete(&model.DeletedChat{}).Error
+}
+
+// DeleteChatAsAdmin removes a chat of any type. Moderation must be able to
+// take down a private or self chat too; the store-level DeleteChat stays
+// group-only for the owner-facing endpoint.
+func (s *Store) DeleteChatAsAdmin(ctx context.Context, chatID string, audit *model.AdminAuditLog) error {
+	chat, ok := s.GetChat(ctx, chatID)
+	if !ok {
+		return ErrChatNotFound
+	}
+
+	return s.deleteChatTx(ctx, chat, audit)
+}
+
+func (s *Store) deleteChatTx(ctx context.Context, chat *model.Chat, audit *model.AdminAuditLog) error {
+	chatID := chat.ID
+
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+
+		// Re-read the members inside the transaction: the caller's snapshot
+		// may predate a join, and a member who is not tombstoned would keep
+		// the chat forever while the rows behind it are gone.
+		var members []string
+		if err := tx.Model(&ChatMember{}).Where("chat_id = ?", chatID).Pluck("user_id", &members).Error; err != nil {
+			return err
+		}
+		if len(members) == 0 {
+			members = chat.Members
+		}
+
+		if err := writeChatDeleteTombs(tx, chatID, members, now); err != nil {
 			return err
 		}
 
 		if err := writeMessageDeleteTombs(tx, chatID, now); err != nil {
 			return err
+		}
+
+		// Pins have no cascade of their own: an orphan row would make the
+		// recreated chat (the favorites one has a deterministic id) serve
+		// pinnedMessageIds pointing at messages that no longer exist.
+		if err := tx.Where("chat_id = ?", chatID).Delete(&model.ChatPin{}).Error; err != nil {
+			return err
+		}
+
+		// Reactions have no chat id of their own: resolve them through the
+		// messages before the message rows disappear.
+		if err := tx.Where("message_id IN (SELECT id FROM messages WHERE chat_id = ?)", chatID).
+			Delete(&model.MessageReaction{}).Error; err != nil {
+			return err
+		}
+		if tx.Migrator().HasTable(&model.ReactionDeletion{}) {
+			if err := tx.Where("message_id IN (SELECT id FROM messages WHERE chat_id = ?)", chatID).
+				Delete(&model.ReactionDeletion{}).Error; err != nil {
+				return err
+			}
 		}
 
 		if err := tx.Where("chat_id = ?", chatID).Delete(&model.Thread{}).Error; err != nil {
@@ -336,10 +630,34 @@ func (s *Store) DeleteChat(ctx context.Context, chatID string) error {
 			return err
 		}
 
-		return tx.Where("id = ?", chatID).Delete(&model.Chat{}).Error
+		// A deleted bot chat must not leave bot_chats pointing at a missing
+		// row: OpenBotChat would create a new chat but bot_chats would keep
+		// the old id, and the bot could never answer again.
+		if tx.Migrator().HasTable(&model.BotChat{}) {
+			if err := tx.Where("chat_id = ?", chatID).Delete(&model.BotChat{}).Error; err != nil {
+				return err
+			}
+		}
+
+		if tx.Migrator().HasTable(&model.BotCallbackQuery{}) {
+			if err := tx.Where("chat_id = ?", chatID).Delete(&model.BotCallbackQuery{}).Error; err != nil {
+				return err
+			}
+		}
+
+		if err := tx.Where("id = ?", chatID).Delete(&model.Chat{}).Error; err != nil {
+			return err
+		}
+
+		return insertAuditTx(tx, audit)
 	})
 }
 
+// writeChatDeleteTombs records that the given members no longer have the
+// chat. A member can leave and come back, so an existing tombstone is
+// refreshed instead of being kept: the timestamp has to describe the latest
+// removal, otherwise a client whose cursor is past the first removal would
+// never learn about the second one.
 func writeChatDeleteTombs(tx *gorm.DB, chatID string, members []string, at time.Time) error {
 	if len(members) == 0 {
 		return nil
@@ -354,8 +672,28 @@ func writeChatDeleteTombs(tx *gorm.DB, chatID string, members []string, at time.
 		})
 	}
 
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&tombs).Error
+	return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&tombs).Error
 }
+
+// The driver rejects a statement binding more than sqliteMaxVariables
+// parameters. A tombstone binds three columns and an IN list binds one per id,
+// so a chat with more than about 10900 messages could not be deleted at all: the
+// error came from inside the transaction, which rolled back everything and
+// returned the same error on every retry.
+//
+// Measured on this driver: a 3-column bulk insert fails at 33000 parameters and
+// an IN list at 33000 ids.
+const sqliteMaxVariables = 32766
+
+const (
+	// deleteBatchRows bounds a batched tombstone insert. A tombstone binds three
+	// columns, so the divisor leaves roughly 6000 parameters against a ceiling
+	// of 32766, and deriving it keeps the two from drifting apart.
+	deleteBatchRows = sqliteMaxVariables / 16
+
+	// deleteBatchIDs bounds a batched IN list, which binds one parameter per id.
+	deleteBatchIDs = sqliteMaxVariables / 16
+)
 
 func writeMessageDeleteTombs(tx *gorm.DB, chatID string, at time.Time) error {
 	var msgIDs []string
@@ -367,38 +705,79 @@ func writeMessageDeleteTombs(tx *gorm.DB, chatID string, at time.Time) error {
 		return nil
 	}
 
-	tombs := make([]model.DeletedMessage, 0, len(msgIDs))
-	for _, mid := range msgIDs {
-		tombs = append(tombs, model.DeletedMessage{
-			ChatID:    chatID,
-			MessageID: mid,
-			DeletedAt: at,
-		})
+	for start := 0; start < len(msgIDs); start += deleteBatchRows {
+		end := min(start+deleteBatchRows, len(msgIDs))
+
+		tombs := make([]model.DeletedMessage, 0, end-start)
+		for _, mid := range msgIDs[start:end] {
+			tombs = append(tombs, model.DeletedMessage{
+				ChatID:    chatID,
+				MessageID: mid,
+				DeletedAt: at,
+			})
+		}
+
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&tombs).Error; err != nil {
+			return err
+		}
 	}
 
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&tombs).Error; err != nil {
-		return err
-	}
+	for start := 0; start < len(msgIDs); start += deleteBatchIDs {
+		end := min(start+deleteBatchIDs, len(msgIDs))
 
-	if err := tx.Where("message_id IN ?", msgIDs).Delete(&model.MessageFile{}).Error; err != nil {
-		return err
+		if err := tx.Where("message_id IN ?", msgIDs[start:end]).Delete(&model.MessageFile{}).Error; err != nil {
+			return err
+		}
+
+		// Read receipts of deleted messages must go with them: otherwise
+		// they linger forever and are still served for removed messages.
+		// The table may not exist in older test schemas, so probe first.
+		if tx.Migrator().HasTable(&model.MessageReadStatus{}) {
+			if err := tx.Where("message_id IN ?", msgIDs[start:end]).Delete(&model.MessageReadStatus{}).Error; err != nil {
+				return err
+			}
+		}
 	}
 
 	return tx.Where("chat_id = ?", chatID).Delete(&model.Message{}).Error
 }
 
 func (s *Store) GetUserChats(ctx context.Context, userID string) []*model.Chat {
-	var chatIDs []string
+	chats, err := s.GetUserChatsE(ctx, userID)
+	if err != nil {
+		slog.Warn("GetUserChats failed", "userID", userID, "err", err)
+		return nil
+	}
 
-	s.db.WithContext(ctx).Model(&ChatMember{}).Where("user_id = ?", userID).Pluck("chat_id", &chatIDs)
+	return chats
+}
+
+// GetUserChatsE is the error-reporting form used by the sync path: an empty
+// list means "no chats", while a storage failure must not advance a cursor.
+func (s *Store) GetUserChatsE(ctx context.Context, userID string) ([]*model.Chat, error) {
+	// The subquery keeps the statement size independent of how many chats
+	// the user has hidden over time: a plain IN list would hit the driver's
+	// SQLite variable limit and silently empty the whole list.
+	memberQuery := s.db.WithContext(ctx).Model(&ChatMember{}).
+		Where("user_id = ?", userID).
+		Where("chat_id NOT IN (SELECT chat_id FROM deleted_chats WHERE user_id = ?)", userID)
+
+	var chatIDs []string
+	if err := memberQuery.Pluck("chat_id", &chatIDs).Error; err != nil {
+		return nil, err
+	}
 
 	if len(chatIDs) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var chats []*model.Chat
 
-	s.db.WithContext(ctx).Where("id IN ?", chatIDs).Order("CASE WHEN type = 'self' THEN 0 ELSE 1 END, created_at DESC").Find(&chats)
+	chatsQuery := s.db.WithContext(ctx).Where("id IN ?", chatIDs).
+		Order("CASE WHEN type = 'self' THEN 0 ELSE 1 END, created_at DESC")
+	if err := chatsQuery.Find(&chats).Error; err != nil {
+		return nil, err
+	}
 
 	// One query for all memberships across all of the user's chats,
 	// instead of one query per chat. The lookup table is small enough
@@ -409,10 +788,12 @@ func (s *Store) GetUserChats(ctx context.Context, userID string) []*model.Chat {
 	}
 
 	var rows []memberRow
-	s.db.WithContext(ctx).Model(&ChatMember{}).
+	if err := s.db.WithContext(ctx).Model(&ChatMember{}).
 		Where("chat_id IN ?", chatIDs).
 		Select("chat_id, user_id").
-		Scan(&rows)
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
 
 	membersByChat := make(map[string][]string, len(chats))
 	for _, r := range rows {
@@ -423,7 +804,7 @@ func (s *Store) GetUserChats(ctx context.Context, userID string) []*model.Chat {
 		c.Members = membersByChat[c.ID]
 	}
 
-	return chats
+	return chats, nil
 }
 
 func (s *Store) GetChat(ctx context.Context, chatID string) (*model.Chat, bool) {
@@ -435,7 +816,10 @@ func (s *Store) GetChat(ctx context.Context, chatID string) (*model.Chat, bool) 
 
 	var members []string
 
-	s.db.WithContext(ctx).Model(&ChatMember{}).Where("chat_id = ?", chatID).Pluck("user_id", &members)
+	if err := s.db.WithContext(ctx).Model(&ChatMember{}).Where("chat_id = ?", chatID).Pluck("user_id", &members).Error; err != nil {
+		slog.Warn("GetChat: failed to load members", "chatID", chatID, "err", err)
+		return nil, false
+	}
 	chat.Members = members
 
 	return &chat, true
@@ -443,7 +827,17 @@ func (s *Store) GetChat(ctx context.Context, chatID string) (*model.Chat, bool) 
 
 func (s *Store) GetFederatedChatIDs(ctx context.Context, remoteServer string) []string {
 	var chatIDs []string
-	s.db.WithContext(ctx).Model(&model.Chat{}).Where("remote_server = ?", remoteServer).Pluck("id", &chatIDs)
+	// Include chats this server owns but the peer participates in. The old
+	// remote_server-only filter hid every locally created group from the
+	// peer's catch-up, so a missed relay could never be recovered.
+	memberSuffix := "%:" + escapeLike(remoteServer)
+	if err := s.db.WithContext(ctx).Model(&model.Chat{}).
+		Where("remote_server = ? OR id IN (SELECT chat_id FROM chat_members WHERE user_id LIKE ? ESCAPE '\\')",
+			remoteServer, memberSuffix).
+		Pluck("id", &chatIDs).Error; err != nil {
+		slog.Warn("GetFederatedChatIDs failed", "err", err)
+		return []string{}
+	}
 
 	if len(chatIDs) == 0 {
 		return []string{}
@@ -453,26 +847,40 @@ func (s *Store) GetFederatedChatIDs(ctx context.Context, remoteServer string) []
 }
 
 func (s *Store) CreateRemoteChat(ctx context.Context, chat *model.Chat) error {
-	var count int64
-	s.db.WithContext(ctx).Model(&model.Chat{}).Where("id = ?", chat.ID).Count(&count)
-
-	if count > 0 {
-		return nil
-	}
-
 	if chat.Type == "" {
 		chat.Type = chatTypePrivate
 	}
 
-	if err := s.db.WithContext(ctx).Create(chat).Error; err != nil {
-		return err
+	if chat.CreatedAt.IsZero() {
+		chat.CreatedAt = time.Now().UTC()
+	} else {
+		chat.CreatedAt = chat.CreatedAt.UTC()
 	}
 
-	members := make([]ChatMember, len(chat.Members))
-
-	for i, m := range chat.Members {
-		members[i] = ChatMember{ChatID: chat.ID, UserID: m}
+	seen := make(map[string]struct{}, len(chat.Members))
+	dedup := make([]ChatMember, 0, len(chat.Members))
+	for _, memberID := range chat.Members {
+		if memberID == "" {
+			continue
+		}
+		if _, ok := seen[memberID]; ok {
+			continue
+		}
+		seen[memberID] = struct{}{}
+		dedup = append(dedup, ChatMember{ChatID: chat.ID, UserID: memberID})
 	}
 
-	return s.db.WithContext(ctx).Create(&members).Error
+	// Idempotent: a concurrent federated receive of the same chat hits the
+	// primary key and becomes a no-op instead of a conflict.
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(chat).Error; err != nil {
+			return err
+		}
+
+		if len(dedup) == 0 {
+			return nil
+		}
+
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&dedup).Error
+	})
 }

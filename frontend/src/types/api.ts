@@ -1,16 +1,32 @@
 import type { FileKey } from "../e2ee/file-crypto.ts";
 
+export interface BlockedUser {
+	id: string;
+	nick: string;
+	online?: boolean;
+	avatarUrl?: string;
+}
+
 export interface User {
 	id: string;
+	username?: string;
 	nick: string;
 	email?: string;
 	online: boolean;
+	avatarUrl?: string;
+	displayName?: string;
+	isBot?: boolean;
+	isAdmin?: boolean;
 }
 
 export interface MemberInfo {
 	id: string;
+	username?: string;
 	nick: string;
+	displayName?: string;
+	isBot?: boolean;
 	online?: boolean;
+	avatarUrl?: string;
 }
 
 export interface Chat {
@@ -19,8 +35,18 @@ export interface Chat {
 	name: string;
 	ownerId: string;
 	avatarUrl?: string;
+	pinnedMessageIds?: string[];
 	members: MemberInfo[];
+	botId?: string;
+	isBotChat?: boolean;
+	botEncryptionMode?: "server" | "e2ee";
 	createdAt: string;
+}
+
+export interface ReactionSummary {
+	emoji: string;
+	count: number;
+	me?: boolean;
 }
 
 export interface ReplyToInfo {
@@ -72,9 +98,23 @@ export type MessageStatus = "sent" | "queued" | "failed";
 
 export type MessageDeliveryStatus = "sent" | "delivered" | "read";
 
+export interface InlineKeyboardButton {
+	text: string;
+	callback_data?: string;
+	url?: string;
+}
+
+export interface InlineKeyboardMarkup {
+	inline_keyboard: InlineKeyboardButton[][];
+}
+
 export interface Message {
 	id: string;
 	chatId: string;
+	// threadId is set on the messages of a thread. The chat of such a
+	// message is the real chat, so the thread is what says where the
+	// message belongs.
+	threadId?: string;
 	fromId: string;
 	fromNick: string;
 	text: string;
@@ -91,6 +131,8 @@ export interface Message {
 	replyTo?: ReplyToInfo;
 	files?: FileInfo[];
 	location?: Location;
+	reactions?: ReactionSummary[];
+	replyMarkup?: InlineKeyboardMarkup;
 	status?: MessageStatus;
 	deliveryStatus?: MessageDeliveryStatus;
 	readBy?: string[];
@@ -113,11 +155,34 @@ export interface AppConfig {
 	commit?: string;
 }
 
+export interface DeviceInfo {
+	deviceId: string;
+	deviceName: string;
+}
+
+export interface SessionInfo {
+	id: string;
+	deviceId: string;
+	deviceName: string;
+	userAgent?: string;
+	createdAt: string;
+	lastSeenAt: string;
+	expiresAt: string;
+	current: boolean;
+}
+
+export interface SessionsResponse {
+	currentSessionId: string;
+	sessions: SessionInfo[];
+}
+
 interface VerifyCodeExisting {
 	isNew: false;
 	user: User;
 	token: string;
 	expiresAt: string;
+	sessionId?: string;
+	deviceId?: string;
 }
 
 interface VerifyCodeNew {
@@ -128,7 +193,7 @@ interface VerifyCodeNew {
 export type VerifyCodeResult = VerifyCodeExisting | VerifyCodeNew;
 
 export type CreateChatOptions =
-	| { type: "private"; withUserId: string }
+	| { type: "private"; withUserId: string; withUserIsBot?: boolean }
 	| { type: "group"; name: string; memberIds: string[] };
 
 export interface EditMessageOptions {
@@ -152,11 +217,69 @@ interface SyncDeletedChat {
 	deletedAt: string;
 }
 
+// CallState is the state of a call: it rings, it is answered, or it is over.
+type CallState = "ringing" | "active" | "ended";
+
+// CallRole tells which side of a call the user is on. The two sides report
+// the end of a call differently.
+export type CallRole = "caller" | "callee";
+
+// CallInfo is the call of the user: the one it is in, or the last one.
+export interface CallInfo {
+	callId: string;
+	peer: string;
+	state: CallState;
+	role: CallRole;
+	reason?: string;
+	endedAt?: string;
+	offer?: string;
+	answer?: string;
+}
+
+// ICEConfig lists the servers a browser may use to reach its peer. The TURN
+// credentials reach every authorized client, so the configuration is only
+// served to them.
+export interface ICEConfig {
+	stun: string[];
+	turn: { urls: string[]; username: string; credential: string }[];
+}
+
+// CallIncomingPayload is the payload of a call_incoming event. In a
+// federated call the owner attaches its own servers, so the callee can reach
+// the caller through both relays.
+export interface CallIncomingPayload {
+	callId: string;
+	chatId: string;
+	offer: string;
+	from: { id: string; nick: string };
+	iceServers?: ICEConfig;
+	federated?: boolean;
+	owner?: string;
+}
+
+// CallAcceptedPayload is the payload of a call_accepted event. In a
+// federated call the accepting side attaches its own servers, so the caller
+// learns the relay of the peer.
+export interface CallAcceptedPayload {
+	callId: string;
+	answer?: string;
+	iceServers?: ICEConfig;
+}
+
 export interface SyncResponse {
 	serverNow: string;
 	chats: Chat[];
 	deletedChats: SyncDeletedChat[];
 	messages: Message[];
+	// threadMessages are the messages of the threads of the chats. They are
+	// delivered apart from the chat messages: they live in their own store.
+	threadMessages?: Message[];
 	deletedMessages: SyncDeletedMessage[];
 	onlineStatus?: Record<string, boolean>;
+	// nextSince continues the delta when a list hit the server page limit
+	// (absent when the delta is complete); nextSinceId is its id
+	// tiebreaker. Overlapping redelivery across pages is idempotent
+	// downstream.
+	nextSince?: string;
+	nextSinceId?: string;
 }

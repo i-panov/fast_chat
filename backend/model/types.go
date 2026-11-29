@@ -4,25 +4,55 @@ package model
 import "time"
 
 type User struct {
-	ID             string    `gorm:"primaryKey"           json:"id"`
-	Email          string    `gorm:"uniqueIndex;not null" json:"email"`
-	Nick           string    `gorm:"uniqueIndex;not null" json:"nick"`
-	Token          string    `gorm:"uniqueIndex;not null" json:"-"`
-	TokenExpiresAt time.Time `gorm:"not null"             json:"-"`
-	Online         bool      `gorm:"default:false"        json:"online"`
-	PublicKey      string    `gorm:"not null;default:''"  json:"-"` // E2E X25519 public key (base64)
-	KeyBackup      string    `gorm:"not null;default:''"  json:"-"` // client-encrypted private key backup blob (base64)
-	KeyBackupAt    time.Time `gorm:"default:null"         json:"-"` // when the backup blob was last written
+	ID          string `gorm:"primaryKey"                           json:"id"`
+	Email       string `gorm:"uniqueIndex;not null"                 json:"email"`
+	Username    string `gorm:"column:username;uniqueIndex;not null" json:"username"`
+	DisplayName string `gorm:"not null;default:''"                  json:"displayName,omitempty"`
+	IsBot       bool   `gorm:"not null;default:false"               json:"isBot,omitempty"`
+	// IsAdmin grants the moderation endpoints. It is set from the server
+	// administrator list, never by the user itself.
+	IsAdmin bool `gorm:"not null;default:false" json:"isAdmin,omitempty"`
+	// Banned blocks authentication. Banning revokes every session of the
+	// account, so a stolen token dies with the ban.
+	Banned bool `gorm:"not null;default:false" json:"banned,omitempty"`
+	// Token is the plaintext token returned once by CreateUserWithSession.
+	// It is deliberately not persisted: sessions hold only the hash.
+	Token             string `gorm:"-"                   json:"-"`
+	Online            bool   `gorm:"default:false"       json:"online"`
+	PublicKey         string `gorm:"not null;default:''" json:"-"` // master E2E X25519 public key (base64)
+	IdentityPublicKey string `gorm:"not null;default:''" json:"-"` // master Ed25519 identity public key (base64)
+	// KeyVersion is the current version of the master encryption key. Old
+	// private keys stay in the password-encrypted backup.
+	KeyVersion   int       `gorm:"not null;default:1"  json:"-"`
+	KeyBackup    string    `gorm:"not null;default:''" json:"-"` // client-encrypted private key backup blob (base64)
+	KeyBackupAt  time.Time `gorm:"default:null"        json:"-"` // when the backup blob was last written
+	AvatarFileID string    `gorm:"default:''"          json:"-"` // profile avatar file
 }
 
 type PublicUser struct {
-	ID     string `json:"id"`
-	Nick   string `json:"nick"`
-	Online bool   `json:"online"`
+	ID          string `json:"id"`
+	Username    string `json:"username"`
+	Nick        string `json:"nick"`
+	DisplayName string `json:"displayName,omitempty"`
+	IsBot       bool   `json:"isBot,omitempty"`
+	IsAdmin     bool   `json:"isAdmin,omitempty"`
+	Online      bool   `json:"online"`
+	AvatarURL   string `json:"avatarUrl,omitempty"`
 }
 
 func (u *User) Public() PublicUser {
-	return PublicUser{ID: u.ID, Nick: u.Nick, Online: u.Online}
+	display := u.DisplayName
+	if display == "" {
+		display = u.Username
+	}
+	out := PublicUser{
+		ID: u.ID, Username: u.Username, Nick: display, DisplayName: display,
+		IsBot: u.IsBot, Online: u.Online,
+	}
+	if u.AvatarFileID != "" {
+		out.AvatarURL = "/api/files/" + u.AvatarFileID
+	}
+	return out
 }
 
 func PublicUsers(users []User) []PublicUser {
@@ -43,6 +73,18 @@ type Chat struct {
 	Members      []string  `gorm:"-"                       json:"-"`
 	CreatedAt    time.Time `gorm:"not null"                json:"createdAt"`
 	RemoteServer string    `gorm:"default:''"              json:"-"`
+	// BotID marks a 1-1 chat with a bot (local or remote).
+	BotID string `gorm:"default:'';index" json:"botId,omitempty"`
+	// BotEncryptionMode is cached for remote bots; local bots resolve it live.
+	BotEncryptionMode string `gorm:"default:''" json:"botEncryptionMode,omitempty"`
+	// FederatedPeer is the authenticated peer of the current inbound action.
+	// It is not persisted; the transport sets it so service code can tell a
+	// direct peer action from a relayed one.
+	FederatedPeer string `gorm:"-" json:"-"`
+	// LocalChat marks the copy of a locally owned chat used for a peer action.
+	// RemoteServer is temporarily set to the peer for legacy author checks, so
+	// without this flag relay guards cannot tell it from a replica.
+	LocalChat bool `gorm:"-" json:"-"`
 }
 
 type ReplyToInfo struct {
@@ -59,13 +101,25 @@ type Location struct {
 }
 
 type File struct {
-	ID           string    `gorm:"primaryKey;not null" json:"id"`
-	Hash         string    `gorm:"not null"            json:"hash"`
-	MimeType     string    `gorm:"not null"            json:"mimeType"`
-	Size         int64     `gorm:"not null"            json:"size"`
-	OriginalName string    `gorm:"not null"            json:"originalName"`
-	StoragePath  string    `gorm:"not null"            json:"-"`
-	CreatedAt    time.Time `gorm:"not null"            json:"createdAt"`
+	ID           string `gorm:"primaryKey;not null" json:"id"`
+	Hash         string `gorm:"not null"            json:"hash"`
+	MimeType     string `gorm:"not null"            json:"mimeType"`
+	Size         int64  `gorm:"not null"            json:"size"`
+	OriginalName string `gorm:"not null"            json:"originalName"`
+	StoragePath  string `gorm:"not null"            json:"-"`
+	// UploadedBy is the user who uploaded the file. Attachment rights are
+	// derived from it: only the uploader may attach the file to a message.
+	// Without that rule a leaked file id (or a content hash) would let
+	// anyone re-attach a file and keep access to it after leaving a chat.
+	//
+	// An empty value marks a record written before the column existed.
+	UploadedBy string `gorm:"index;not null;default:''" json:"-"`
+	// RemoteServer is set on a metadata-only placeholder for a federated
+	// attachment. The bytes stay on that server and are proxied on demand.
+	RemoteServer string `gorm:"not null;default:''" json:"-"`
+	// Encrypted marks a file whose bytes are ciphertext.
+	Encrypted bool      `gorm:"not null;default:false" json:"-"`
+	CreatedAt time.Time `gorm:"not null"               json:"createdAt"`
 }
 
 type MessageFile struct {
@@ -86,6 +140,12 @@ type FileInfo struct {
 	Hash string `json:"hash"`
 }
 
+// ToFileInfo describes a file for the client.
+//
+// The classification follows the MIME type. The client applies the same rule
+// (fileTypeForMime in frontend/src/utils/fileType.ts) to the files whose real
+// type only the sender knows: the server only sees the ciphertext of an
+// encrypted upload.
 func (f *File) ToFileInfo() FileInfo {
 	ft := "file"
 	if len(f.MimeType) >= 6 && f.MimeType[:6] == "image/" {
@@ -107,20 +167,100 @@ func (f *File) ToFileInfo() FileInfo {
 	}
 }
 
+// Message is a single chat message.
+//
+// CreatedAt and UpdatedAt deliberately carry no column default. GORM resolves
+// a `default:` tag into a concrete time.Time while parsing the schema and
+// renders it as a literal column DEFAULT. Because that resolved value is
+// non-nil, the create callback substitutes it into every INSERT that omits
+// the field, in preference to GORM's own autoCreateTime/autoUpdateTime
+// tracking. An insert that omits them therefore stores midnight of the first
+// AutoMigrate run and then fails the `updated_at >= since` filter of the sync
+// delta. See store.repairFrozenUpdatedAt.
 type Message struct {
-	ID               string       `gorm:"primaryKey"             json:"id"`
-	ChatID           string       `gorm:"index;not null"         json:"chatId"`
-	FromID           string       `gorm:"not null"               json:"fromId"`
-	FromNick         string       `gorm:"not null"               json:"fromNick"`
-	Text             string       `gorm:"not null"               json:"text"`
-	Encrypted        bool         `gorm:"not null;default:false" json:"encrypted"`
-	EncryptedPayload string       `gorm:"not null;default:''"    json:"encryptedPayload"`
-	CreatedAt        time.Time    `gorm:"not null;default:0"     json:"createdAt"`
-	UpdatedAt        time.Time    `gorm:"not null;default:0"     json:"-"`
-	EditedAt         *time.Time   `json:"editedAt,omitempty"`
-	ReplyTo          *ReplyToInfo `gorm:"serializer:json"        json:"replyTo,omitempty"`
-	Location         *Location    `gorm:"serializer:json"        json:"location,omitempty"`
-	Files            []FileInfo   `gorm:"-"                      json:"files,omitempty"`
+	ID string `gorm:"primaryKey" json:"id"`
+	// ChatID is always the chat the message belongs to, including for thread
+	// messages; ThreadID carries the thread and is empty for chat messages.
+	// Overloading ChatID with the thread id would hide thread messages from
+	// every chat-scoped query (deletion, read receipts, file access).
+	ChatID string `gorm:"index;not null" json:"chatId"`
+	// ThreadID stays nullable on purpose. AutoMigrate adds a new column as
+	// NULL for existing rows, and the pass that normalises those NULLs to the
+	// empty string runs after it; declaring NOT NULL would fail on the rows
+	// that exist at that moment. Queries therefore use threadIDIsEmpty, which
+	// treats NULL as chat level. No index tag is needed because
+	// idx_messages_thread_created already leads with this column.
+	ThreadID         string                `json:"threadId,omitempty"`
+	FromID           string                `gorm:"not null"               json:"fromId"`
+	FromNick         string                `gorm:"not null"               json:"fromNick"`
+	Text             string                `gorm:"not null"               json:"text"`
+	Encrypted        bool                  `gorm:"not null;default:false" json:"encrypted"`
+	EncryptedPayload string                `gorm:"not null;default:''"    json:"encryptedPayload"`
+	CreatedAt        time.Time             `gorm:"not null"               json:"createdAt"`
+	UpdatedAt        time.Time             `gorm:"not null"               json:"-"`
+	EditedAt         *time.Time            `json:"editedAt,omitempty"`
+	ReplyTo          *ReplyToInfo          `gorm:"serializer:json"        json:"replyTo,omitempty"`
+	Location         *Location             `gorm:"serializer:json"        json:"location,omitempty"`
+	ReplyMarkup      *InlineKeyboardMarkup `gorm:"serializer:json"        json:"replyMarkup,omitempty"`
+	Files            []FileInfo            `gorm:"-"                      json:"files,omitempty"`
+	Reactions        []ReactionSummary     `gorm:"-"                      json:"reactions,omitempty"`
+}
+
+// ReactionSummary is the aggregate of one emoji on a message. Me tells the
+// requesting user whether their own reaction is part of the count.
+type ReactionSummary struct {
+	Emoji string `json:"emoji"`
+	Count int    `json:"count"`
+	Me    bool   `json:"me,omitempty"`
+}
+
+// MessageReaction is one user's emoji on one message. The composite primary
+// key makes "same emoji twice" idempotent.
+type MessageReaction struct {
+	MessageID string    `gorm:"primaryKey" json:"messageId"`
+	UserID    string    `gorm:"primaryKey" json:"userId"`
+	Emoji     string    `gorm:"primaryKey" json:"emoji"`
+	CreatedAt time.Time `gorm:"not null"   json:"createdAt"`
+}
+
+// ReactionDeletion records that a user removed a reaction. The row is a
+// tombstone for federation catch-up: without it a peer that was offline when
+// the removal happened would keep showing the reaction forever. It is deleted
+// again when the same user adds that emoji back.
+type ReactionDeletion struct {
+	MessageID string    `gorm:"primaryKey" json:"messageId"`
+	UserID    string    `gorm:"primaryKey" json:"userId"`
+	Emoji     string    `gorm:"primaryKey" json:"emoji"`
+	RemovedAt time.Time `gorm:"not null"   json:"removedAt"`
+}
+
+// UserDevice is one E2EE device key. Phase B keys messages to the device,
+// not to the account: id is the stable device/session identifier.
+type UserDevice struct {
+	ID          string     `gorm:"primaryKey"          json:"id"`
+	UserID      string     `gorm:"index;not null"      json:"userId"`
+	PublicKey   string     `gorm:"not null"            json:"publicKey"`
+	KeyBackup   string     `gorm:"not null;default:''" json:"-"`
+	KeyBackupAt *time.Time `json:"-"`
+	CreatedAt   time.Time  `gorm:"not null"            json:"createdAt"`
+	LastSeenAt  time.Time  `gorm:"not null"            json:"lastSeenAt"`
+	RevokedAt   *time.Time `gorm:"index"               json:"revokedAt,omitempty"`
+}
+
+// UserBlock is a local block: blocker does not want content or calls from
+// blocked. Composite key makes the relation idempotent.
+type UserBlock struct {
+	BlockerID string    `gorm:"primaryKey" json:"blockerId"`
+	BlockedID string    `gorm:"primaryKey" json:"blockedId"`
+	CreatedAt time.Time `gorm:"not null"   json:"createdAt"`
+}
+
+// ChatPin is a message pinned in a chat. Composite key: one pin per message.
+type ChatPin struct {
+	ChatID    string    `gorm:"primaryKey" json:"chatId"`
+	MessageID string    `gorm:"primaryKey" json:"messageId"`
+	PinnedBy  string    `gorm:"not null"   json:"pinnedBy"`
+	CreatedAt time.Time `gorm:"not null"   json:"createdAt"`
 }
 
 type DeletedMessage struct {
@@ -136,12 +276,16 @@ type DeletedChat struct {
 }
 
 type PushSubscription struct {
-	ID        string    `gorm:"primaryKey"           json:"id"`
-	UserID    string    `gorm:"index;not null"       json:"userId"`
-	Endpoint  string    `gorm:"uniqueIndex;not null" json:"endpoint"`
-	P256DH    string    `gorm:"not null"             json:"p256dh"` //nolint:tagliatelle // field names fixed by the Web Push protocol
-	Auth      string    `gorm:"not null"             json:"auth"`
-	CreatedAt time.Time `gorm:"not null"             json:"createdAt"`
+	ID     string `gorm:"primaryKey"     json:"id"`
+	UserID string `gorm:"index;not null" json:"userId"`
+	// SessionID is the device session the subscription belongs to. An empty
+	// value marks a legacy subscription written before sessions existed; it
+	// is only delivered while the whole user is offline.
+	SessionID string    `gorm:"index;not null;default:''" json:"sessionId"`
+	Endpoint  string    `gorm:"uniqueIndex;not null"      json:"endpoint"`
+	P256DH    string    `gorm:"not null"                  json:"p256dh"` //nolint:tagliatelle // field names fixed by the Web Push protocol
+	Auth      string    `gorm:"not null"                  json:"auth"`
+	CreatedAt time.Time `gorm:"not null"                  json:"createdAt"`
 }
 
 type Thread struct {
@@ -159,4 +303,90 @@ type MessageReadStatus struct {
 	UserID    string    `gorm:"primaryKey"          json:"userId"`
 	Status    string    `gorm:"default:'delivered'" json:"status"` // delivered | read
 	ReadAt    time.Time `gorm:"not null"            json:"readAt"`
+}
+
+// FederationOp is a server-to-server operation waiting to be delivered to a
+// peer. The queue is what makes the delivery durable: an operation survives a
+// restart of the process and is retried until the peer accepts it, so a peer
+// that is down for a minute does not lose the message.
+type FederationOp struct {
+	ID            string    `gorm:"primaryKey"          json:"id"`
+	RemoteServer  string    `gorm:"index;not null"      json:"remoteServer"`
+	Method        string    `gorm:"not null"            json:"method"`
+	Path          string    `gorm:"not null"            json:"path"`
+	Body          string    `gorm:"not null;default:''" json:"body"`
+	Attempts      int       `gorm:"not null;default:0"  json:"attempts"`
+	NextAttemptAt time.Time `gorm:"index;not null"      json:"nextAttemptAt"`
+	LastError     string    `gorm:"not null;default:''" json:"lastError"`
+	CreatedAt     time.Time `gorm:"not null"            json:"createdAt"`
+}
+
+// FederationCursor is the catch-up position of a peer: the moment of the last
+// delta that was taken from it.
+type FederationCursor struct {
+	RemoteServer string    `gorm:"primaryKey" json:"remoteServer"`
+	LastSyncAt   time.Time `gorm:"not null"   json:"lastSyncAt"`
+}
+
+// Bot is the server-side profile of a bot user. The bot's username and
+// display name live in users; this row only holds ownership and credentials.
+type Bot struct {
+	UserID         string `gorm:"primaryKey"                json:"id"` //nolint:tagliatelle // bot identity is exposed as id
+	OwnerID        string `gorm:"index;not null"            json:"ownerId"`
+	TokenHash      string `gorm:"uniqueIndex;not null"      json:"-"`
+	TokenPrefix    string `gorm:"index;not null"            json:"-"`
+	EncryptionMode string `gorm:"not null;default:'server'" json:"encryptionMode"`
+	IsActive       bool   `gorm:"not null;default:true"     json:"isActive"`
+	IsMaster       bool   `gorm:"not null;default:false"    json:"isMaster"`
+	// DisabledByBan marks a bot that was active until its owner was banned,
+	// so unban can restore exactly those bots.
+	DisabledByBan bool      `gorm:"not null;default:false" json:"-"`
+	CreatedAt     time.Time `gorm:"not null"               json:"createdAt"`
+	UpdatedAt     time.Time `gorm:"not null"               json:"updatedAt"`
+}
+
+type BotChat struct {
+	BotID     string    `gorm:"primaryKey"           json:"botId"`
+	UserID    string    `gorm:"primaryKey"           json:"userId"`
+	ChatID    string    `gorm:"uniqueIndex;not null" json:"chatId"`
+	CreatedAt time.Time `gorm:"not null"             json:"createdAt"`
+}
+
+type BotUpdate struct {
+	ID        uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
+	BotID     string    `gorm:"index;not null"           json:"-"`
+	Type      string    `gorm:"not null"                 json:"type"`
+	Payload   string    `gorm:"not null"                 json:"-"`
+	CreatedAt time.Time `gorm:"not null"                 json:"createdAt"`
+}
+
+type BotCallbackQuery struct {
+	ID         string     `gorm:"primaryKey"             json:"id"`
+	BotID      string     `gorm:"index;not null"         json:"botId"`
+	ChatID     string     `gorm:"index;not null"         json:"chatId"`
+	MessageID  string     `gorm:"not null"               json:"messageId"`
+	UserID     string     `gorm:"not null"               json:"userId"`
+	Data       string     `gorm:"not null"               json:"data"`
+	CreatedAt  time.Time  `gorm:"not null"               json:"createdAt"`
+	AnsweredAt *time.Time `json:"answeredAt,omitempty"`
+	AnswerText string     `gorm:"not null;default:''"    json:"-"`
+	ShowAlert  bool       `gorm:"not null;default:false" json:"-"`
+}
+
+type BotFatherState struct {
+	UserID    string    `gorm:"primaryKey"          json:"userId"`
+	Step      string    `gorm:"not null"            json:"step"`
+	Payload   string    `gorm:"not null;default:''" json:"-"`
+	UpdatedAt time.Time `gorm:"not null"            json:"updatedAt"`
+	ExpiresAt time.Time `gorm:"not null"            json:"expiresAt"`
+}
+
+type InlineKeyboardButton struct {
+	Text         string `json:"text"`
+	CallbackData string `json:"callback_data,omitempty"` //nolint:tagliatelle // Bot API uses snake_case
+	URL          string `json:"url,omitempty"`
+}
+
+type InlineKeyboardMarkup struct {
+	InlineKeyboard [][]InlineKeyboardButton `json:"inline_keyboard"` //nolint:tagliatelle // Bot API uses snake_case
 }

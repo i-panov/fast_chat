@@ -8,8 +8,11 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -22,16 +25,19 @@ func newTestManager(t *testing.T, serverDomain string) *Manager {
 		t.Fatal(err)
 	}
 
-	m := New(key, serverDomain, "http", 5)
+	m := New(key, serverDomain, "http", 5, false)
 	t.Cleanup(m.Close)
 
 	return m
 }
 
-func mustSign(t *testing.T, m *Manager, method, requestURI string, body []byte, ts int64) string {
+// testNonce is the nonce the tests sign their requests with.
+const testNonce = "test-nonce"
+
+func mustSign(t *testing.T, m *Manager, audience, method, requestURI string, body []byte, ts int64) string {
 	t.Helper()
 
-	sig, err := m.Sign(method, requestURI, body, ts)
+	sig, err := m.Sign(audience, method, requestURI, body, ts, testNonce)
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -57,9 +63,9 @@ func TestSignVerifyRoundtrip(t *testing.T) {
 
 	ts := time.Now().Unix()
 	body := []byte(`{"hello":"world"}`)
-	sig := mustSign(t, other, http.MethodPost, "/api/federated/messages", body, ts)
+	sig := mustSign(t, other, "local.test", http.MethodPost, "/api/federated/messages", body, ts)
 
-	if !m.Verify(context.Background(), remote, sig, http.MethodPost, "/api/federated/messages", body, ts) {
+	if !m.Verify(context.Background(), remote, sig, http.MethodPost, "/api/federated/messages", body, ts, testNonce) {
 		t.Fatal("Verify returned false for a freshly signed payload")
 	}
 }
@@ -79,9 +85,9 @@ func TestVerifyRejectsWrongServer(t *testing.T) {
 
 	ts := time.Now().Unix()
 	body := []byte("payload")
-	sig := mustSign(t, other, http.MethodPost, "/x", body, ts)
+	sig := mustSign(t, other, "local.test", http.MethodPost, "/x", body, ts)
 
-	if m.Verify(context.Background(), "remote-b.test", sig, http.MethodPost, "/x", body, ts) {
+	if m.Verify(context.Background(), "remote-b.test", sig, http.MethodPost, "/x", body, ts, testNonce) {
 		t.Fatal("Verify accepted a signature minted for a different server")
 	}
 }
@@ -93,9 +99,9 @@ func TestVerifyRejectsTamperedBody(t *testing.T) {
 	m.cachePublicKey("remote.test", other.publicKey, time.Hour)
 
 	ts := time.Now().Unix()
-	sig := mustSign(t, other, http.MethodPost, "/x", []byte("original"), ts)
+	sig := mustSign(t, other, "local.test", http.MethodPost, "/x", []byte("original"), ts)
 
-	if m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", []byte("tampered"), ts) {
+	if m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", []byte("tampered"), ts, testNonce) {
 		t.Fatal("Verify accepted a signature over a tampered body")
 	}
 }
@@ -107,9 +113,9 @@ func TestVerifyRejectsExpiredTimestamp(t *testing.T) {
 	m.cachePublicKey("remote.test", other.publicKey, time.Hour)
 
 	old := time.Now().Add(-2 * time.Hour).Unix()
-	sig := mustSign(t, other, http.MethodPost, "/x", nil, old)
+	sig := mustSign(t, other, "local.test", http.MethodPost, "/x", nil, old)
 
-	if m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", nil, old) {
+	if m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", nil, old, testNonce) {
 		t.Fatal("Verify accepted a signature with an old timestamp")
 	}
 }
@@ -121,9 +127,9 @@ func TestVerifyRejectsFutureTimestamp(t *testing.T) {
 	m.cachePublicKey("remote.test", other.publicKey, time.Hour)
 
 	future := time.Now().Add(2 * time.Hour).Unix()
-	sig := mustSign(t, other, http.MethodPost, "/x", nil, future)
+	sig := mustSign(t, other, "local.test", http.MethodPost, "/x", nil, future)
 
-	if m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", nil, future) {
+	if m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", nil, future, testNonce) {
 		t.Fatal("Verify accepted a signature with a future timestamp")
 	}
 }
@@ -136,13 +142,13 @@ func TestVerifyRejectsReplay(t *testing.T) {
 
 	ts := time.Now().Unix()
 	body := []byte("hello")
-	sig := mustSign(t, other, http.MethodPost, "/x", body, ts)
+	sig := mustSign(t, other, "local.test", http.MethodPost, "/x", body, ts)
 
-	if !m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", body, ts) {
+	if !m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", body, ts, testNonce) {
 		t.Fatal("first Verify call should succeed")
 	}
 
-	if m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", body, ts) {
+	if m.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", body, ts, testNonce) {
 		t.Fatal("Verify accepted the exact same signature twice (replay)")
 	}
 }
@@ -153,7 +159,7 @@ func TestVerifyRejectsUnknownServer(t *testing.T) {
 	ts := time.Now().Unix()
 	sig := "not-a-real-signature"
 
-	if m.Verify(context.Background(), "unknown.test", sig, http.MethodPost, "/x", nil, ts) {
+	if m.Verify(context.Background(), "unknown.test", sig, http.MethodPost, "/x", nil, ts, testNonce) {
 		t.Fatal("Verify succeeded for an unknown server with garbage signature")
 	}
 }
@@ -165,7 +171,7 @@ func TestVerifyRejectsMalformedSignature(t *testing.T) {
 	m.cachePublicKey("remote.test", other.publicKey, time.Hour)
 
 	ts := time.Now().Unix()
-	if m.Verify(context.Background(), "remote.test", "not-base64!@#$", http.MethodPost, "/x", nil, ts) {
+	if m.Verify(context.Background(), "remote.test", "not-base64!@#$", http.MethodPost, "/x", nil, ts, testNonce) {
 		t.Fatal("Verify accepted a malformed base64 signature")
 	}
 }
@@ -232,7 +238,7 @@ func TestWellKnownHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	m := New(key, "local.test", "http", 5)
+	m := New(key, "local.test", "http", 5, false)
 	t.Cleanup(m.Close)
 
 	pemStr, err := m.PublicKeyPEM()
@@ -249,8 +255,9 @@ func TestWellKnownHandler(t *testing.T) {
 	}
 
 	var body struct {
-		ServerDomain string `json:"serverDomain"`
-		PublicKeyPem string `json:"publicKeyPem"`
+		ServerDomain     string `json:"serverDomain"`
+		PublicKeyPem     string `json:"publicKeyPem"`
+		ProtocolVersions []int  `json:"protocolVersions"`
 	}
 
 	if err := json.NewDecoder(bytes.NewReader(rec.Body.Bytes())).Decode(&body); err != nil {
@@ -263,5 +270,272 @@ func TestWellKnownHandler(t *testing.T) {
 
 	if body.PublicKeyPem != pemStr {
 		t.Errorf("publicKeyPem mismatch")
+	}
+	if len(body.ProtocolVersions) != 1 || body.ProtocolVersions[0] != CurrentProtocolVersion {
+		t.Errorf("protocolVersions = %v", body.ProtocolVersions)
+	}
+}
+
+func TestVerifyRejectsCrossServerReplay(t *testing.T) {
+	sender := newTestManager(t, "remote.test")
+	a := newTestManager(t, "a.test")
+	b := newTestManager(t, "b.test")
+	a.cachePublicKey("remote.test", sender.publicKey, time.Hour)
+	b.cachePublicKey("remote.test", sender.publicKey, time.Hour)
+
+	ts := time.Now().Unix()
+	body := []byte("hello")
+	sig := mustSign(t, sender, "a.test", http.MethodPost, "/x", body, ts)
+
+	if !a.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", body, ts, testNonce) {
+		t.Fatal("Verify at the intended recipient should succeed")
+	}
+
+	// Same bytes, same sender, different recipient: a forward of A's request
+	// to B must not verify.
+	if b.Verify(context.Background(), "remote.test", sig, http.MethodPost, "/x", body, ts, "other-nonce") {
+		t.Fatal("Verify accepted a signature minted for another recipient")
+	}
+}
+
+func TestProtocolVersionRequiresCurrent(t *testing.T) {
+	m := newTestManager(t, "local.test")
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	m.mu.Lock()
+	m.pubKeyCache["old.test"] = &cacheEntry{
+		key:       &key.PublicKey,
+		versions:  []int{1},
+		expiresAt: now.Add(time.Hour),
+	}
+	m.pubKeyCache["mixed.test"] = &cacheEntry{
+		key:       &key.PublicKey,
+		versions:  []int{1, CurrentProtocolVersion},
+		expiresAt: now.Add(time.Hour),
+	}
+	m.pubKeyCache["legacy.test"] = &cacheEntry{
+		key:       &key.PublicKey,
+		expiresAt: now.Add(time.Hour),
+	}
+	m.mu.Unlock()
+
+	if _, err := m.ProtocolVersion(context.Background(), "old.test"); !errors.Is(err, ErrNoCommonProtocol) {
+		t.Fatalf("v1 peer = %v, want ErrNoCommonProtocol", err)
+	}
+	if _, err := m.ProtocolVersion(context.Background(), "legacy.test"); !errors.Is(err, ErrNoCommonProtocol) {
+		t.Fatalf("legacy peer without versions = %v, want ErrNoCommonProtocol", err)
+	}
+	version, err := m.ProtocolVersion(context.Background(), "mixed.test")
+	if err != nil || version != CurrentProtocolVersion {
+		t.Fatalf("mixed peer = %d, %v", version, err)
+	}
+}
+
+func TestIsValidFederationDomain(t *testing.T) {
+	valid := []string{
+		"example.com",
+		"chat.example.com",
+		"example.com:8443",
+		"127.0.0.1:8080",
+		"10.0.0.1:8080",
+		"[::1]:8080",
+		"peer.test",
+	}
+	for _, d := range valid {
+		if !isValidFederationDomain(d) {
+			t.Errorf("isValidFederationDomain(%q) = false, want true", d)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"not a domain",
+		"peer/@evil",
+		"peer?x=1",
+		"peer#frag",
+		"user@peer.test",
+		"peer.test/path",
+		"x:127.0.0.1:9000",
+		"peer.test:99999",
+		"peer.test:",
+		"peer_test.com",
+		"a\r\nb",
+	}
+	for _, d := range invalid {
+		if isValidFederationDomain(d) {
+			t.Errorf("isValidFederationDomain(%q) = true, want false", d)
+		}
+	}
+}
+
+func TestManagerCloseIsIdempotent(t *testing.T) {
+	m := newTestManager(t, "local.test")
+	m.Close()
+	m.Close()
+}
+
+func TestVerifyNegativeCacheShortCircuitsFetch(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	ts := time.Now().Unix()
+	if m.Verify(context.Background(), "missing.invalid", "sig", http.MethodPost, "/x", nil, ts, testNonce) {
+		t.Fatal("Verify with an unresolvable domain should fail")
+	}
+
+	m.mu.RLock()
+	_, negOk := m.negCache["missing.invalid"]
+	m.mu.RUnlock()
+
+	if !negOk {
+		t.Fatal("a failed fetch should populate the negative cache")
+	}
+
+	// Second call must fail without another fetch: point the client at a
+	// transport that panics if used.
+	m.SetHTTPClient(&http.Client{Transport: roundTripPanic{}})
+
+	if m.Verify(context.Background(), "missing.invalid", "sig", http.MethodPost, "/x", nil, ts, "nonce-2") {
+		t.Fatal("negative-cached Verify should fail without fetching")
+	}
+}
+
+type roundTripPanic struct{}
+
+func (roundTripPanic) RoundTrip(_ *http.Request) (*http.Response, error) {
+	panic("negative cache was bypassed: fetch attempted")
+}
+
+func TestNonceMapIsCapped(t *testing.T) {
+	m := newTestManager(t, "local.test")
+	m.nonceCount.Store(maxNonces)
+
+	if m.markNonceFresh("remote.test", "sig") {
+		t.Fatal("markNonceFresh past the cap should refuse")
+	}
+}
+
+// TOFU pinning: once a peer's key is seen, a later well-known that answers
+// with a different key must not replace the identity of that domain.
+func TestPeerKeyChangeIsRefusedAfterPinning(t *testing.T) {
+	keyA, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	keyB, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	remoteA := New(keyA, "remote.test", "http", 5, false)
+	t.Cleanup(remoteA.Close)
+
+	remoteB := New(keyB, "remote.test", "http", 5, false)
+	t.Cleanup(remoteB.Close)
+
+	pemA, err := remoteA.PublicKeyPEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pemB, err := remoteB.PublicKeyPEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var serveB atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wellKnownPath {
+			http.NotFound(w, r)
+			return
+		}
+
+		pemStr := pemA
+		if serveB.Load() {
+			pemStr = pemB
+		}
+
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"publicKeyPem":     pemStr,
+			"protocolVersions": []int{CurrentProtocolVersion},
+		})
+	}))
+	defer srv.Close()
+
+	m := newTestManager(t, "local.test")
+
+	m.client = srv.Client()
+
+	domain := strings.TrimPrefix(srv.URL, "http://")
+
+	first := m.getPublicKey(context.Background(), domain)
+	if first == nil || first.N.Cmp(keyA.PublicKey.N) != 0 {
+		t.Fatal("the first fetch did not return the peer key")
+	}
+
+	// Expire the cache and have the peer serve a different key, as a
+	// compromised DNS or a hijacked host would.
+	m.mu.Lock()
+	m.pubKeyCache[domain].expiresAt = time.Now().Add(-time.Second)
+	m.mu.Unlock()
+
+	serveB.Store(true)
+
+	second := m.getPublicKey(context.Background(), domain)
+	if second == nil || second.N.Cmp(keyA.PublicKey.N) != 0 {
+		t.Fatal("a changed peer key replaced the pinned one")
+	}
+}
+
+// cleanupExpiredNonces must actually free the replay map, or a flood of fresh
+// nonces keeps the global cap full until the ticker catches up.
+func TestCleanupExpiredNoncesFreesTheMap(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	if !m.markNonceFresh("peer.test", "sig1") {
+		t.Fatal("markNonceFresh refused a fresh nonce")
+	}
+
+	m.nonces.Range(func(key, _ any) bool {
+		m.nonces.Store(key, nonceEntry{expiresAt: time.Now().Add(-time.Second)})
+		return true
+	})
+
+	if !m.cleanupExpiredNonces(time.Now()) {
+		t.Fatal("cleanupExpiredNonces freed nothing")
+	}
+
+	if got := m.nonceCount.Load(); got != 0 {
+		t.Fatalf("nonceCount = %d after cleanup, want 0", got)
+	}
+
+	m.mu.RLock()
+	perServer := m.noncePerServer["peer.test"]
+	m.mu.RUnlock()
+
+	if perServer != 0 {
+		t.Fatalf("noncePerServer[peer.test] = %d after cleanup, want 0", perServer)
+	}
+}
+
+// The per-peer nonce share must reject only the peer that exhausts it: one
+// hostile server may not deny Verify to the honest ones.
+func TestNonceCapIsPerPeer(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	m.mu.Lock()
+	m.noncePerServer["noisy.test"] = maxNoncesPerServer
+	m.mu.Unlock()
+
+	if m.markNonceFresh("noisy.test", "sig") {
+		t.Fatal("a peer past its share was accepted")
+	}
+
+	if !m.markNonceFresh("honest.test", "sig") {
+		t.Fatal("an honest peer was refused because of another peer")
 	}
 }

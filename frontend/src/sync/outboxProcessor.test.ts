@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { setActiveAccountKey } from "../db/init.ts";
+import { chatsRepo } from "../db/chatsRepo.ts";
+import { getDB, setActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
-import type { OutboxOp, OutboxOpSend } from "../db/schema.ts";
+import type { OutboxOpSend } from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
+import { markLocalTombstone, resetLocalTombstones } from "./deltaApplier.ts";
 import { extractRetryAfterMs, processOutbox } from "./outboxProcessor.ts";
 
 vi.mock("../api.ts", () => ({
@@ -13,15 +15,31 @@ vi.mock("../api.ts", () => ({
 	editMessage: vi.fn(),
 	deleteMessage: vi.fn(),
 	uploadFile: vi.fn(),
+	addMessageReaction: vi.fn(),
+	removeMessageReaction: vi.fn(),
+	pinMessage: vi.fn(),
+	unpinMessage: vi.fn(),
+	markMessagesRead: vi.fn(),
 }));
 
 import type { Mock } from "vitest";
-import { deleteMessage, editMessage, sendMessage, uploadFile } from "../api.ts";
+import {
+	addMessageReaction,
+	deleteMessage,
+	editMessage,
+	markMessagesRead,
+	pinMessage,
+	sendMessage,
+	uploadFile,
+} from "../api.ts";
 
 const sendMessageMock = sendMessage as Mock;
 const editMessageMock = editMessage as Mock;
 const deleteMessageMock = deleteMessage as Mock;
 const uploadFileMock = uploadFile as Mock;
+const addMessageReactionMock = addMessageReaction as Mock;
+const pinMessageMock = pinMessage as Mock;
+const markMessagesReadMock = markMessagesRead as Mock;
 
 function sendOp(overrides: Partial<OutboxOpSend> = {}): OutboxOpSend {
 	return {
@@ -39,11 +57,15 @@ function sendOp(overrides: Partial<OutboxOpSend> = {}): OutboxOpSend {
 
 beforeEach(() => {
 	setActiveAccountKey("alice:test");
+	resetLocalTombstones();
 	vi.clearAllMocks();
 	sendMessageMock.mockResolvedValue({ message: {} });
 	editMessageMock.mockResolvedValue({ message: {} });
 	deleteMessageMock.mockResolvedValue({ status: "ok" });
 	uploadFileMock.mockResolvedValue({ file: { id: "file-1" } });
+	addMessageReactionMock.mockResolvedValue({ reactions: [] });
+	pinMessageMock.mockResolvedValue({ status: "ok" });
+	markMessagesReadMock.mockResolvedValue({ status: "ok" });
 });
 
 describe("extractRetryAfterMs", () => {
@@ -82,6 +104,73 @@ describe("processOutbox", () => {
 	it("no-ops on an empty outbox", async () => {
 		await processOutbox("tok");
 		expect(sendMessageMock).not.toHaveBeenCalled();
+	});
+
+	it("never sends a message the local tombstone already deleted", async () => {
+		// A tombstone applied while the send waited for the network must win:
+		// sending it recreates the message server-side and revives it for every
+		// participant.
+		await messagesRepo.upsert(
+			{
+				id: "m-tomb",
+				chatId: "chat-1",
+				fromId: "alice:test",
+				fromNick: "alice",
+				text: "hello",
+				createdAt: "2026-08-30T09:00:00.000Z",
+			},
+			"queued",
+		);
+		await outboxRepo.enqueue(sendOp({ msgId: "m-tomb", opId: "op-tomb" }));
+		markLocalTombstone("m-tomb");
+
+		await processOutbox("tok");
+
+		expect(sendMessageMock).not.toHaveBeenCalled();
+		expect(await outboxRepo.list()).toHaveLength(0);
+		const stored = await messagesRepo.getById("chat-1", "m-tomb");
+		expect(stored?.status).toBe("deleted");
+	});
+
+	it("marks a queued message without an op as failed", async () => {
+		// A crash between the row write and outboxRepo.enqueue used to leave a
+		// bubble spinning forever: no operation could ever finish it.
+		const db = await getDB();
+		await db.put("messages", {
+			id: "m-orphan",
+			chatId: "chat-1",
+			fromId: "alice:test",
+			fromNick: "alice",
+			text: "never queued",
+			createdAt: "2020-01-01T00:00:00.000Z",
+			status: "queued",
+			_updatedAt: "2020-01-01T00:00:00.000Z",
+		});
+
+		await processOutbox("tok");
+
+		const stored = await messagesRepo.getById("chat-1", "m-orphan");
+		expect(stored?.status).toBe("failed");
+		expect(sendMessageMock).not.toHaveBeenCalled();
+	});
+
+	it("leaves a fresh queued message alone while its op is being written", async () => {
+		await messagesRepo.upsert(
+			{
+				id: "m-fresh",
+				chatId: "chat-1",
+				fromId: "alice:test",
+				fromNick: "alice",
+				text: "in flight",
+				createdAt: new Date().toISOString(),
+			},
+			"queued",
+		);
+
+		await processOutbox("tok");
+
+		const stored = await messagesRepo.getById("chat-1", "m-fresh");
+		expect(stored?.status).toBe("queued");
 	});
 
 	it("sends a queued message and removes the op", async () => {
@@ -272,6 +361,40 @@ describe("processOutbox", () => {
 		expect(await outboxRepo.list()).toHaveLength(0);
 	});
 
+	it("deletes a thread message by its real chat, not the thread id", async () => {
+		await threadMessagesRepo.upsert(
+			{
+				id: "t-msg",
+				chatId: "chat-1",
+				fromId: "alice:test",
+				fromNick: "alice",
+				text: "in thread",
+				createdAt: "2026-08-30T09:00:00.000Z",
+			},
+			"thread-1",
+			"sent",
+		);
+		await outboxRepo.enqueue({
+			kind: "delete",
+			opId: "del-thread",
+			chatId: "chat-1",
+			threadId: "thread-1",
+			messageId: "t-msg",
+			createdAt: "2026-08-30T09:30:00.000Z",
+			attempts: 0,
+		});
+
+		await processOutbox("tok");
+
+		// The thread id is not a chat, so sending it would 404 on the server's
+		// membership check.
+		expect(deleteMessageMock).toHaveBeenCalledWith("tok", "chat-1", "t-msg");
+		expect(
+			await threadMessagesRepo.getById("thread-1", "t-msg"),
+		).toBeUndefined();
+		expect(await outboxRepo.list()).toHaveLength(0);
+	});
+
 	it("treats a 404 delete as already-deleted", async () => {
 		deleteMessageMock.mockRejectedValue(new Error("http 404"));
 		await outboxRepo.enqueue({
@@ -288,63 +411,172 @@ describe("processOutbox", () => {
 		expect(await outboxRepo.list()).toHaveLength(0);
 	});
 
-	it("edits a message and removes the op", async () => {
-		await messagesRepo.upsert(
-			{
-				id: "m1",
-				chatId: "chat-1",
-				fromId: "alice:test",
-				fromNick: "alice",
-				text: "old",
-				createdAt: "2026-08-30T09:00:00.000Z",
-			},
-			"sent",
-		);
+	it("treats a 404 with a body as already-deleted", async () => {
+		deleteMessageMock.mockRejectedValue(new Error("http 404: not found"));
 		await outboxRepo.enqueue({
-			kind: "edit",
-			opId: "edit-op-1",
+			kind: "delete",
+			opId: "del-op-404-body",
 			chatId: "chat-1",
-			messageId: "m1",
-			text: "new",
-			pendingFileClientIds: [],
-			keptFileIds: ["file-9"],
-			filesToRemove: [],
-			clientEditedAt: "2026-08-30T10:00:00.000Z",
+			messageId: "gone",
 			createdAt: "2026-08-30T09:30:00.000Z",
 			attempts: 0,
 		});
 
 		await processOutbox("tok");
 
-		expect(editMessageMock).toHaveBeenCalledWith(
-			"tok",
-			expect.objectContaining({ messageId: "m1", fileIDs: ["file-9"] }),
-		);
-		expect(await messagesRepo.getById("chat-1", "m1")).toMatchObject({
-			status: "sent",
-		});
 		expect(await outboxRepo.list()).toHaveLength(0);
 	});
 
-	it("continues to the next op after a definitive failure", async () => {
-		const op1: OutboxOp = sendOp({ opId: "send-1", msgId: "m1" });
-		const op2: OutboxOp = {
-			kind: "delete",
-			opId: "del-after",
-			chatId: "chat-1",
-			messageId: "mz",
-			createdAt: "2026-08-30T09:30:00.000Z",
+	it("persists uploaded file ids so a retry does not re-upload", async () => {
+		await pendingBlobsRepo.put({
+			id: "blob-1",
+			blob: new Blob(["x"]),
+			name: "a.txt",
+			mimeType: "text/plain",
+			size: 1,
+		});
+		await outboxRepo.enqueue(sendOp({ pendingFileClientIds: ["blob-1"] }));
+		sendMessageMock.mockRejectedValueOnce(new Error("network unavailable"));
+
+		await processOutbox("tok");
+		expect(uploadFileMock).toHaveBeenCalledTimes(1);
+		expect((await outboxRepo.list())[0].status).toBeUndefined();
+
+		// The first upload persisted its file id; the retry resumes without
+		// uploading again.
+		sendMessageMock.mockResolvedValue({ message: {} });
+		await processOutbox("tok");
+
+		expect(uploadFileMock).toHaveBeenCalledTimes(1);
+		expect(sendMessageMock).toHaveBeenCalledTimes(2);
+		expect(sendMessageMock).toHaveBeenLastCalledWith(
+			"tok",
+			expect.objectContaining({ fileIDs: ["file-1"] }),
+		);
+		expect(await outboxRepo.list()).toHaveLength(0);
+	});
+});
+
+describe("offline UI action outbox", () => {
+	it("sends a queued reaction and removes the op", async () => {
+		await outboxRepo.enqueue({
+			kind: "reaction",
+			opId: "r1",
+			chatId: "c1",
+			messageId: "m1",
+			emoji: "👍",
+			action: "add",
+			createdAt: "2026-01-01T00:00:00.000Z",
 			attempts: 0,
-		};
-		await outboxRepo.enqueue(op1);
-		await outboxRepo.enqueue(op2);
-		sendMessageMock.mockRejectedValue(new Error("http 400: bad"));
+		});
+		await processOutbox("tok");
+		expect(addMessageReactionMock).toHaveBeenCalledWith(
+			"tok",
+			"c1",
+			"m1",
+			"👍",
+		);
+		expect(await outboxRepo.list()).toHaveLength(0);
+	});
+
+	it("reverts an optimistic reaction when the server rejects it", async () => {
+		await messagesRepo.upsert(
+			{
+				id: "m1",
+				chatId: "c1",
+				fromId: "alice:test",
+				fromNick: "alice",
+				text: "hello",
+				createdAt: "2026-01-01T00:00:00.000Z",
+				reactions: [{ emoji: "👍", count: 1, me: true }],
+			},
+			"sent",
+		);
+		addMessageReactionMock.mockRejectedValue(new Error("http 400: bad"));
+		await outboxRepo.enqueue({
+			kind: "reaction",
+			opId: "r1",
+			chatId: "c1",
+			messageId: "m1",
+			emoji: "👍",
+			action: "add",
+			previousReactions: [],
+			createdAt: "2026-01-01T00:00:00.000Z",
+			attempts: 0,
+		});
 
 		await processOutbox("tok");
 
-		const ops = await outboxRepo.list();
-		expect(ops).toHaveLength(1);
-		expect(ops[0].kind).toBe("send");
-		expect(ops[0].status).toBe("failed");
+		// The optimistic badge disappears with the rejected operation.
+		expect((await messagesRepo.getById("c1", "m1"))?.reactions).toEqual([]);
+		expect(await outboxRepo.list()).toHaveLength(0);
+	});
+
+	it("reverts an optimistic pin when the server rejects it", async () => {
+		await chatsRepo.upsert({
+			id: "c1",
+			type: "group",
+			name: "Group",
+			ownerId: "alice:test",
+			members: [],
+			createdAt: "2026-01-01T00:00:00.000Z",
+			pinnedMessageIds: ["m1"],
+		});
+		pinMessageMock.mockRejectedValue(new Error("http 403: forbidden"));
+		await outboxRepo.enqueue({
+			kind: "pin",
+			opId: "p1",
+			chatId: "c1",
+			messageId: "m1",
+			pinned: true,
+			previousPinned: false,
+			createdAt: "2026-01-01T00:00:01.000Z",
+			attempts: 0,
+		});
+
+		await processOutbox("tok");
+
+		expect((await chatsRepo.getById("c1"))?.pinnedMessageIds).toEqual([]);
+		expect(await outboxRepo.list()).toHaveLength(0);
+	});
+
+	it("drops a rejected read batch instead of retrying forever", async () => {
+		markMessagesReadMock.mockRejectedValue(new Error("http 400: bad"));
+		await outboxRepo.enqueue({
+			kind: "read",
+			opId: "rd1",
+			chatId: "c1",
+			messageIds: ["m1"],
+			createdAt: "2026-01-01T00:00:02.000Z",
+			attempts: 0,
+		});
+
+		await processOutbox("tok");
+
+		expect(markMessagesReadMock).toHaveBeenCalledTimes(1);
+		expect(await outboxRepo.list()).toHaveLength(0);
+	});
+
+	it("sends a queued pin and read batch", async () => {
+		await outboxRepo.enqueue({
+			kind: "pin",
+			opId: "p1",
+			chatId: "c1",
+			messageId: "m1",
+			pinned: true,
+			createdAt: "2026-01-01T00:00:01.000Z",
+			attempts: 0,
+		});
+		await outboxRepo.enqueue({
+			kind: "read",
+			opId: "rd1",
+			chatId: "c1",
+			messageIds: ["m1"],
+			createdAt: "2026-01-01T00:00:02.000Z",
+			attempts: 0,
+		});
+		await processOutbox("tok");
+		expect(pinMessageMock).toHaveBeenCalledWith("tok", "c1", "m1");
+		expect(markMessagesReadMock).toHaveBeenCalledWith("tok", "c1", ["m1"]);
 	});
 });

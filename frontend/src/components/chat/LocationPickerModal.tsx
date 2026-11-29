@@ -1,10 +1,11 @@
 import { Button, Group, Modal, NumberInput, Stack, Text } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import { Crosshair, Loader, MapPin } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MapContainer, Marker, TileLayer, useMap } from "react-leaflet";
 import type { Location } from "../../types/api.ts";
-import { formatCoords } from "../../utils/chat.ts";
+import { formatCoords, isValidLocation } from "../../utils/chat.ts";
 import {
 	getLastCachedLocation,
 	requestGeolocation,
@@ -21,16 +22,54 @@ interface Props {
 
 function MapRecenter({ center }: { center: [number, number] }) {
 	const map = useMap();
-	const lat = center[0];
-	const lng = center[1];
 	useEffect(() => {
-		map.setView([lat, lng], map.getZoom());
-	}, [lat, lng, map]);
+		map.setView(center, map.getZoom());
+	}, [center, map]);
 	return null;
 }
 
 const DEFAULT_CENTER: [number, number] = [55.7558, 37.6173]; // Moscow
 const DEFAULT_ZOOM = 13;
+
+// PickerMarker renders the draggable marker only while the coordinates are
+// valid: Leaflet throws on a NaN position, which the inputs can hold while
+// the user is typing.
+function PickerMarker({
+	position,
+	markerRef,
+	onDragEnd,
+}: {
+	position: Location;
+	markerRef: React.RefObject<L.Marker | null>;
+	onDragEnd: (loc: Location) => void;
+}) {
+	if (!isValidLocation(position)) return null;
+	return (
+		<Marker
+			draggable
+			position={[position.lat, position.lng]}
+			ref={markerRef}
+			eventHandlers={{
+				dragend: () => {
+					const m = markerRef.current;
+					if (m === null) return;
+					const ll = m.getLatLng();
+					onDragEnd({ lat: ll.lat, lng: ll.lng });
+				},
+			}}
+		/>
+	);
+}
+
+// geolocationErrorKey separates a timeout (worth retrying) from an actual
+// refusal, instead of reporting every failure as "unavailable".
+function geolocationErrorKey(err: unknown): string {
+	const code =
+		typeof err === "object" && err !== null && "code" in err
+			? (err as { code?: number }).code
+			: undefined;
+	return code === 3 ? "error.geolocationTimeout" : "error.geolocationDenied";
+}
 
 export function LocationPickerModal({
 	open,
@@ -39,6 +78,7 @@ export function LocationPickerModal({
 	onConfirm,
 }: Props) {
 	const { t } = useTranslation();
+	const fullScreen = useMediaQuery("(max-width: 48em)") === true;
 	const [position, setPosition] = useState<Location>(
 		() =>
 			initial ?? {
@@ -55,21 +95,22 @@ export function LocationPickerModal({
 	const [errorKey, setErrorKey] = useState<string | null>(null);
 	const markerRef = useRef<L.Marker | null>(null);
 	const autoLocatedRef = useRef(false);
+	// A late geolocation result must not overwrite a manual choice.
+	const manualRef = useRef(false);
 
 	useEffect(() => {
 		if (!open) {
 			autoLocatedRef.current = false;
+			manualRef.current = false;
 			return;
 		}
 		setErrorKey(null);
-
 		if (initial !== null) {
 			setPosition({ lat: initial.lat, lng: initial.lng });
 			setCenter([initial.lat, initial.lng]);
 			setZoom(DEFAULT_ZOOM);
 			return;
 		}
-
 		if (!autoLocatedRef.current) {
 			autoLocatedRef.current = true;
 
@@ -82,6 +123,7 @@ export function LocationPickerModal({
 
 			requestGeolocation()
 				.then((loc) => {
+					if (manualRef.current) return;
 					setPosition({ lat: loc.lat, lng: loc.lng });
 					setCenter([loc.lat, loc.lng]);
 					setZoom(15);
@@ -93,12 +135,20 @@ export function LocationPickerModal({
 	}, [open, initial]);
 
 	function handlePositionChange(loc: Location) {
+		manualRef.current = true;
 		setPosition({ lat: loc.lat, lng: loc.lng });
 		setCenter([loc.lat, loc.lng]);
 	}
 
 	function handleCoordChange(field: "lat" | "lng", raw: number | string) {
-		const n = typeof raw === "number" ? raw : Number(raw);
+		// Number("") is 0: an emptied field must mean "not set", not the
+		// Gulf of Guinea.
+		const n =
+			typeof raw === "number"
+				? raw
+				: raw.trim() === ""
+					? Number.NaN
+					: Number(raw);
 		if (Number.isFinite(n)) {
 			handlePositionChange(
 				field === "lat"
@@ -117,22 +167,15 @@ export function LocationPickerModal({
 			const loc = await requestGeolocation();
 			handlePositionChange(loc);
 			setZoom(15);
-		} catch {
-			setErrorKey("error.geolocationDenied");
+		} catch (err) {
+			setErrorKey(geolocationErrorKey(err));
 		} finally {
 			setBusy(false);
 		}
 	}
 
 	function handleConfirm() {
-		if (
-			Number.isNaN(position.lat) ||
-			Number.isNaN(position.lng) ||
-			position.lat < -90 ||
-			position.lat > 90 ||
-			position.lng < -180 ||
-			position.lng > 180
-		) {
+		if (!isValidLocation(position)) {
 			setErrorKey("error.invalidCoords");
 			return;
 		}
@@ -150,6 +193,7 @@ export function LocationPickerModal({
 				</Group>
 			}
 			size="lg"
+			fullScreen={fullScreen}
 			centered
 		>
 			<Stack gap="sm">
@@ -177,25 +221,17 @@ export function LocationPickerModal({
 							attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 							url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
 						/>
-						<Marker
-							draggable
-							position={[position.lat, position.lng]}
-							ref={markerRef}
-							eventHandlers={{
-								dragend: () => {
-									const m = markerRef.current;
-									if (m === null) return;
-									const ll = m.getLatLng();
-									handlePositionChange({ lat: ll.lat, lng: ll.lng });
-								},
-							}}
+						<PickerMarker
+							position={position}
+							markerRef={markerRef}
+							onDragEnd={handlePositionChange}
 						/>
 					</MapContainer>
 				</div>
 				<Group grow>
 					<NumberInput
-						label={t("input.locationCoords")}
-						value={position.lat}
+						label={t("input.locationLat")}
+						value={Number.isFinite(position.lat) ? position.lat : ""}
 						onChange={(value) => handleCoordChange("lat", value)}
 						decimalScale={6}
 						min={-90}
@@ -203,8 +239,8 @@ export function LocationPickerModal({
 						step={0.0001}
 					/>
 					<NumberInput
-						label="Lng"
-						value={position.lng}
+						label={t("input.locationLng")}
+						value={Number.isFinite(position.lng) ? position.lng : ""}
 						onChange={(value) => handleCoordChange("lng", value)}
 						decimalScale={6}
 						min={-180}

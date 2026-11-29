@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	// nickMaxRunes is the maximum allowed length of a display nick.
-	nickMaxRunes = 20
+	// usernameMaxRunes is the maximum total username length.
+	usernameMaxRunes = 32
+	usernameMinRunes = 3
 	// emailCodeTTL is the lifetime of both the verification code and the
 	// setup token issued to finish registration.
 	emailCodeTTL = 10 * time.Minute
@@ -31,11 +32,14 @@ var (
 	ErrEmailNotAllowed   = errors.New("email not allowed")
 	ErrEmailSendFailed   = errors.New("failed to send email")
 	ErrInvalidCode       = errors.New("invalid code")
+	ErrUserBanned        = errors.New("account banned")
 	ErrInvalidSetupToken = errors.New("invalid setup token")
-	ErrNickInvalid       = errors.New("nick must be 1-20 characters")
-	ErrNickColon         = errors.New("nick must not contain ':'")
+	ErrNickInvalid       = errors.New("username must be 3-32 characters")
 	ErrNicknameTaken     = errors.New("nickname already taken")
 	ErrEmailAlreadyTaken = errors.New("email already registered")
+	// ErrInternal reports a failure the service already logged; the transport
+	// answers a generic 500 without leaking the cause.
+	ErrInternal = errors.New("internal error")
 )
 
 // SendCodeResult carries the outcome of requesting a verification code.
@@ -62,28 +66,32 @@ func (s *Service) SendCode(input string) (*SendCodeResult, error) {
 		return nil, err
 	}
 
-	s.store.Codes().StoreCode(email, code, emailCodeTTL)
-
+	// Store only after the mail is accepted: a code for an undelivered mail
+	// would otherwise stay valid for 10 minutes without ever reaching the user.
 	if err := s.email.SendCode(email, code); err != nil {
 		log().Error("failed to send email", "err", err)
 		return nil, ErrEmailSendFailed
 	}
 
+	s.store.Codes().StoreCode(email, code, emailCodeTTL)
+
 	return &SendCodeResult{DebugCode: code}, nil
 }
 
 // VerifyCodeResult is the outcome of confirming a code: either an existing
-// user logs back in (with a freshly refreshed token) or a setup token is
-// issued to complete registration.
+// user logs back in on a new device session or a setup token is issued to
+// complete registration.
 type VerifyCodeResult struct {
 	IsNew      bool
 	User       *model.User
+	Session    *model.Session
+	Token      string
 	SetupToken string
 }
 
-// VerifyCode checks the code and returns a refreshed session for an existing
-// user or a setup token for a brand new one.
-func (s *Service) VerifyCode(ctx context.Context, input, code string) (*VerifyCodeResult, error) {
+// VerifyCode checks the code and returns a new session for an existing user
+// or a setup token for a brand new one.
+func (s *Service) VerifyCode(ctx context.Context, input, code string, device DeviceInfo) (*VerifyCodeResult, error) {
 	email := normalizeEmail(input)
 	code = strings.TrimSpace(code)
 
@@ -93,37 +101,90 @@ func (s *Service) VerifyCode(ctx context.Context, input, code string) (*VerifyCo
 
 	user, exists := s.store.GetUserByEmail(ctx, email)
 	if exists {
-		user, err := s.store.RefreshUserToken(ctx, user.ID, s.cfg.Auth.TokenExpiry)
+		// A banned account must not obtain a new session: deleting the old
+		// sessions alone would let it log straight back in.
+		if user.Banned {
+			return nil, ErrUserBanned
+		}
+
+		device = normalizeDevice(device)
+
+		// Serialize login + trim per process: the cap is enforced after the
+		// new session exists, and two concurrent logins must not both pass it
+		// or race the same-device select/insert.
+		s.authMu.Lock()
+		defer s.authMu.Unlock()
+
+		session, token, err := s.store.CreateSession(
+			ctx, user.ID, device.ID, device.Name, device.UserAgent, s.sessionTTL(),
+		)
 		if err != nil {
-			log().Error("failed to refresh token", "err", err)
+			log().Error("failed to create session", "err", err)
 			return nil, err
 		}
 
-		return &VerifyCodeResult{User: user}, nil
+		// A re-login on the same device rotates the token and extends the
+		// expiry of the session row; an SSE stream already bound to it must
+		// learn the new deadline instead of expiring at the old one.
+		if s.hub != nil {
+			s.hub.UpdateSessionExpiry(session.ID, session.ExpiresAt)
+		}
+
+		s.trimSessions(ctx, user.ID, session.ID)
+
+		return &VerifyCodeResult{User: user, Session: session, Token: token}, nil
 	}
 
-	setupToken := s.store.Codes().CreateSetupToken(email, emailCodeTTL)
+	setupToken, err := s.store.Codes().CreateSetupTokenE(email, emailCodeTTL)
+	if err != nil {
+		// An empty token would be answered as isNew with a blank setupToken:
+		// the client cannot complete the registration and has no way to tell
+		// why. Fail loudly instead.
+		log().Error("failed to generate a setup token", "err", err)
+
+		return nil, ErrInternal
+	}
+
 	return &VerifyCodeResult{IsNew: true, SetupToken: setupToken}, nil
 }
 
+// RegistrationResult is the outcome of a completed registration: the new
+// account, its first device session and the session token.
+type RegistrationResult struct {
+	User    *model.User
+	Session *model.Session
+	Token   string
+}
+
 // CompleteRegistration validates the nick and setup token, then creates the
-// user and their private self-chat.
-func (s *Service) CompleteRegistration(ctx context.Context, setupToken, nick string) (*model.User, error) {
-	nick = strings.TrimSpace(nick)
-	if nick == "" || utf8.RuneCountInString(nick) > nickMaxRunes {
+// user, their first session and their private self-chat.
+func (s *Service) CompleteRegistration(
+	ctx context.Context, setupToken, username, displayName string, device DeviceInfo,
+) (*RegistrationResult, error) {
+
+	username, ok := NormalizeUsername(username)
+	if !ok || strings.HasSuffix(username, "_bot") {
 		return nil, ErrNickInvalid
 	}
-
-	if strings.Contains(nick, ":") {
-		return nil, ErrNickColon
+	displayName = strings.TrimSpace(displayName)
+	if utf8.RuneCountInString(displayName) > 64 {
+		return nil, ErrNickInvalid
+	}
+	if displayName == "" {
+		displayName = username
 	}
 
-	email, ok := s.store.Codes().VerifySetupToken(setupToken)
+	email, ok := s.store.Codes().PeekSetupToken(setupToken)
 	if !ok {
 		return nil, ErrInvalidSetupToken
 	}
 
-	user, err := s.store.CreateUser(ctx, email, nick, s.cfg.Server.Domain, s.cfg.Auth.TokenExpiry)
+	device = normalizeDevice(device)
+
+	user, session, token, err := s.store.CreateUserWithSession(
+		ctx, email, username, displayName, s.cfg.Server.Domain,
+		device.ID, device.Name, device.UserAgent, s.sessionTTL(),
+	)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNicknameTaken):
@@ -136,23 +197,16 @@ func (s *Service) CompleteRegistration(ctx context.Context, setupToken, nick str
 		}
 	}
 
+	// The account exists now; the token's job is done. Consuming it earlier
+	// would strand a registration whose nickname was rejected.
+	_, _ = s.store.Codes().VerifySetupToken(setupToken)
+
 	if _, err := s.store.EnsureSelfChat(ctx, user.ID); err != nil {
 		log().Error("failed to ensure self-chat", "err", err)
 		return nil, err
 	}
 
-	return user, nil
-}
-
-// RefreshToken issues a fresh token for the given user.
-func (s *Service) RefreshToken(ctx context.Context, userID string) (*model.User, error) {
-	user, err := s.store.RefreshUserToken(ctx, userID, s.cfg.Auth.TokenExpiry)
-	if err != nil {
-		log().Error("failed to refresh token", "err", err)
-		return nil, err
-	}
-
-	return user, nil
+	return &RegistrationResult{User: user, Session: session, Token: token}, nil
 }
 
 func normalizeEmail(email string) string {

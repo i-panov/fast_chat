@@ -21,9 +21,9 @@ var nowFunc = time.Now
 // records the activity, and fans out the event to every chat member except the
 // originating user. The transport is responsible for propagating the event to
 // remote federation peers. Returns true when the indicator was throttled
-// (suppressed).
+// (suppressed), including when a block silences the chat.
 func (s *Service) HandleTyping(
-	_ context.Context,
+	ctx context.Context,
 	chat *model.Chat,
 	chatID,
 	userID,
@@ -31,15 +31,21 @@ func (s *Service) HandleTyping(
 	active bool,
 ) bool {
 
+	if s.ensureNotBlocked(ctx, chat, userID) != nil {
+		return true
+	}
 	if active {
 		key := chatID + ":" + userID
-		if last, ok := s.hub.LoadLastTyping(key); ok {
-			if t, ok := last.(time.Time); ok && time.Since(t) < TypingThrottleInterval {
-				return true
+		if s.hub != nil {
+			now := nowFunc()
+			if last, ok := s.hub.LoadLastTyping(key); ok {
+				if t, ok := last.(time.Time); ok && now.Sub(t) < TypingThrottleInterval {
+					return true
+				}
 			}
-		}
 
-		s.hub.StoreLastTyping(key, nowFunc())
+			s.hub.StoreLastTyping(key, now)
+		}
 	}
 
 	s.broadcastTyping(chat, userID, nick, active)
@@ -67,14 +73,14 @@ func (s *Service) broadcastTyping(
 	}
 
 	if active && nick != "" {
-		payload["nick"] = nick
+		payload[keyNick] = nick
 	}
 
 	event := sse.Event{Event: eventName, Data: payload}
 
 	for _, memberID := range chat.Members {
 		if memberID != userID {
-			s.hub.Send(memberID, event)
+			s.sendEvent(memberID, event)
 		}
 	}
 }

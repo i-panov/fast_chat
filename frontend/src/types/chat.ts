@@ -1,3 +1,4 @@
+import type { CallView } from "../calls/callTypes.ts";
 import type {
 	Chat,
 	FileInfo,
@@ -14,6 +15,10 @@ export interface EditingMessage {
 	messageId: string;
 	text: string;
 	files?: FileInfo[];
+	// IDs of attachments the user removed from the original message. The
+	// sender needs the explicit list because edit compares it with the
+	// stored files, not with the filtered preview.
+	filesToRemove?: string[];
 	threadId?: string;
 	location?: Location | null;
 }
@@ -71,8 +76,10 @@ export interface ChatPageState {
 	handleSearchChange: (value: string) => void;
 
 	pendingChatWith: string | null;
+	pendingChatIsBot?: boolean;
 	pendingChatNick: string | null;
 	selectPendingChat: (withUserId: string, withUserNick: string) => void;
+	cancelPendingChat: () => void;
 
 	inputText: string;
 	setInputText: (v: string) => void;
@@ -109,6 +116,10 @@ export interface ChatPageState {
 		messageId: string,
 		threadId?: string,
 	) => Promise<void>;
+	handleForwardMessage: (
+		targetChatId: string,
+		message: Message,
+	) => Promise<boolean>;
 	handleDeleteThreadMessage: (threadId: string, messageId: string) => void;
 	handleRetryThreadMessage: (
 		threadId: string,
@@ -137,4 +148,13 @@ export interface ChatPageState {
 
 	isOnline: boolean;
 	syncState: "idle" | "syncing" | "error";
+
+	call: CallView;
+	startCall: (chatId: string) => Promise<void>;
+	acceptCall: () => Promise<void>;
+	rejectCall: () => Promise<void>;
+	hangupCall: () => Promise<void>;
+	toggleCallMute: () => void;
+	toggleCallCamera: () => void;
+	dismissCall: () => void;
 }

@@ -15,7 +15,34 @@ AGENTS.md
 backend/keys/
 backend/data/
 backend/uploads/
+# Secrets the dev server writes next to the config it is started with.
+config/data/
+config/keys/
 KODA.md
 backend/bin/
 .codeql/
 coverage/
+
+# Backend build artifacts
+backend/fast_chat
+
+# Playwright artifacts
+frontend/test-results/
+frontend/playwright-report/
+
+
+.idea/
+.gigaide/
+
+
+# Бэкапы, сделанные деплоем вручную (не код).
+backend/data.bak-*/
+config/*.bak-*
+
+# npm audit artifacts
+.audit*.json
+
+# Local lint/audit/test logs
+.lint-*.txt
+.test-run.log
+frontend/.eslint.txt

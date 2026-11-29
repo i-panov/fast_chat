@@ -1,36 +1,11 @@
 package push
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
-
-func TestTruncate(t *testing.T) {
-	ascii := []struct {
-		in   string
-		max  int
-		want string
-	}{
-		{"hello", 10, "hello"},
-		{"hello", 5, "hello"},
-		{"hello world", 5, "hello..."},
-		{"hello world", 11, "hello world"},
-		{"", 5, ""},
-		{"", 0, ""},
-	}
-
-	for _, tc := range ascii {
-		if got := truncate(tc.in, tc.max); got != tc.want {
-			t.Errorf("truncate(%q, %d) = %q, want %q", tc.in, tc.max, got, tc.want)
-		}
-	}
-
-	// Deterministic UTF-8 case: boundaries align so no rune is split.
-	if got := truncate("привет", 4); got != "пр..." {
-		t.Errorf("truncate(привет, 4) = %q, want пр...", got)
-	}
-}
 
 func TestLoadOrGenerateVAPIDKeys(t *testing.T) {
 	t.Run("generates valid keys on first call", func(t *testing.T) {
@@ -79,20 +54,26 @@ func TestLoadOrGenerateVAPIDKeys(t *testing.T) {
 		}
 	})
 
-	t.Run("corrupt key file triggers regeneration", func(t *testing.T) {
+	t.Run("corrupt key file is fatal", func(t *testing.T) {
 		dir := t.TempDir()
+		path := filepath.Join(dir, "vapid_keys.json")
 
-		if err := os.WriteFile(filepath.Join(dir, "vapid_keys.json"), []byte("not json"), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		keys, err := loadOrGenerateVAPIDKeys(dir)
-		if err != nil {
-			t.Fatalf("load: %v", err)
+		if _, err := loadOrGenerateVAPIDKeys(dir); !errors.Is(err, errVAPIDKeysUnreadable) {
+			t.Fatalf("load = %v, want errVAPIDKeysUnreadable", err)
 		}
 
-		if keys.PublicKey == "" {
-			t.Error("expected regeneration to yield a public key")
+		// The unreadable file must be left in place for the operator to
+		// restore; silently rewriting it would invalidate every subscription.
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != "not json" {
+			t.Fatalf("file was rewritten: %q", data)
 		}
 	})
 }

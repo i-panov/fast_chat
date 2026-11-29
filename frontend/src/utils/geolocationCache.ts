@@ -1,37 +1,47 @@
+import { getActiveAccountKey } from "../db/init.ts";
 import type { Location } from "../types/api.ts";
 
-const CACHED_LOCATION_KEY = "lastGeolocation";
-
-export function getLastCachedLocation(): Location | null {
-	try {
-		const raw = localStorage.getItem(CACHED_LOCATION_KEY);
-		if (raw === null) return null;
-		const parsed = JSON.parse(raw) as { lat: unknown; lng: unknown };
-		if (
-			typeof parsed.lat === "number" &&
-			typeof parsed.lng === "number" &&
-			!Number.isNaN(parsed.lat) &&
-			!Number.isNaN(parsed.lng)
-		) {
-			return { lat: parsed.lat, lng: parsed.lng };
-		}
-		return null;
-	} catch {
-		return null;
-	}
+// Kept in memory only: coordinates are sensitive and must not survive the
+// session or be readable by another script on the origin. The entry is bound
+// to the account that produced it: after an account switch the next user must
+// not see (or accidentally send) the previous user's position.
+interface CachedLocation {
+	accountKey: string | null;
+	location: Location;
 }
 
-function saveLastCachedLocation(loc: Location): void {
-	try {
-		localStorage.setItem(CACHED_LOCATION_KEY, JSON.stringify(loc));
-	} catch {
-		// localStorage may be full or blocked
+let cachedLocation: CachedLocation | null = null;
+
+export function getLastCachedLocation(): Location | null {
+	if (
+		cachedLocation === null ||
+		cachedLocation.accountKey !== getActiveAccountKey()
+	) {
+		return null;
 	}
+
+	return cachedLocation.location;
+}
+
+export function clearLastCachedLocation(): void {
+	cachedLocation = null;
+}
+
+function saveLastCachedLocation(
+	loc: Location,
+	accountKey: string | null,
+): void {
+	cachedLocation = {
+		accountKey,
+		location: { lat: loc.lat, lng: loc.lng },
+	};
 }
 
 export function requestGeolocation(
 	options?: PositionOptions,
 ): Promise<Location> {
+	const accountKey = getActiveAccountKey();
+
 	return new Promise((resolve, reject) => {
 		if (
 			typeof navigator === "undefined" ||
@@ -46,11 +56,21 @@ export function requestGeolocation(
 					lat: pos.coords.latitude,
 					lng: pos.coords.longitude,
 				};
-				saveLastCachedLocation(loc);
+				// Bind to the account that asked, even if the active account
+				// changes while the request is in flight.
+				saveLastCachedLocation(loc, accountKey);
 				resolve(loc);
 			},
 			(err) => {
-				reject(err instanceof Error ? err : new Error(err.message));
+				if (err instanceof Error) {
+					reject(err);
+					return;
+				}
+				// GeolocationPositionError is not an Error: keep its `code` so
+				// the picker can tell a timeout from a refusal.
+				const wrapped = new Error(err.message) as Error & { code?: number };
+				wrapped.code = err.code;
+				reject(wrapped);
 			},
 			options ?? { enableHighAccuracy: true, timeout: 10_000 },
 		);
