@@ -47,6 +47,53 @@ beforeEach(() => {
 });
 
 describe("processOutbox edits and deletes", () => {
+	it("waits for a failed send of the same message instead of editing", async () => {
+		// The message never reached the server: an edit would 404 and its
+		// handler would drop the edit or, worse, hide the row.
+		await messagesRepo.upsert(
+			{
+				id: "m1",
+				chatId: "chat-1",
+				fromId: "alice:test",
+				fromNick: "alice",
+				text: "a",
+				createdAt: "2026-08-30T09:00:00.000Z",
+			},
+			"failed",
+		);
+		await outboxRepo.enqueue({
+			kind: "send",
+			opId: "send-op",
+			chatId: "chat-1",
+			msgId: "m1",
+			text: "a",
+			pendingFileClientIds: [],
+			createdAt: "2026-08-30T09:00:00.000Z",
+			attempts: 1,
+			status: "failed",
+		});
+		await outboxRepo.enqueue({
+			kind: "edit",
+			opId: "edit-op",
+			chatId: "chat-1",
+			messageId: "m1",
+			text: "b",
+			pendingFileClientIds: [],
+			keptFileIds: [],
+			filesToRemove: [],
+			clientEditedAt: "2026-08-30T10:00:00.000Z",
+			createdAt: "2026-08-30T10:00:00.000Z",
+			attempts: 0,
+		});
+
+		await processOutbox("tok");
+
+		expect(editMessageMock).not.toHaveBeenCalled();
+		// The edit stays queued until the send succeeds.
+		const ops = await outboxRepo.list();
+		expect(ops.filter((o) => o.kind === "edit")).toHaveLength(1);
+	});
+
 	it("edits a message and removes the op", async () => {
 		await messagesRepo.upsert(
 			{
@@ -83,6 +130,51 @@ describe("processOutbox edits and deletes", () => {
 			status: "sent",
 		});
 		expect(await outboxRepo.list()).toHaveLength(0);
+	});
+
+	it("drops an edit of a message deleted on another device", async () => {
+		await messagesRepo.upsert(
+			{
+				id: "m1",
+				chatId: "chat-1",
+				fromId: "alice:test",
+				fromNick: "alice",
+				text: "edited offline",
+				createdAt: "2026-08-30T09:00:00.000Z",
+			},
+			"sent",
+		);
+		await pendingBlobsRepo.put({
+			id: "blob-1",
+			blob: new Blob(["x"]),
+			name: "a.txt",
+			mimeType: "text/plain",
+			size: 1,
+		});
+		await outboxRepo.enqueue({
+			kind: "edit",
+			opId: "edit-op-1",
+			chatId: "chat-1",
+			messageId: "m1",
+			text: "new",
+			pendingFileClientIds: ["blob-1"],
+			keptFileIds: [],
+			filesToRemove: [],
+			clientEditedAt: "2026-08-30T10:00:00.000Z",
+			createdAt: "2026-08-30T09:30:00.000Z",
+			attempts: 0,
+		});
+		editMessageMock.mockRejectedValue(new Error("http 404: message not found"));
+
+		await processOutbox("tok");
+
+		// The edit is dropped and its staged blob released, but the local row
+		// stays until a server tombstone confirms the message is gone: deleting
+		// it here would hide a still-live message until the next sync.
+		expect(await outboxRepo.list()).toHaveLength(0);
+		const kept = await messagesRepo.getById("chat-1", "m1");
+		expect(kept?.status).toBe("sent");
+		expect(await pendingBlobsRepo.get("blob-1")).toBeUndefined();
 	});
 
 	it("continues to the next op after a definitive failure", async () => {
@@ -125,7 +217,7 @@ describe("processOutbox edits and deletes", () => {
 		]);
 	});
 
-	it("fails the op on unauthorized", async () => {
+	it("stops on unauthorized without failing the op", async () => {
 		await messagesRepo.upsert(
 			{
 				id: "m1",
@@ -140,9 +232,11 @@ describe("processOutbox edits and deletes", () => {
 		await outboxRepo.enqueue(sendOp());
 		sendMessageMock.mockRejectedValue(new Error("unauthorized"));
 
-		await processOutbox("tok");
+		await expect(processOutbox("tok")).rejects.toThrow("unauthorized");
 
-		expect((await outboxRepo.list())[0].status).toBe("failed");
+		// The queue survives the logout: after signing in again the message
+		// is still there to be sent instead of being marked failed forever.
+		expect((await outboxRepo.list())[0].status).toBeUndefined();
 	});
 
 	it("keeps the op on non-Error throws", async () => {
@@ -193,7 +287,10 @@ describe("processOutbox edits and deletes", () => {
 
 		expect(editMessageMock).toHaveBeenCalledWith(
 			"tok",
-			expect.objectContaining({ threadId: "thread-1", fileIDs: ["file-1"] }),
+			expect.objectContaining({
+				threadId: "thread-1",
+				fileIDs: ["kept-1", "file-1"],
+			}),
 		);
 		expect((await threadMessagesRepo.getById("thread-1", "tm1"))?.status).toBe(
 			"sent",

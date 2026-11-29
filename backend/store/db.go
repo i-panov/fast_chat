@@ -122,6 +122,7 @@ func InitDB(dsn string) (*gorm.DB, error) {
 		&ChatMember{},
 		&model.Message{},
 		&model.MessageReaction{},
+		&model.ReactionDeletion{},
 		&model.ChatPin{},
 		&model.UserBlock{},
 		&model.UserDevice{},
@@ -139,6 +140,7 @@ func InitDB(dsn string) (*gorm.DB, error) {
 		&model.BotUpdate{},
 		&model.BotCallbackQuery{},
 		&model.BotFatherState{},
+		&model.AdminAuditLog{},
 	); err != nil {
 		return nil, err
 	}

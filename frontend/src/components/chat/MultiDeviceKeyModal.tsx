@@ -1,87 +1,125 @@
 import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-	confirmNewKey,
-	ensureAccountKeys,
-	onMultiDeviceKeyRequired,
+	confirmIdentityReplacement,
+	createNewKey,
+	onIdentityReplacementNeeded,
 	onNewKeyConfirmationNeeded,
 } from "../../e2ee/keys.ts";
-import { useAuth } from "../../useAuth.tsx";
 
 interface Props {
 	activeToken: string | null;
 }
 
-type Mode = "multi-device" | "new-key";
+type AskMode = "new" | "replace-identity";
 
+// NewKeyConfirmationModal asks before generating the first key on an account:
+// old messages cannot be read with it, so the choice must be explicit. When
+// the server still publishes an identity, a new key also replaces it and a
+// second, stronger warning is required.
 export function MultiDeviceKeyModal({ activeToken }: Props) {
 	const { t } = useTranslation();
-	const { logoutAll } = useAuth();
-	const [mode, setMode] = useState<Mode | null>(null);
+	const [modalToken, setModalToken] = useState<string | null>(null);
+	const [mode, setMode] = useState<AskMode>("new");
+	const [busy, setBusy] = useState(false);
 
 	useEffect(() => {
-		const offMulti = onMultiDeviceKeyRequired((token) => {
-			if (token === activeToken) setMode("multi-device");
-		});
+		setModalToken(null);
+		setMode("new");
+		setBusy(false);
 		const offNew = onNewKeyConfirmationNeeded((token) => {
-			if (token === activeToken) setMode("new-key");
+			if (token === activeToken) setModalToken(token);
+		});
+		const offIdentity = onIdentityReplacementNeeded((token) => {
+			if (token === activeToken) {
+				setMode("replace-identity");
+				setModalToken(token);
+			}
 		});
 		return () => {
-			offMulti();
 			offNew();
+			offIdentity();
 		};
 	}, [activeToken]);
 
-	if (mode === null) return null;
+	if (modalToken === null) return null;
 
-	const multi = mode === "multi-device";
+	const replacing = mode === "replace-identity";
 
 	return (
 		<Modal
 			opened
-			onClose={() => setMode(null)}
-			title={t(multi ? "backup.multiDeviceTitle" : "backup.newKeyTitle")}
+			onClose={() => setModalToken(null)}
+			title={t(
+				replacing ? "backup.identityReplaceTitle" : "backup.newKeyTitle",
+			)}
 			size="sm"
 			centered
 		>
 			<Stack gap="md">
 				<Alert
-					color={multi ? "yellow" : "orange"}
+					color={replacing ? "red" : "orange"}
 					title={t(
-						multi ? "backup.multiDeviceAlertTitle" : "backup.newKeyAlertTitle",
+						replacing
+							? "backup.identityReplaceAlertTitle"
+							: "backup.newKeyAlertTitle",
 					)}
 				>
 					<Text size="sm">
-						{t(multi ? "backup.multiDevicePrompt" : "backup.newKeyPrompt")}
+						{t(
+							replacing
+								? "backup.identityReplacePrompt"
+								: "backup.newKeyPrompt",
+						)}
 					</Text>
 					<Text size="sm" mt="xs">
-						{t(multi ? "backup.multiDeviceWarning" : "backup.newKeyWarning")}
+						{t(
+							replacing
+								? "backup.identityReplaceWarning"
+								: "backup.newKeyWarning",
+						)}
 					</Text>
 				</Alert>
 				<Text size="sm">
-					{t(multi ? "backup.multiDeviceAdvice" : "backup.newKeyAdvice")}
+					{t(
+						replacing ? "backup.identityReplaceAdvice" : "backup.newKeyAdvice",
+					)}
 				</Text>
 				<Group justify="flex-end" gap="xs">
-					<Button variant="default" onClick={() => setMode(null)}>
+					<Button variant="default" onClick={() => setModalToken(null)}>
 						{t("backup.close")}
 					</Button>
 					<Button
-						color={multi ? "red" : "orange"}
+						color={replacing ? "red" : "orange"}
+						loading={busy}
 						onClick={() => {
-							setMode(null);
-							if (multi) {
-								logoutAll();
+							if (activeToken === null || modalToken !== activeToken) {
+								notifications.show({
+									message: t("error.newKeyFailed"),
+									color: "red",
+								});
 								return;
 							}
-							confirmNewKey();
-							void ensureAccountKeys(activeToken ?? undefined).then(
-								() => window.location.reload(),
-								() => undefined,
-							);
+							setBusy(true);
+							if (replacing) confirmIdentityReplacement();
+							void createNewKey(activeToken)
+								.then(() => window.location.reload())
+								.catch(() => {
+									notifications.show({
+										message: t("error.newKeyFailed"),
+										color: "red",
+									});
+								})
+								.finally(() => setBusy(false));
 						}}
 					>
-						{t(multi ? "backup.multiDeviceLogoutAll" : "backup.newKeyConfirm")}
+						{t(
+							replacing
+								? "backup.identityReplaceConfirm"
+								: "backup.newKeyConfirm",
+						)}
 					</Button>
 				</Group>
 			</Stack>

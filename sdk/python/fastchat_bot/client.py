@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import mimetypes
@@ -13,12 +14,16 @@ from typing import Any, Callable
 from .crypto import (
     DeviceKey,
     EncryptionKeyPair,
+    FileKey,
     decrypt_callback_data,
     decrypt_content,
     encrypt_callback_data,
     encrypt_content,
+    encrypt_file_bytes,
     encrypt_reply_markup,
+    generate_file_key,
     generate_key_pair,
+    generate_signing_key_pair,
 )
 from .types import (
     BotCallbackQuery,
@@ -40,6 +45,37 @@ class BotAPIError(RuntimeError):
         self.status = status
 
 
+class E2EEKeys(tuple):
+    """Unpacks as (encryption_key, identity_key).
+
+    Also exposes the encryption pair as public_key/private_key so code written
+    before the identity key existed keeps working.
+    """
+
+    def __new__(
+        cls,
+        encryption_key: EncryptionKeyPair,
+        identity_key: EncryptionKeyPair,
+    ) -> E2EEKeys:
+        return super().__new__(cls, (encryption_key, identity_key))
+
+    @property
+    def encryption_key(self) -> EncryptionKeyPair:
+        return self[0]
+
+    @property
+    def identity_key(self) -> EncryptionKeyPair:
+        return self[1]
+
+    @property
+    def public_key(self) -> str:
+        return self[0].public_key
+
+    @property
+    def private_key(self) -> str:
+        return self[0].private_key
+
+
 class BotClient:
     """Fast Chat Bot API client with optional E2EE support."""
 
@@ -50,6 +86,7 @@ class BotClient:
         *,
         timeout: float = 30.0,
         encryption_key: EncryptionKeyPair | None = None,
+        identity_key: EncryptionKeyPair | None = None,
     ) -> None:
         if not token:
             raise ValueError("bot token is required")
@@ -57,10 +94,12 @@ class BotClient:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.encryption_key = encryption_key
+        self.identity_key = identity_key
+        self._pending_e2ee: E2EEKeys | None = None
         self._mode: str | None = None
         self._bot_id: str | None = None
         self._chat_users: dict[str, str] = {}
-        self._callback_users: dict[str, str] = {}
+        self._callback_contexts: dict[str, tuple[str, str, str]] = {}
 
     def get_me(self) -> BotUser:
         me = BotUser.from_api(self._request("GET", "/api/bot-api/getMe"))
@@ -68,16 +107,30 @@ class BotClient:
         self._mode = me.encryption_mode
         return me
 
-    def enable_e2ee(self) -> EncryptionKeyPair:
-        key = generate_key_pair()
+    def enable_e2ee(self) -> E2EEKeys:
+        # Reuse the pair from a failed attempt: a lost PUT response must not
+        # make the bot generate a new identity (the server would answer 409).
+        if self._pending_e2ee is None:
+            self._pending_e2ee = E2EEKeys(
+                generate_key_pair(), generate_signing_key_pair()
+            )
+        keys = self._pending_e2ee
+        encryption_key, identity_key = keys
+        self.encryption_key = encryption_key
+        self.identity_key = identity_key
         self._request(
             "PUT",
             "/api/bot-api/encryption-key",
-            {"publicKey": key.public_key},
+            {
+                "publicKey": encryption_key.public_key,
+                "identityPublicKey": identity_key.public_key,
+            },
         )
-        self.encryption_key = key
+        self._pending_e2ee = None
         self._mode = "e2ee"
-        return key
+        # _encryption_options() loads the bot id lazily: a getMe failure here
+        # would lose the private keys that the server has already accepted.
+        return keys
 
     def get_user_device_keys(self, user_id: str) -> list[DeviceKey]:
         raw = self._request(
@@ -88,7 +141,11 @@ class BotClient:
         if not isinstance(raw, list):
             return []
         return [
-            DeviceKey(id=str(item.get("id", "")), public_key=str(item.get("publicKey", "")))
+            DeviceKey(
+                id=str(item.get("id", "")),
+                public_key=str(item.get("publicKey", "")),
+                key_version=int(item.get("keyVersion", 1) or 1),
+            )
             for item in raw
             if item.get("id") and item.get("publicKey")
         ]
@@ -118,14 +175,83 @@ class BotClient:
         if self.encryption_key is None and self._require_mode() == "e2ee":
             raise BotAPIError("bot is in e2ee mode; an encryption key is required")
 
+    def send(
+        self,
+        chat_id: str,
+        text: str = "",
+        *,
+        files: list[dict[str, Any]] | None = None,
+        location: dict[str, float] | None = None,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> BotMessage:
+        mode = self._require_mode()
+        if mode == "e2ee" and self.encryption_key is None:
+            raise BotAPIError("bot is in e2ee mode; an encryption key is required")
+        file_ids: list[str] = []
+        file_keys: dict[str, FileKey] = {}
+        file_meta: dict[str, Any] = {}
+        for file in files or []:
+            data = bytes(file["data"])
+            name = str(file["name"])
+            mime_type = str(file.get("mime_type", "application/octet-stream"))
+            if mode == "e2ee":
+                key = generate_file_key()
+                file_hash = hashlib.sha256(data).hexdigest()
+                uploaded = self.upload_file(
+                    encrypt_file_bytes(data, key), name, mime_type,
+                    encrypted=True, plaintext_hash=file_hash,
+                )
+                file_keys[file_hash] = key
+                file_meta[file_hash] = {
+                    "mimeType": mime_type, "name": name, "size": len(data),
+                }
+            else:
+                uploaded = self.upload_file(data, name, mime_type)
+            file_ids.append(uploaded.id)
+        return self.send_message(
+            chat_id,
+            text,
+            reply_markup=reply_markup,
+            files=file_ids or None,
+            location=location,
+            file_keys=file_keys or None,
+            file_meta=file_meta or None,
+        )
+
+    def _encryption_options(
+        self, chat_id: str, message_id: str
+    ) -> dict[str, Any]:
+        if self.encryption_key is None or self.identity_key is None:
+            raise BotAPIError("bot is in e2ee mode; encryption and identity keys are required")
+        if self._bot_id is None:
+            self.get_me()
+        if self._bot_id is None:
+            raise BotAPIError("bot identity is not loaded; call get_me() first")
+        return {
+            "sender_key": self.encryption_key,
+            "identity_key": self.identity_key,
+            "binding": {
+                "chatId": chat_id,
+                "messageId": message_id,
+                "fromId": self._bot_id,
+            },
+        }
+
     def send_message(
         self,
         chat_id: str,
         text: str,
         *,
         reply_markup: dict[str, Any] | None = None,
+        files: list[str] | None = None,
+        location: dict[str, float] | None = None,
+        file_keys: dict[str, FileKey] | None = None,
+        file_meta: dict[str, Any] | None = None,
     ) -> BotMessage:
-        if self.encryption_key is not None:
+        e2ee = self._require_mode() == "e2ee"
+        if e2ee:
+            if self.encryption_key is None:
+                raise BotAPIError("bot is in e2ee mode; an encryption key is required")
             user_id = self._chat_users.get(chat_id)
             if user_id is None:
                 raise BotAPIError("unknown chat user for e2ee reply")
@@ -136,15 +262,31 @@ class BotClient:
             content: dict[str, Any] = {"text": text}
             if markup is not None:
                 content["replyMarkup"] = markup
-            ciphertext, payload = encrypt_content(content, devices)
+            if location is not None:
+                content["location"] = location
+            if file_keys is not None:
+                content["fileKeys"] = {
+                    key: {"nonce": value.nonce, "key": value.key}
+                    for key, value in file_keys.items()
+                }
+            if file_meta is not None:
+                content["fileMeta"] = file_meta
+            message_id = uuid.uuid4().hex
+            ciphertext, payload = encrypt_content(
+                content,
+                devices,
+                **self._encryption_options(chat_id, message_id),
+            )
             raw = self._request(
                 "POST",
                 "/api/bot-api/sendMessage",
                 {
+                    "id": message_id,
                     "chat_id": chat_id,
                     "text": ciphertext,
                     "encrypted": True,
                     "encrypted_payload": payload,
+                    "files": [{"id": file_id} for file_id in files] if files else None,
                 },
             )
             message = _message(raw)
@@ -154,9 +296,29 @@ class BotClient:
 
         self._reject_plaintext_e2ee()
         body: dict[str, Any] = {"chat_id": chat_id, "text": text}
+        if files:
+            body["files"] = [{"id": file_id} for file_id in files]
+        if location is not None:
+            body["location"] = location
         if reply_markup is not None:
             body["reply_markup"] = reply_markup
         return _message(self._request("POST", "/api/bot-api/sendMessage", body))
+
+    def send_encrypted_file(
+        self,
+        chat_id: str,
+        data: bytes,
+        filename: str,
+        mime_type: str = "application/octet-stream",
+        caption: str = "",
+    ) -> BotMessage:
+        if self._require_mode() != "e2ee":
+            raise BotAPIError("send_encrypted_file requires an e2ee bot")
+        return self.send(
+            chat_id,
+            caption,
+            files=[{"data": data, "name": filename, "mime_type": mime_type}],
+        )
 
     def edit_message_text(
         self,
@@ -165,8 +327,17 @@ class BotClient:
         text: str,
         *,
         reply_markup: dict[str, Any] | None = None,
+        files: list[str] | None = None,
+        location: dict[str, float] | None = None,
+        file_keys: dict[str, FileKey] | None = None,
+        file_meta: dict[str, Any] | None = None,
     ) -> BotMessage:
-        if self.encryption_key is not None:
+        if files or location is not None or file_keys or file_meta:
+            raise BotAPIError("edit_message_text does not support files or location")
+        e2ee = self._require_mode() == "e2ee"
+        if e2ee:
+            if self.encryption_key is None:
+                raise BotAPIError("bot is in e2ee mode; an encryption key is required")
             user_id = self._chat_users.get(chat_id)
             if user_id is None:
                 raise BotAPIError("unknown chat user for e2ee edit")
@@ -177,7 +348,11 @@ class BotClient:
             content: dict[str, Any] = {"text": text}
             if markup is not None:
                 content["replyMarkup"] = markup
-            ciphertext, payload = encrypt_content(content, devices)
+            ciphertext, payload = encrypt_content(
+                content,
+                devices,
+                **self._encryption_options(chat_id, message_id),
+            )
             raw = self._request(
                 "POST",
                 "/api/bot-api/editMessageText",
@@ -240,15 +415,20 @@ class BotClient:
         if text is not None:
             body["text"] = text
         if (
-            self.encryption_key is not None
+            self._require_mode() == "e2ee"
             and text is not None
             and text != ""
         ):
-            user_id = self._callback_users.get(callback_query_id)
-            if user_id is None:
+            context = self._callback_contexts.get(callback_query_id)
+            if context is None:
                 raise BotAPIError("unknown callback user for e2ee answer")
+            chat_id, message_id, user_id = context
             devices = self.get_user_device_keys(user_id)
-            ciphertext, payload = encrypt_content({"text": text}, devices)
+            ciphertext, payload = encrypt_content(
+                {"text": text},
+                devices,
+                **self._encryption_options(chat_id, message_id),
+            )
             body["text"] = ciphertext
             body["encrypted"] = True
             body["encrypted_payload"] = payload
@@ -259,9 +439,14 @@ class BotClient:
         data: bytes,
         filename: str,
         mime_type: str = "application/octet-stream",
+        *,
+        encrypted: bool = False,
+        plaintext_hash: str | None = None,
     ) -> BotFile:
-        if self.encryption_key is not None or self._require_mode() == "e2ee":
-            raise BotAPIError("encrypted bot files are not supported")
+        if self._require_mode() == "e2ee" and not encrypted:
+            raise BotAPIError("encrypted upload is required in e2ee mode")
+        if encrypted and not plaintext_hash:
+            raise BotAPIError("plaintext hash is required for encrypted uploads")
         boundary = f"----fastchat{uuid.uuid4().hex}"
         safe_name = filename.replace('"', "").replace("\r", "").replace("\n", "")
         mime_type = mime_type.replace("\r", "").replace("\n", "")
@@ -269,11 +454,16 @@ class BotClient:
             mime_type = (
                 mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
             )
+        extra = ""
+        if encrypted:
+            extra += f'--{boundary}\r\nContent-Disposition: form-data; name="encrypted"\r\n\r\ntrue\r\n'
+        if plaintext_hash:
+            extra += f'--{boundary}\r\nContent-Disposition: form-data; name="hash"\r\n\r\n{plaintext_hash}\r\n'
         body = (
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'
             f"Content-Type: {mime_type}\r\n\r\n"
-        ).encode() + data + f"\r\n--{boundary}--\r\n".encode()
+        ).encode() + data + f"\r\n{extra}--{boundary}--\r\n".encode()
         raw = self._request(
             "POST",
             "/api/bot-api/uploadFile",
@@ -292,12 +482,20 @@ class BotClient:
     def send_file(
         self,
         chat_id: str,
-        file_id: str,
+        file: str | bytes,
         caption: str | None = None,
+        filename: str = "file",
+        mime_type: str = "application/octet-stream",
     ) -> BotMessage:
-        if self.encryption_key is not None or self._require_mode() == "e2ee":
-            raise BotAPIError("encrypted bot files are not supported")
-        body: dict[str, Any] = {"chat_id": chat_id, "file_id": file_id}
+        if isinstance(file, bytes):
+            return self.send(
+                chat_id,
+                caption or "",
+                files=[{"data": file, "name": filename, "mime_type": mime_type}],
+            )
+        if self._require_mode() == "e2ee":
+            raise BotAPIError("send_file requires raw file data in e2ee mode")
+        body: dict[str, Any] = {"chat_id": chat_id, "file_id": file}
         if caption:
             body["caption"] = caption
         return _message(self._request("POST", "/api/bot-api/sendFile", body))
@@ -308,14 +506,10 @@ class BotClient:
         latitude: float,
         longitude: float,
     ) -> BotMessage:
-        if self.encryption_key is not None or self._require_mode() == "e2ee":
-            raise BotAPIError("encrypted bot locations are not supported")
-        return _message(
-            self._request(
-                "POST",
-                "/api/bot-api/sendLocation",
-                {"chat_id": chat_id, "latitude": latitude, "longitude": longitude},
-            )
+        return self.send(
+            chat_id,
+            "",
+            location={"lat": latitude, "lng": longitude},
         )
 
     def download_file(
@@ -324,8 +518,6 @@ class BotClient:
         *,
         max_bytes: int = 50 * 1024 * 1024,
     ) -> bytes:
-        if self.encryption_key is not None or self._require_mode() == "e2ee":
-            raise BotAPIError("encrypted bot files are not supported")
         return self._request(
             "GET",
             f"/api/bot-api/files/{urllib.parse.quote(file_id)}",
@@ -384,6 +576,8 @@ class BotClient:
             if not message.from_user.is_bot:
                 self._chat_users[message.chat_id] = message.from_user.id
             if message.encrypted:
+                message.location = None
+                message.reply_markup = None
                 if self.encryption_key is None or not message.encrypted_payload:
                     message.undecryptable = True
                     message.text = "[encrypted message]"
@@ -394,12 +588,49 @@ class BotClient:
                             message.encrypted_payload,
                             self._bot_id or self.get_me().id,
                             self.encryption_key,
+                            {
+                                "chatId": message.chat_id,
+                                "messageId": message.message_id,
+                                "fromId": message.from_user.id,
+                            },
                         )
                         message.text = str(content.get("text", ""))
                         markup = content.get("replyMarkup")
                         message.reply_markup = (
                             markup if isinstance(markup, dict) else None
                         )
+                        location = content.get("location")
+                        if isinstance(location, dict):
+                            try:
+                                message.location = BotLocation(
+                                    float(location["lat"]), float(location["lng"])
+                                )
+                            except (KeyError, TypeError, ValueError):
+                                pass
+                        if isinstance(content.get("fileKeys"), dict):
+                            message.file_keys = {
+                                str(key): FileKey(
+                                    nonce=str(value["nonce"]),
+                                    key=str(value["key"]),
+                                )
+                                for key, value in content["fileKeys"].items()
+                                if isinstance(value, dict)
+                                and "nonce" in value
+                                and "key" in value
+                            }
+                        if isinstance(content.get("fileMeta"), dict):
+                            message.file_meta = content["fileMeta"]
+                            message.files = [
+                                file
+                                for file in message.files
+                                if file.hash in message.file_meta
+                            ]
+                            for file in message.files:
+                                meta = message.file_meta.get(file.hash)
+                                if isinstance(meta, dict):
+                                    file.mime_type = str(meta.get("mimeType", file.mime_type))
+                                    file.original_name = str(meta.get("name", file.original_name))
+                                    file.size = int(meta.get("size", file.size))
                     except Exception:
                         message.undecryptable = True
                         message.text = "[encrypted message]"
@@ -414,7 +645,11 @@ class BotClient:
                 chat_id=str(callback_raw.get("chat_id", "")),
                 data=str(callback_raw.get("data", "")),
             )
-            self._callback_users[callback.id] = callback.from_user.id
+            self._callback_contexts[callback.id] = (
+                callback.chat_id,
+                callback.message_id,
+                callback.from_user.id,
+            )
             self._chat_users[callback.chat_id] = callback.from_user.id
             if self.encryption_key is not None:
                 try:

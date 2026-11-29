@@ -3,7 +3,11 @@ import {
 	decryptCallbackData,
 	encryptBotReply,
 	encryptCallbackData,
+	encryptFileBytes,
 	generateEncryptionKeyPair,
+	generateFileKey,
+	generateSigningKeyPair,
+	hashBytes,
 	type EncryptionKeyPair,
 } from "./crypto.js";
 
@@ -54,6 +58,8 @@ export interface BotMessage {
 	replyMarkup?: InlineKeyboardMarkup;
 	encrypted?: boolean;
 	encryptedPayload?: string;
+	fileKeys?: Record<string, import("./crypto.js").FileKey>;
+	fileMeta?: Record<string, import("./crypto.js").FileMeta>;
 	files?: BotFile[];
 	location?: BotLocation;
 	undecryptable?: boolean;
@@ -74,8 +80,25 @@ export interface BotUpdate {
 	callbackQuery?: BotCallbackQuery;
 }
 
+export interface BotFileInput {
+	data: Uint8Array | ArrayBuffer | Blob;
+	name: string;
+	mimeType?: string;
+}
+
+export interface BotSendInput {
+	text?: string;
+	files?: BotFileInput[];
+	location?: { lat: number; lng: number };
+	replyMarkup?: InlineKeyboardMarkup;
+}
+
 export interface SendMessageOptions {
 	replyMarkup?: InlineKeyboardMarkup;
+	files?: string[];
+	location?: { lat: number; lng: number };
+	fileKeys?: Record<string, import("./crypto.js").FileKey>;
+	fileMeta?: Record<string, import("./crypto.js").FileMeta>;
 }
 
 export interface BotClientOptions {
@@ -83,6 +106,7 @@ export interface BotClientOptions {
 	baseUrl?: string;
 	fetch?: typeof fetch;
 	encryptionKey?: EncryptionKeyPair;
+	identityKey?: EncryptionKeyPair;
 	initialOffset?: number;
 	onOffset?: (offset: number) => void;
 	mode?: "server" | "e2ee";
@@ -91,6 +115,16 @@ export interface BotClientOptions {
 export interface UserDeviceKey {
 	id: string;
 	publicKey: string;
+	keyVersion?: number;
+}
+
+export interface BotE2EEKeys {
+	encryptionKey: EncryptionKeyPair;
+	identityKey: EncryptionKeyPair;
+	/** @deprecated Compatibility alias for the encryption pair. */
+	publicKey: string;
+	/** @deprecated Compatibility alias for the encryption pair. */
+	privateKey: string;
 }
 
 export class BotApiError extends Error {
@@ -162,17 +196,25 @@ export class BotClient {
 	private controller: AbortController | null = null;
 	private offset: number;
 	private encryptionKey?: EncryptionKeyPair;
+	private pendingE2EEKeys?: BotE2EEKeys;
+	private identityKey?: EncryptionKeyPair;
+	private botID?: string;
 	private mode?: "server" | "e2ee";
 	private modeCheckedAt = 0;
 	private readonly onOffset?: (offset: number) => void;
 	private chatUsers = new Map<string, string>();
-	private callbackUsers = new Map<string, string>();
+
+	private callbackContexts = new Map<
+		string,
+		{ chatId: string; messageId: string; fromId: string }
+	>();
 
 	constructor(options: BotClientOptions) {
 		this.token = options.token;
 		this.baseUrl = (options.baseUrl ?? "http://localhost:8080").replace(/\/$/, "");
 		this.fetchImpl = options.fetch ?? globalThis.fetch;
 		this.encryptionKey = options.encryptionKey;
+		this.identityKey = options.identityKey;
 		this.offset = options.initialOffset ?? 0;
 		this.onOffset = options.onOffset;
 		this.mode = options.mode;
@@ -192,6 +234,7 @@ export class BotClient {
 	async getMe(): Promise<BotUser> {
 		const user = toUser(await this.request<RawUser>("GET", "/api/bot-api/getMe"));
 		this.mode = user.encryptionMode;
+		this.botID = user.id;
 		return user;
 	}
 
@@ -214,6 +257,37 @@ export class BotClient {
 		return Promise.all(raw.map((update) => this.toUpdate(update)));
 	}
 
+	private async botEncryptionKeys(binding: {
+		chatId: string;
+		messageId: string;
+		fromId: string;
+	}): Promise<{
+		binding: { chatId: string; messageId: string; fromId: string };
+		encryptionKey: EncryptionKeyPair;
+		identityKey: EncryptionKeyPair;
+	}> {
+		if (this.encryptionKey === undefined || this.identityKey === undefined) {
+			throw new BotApiError(
+				"bot is in e2ee mode; encryption and identity keys are required",
+				0,
+				0,
+			);
+		}
+		if (this.botID === undefined) {
+			// The constructor may already know the mode from options and skip
+			// getMe(); E2EE sending still needs the bot's own id.
+			await this.getMe();
+		}
+		if (this.botID === undefined) {
+			throw new BotApiError("bot identity is not loaded; call getMe() first", 0, 0);
+		}
+		return {
+			binding: { ...binding, fromId: this.botID },
+			encryptionKey: this.encryptionKey,
+			identityKey: this.identityKey,
+		};
+	}
+
 	private async requireMode(): Promise<"server" | "e2ee"> {
 		if (this.mode === undefined || Date.now() - this.modeCheckedAt > 60_000) {
 			await this.getMe();
@@ -227,28 +301,92 @@ export class BotClient {
 		}
 	}
 
+	async send(chatId: string, input: BotSendInput): Promise<BotMessage> {
+		const mode = await this.requireMode();
+		const files = input.files ?? [];
+		const fileIDs: string[] = [];
+		const fileKeys: Record<string, import("./crypto.js").FileKey> = {};
+		const fileMeta: Record<string, import("./crypto.js").FileMeta> = {};
+		for (const file of files) {
+			const data = file.data instanceof Blob
+				? new Uint8Array(await file.data.arrayBuffer())
+				: file.data instanceof ArrayBuffer
+					? new Uint8Array(file.data)
+					: file.data;
+			const mimeType = file.mimeType ?? "application/octet-stream";
+			if (mode === "e2ee") {
+				const hash = await hashBytes(data);
+				const key = await generateFileKey();
+				const ciphertext = await encryptFileBytes(data, key);
+				const uploaded = await this.uploadFile(ciphertext, file.name, mimeType, {
+					encrypted: true,
+					hash,
+				});
+				fileIDs.push(uploaded.id);
+				fileKeys[hash] = key;
+				fileMeta[hash] = { mimeType, name: file.name, size: data.byteLength };
+			} else {
+				const uploaded = await this.uploadFile(data, file.name, mimeType);
+				fileIDs.push(uploaded.id);
+			}
+		}
+		return this.sendMessage(chatId, input.text ?? "", {
+			files: fileIDs,
+			location: input.location,
+			fileKeys: mode === "e2ee" ? fileKeys : undefined,
+			fileMeta: mode === "e2ee" ? fileMeta : undefined,
+			replyMarkup: input.replyMarkup,
+		});
+	}
+
 	async sendMessage(
 		chatId: string,
 		text: string,
 		options?: SendMessageOptions,
 	): Promise<BotMessage> {
-		if (this.encryptionKey !== undefined) {
+		const e2ee = (await this.requireMode()) === "e2ee";
+		if (e2ee) {
+			if (this.encryptionKey === undefined) {
+				throw new BotApiError("bot is in e2ee mode; an encryption key is required", 0, 0);
+			}
 			const userID = this.chatUsers.get(chatId);
-			if (userID === undefined) throw new Error("unknown chat user");
+			if (userID === undefined) {
+				// Proactive messages carry no user context, so the device keys
+				// to encrypt for are unknown. Keep the same error type as the
+				// rest of the Bot API instead of a bare Error.
+				throw new BotApiError(
+					"cannot send an E2EE message before receiving a message from this chat",
+					0,
+					0,
+				);
+			}
 			const devices = await this.getUserDeviceKeys(userID);
+			const messageId = randomMessageID();
 			const encrypted = await encryptBotReply(
 				text,
 				devices,
 				await this.encryptedMarkup(options?.replyMarkup),
+				{
+					location: options?.location,
+					fileKeys: options?.fileKeys,
+					fileMeta: options?.fileMeta,
+				},
+				await this.botEncryptionKeys({
+					chatId,
+					messageId,
+					fromId: userID,
+				}),
 			);
 			const raw = await this.request<RawMessage>(
 				"POST",
 				"/api/bot-api/sendMessage",
 				{
+					id: messageId,
 					chat_id: chatId,
 					text: encrypted.text,
 					encrypted: true,
 					encrypted_payload: encrypted.payload,
+					files: options?.files?.map((id) => ({ id })),
 				},
 			);
 			return { ...(await this.toMessage(raw, false)), text };
@@ -260,6 +398,8 @@ export class BotClient {
 			{
 				chat_id: chatId,
 				text,
+				files: options?.files?.map((id) => ({ id })),
+				location: options?.location,
 				reply_markup:
 					options?.replyMarkup === undefined
 						? undefined
@@ -283,14 +423,45 @@ export class BotClient {
 		text: string,
 		options?: SendMessageOptions,
 	): Promise<BotMessage> {
-		if (this.encryptionKey !== undefined) {
+		if (
+			(options?.files?.length ?? 0) > 0 ||
+			options?.location !== undefined ||
+			options?.fileKeys !== undefined ||
+			options?.fileMeta !== undefined
+		) {
+			throw new BotApiError("editMessageText does not support files or location", 0, 0);
+		}
+		const e2ee = (await this.requireMode()) === "e2ee";
+		if (e2ee) {
+			if (this.encryptionKey === undefined) {
+				throw new BotApiError("bot is in e2ee mode; an encryption key is required", 0, 0);
+			}
 			const userID = this.chatUsers.get(chatId);
-			if (userID === undefined) throw new Error("unknown chat user");
+			if (userID === undefined) {
+				// Proactive messages carry no user context, so the device keys
+				// to encrypt for are unknown. Keep the same error type as the
+				// rest of the Bot API instead of a bare Error.
+				throw new BotApiError(
+					"cannot send an E2EE message before receiving a message from this chat",
+					0,
+					0,
+				);
+			}
 			const devices = await this.getUserDeviceKeys(userID);
 			const encrypted = await encryptBotReply(
 				text,
 				devices,
 				await this.encryptedMarkup(options?.replyMarkup),
+				{
+					location: options?.location,
+					fileKeys: options?.fileKeys,
+					fileMeta: options?.fileMeta,
+				},
+				await this.botEncryptionKeys({
+					chatId,
+					messageId,
+					fromId: userID,
+				}),
 			);
 			const raw = await this.request<RawMessage>(
 				"POST",
@@ -301,6 +472,7 @@ export class BotClient {
 					text: encrypted.text,
 					encrypted: true,
 					encrypted_payload: encrypted.payload,
+					files: options?.files?.map((id) => ({ id })),
 				},
 			);
 			return { ...(await this.toMessage(raw, false)), text };
@@ -330,6 +502,22 @@ export class BotClient {
 		return toMessage(raw);
 	}
 
+	async sendEncryptedFile(
+		chatId: string,
+		data: Uint8Array,
+		filename: string,
+		mimeType = "application/octet-stream",
+		caption = "",
+	): Promise<BotMessage> {
+		if ((await this.requireMode()) !== "e2ee") {
+			throw new BotApiError("sendEncryptedFile requires an e2ee bot", 0, 0);
+		}
+		return this.send(chatId, {
+			text: caption,
+			files: [{ data, name: filename, mimeType }],
+		});
+	}
+
 	async deleteMessage(chatId: string, messageId: string): Promise<void> {
 		await this.request("POST", "/api/bot-api/deleteMessage", {
 			chat_id: chatId,
@@ -342,13 +530,22 @@ export class BotClient {
 		data: Uint8Array | ArrayBuffer | Blob,
 		filename: string,
 		mimeType = "application/octet-stream",
+		options?: { encrypted?: boolean; hash?: string },
 	): Promise<BotFile> {
-		if (this.encryptionKey !== undefined || (await this.requireMode()) === "e2ee") {
-			throw new Error("encrypted bot files are not supported");
+		if (
+			(await this.requireMode()) === "e2ee" &&
+			options?.encrypted !== true
+		) {
+			throw new Error("encrypted upload is required in e2ee mode");
+		}
+		if (options?.encrypted === true && options.hash === undefined) {
+			throw new Error("plaintext hash is required for encrypted uploads");
 		}
 		const form = new FormData();
 		const blob = data instanceof Blob ? data : new Blob([data as BlobPart], { type: mimeType });
 		form.append("file", blob, filename);
+		if (options?.encrypted === true) form.append("encrypted", "true");
+		if (options?.hash !== undefined) form.append("hash", options.hash);
 		const response = await this.fetchImpl(`${this.baseUrl}/api/bot-api/uploadFile`, {
 			method: "POST",
 			headers: { Authorization: `Bearer ${this.token}` },
@@ -360,9 +557,6 @@ export class BotClient {
 	}
 
 	async downloadFile(fileId: string, maxBytes = 50 * 1024 * 1024): Promise<ArrayBuffer> {
-		if (this.encryptionKey !== undefined || (await this.requireMode()) === "e2ee") {
-			throw new Error("encrypted bot files are not supported");
-		}
 		const response = await this.fetchImpl(
 			`${this.baseUrl}/api/bot-api/files/${encodeURIComponent(fileId)}`,
 			{ headers: { Authorization: `Bearer ${this.token}` } },
@@ -375,16 +569,19 @@ export class BotClient {
 
 	async sendFile(
 		chatId: string,
-		fileId: string,
+		file: string | BotFileInput,
 		caption?: string,
 	): Promise<BotMessage> {
-		if (this.encryptionKey !== undefined || (await this.requireMode()) === "e2ee") {
-			throw new Error("encrypted bot files are not supported");
+		if (typeof file !== "string") {
+			return this.send(chatId, { text: caption ?? "", files: [file] });
+		}
+		if ((await this.requireMode()) === "e2ee") {
+			throw new Error("sendFile requires raw file data in e2ee mode");
 		}
 		const raw = await this.request<RawMessage>(
 			"POST",
 			"/api/bot-api/sendFile",
-			{ chat_id: chatId, file_id: fileId, caption },
+			{ chat_id: chatId, file_id: file, caption },
 		);
 		return toMessage(raw);
 	}
@@ -394,15 +591,7 @@ export class BotClient {
 		latitude: number,
 		longitude: number,
 	): Promise<BotMessage> {
-		if (this.encryptionKey !== undefined || (await this.requireMode()) === "e2ee") {
-			throw new Error("encrypted bot locations are not supported");
-		}
-		const raw = await this.request<RawMessage>(
-			"POST",
-			"/api/bot-api/sendLocation",
-			{ chat_id: chatId, latitude, longitude },
-		);
-		return toMessage(raw);
+		return this.send(chatId, { text: "", location: { lat: latitude, lng: longitude } });
 	}
 
 	async getChat(chatId: string): Promise<BotChat> {
@@ -423,11 +612,22 @@ export class BotClient {
 		text?: string,
 		showAlert = false,
 	): Promise<void> {
-		if (this.encryptionKey !== undefined && text !== undefined && text !== "") {
-			const userID = this.callbackUsers.get(callbackQueryId);
-			if (userID === undefined) throw new Error("unknown callback user");
-			const devices = await this.getUserDeviceKeys(userID);
-			const encrypted = await encryptBotReply(text, devices);
+		const mode = await this.requireMode();
+		if (mode === "e2ee" && text !== undefined && text !== "") {
+			const context = this.callbackContexts.get(callbackQueryId);
+			if (context === undefined) throw new BotApiError("unknown callback user", 0, 0);
+			const devices = await this.getUserDeviceKeys(context.fromId);
+			const encrypted = await encryptBotReply(
+				text,
+				devices,
+				undefined,
+				undefined,
+				await this.botEncryptionKeys({
+					chatId: context.chatId,
+					messageId: context.messageId,
+					fromId: context.fromId,
+				}),
+			);
 			await this.request("POST", "/api/bot-api/answerCallbackQuery", {
 				callback_query_id: callbackQueryId,
 				text: encrypted.text,
@@ -445,14 +645,29 @@ export class BotClient {
 		});
 	}
 
-	async enableE2EE(): Promise<EncryptionKeyPair> {
-		const key = await generateEncryptionKeyPair();
+	async enableE2EE(): Promise<BotE2EEKeys> {
+		// Reuse keys from a previous attempt: if the PUT was applied but its
+		// response was lost, regenerating would hit "identity already set".
+		const encryptionKey =
+			this.pendingE2EEKeys?.encryptionKey ?? (await generateEncryptionKeyPair());
+		const identityKey =
+			this.pendingE2EEKeys?.identityKey ?? (await generateSigningKeyPair());
+		const keys: BotE2EEKeys = {
+			encryptionKey,
+			identityKey,
+			publicKey: encryptionKey.publicKey,
+			privateKey: encryptionKey.privateKey,
+		};
+		this.pendingE2EEKeys = keys;
+		this.encryptionKey = encryptionKey;
+		this.identityKey = identityKey;
 		await this.request("PUT", "/api/bot-api/encryption-key", {
-			publicKey: key.publicKey,
+			publicKey: encryptionKey.publicKey,
+			identityPublicKey: identityKey.publicKey,
 		});
-		this.encryptionKey = key;
+		this.pendingE2EEKeys = undefined;
 		this.mode = "e2ee";
-		return key;
+		return keys;
 	}
 
 	private async encryptedMarkup(
@@ -481,14 +696,15 @@ export class BotClient {
 	}
 
 	async getUserDeviceKeys(userID: string): Promise<UserDeviceKey[]> {
+		type RawDevice = { id: string; publicKey: string; keyVersion?: number };
 		const result = await this.request<
-			| Array<{ id: string; publicKey: string }>
-			| { devices: Array<{ id: string; publicKey: string }> }
+			RawDevice[] | { devices: RawDevice[] }
 		>("POST", "/api/bot-api/getUserDeviceKeys", { userId: userID });
 		const devices = Array.isArray(result) ? result : result.devices;
 		return devices.map((device) => ({
 			id: device.id,
 			publicKey: device.publicKey,
+			keyVersion: device.keyVersion ?? 1,
 		}));
 	}
 
@@ -575,7 +791,11 @@ export class BotClient {
 				data,
 				undecryptable,
 			};
-			this.callbackUsers.set(callbackQuery.id, callbackQuery.from.id);
+			this.callbackContexts.set(callbackQuery.id, {
+				chatId: callbackQuery.chatId,
+				messageId: callbackQuery.messageId,
+				fromId: callbackQuery.from.id,
+			});
 			this.chatUsers.set(callbackQuery.chatId, callbackQuery.from.id);
 		}
 		return { updateId: raw.update_id, message, callbackQuery };
@@ -593,9 +813,45 @@ export class BotClient {
 		}
 		if (decrypt && this.encryptionKey !== undefined && raw.encrypted === true && raw.encrypted_payload !== undefined) {
 			try {
-				const me = await this.getMe();
-				const content = await decryptBotMessage(raw.text, raw.encrypted_payload, me.id ?? "", this.encryptionKey);
+				const botID = this.botID ?? (await this.getMe()).id ?? "";
+				const content = await decryptBotMessage(
+					raw.text,
+					raw.encrypted_payload,
+					botID,
+					this.encryptionKey,
+					{
+						chatId: raw.chat_id,
+						messageId: raw.message_id,
+						fromId: raw.from.id,
+					},
+				);
 				base.text = typeof content.text === "string" ? content.text : "";
+				base.location = content.location;
+				base.fileKeys = content.fileKeys;
+				base.fileMeta = content.fileMeta;
+				base.files = (raw.files ?? [])
+					.filter(
+						(file) =>
+							file.hash !== undefined &&
+							content.fileMeta !== undefined &&
+							Object.hasOwn(content.fileMeta, file.hash),
+					)
+					.map((file) => {
+					const meta =
+						file.hash !== undefined &&
+						content.fileMeta !== undefined &&
+						Object.hasOwn(content.fileMeta, file.hash)
+							? content.fileMeta[file.hash]
+							: undefined;
+					return meta === undefined
+						? file
+						: {
+								...file,
+								mimeType: meta.mimeType,
+								originalName: meta.name,
+								size: meta.size,
+							};
+				});
 				const markup = content.replyMarkup;
 				if (markup !== undefined && markup !== null && typeof markup === "object") {
 					const rows = (markup as { inline_keyboard?: unknown }).inline_keyboard;
@@ -659,6 +915,10 @@ export class BotClient {
 	}
 }
 
+function randomMessageID(): string {
+	return globalThis.crypto.randomUUID().replace(/-/g, "");
+}
+
 function toUser(raw: RawUser): BotUser {
 	return {
 		id: raw.id,
@@ -702,23 +962,31 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 			resolve();
 			return;
 		}
-		const timer = setTimeout(resolve, ms);
-		signal?.addEventListener(
-			"abort",
-			() => {
-				clearTimeout(timer);
-				resolve();
-			},
-			{ once: true },
-		);
+		let settled = false;
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		};
+		const timer = setTimeout(finish, ms);
+		const onAbort = () => finish();
+		signal?.addEventListener("abort", onAbort, { once: true });
 	});
 }
 
 export {
 	decryptBotMessage,
 	decryptCallbackData,
+	decryptFileBytes,
 	encryptBotReply,
 	encryptCallbackData,
+	encryptFileBytes,
 	generateEncryptionKeyPair,
+	generateFileKey,
+	generateSigningKeyPair,
+	hashBytes,
 } from "./crypto.js";
+export type { FileKey, FileMeta } from "./crypto.js";
 export type { EncryptionKeyPair } from "./crypto.js";

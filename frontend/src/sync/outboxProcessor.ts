@@ -1,35 +1,106 @@
-import { deleteMessage, editMessage, sendMessage, uploadFile } from "../api.ts";
+import {
+	addMessageReaction,
+	deleteMessage,
+	editMessage,
+	markMessagesRead,
+	pinMessage,
+	removeMessageReaction,
+	sendMessage,
+	unpinMessage,
+	uploadFile,
+} from "../api.ts";
+import { chatsRepo } from "../db/chatsRepo.ts";
+import { getActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
-import type { OutboxOp, OutboxOpEdit, OutboxOpSend } from "../db/schema.ts";
+import type {
+	OutboxOp,
+	OutboxOpEdit,
+	OutboxOpPin,
+	OutboxOpSend,
+} from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
+import { isLocallyTombstoned } from "./deltaApplier.ts";
 
 const RETRY_AFTER_REGEX = /retry-after:(.+)/;
 
 const HTTP_STATUS_RE = /^http (\d{3})\b/;
 
-export async function processOutbox(token: string): Promise<void> {
+// OutboxResult tells the caller whether the queue drained. A transient
+// failure pauses it and carries the server's Retry-After. The caller owns the
+// retry timer: sleeping inside the sync Web Lock would block every tab.
+export interface OutboxResult {
+	completed: boolean;
+	retryAfterMs: number | null;
+}
+
+export async function processOutbox(token: string): Promise<OutboxResult> {
+	// Every write below resolves the active database lazily. Pin the account
+	// for this run and abort before a store call once it changes, so ops,
+	// statuses and uploadedFileIds never land in another account's DB.
+	const accountKey = getActiveAccountKey();
+	ensureAccount(accountKey);
+	await reconcileOrphanedSends(accountKey);
 	const ops = await outboxRepo.list();
+	ensureAccount(accountKey);
 
 	for (const op of ops) {
 		if (op.status === "failed") continue;
 
 		try {
-			await runOp(op, token);
+			ensureAccount(accountKey);
+			await runOp(op, token, accountKey);
+			ensureAccount(accountKey);
 		} catch (err) {
+			// An expired session is not a property of the queued operation:
+			// fail it only if the server rejected the operation itself. The
+			// caller re-authenticates and the queue survives.
+			if (isUnauthorized(err)) throw err;
 			if (isTransient(err)) {
-				// Respect Retry-After headers (e.g. 429 rate limiting) by
-				// backing off before the next sync tick. Default fallback
-				// is handled by syncEngine's own debounce.
-				const retryAfterMs = extractRetryAfterMs(err);
-				if (retryAfterMs !== null) {
-					await delay(retryAfterMs);
-				}
-				return;
+				return {
+					completed: false,
+					retryAfterMs: extractRetryAfterMs(err),
+				};
 			}
+			ensureAccount(accountKey);
 			await failOp(op, err);
 		}
+	}
+
+	return { completed: true, retryAfterMs: null };
+}
+
+function ensureAccount(accountKey: string | null): void {
+	if (getActiveAccountKey() !== accountKey) {
+		throw new Error("sync account changed");
+	}
+}
+
+// A crash between the local row write and outboxRepo.enqueue leaves a bubble
+// stuck in "sending" with no operation that could ever finish it. Rows older
+// than the grace period (the write and the enqueue are milliseconds apart) are
+// marked failed so the UI offers retry/cancel instead of spinning forever.
+const ORPHAN_SEND_GRACE_MS = 30_000;
+
+async function reconcileOrphanedSends(
+	accountKey: string | null,
+): Promise<void> {
+	const queued = await messagesRepo.getPending();
+	if (queued.length === 0) return;
+	const ops = await outboxRepo.list();
+	const pendingSendIds = new Set(
+		ops.flatMap((o) => (o.kind === "send" ? [o.msgId] : [])),
+	);
+	const cutoff = Date.now() - ORPHAN_SEND_GRACE_MS;
+	for (const message of queued) {
+		if (pendingSendIds.has(message.id)) continue;
+		const updatedAt = new Date(
+			message._updatedAt ?? message.createdAt,
+		).getTime();
+		if (Number.isNaN(updatedAt) || updatedAt > cutoff) continue;
+		ensureAccount(accountKey);
+		await messagesRepo.markStatus(message.chatId, message.id, "failed");
 	}
 }
 
@@ -58,29 +129,66 @@ export function extractRetryAfterMs(err: unknown): number | null {
 	return null;
 }
 
-function delay(ms: number): Promise<void> {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function runOp(op: OutboxOp, token: string): Promise<void> {
+async function runOp(
+	op: OutboxOp,
+	token: string,
+	accountKey: string | null,
+): Promise<void> {
 	switch (op.kind) {
 		case "send":
-			await runSend(op, token);
+			await runSend(op, token, accountKey);
 			return;
 		case "edit":
-			await runEdit(op, token);
+			await runEdit(op, token, accountKey);
 			return;
 		case "delete":
-			await runDelete(op, token);
+			await runDelete(op, token, accountKey);
+			return;
+		case "reaction":
+			if (op.action === "add") {
+				await addMessageReaction(token, op.chatId, op.messageId, op.emoji);
+			} else {
+				await removeMessageReaction(token, op.chatId, op.messageId, op.emoji);
+			}
+			await outboxRepo.remove(op.opId);
+			return;
+		case "pin":
+			if (op.pinned) await pinMessage(token, op.chatId, op.messageId);
+			else await unpinMessage(token, op.chatId, op.messageId);
+			await outboxRepo.remove(op.opId);
+			return;
+		case "read":
+			await markMessagesRead(token, op.chatId, op.messageIds);
+			await outboxRepo.remove(op.opId);
 			return;
 	}
 }
 
-async function runSend(op: OutboxOpSend, token: string): Promise<void> {
+async function runSend(
+	op: OutboxOpSend,
+	token: string,
+	accountKey: string | null,
+): Promise<void> {
+	// A tombstone applied while this send waited in the queue deletes the
+	// message; sending it now would recreate it server-side and revive it for
+	// everyone. Drop the operation together with its staged blobs.
+	if (isLocallyTombstoned(op.msgId)) {
+		if (op.pendingFileClientIds.length > 0) {
+			await pendingBlobsRepo.deleteMany(op.pendingFileClientIds);
+		}
+		if (op.threadId !== undefined) {
+			await threadMessagesRepo.applyDelete(op.threadId, op.msgId);
+		} else {
+			await messagesRepo.applyDelete(op.chatId, op.msgId);
+		}
+		await outboxRepo.remove(op.opId);
+		return;
+	}
 	const uploadedIDs = await uploadPendingFiles(
 		op.pendingFileClientIds,
 		token,
 		op,
+		accountKey,
 	);
 
 	// fileHashes are files already on the server (matched by plaintext hash).
@@ -98,6 +206,7 @@ async function runSend(op: OutboxOpSend, token: string): Promise<void> {
 			encrypted: op.encrypted,
 			encryptedPayload: op.encryptedPayload,
 		});
+		ensureAccount(accountKey);
 		await threadMessagesRepo.markStatus(op.threadId, op.msgId, "sent");
 	} else {
 		await sendMessage(token, {
@@ -111,6 +220,7 @@ async function runSend(op: OutboxOpSend, token: string): Promise<void> {
 			encrypted: op.encrypted,
 			encryptedPayload: op.encryptedPayload,
 		});
+		ensureAccount(accountKey);
 		await messagesRepo.markStatus(op.chatId, op.msgId, "sent");
 	}
 
@@ -120,16 +230,63 @@ async function runSend(op: OutboxOpSend, token: string): Promise<void> {
 	await outboxRepo.remove(op.opId);
 }
 
-async function runEdit(op: OutboxOpEdit, token: string): Promise<void> {
-	const uploaded = await uploadPendingFiles(op.pendingFileClientIds, token, op);
+async function runEdit(
+	op: OutboxOpEdit,
+	token: string,
+	accountKey: string | null,
+): Promise<void> {
+	// An edit of a message whose send is still queued or failed cannot
+	// succeed: the server has no row to edit and would 404. Leave the edit
+	// queued — a later tick runs it after a successful send — instead of
+	// dropping it or deleting the delivered message.
+	const pending = await outboxRepo.list();
+	if (pending.some((o) => o.kind === "send" && o.msgId === op.messageId)) {
+		return;
+	}
+	try {
+		await pushEdit(op, token, accountKey);
+	} catch (err) {
+		if (!isNotFound(err)) throw err;
+		await dropEditOfDeletedMessage(op);
+	}
+}
+
+// The message was deleted on another device while this edit waited in the
+// queue, so the edit can never be applied. The row itself is left alone: the
+// server tombstone (delta or SSE) is the only confirmation that the message is
+// gone, and removing it locally here would hide a live message until the next
+// sync.
+async function dropEditOfDeletedMessage(op: OutboxOpEdit): Promise<void> {
+	if (op.pendingFileClientIds.length > 0) {
+		await pendingBlobsRepo.deleteMany(op.pendingFileClientIds);
+	}
+	if (op.threadId !== undefined) {
+		await threadMessagesRepo.markStatus(op.threadId, op.messageId, "sent");
+	} else {
+		await messagesRepo.markStatus(op.chatId, op.messageId, "sent");
+	}
+	await outboxRepo.remove(op.opId);
+}
+
+async function pushEdit(
+	op: OutboxOpEdit,
+	token: string,
+	accountKey: string | null,
+): Promise<void> {
+	const uploaded = await uploadPendingFiles(
+		op.pendingFileClientIds,
+		token,
+		op,
+		accountKey,
+	);
 
 	let fileIDs: string[] | undefined;
-	if (uploaded.length > 0) {
-		fileIDs = uploaded;
-	} else if (op.keptFileIds.length > 0) {
-		fileIDs = op.keptFileIds;
-	} else {
-		fileIDs = undefined;
+	if (
+		uploaded.length > 0 ||
+		op.keptFileIds.length > 0 ||
+		op.filesToRemove.length > 0
+	) {
+		fileIDs = [...op.keptFileIds, ...uploaded];
 	}
 
 	if (op.threadId !== undefined) {
@@ -144,6 +301,7 @@ async function runEdit(op: OutboxOpEdit, token: string): Promise<void> {
 			encrypted: op.encrypted,
 			encryptedPayload: op.encryptedPayload,
 		});
+		ensureAccount(accountKey);
 		await threadMessagesRepo.markStatus(op.threadId, op.messageId, "sent");
 	} else {
 		await editMessage(token, {
@@ -156,6 +314,7 @@ async function runEdit(op: OutboxOpEdit, token: string): Promise<void> {
 			encrypted: op.encrypted,
 			encryptedPayload: op.encryptedPayload,
 		});
+		ensureAccount(accountKey);
 		await messagesRepo.markStatus(op.chatId, op.messageId, "sent");
 	}
 
@@ -168,6 +327,7 @@ async function runEdit(op: OutboxOpEdit, token: string): Promise<void> {
 async function runDelete(
 	op: Extract<OutboxOp, { kind: "delete" }>,
 	token: string,
+	accountKey: string | null,
 ): Promise<void> {
 	try {
 		// Thread messages are addressed by their real chat too: the server
@@ -176,6 +336,7 @@ async function runDelete(
 		await deleteMessage(token, op.chatId, op.messageId);
 	} catch (err) {
 		if (isNotFound(err)) {
+			ensureAccount(accountKey);
 			if (op.threadId !== undefined) {
 				await threadMessagesRepo.remove(op.threadId, op.messageId);
 			} else {
@@ -186,6 +347,7 @@ async function runDelete(
 		}
 		throw err;
 	}
+	ensureAccount(accountKey);
 	if (op.threadId !== undefined) {
 		await threadMessagesRepo.remove(op.threadId, op.messageId);
 	} else {
@@ -194,7 +356,40 @@ async function runDelete(
 	await outboxRepo.remove(op.opId);
 }
 
+// revertPin restores the optimistic pinned list of a chat. It is shared with
+// the delta applier: a tombstone that drops a queued pin must undo the same
+// optimistic entry.
+async function revertPin(op: OutboxOpPin): Promise<void> {
+	const chat = await chatsRepo.getById(op.chatId);
+	if (chat === undefined) return;
+
+	const current = chat.pinnedMessageIds ?? [];
+	const pinned =
+		op.previousPinned === true
+			? [op.messageId, ...current.filter((id) => id !== op.messageId)]
+			: current.filter((id) => id !== op.messageId);
+	await chatsRepo.upsert({ ...chat, pinnedMessageIds: pinned });
+}
+
 async function failOp(op: OutboxOp, _err: unknown): Promise<void> {
+	if (op.kind === "pin") {
+		await revertPin(op);
+	}
+	if (op.kind === "reaction") {
+		if (op.threadId !== undefined) {
+			await threadMessagesRepo.updateReactions(
+				op.threadId,
+				op.messageId,
+				op.previousReactions,
+			);
+		} else {
+			await messagesRepo.updateReactions(
+				op.chatId,
+				op.messageId,
+				op.previousReactions,
+			);
+		}
+	}
 	if (op.kind === "send" || op.kind === "edit") {
 		const chatId = op.chatId;
 		const messageId = op.kind === "send" ? op.msgId : op.messageId;
@@ -203,6 +398,13 @@ async function failOp(op: OutboxOp, _err: unknown): Promise<void> {
 		} else {
 			await messagesRepo.markStatus(chatId, messageId, "failed");
 		}
+	}
+	if (op.kind === "reaction" || op.kind === "pin" || op.kind === "read") {
+		// These are idempotent UI state changes with a bounded retry budget:
+		// once terminally rejected, drop them instead of retrying every
+		// reconnect forever. Optimistic state above is reverted first.
+		await outboxRepo.remove(op.opId);
+		return;
 	}
 	// A definitively failed delete keeps the local row: removing it locally
 	// while the server kept it resurrects the message as a ghost on the
@@ -214,6 +416,7 @@ async function uploadPendingFiles(
 	clientIds: string[],
 	token: string,
 	op: OutboxOpSend | OutboxOpEdit,
+	accountKey: string | null,
 ): Promise<string[]> {
 	// Resume from previously persisted uploads so a retry after a crash
 	// does not re-upload the same blobs and orphan them on the server.
@@ -249,10 +452,15 @@ async function uploadPendingFiles(
 		out.push(uploaded.id);
 		// Persist after every upload so a crash between uploads resumes
 		// instead of re-uploading.
+		ensureAccount(accountKey);
 		await outboxRepo.update({ ...op, uploadedFileIds: [...out] });
 	}
 
 	return out;
+}
+
+function isUnauthorized(err: unknown): boolean {
+	return err instanceof Error && err.message.toLowerCase() === "unauthorized";
 }
 
 function isTransient(err: unknown): boolean {

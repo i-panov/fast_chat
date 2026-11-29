@@ -9,11 +9,21 @@ type User struct {
 	Username    string `gorm:"column:username;uniqueIndex;not null" json:"username"`
 	DisplayName string `gorm:"not null;default:''"                  json:"displayName,omitempty"`
 	IsBot       bool   `gorm:"not null;default:false"               json:"isBot,omitempty"`
+	// IsAdmin grants the moderation endpoints. It is set from the server
+	// administrator list, never by the user itself.
+	IsAdmin bool `gorm:"not null;default:false" json:"isAdmin,omitempty"`
+	// Banned blocks authentication. Banning revokes every session of the
+	// account, so a stolen token dies with the ban.
+	Banned bool `gorm:"not null;default:false" json:"banned,omitempty"`
 	// Token is the plaintext token returned once by CreateUserWithSession.
 	// It is deliberately not persisted: sessions hold only the hash.
-	Token        string    `gorm:"-"                   json:"-"`
-	Online       bool      `gorm:"default:false"       json:"online"`
-	PublicKey    string    `gorm:"not null;default:''" json:"-"` // E2E X25519 public key (base64)
+	Token             string `gorm:"-"                   json:"-"`
+	Online            bool   `gorm:"default:false"       json:"online"`
+	PublicKey         string `gorm:"not null;default:''" json:"-"` // master E2E X25519 public key (base64)
+	IdentityPublicKey string `gorm:"not null;default:''" json:"-"` // master Ed25519 identity public key (base64)
+	// KeyVersion is the current version of the master encryption key. Old
+	// private keys stay in the password-encrypted backup.
+	KeyVersion   int       `gorm:"not null;default:1"  json:"-"`
 	KeyBackup    string    `gorm:"not null;default:''" json:"-"` // client-encrypted private key backup blob (base64)
 	KeyBackupAt  time.Time `gorm:"default:null"        json:"-"` // when the backup blob was last written
 	AvatarFileID string    `gorm:"default:''"          json:"-"` // profile avatar file
@@ -25,6 +35,7 @@ type PublicUser struct {
 	Nick        string `json:"nick"`
 	DisplayName string `json:"displayName,omitempty"`
 	IsBot       bool   `json:"isBot,omitempty"`
+	IsAdmin     bool   `json:"isAdmin,omitempty"`
 	Online      bool   `json:"online"`
 	AvatarURL   string `json:"avatarUrl,omitempty"`
 }
@@ -66,6 +77,14 @@ type Chat struct {
 	BotID string `gorm:"default:'';index" json:"botId,omitempty"`
 	// BotEncryptionMode is cached for remote bots; local bots resolve it live.
 	BotEncryptionMode string `gorm:"default:''" json:"botEncryptionMode,omitempty"`
+	// FederatedPeer is the authenticated peer of the current inbound action.
+	// It is not persisted; the transport sets it so service code can tell a
+	// direct peer action from a relayed one.
+	FederatedPeer string `gorm:"-" json:"-"`
+	// LocalChat marks the copy of a locally owned chat used for a peer action.
+	// RemoteServer is temporarily set to the peer for legacy author checks, so
+	// without this flag relay guards cannot tell it from a replica.
+	LocalChat bool `gorm:"-" json:"-"`
 }
 
 type ReplyToInfo struct {
@@ -97,8 +116,10 @@ type File struct {
 	UploadedBy string `gorm:"index;not null;default:''" json:"-"`
 	// RemoteServer is set on a metadata-only placeholder for a federated
 	// attachment. The bytes stay on that server and are proxied on demand.
-	RemoteServer string    `gorm:"not null;default:''" json:"-"`
-	CreatedAt    time.Time `gorm:"not null"            json:"createdAt"`
+	RemoteServer string `gorm:"not null;default:''" json:"-"`
+	// Encrypted marks a file whose bytes are ciphertext.
+	Encrypted bool      `gorm:"not null;default:false" json:"-"`
+	CreatedAt time.Time `gorm:"not null"               json:"createdAt"`
 }
 
 type MessageFile struct {
@@ -202,6 +223,17 @@ type MessageReaction struct {
 	CreatedAt time.Time `gorm:"not null"   json:"createdAt"`
 }
 
+// ReactionDeletion records that a user removed a reaction. The row is a
+// tombstone for federation catch-up: without it a peer that was offline when
+// the removal happened would keep showing the reaction forever. It is deleted
+// again when the same user adds that emoji back.
+type ReactionDeletion struct {
+	MessageID string    `gorm:"primaryKey" json:"messageId"`
+	UserID    string    `gorm:"primaryKey" json:"userId"`
+	Emoji     string    `gorm:"primaryKey" json:"emoji"`
+	RemovedAt time.Time `gorm:"not null"   json:"removedAt"`
+}
+
 // UserDevice is one E2EE device key. Phase B keys messages to the device,
 // not to the account: id is the stable device/session identifier.
 type UserDevice struct {
@@ -299,15 +331,18 @@ type FederationCursor struct {
 // Bot is the server-side profile of a bot user. The bot's username and
 // display name live in users; this row only holds ownership and credentials.
 type Bot struct {
-	UserID         string    `gorm:"primaryKey"                json:"id"` //nolint:tagliatelle // bot identity is exposed as id
-	OwnerID        string    `gorm:"index;not null"            json:"ownerId"`
-	TokenHash      string    `gorm:"uniqueIndex;not null"      json:"-"`
-	TokenPrefix    string    `gorm:"index;not null"            json:"-"`
-	EncryptionMode string    `gorm:"not null;default:'server'" json:"encryptionMode"`
-	IsActive       bool      `gorm:"not null;default:true"     json:"isActive"`
-	IsMaster       bool      `gorm:"not null;default:false"    json:"isMaster"`
-	CreatedAt      time.Time `gorm:"not null"                  json:"createdAt"`
-	UpdatedAt      time.Time `gorm:"not null"                  json:"updatedAt"`
+	UserID         string `gorm:"primaryKey"                json:"id"` //nolint:tagliatelle // bot identity is exposed as id
+	OwnerID        string `gorm:"index;not null"            json:"ownerId"`
+	TokenHash      string `gorm:"uniqueIndex;not null"      json:"-"`
+	TokenPrefix    string `gorm:"index;not null"            json:"-"`
+	EncryptionMode string `gorm:"not null;default:'server'" json:"encryptionMode"`
+	IsActive       bool   `gorm:"not null;default:true"     json:"isActive"`
+	IsMaster       bool   `gorm:"not null;default:false"    json:"isMaster"`
+	// DisabledByBan marks a bot that was active until its owner was banned,
+	// so unban can restore exactly those bots.
+	DisabledByBan bool      `gorm:"not null;default:false" json:"-"`
+	CreatedAt     time.Time `gorm:"not null"               json:"createdAt"`
+	UpdatedAt     time.Time `gorm:"not null"               json:"updatedAt"`
 }
 
 type BotChat struct {

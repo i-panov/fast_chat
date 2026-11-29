@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef } from "react";
 import { markMessagesRead } from "../api.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
+import { outboxRepo } from "../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import { extractRetryAfterMs } from "../sync/outboxProcessor.ts";
+import { scheduleSync } from "../sync/syncEngine.ts";
 import { useAuth } from "../useAuth.tsx";
 
 const DEBOUNCE_MS = 300;
+const CLIENT_ERROR_RE = /http 4\d\d/i;
+const RATE_LIMIT_RE = /http 429/i;
 const MAX_BATCH_SIZE = 50;
 
 interface UseMessageReadStatusesParams {
@@ -38,6 +42,27 @@ export function useMessageReadStatuses({
 			pendingRef.current.delete(id);
 		}
 
+		if (typeof navigator !== "undefined" && !navigator.onLine) {
+			await outboxRepo.enqueue({
+				kind: "read",
+				opId: crypto.randomUUID(),
+				chatId,
+				messageIds,
+				createdAt: new Date().toISOString(),
+				attempts: 0,
+			});
+			if (isInThread === true) {
+				await threadMessagesRepo.markAsRead(messageIds);
+			} else {
+				await messagesRepo.markAsRead(messageIds);
+			}
+			scheduleSync();
+			if (pendingRef.current.size > 0) {
+				scheduleFlushRef.current?.();
+			}
+			return;
+		}
+
 		try {
 			await markMessagesRead(token, chatId, messageIds);
 			if (isInThread === true) {
@@ -50,6 +75,12 @@ export function useMessageReadStatuses({
 				scheduleFlushRef.current?.();
 			}
 		} catch (err) {
+			const message = err instanceof Error ? err.message : "";
+			// A definitive client error (400/403/404, but not 429) will not
+			// succeed on retry: drop the ids instead of hammering the server.
+			if (CLIENT_ERROR_RE.test(message) && !RATE_LIMIT_RE.test(message)) {
+				return;
+			}
 			// Re-add failed messages to pending for retry
 			for (const id of messageIds) {
 				pendingRef.current.add(id);
@@ -61,7 +92,14 @@ export function useMessageReadStatuses({
 			const retryAfterMs = extractRetryAfterMs(err);
 			if (retryAfterMs !== null) {
 				nextAllowedFlushRef.current = Date.now() + retryAfterMs;
+			} else {
+				// Transient network failure: pause before retrying instead of
+				// looping on the debounce interval.
+				nextAllowedFlushRef.current = Date.now() + 5000;
 			}
+			// Re-plan the flush: without it a "quiet" chat never retries and
+			// the read receipt is lost until the next visible range change.
+			scheduleFlushRef.current?.();
 		}
 	}, [token, chatId, userId, isInThread]);
 

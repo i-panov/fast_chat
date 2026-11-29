@@ -26,8 +26,8 @@
 		"node": ">=20"
 	},
 	"devDependencies": {
-		"typescript": "^5.9.0",
-		"@types/node": "^22.0.0"
+		"@types/node": "^26.6.6",
+		"typescript": "^7.0.2"
 	},
 	"dependencies": {
 		"libsodium-wrappers": "^0.8.0"

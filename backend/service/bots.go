@@ -14,9 +14,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"fast_chat/federation"
 	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
+	"fast_chat/store"
 )
 
 const (
@@ -25,15 +27,21 @@ const (
 	keyEncrypted        = "encrypted"
 	keyEncryptedPayload = "encryptedPayload"
 	keyLocation         = "location"
+	keyFiles            = "files"
 	// EncryptionModeServer is the plaintext bot mode.
 	EncryptionModeServer = "server"
 	// EncryptionModeE2EE is the end-to-end encrypted bot mode.
 	EncryptionModeE2EE = "e2ee"
 )
 
+// MaxBotsPerOwner bounds how many bot identities one account can create.
+const MaxBotsPerOwner = 20
+
 var (
 	ErrBotUsernameInvalid     = errors.New("bot username must match the username rules and end with _bot")
+	ErrBotQuotaExceeded       = errors.New("bot limit reached")
 	ErrBotUsernameTaken       = errors.New("bot username taken")
+	ErrBotUsernameReserved    = errors.New("bot username reserved")
 	ErrBotOwnerRequired       = errors.New("bot owner is required")
 	ErrBotNotActive           = errors.New("bot is not active")
 	ErrBotSelfChat            = errors.New("cannot open a bot chat with a bot")
@@ -41,7 +49,22 @@ var (
 	ErrBotEncryptionRequired  = errors.New("encrypted message required for this bot")
 	ErrBotEncryptionForbidden = errors.New("plaintext message required for this bot")
 	ErrBotActionInvalid       = errors.New("unsupported bot action")
-	ErrBotAttachmentRemote    = errors.New("files and locations are not supported for federated bot chats")
+	ErrBotAttachmentRemote    = errors.New("inline keyboards and locations are not supported for federated bot chats")
+	ErrBotGroupMember         = errors.New("bots can only be used in 1-1 chats")
+	ErrBotKeysAlreadySet      = errors.New("bot already has E2EE keys")
+	ErrBotDisplayNameInvalid  = errors.New("bot display name is too long")
+	ErrBotAnswerTooLong       = errors.New("callback answer is too long")
+)
+
+const (
+	// maxBotDisplayNameRunes mirrors the human display-name limit: the name is
+	// copied into every chat list and message the bot appears in.
+	maxBotDisplayNameRunes = 64
+	// maxBotCallbackAnswerRunes mirrors the Telegram limit for the text of a
+	// callback answer. The text is pushed to the user over SSE.
+	maxBotCallbackAnswerRunes = 200
+	// botPollInterval is how often a long poll re-checks the update table.
+	botPollInterval = 100 * time.Millisecond
 )
 
 var botBaseRE = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9_]{0,26}[a-z0-9])?$`)
@@ -54,7 +77,11 @@ func ParseBotUsername(username string) (string, bool) {
 		return "", false
 	}
 	base := strings.TrimSuffix(username, "_bot")
-	if len(base) < 2 || !botBaseRE.MatchString(base) {
+	// Apply the shared username rules to the base, minus the 3-rune minimum:
+	// pay__bot next to pay_bot is confusing and must be rejected.
+	if len(base) < 2 || strings.Contains(base, "__") || strings.HasSuffix(base, "_") ||
+		!botBaseRE.MatchString(base) {
+
 		return "", false
 	}
 	return username, true
@@ -92,8 +119,14 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	if !ok {
 		return nil, ErrBotUsernameInvalid
 	}
+	if username == MasterBotUsername || username == legacyMasterBotUsername {
+		return nil, ErrBotUsernameReserved
+	}
 	if _, ok := s.store.GetUserByID(ctx, ownerID); !ok {
 		return nil, ErrUserNotFound
+	}
+	if s.store.CountBotsByOwner(ctx, ownerID) >= MaxBotsPerOwner {
+		return nil, ErrBotQuotaExceeded
 	}
 	if _, ok := s.store.GetUserByID(ctx, username+":"+s.ServerDomain()); ok {
 		return nil, ErrBotUsernameTaken
@@ -101,6 +134,9 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	displayName = strings.TrimSpace(displayName)
 	if displayName == "" {
 		displayName = username
+	}
+	if utf8.RuneCountInString(displayName) > maxBotDisplayNameRunes {
+		return nil, ErrBotDisplayNameInvalid
 	}
 	userID := username + ":" + s.ServerDomain()
 	user := &model.User{
@@ -110,16 +146,20 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 		DisplayName: displayName,
 		IsBot:       true,
 	}
-	if err := s.store.CreateBotUser(ctx, user); err != nil {
-		return nil, ErrBotUsernameTaken
-	}
 	token, hash, prefix := newBotToken()
 	bot := &model.Bot{
 		UserID: userID, OwnerID: ownerID,
 		TokenHash: hash, TokenPrefix: prefix,
 		EncryptionMode: EncryptionModeServer, IsActive: true,
 	}
-	if err := s.store.CreateBot(ctx, bot, nil); err != nil {
+	// One transaction: a failure between the two inserts must not leave a
+	// bot-shaped users row that occupies the username forever.
+	if err := s.store.CreateBotAccount(ctx, user, bot); err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return nil, ErrBotUsernameTaken
+		}
+		// A database or CSPRNG failure is not "the username is taken": keep
+		// the real cause instead of sending the user to pick another name.
 		return nil, err
 	}
 	return &CreatedBot{Bot: bot, User: user, Username: username, Token: token}, nil
@@ -133,6 +173,11 @@ func (s *Service) GetBotByToken(ctx context.Context, token string) (*model.Bot, 
 	}
 	user, ok := s.store.GetUserByID(ctx, bot.UserID)
 	if !ok || !user.IsBot || !bot.IsActive {
+		return nil, nil, false
+	}
+	// A banned owner must not regain Bot API access just because an admin
+	// later re-enables the bot.
+	if owner, ok := s.store.GetUserByID(ctx, bot.OwnerID); !ok || owner.Banned {
 		return nil, nil, false
 	}
 	return bot, user, true
@@ -158,6 +203,9 @@ func (s *Service) OpenBotChat(ctx context.Context, userID, username string) (Cha
 	if bc, ok := s.store.GetBotChat(ctx, botUser.ID, userID); ok {
 		chat, ok := s.store.GetChat(ctx, bc.ChatID)
 		if ok {
+			if err := s.store.ClearChatDeletes(ctx, chat.ID, userID); err != nil {
+				return ChatView{}, err
+			}
 			return s.EnrichChat(ctx, chat), nil
 		}
 	}
@@ -165,7 +213,7 @@ func (s *Service) OpenBotChat(ctx context.Context, userID, username string) (Cha
 	if err != nil {
 		return ChatView{}, err
 	}
-	if err := s.store.SetChatBotID(ctx, chat.ID, botUser.ID); err != nil {
+	if err := s.store.SetChatBot(ctx, chat.ID, botUser.ID, bot.EncryptionMode); err != nil {
 		return ChatView{}, err
 	}
 	if err := s.store.CreateBotChat(ctx, botUser.ID, userID, chat.ID); err != nil {
@@ -185,10 +233,21 @@ func (s *Service) PruneBotData(ctx context.Context) error {
 // single-process SQLite deployment; a notifier can replace it later.
 func (s *Service) PollBotUpdates(ctx context.Context, botID string, offset uint64, limit int, timeout time.Duration) ([]model.BotUpdate, error) {
 	s.pruneBotDataOnce(ctx)
+	if offset > 0 {
+		if err := s.store.DeleteBotUpdatesBefore(ctx, botID, offset); err != nil {
+			log().Warn("failed to acknowledge bot updates", "botID", botID, "offset", offset, "err", err)
+		}
+	}
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
+	if timeout > MaxBotPollTimeout {
+		timeout = MaxBotPollTimeout
+	}
 	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(botPollInterval)
+	defer ticker.Stop()
+
 	for {
 		updates, err := s.store.GetBotUpdates(ctx, botID, offset, limit)
 		if err != nil {
@@ -200,13 +259,51 @@ func (s *Service) PollBotUpdates(ctx context.Context, botID string, offset uint6
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
+		case <-ticker.C:
 		}
 	}
 }
 
-func (s *Service) SetBotEncryptionKey(ctx context.Context, botID, publicKey string) error {
-	if err := s.store.SetBotEncryptionKey(ctx, botID, publicKey); err != nil {
+func (s *Service) SetBotEncryptionKey(ctx context.Context, botID, publicKey, identityPublicKey string) error {
+	// Bots cannot rotate their key (checked below), so the version they are
+	// expected to be at and the version written are always the same. The
+	// store keeps both parameters for the account path, where they differ.
+	expectedVersion := 1
+	if user, ok := s.store.GetUserByID(ctx, botID); ok {
+		if user.KeyVersion >= 1 {
+			expectedVersion = user.KeyVersion
+		}
+	}
+	if bot, ok := s.store.GetBot(ctx, botID); ok && bot.EncryptionMode == EncryptionModeE2EE {
+		user, _ := s.store.GetUserByID(ctx, botID)
+		if user != nil && user.IdentityPublicKey != "" {
+			if user.IdentityPublicKey != identityPublicKey {
+				// Re-enabling with a different identity would make every
+				// client that pinned the old key reject the bot's messages.
+				return ErrBotKeysAlreadySet
+			}
+			if user.PublicKey == publicKey {
+				// A retried request with the exact same keys is not a
+				// rotation and must not inflate key_version.
+				return nil
+			}
+			// Bots have no key history: rotating the encryption key would
+			// make messages encrypted before recipients refresh their cached
+			// pubkey permanently unreadable.
+			return ErrBotKeysAlreadySet
+		}
+	}
+	if err := s.store.SetBotEncryptionKey(
+		ctx,
+		botID,
+		publicKey,
+		identityPublicKey,
+		expectedVersion,
+		expectedVersion,
+	); err != nil {
+		if errors.Is(err, store.ErrBotIdentityConflict) {
+			return ErrBotKeysAlreadySet
+		}
 		return err
 	}
 	chatIDs, err := s.store.ChatIDsByBotID(ctx, botID)
@@ -229,22 +326,44 @@ func (s *Service) SetBotEncryptionKey(ctx context.Context, botID, publicKey stri
 // SendBotMessage stores a plaintext bot message and pushes it to the human
 // participant when offline.
 func (s *Service) SendBotMessage(ctx context.Context, botID, chatID, text string, markup *model.InlineKeyboardMarkup) (*model.Message, error) {
-	return s.sendBotMessage(ctx, botID, chatID, text, markup, false, "", nil, nil)
+	return s.sendBotMessage(ctx, botID, chatID, text, markup, false, "", nil, nil, "")
 }
 
-func (s *Service) SendBotEncryptedMessage(ctx context.Context, botID, chatID, ciphertext, payload string) (*model.Message, error) {
-	return s.sendBotMessage(ctx, botID, chatID, ciphertext, nil, true, payload, nil, nil)
+// SendBotEncryptedMessageWithID uses the client-generated message id, so the
+// bot can bind its signature and AAD to the same id the server stores.
+func (s *Service) SendBotEncryptedMessageWithID(
+	ctx context.Context, botID, chatID, messageID, ciphertext, payload string,
+) (*model.Message, error) {
+
+	return s.sendBotMessage(ctx, botID, chatID, ciphertext, nil, true, payload, nil, nil, messageID)
+}
+
+func (s *Service) SendBotEncryptedMessageWithFilesID(
+	ctx context.Context, botID, chatID, messageID, ciphertext, payload string, fileIDs []string,
+) (*model.Message, error) {
+
+	return s.sendBotMessage(ctx, botID, chatID, ciphertext, nil, true, payload, fileIDs, nil, messageID)
+}
+
+// SendBotMessageWithFiles attaches already-uploaded files to a bot message.
+func (s *Service) SendBotMessageWithFiles(
+	ctx context.Context, botID, chatID, text string,
+	markup *model.InlineKeyboardMarkup, fileIDs []string,
+	encrypted bool, payload string, location *model.Location,
+) (*model.Message, error) {
+
+	return s.sendBotMessage(ctx, botID, chatID, text, markup, encrypted, payload, fileIDs, location, "")
 }
 
 func (s *Service) SendBotFile(ctx context.Context, botID, chatID, fileID, caption string) (*model.Message, error) {
-	return s.sendBotMessage(ctx, botID, chatID, caption, nil, false, "", []string{fileID}, nil)
+	return s.sendBotMessage(ctx, botID, chatID, caption, nil, false, "", []string{fileID}, nil, "")
 }
 
 func (s *Service) SendBotLocation(ctx context.Context, botID, chatID string, lat, lng float64) (*model.Message, error) {
 	if !ValidCoords(lat, lng) {
 		return nil, ErrInvalidCoordinates
 	}
-	return s.sendBotMessage(ctx, botID, chatID, "", nil, false, "", nil, &model.Location{Lat: lat, Lng: lng})
+	return s.sendBotMessage(ctx, botID, chatID, "", nil, false, "", nil, &model.Location{Lat: lat, Lng: lng}, "")
 }
 
 type federationEnqueuer interface {
@@ -254,6 +373,9 @@ type federationEnqueuer interface {
 }
 
 func (s *Service) queueFederation(ctx context.Context, remoteServer, method, path string, body any) {
+	// The outbox INSERT must survive a dropped client connection: the
+	// operation is the durable half of the delivery guarantee.
+	ctx = context.WithoutCancel(ctx)
 	if fed, ok := s.fed.(federationEnqueuer); ok {
 		switch method {
 		case "POST":
@@ -282,6 +404,7 @@ func (s *Service) sendBotMessage(
 	payload string,
 	fileIDs []string,
 	location *model.Location,
+	messageID string,
 ) (*model.Message, error) {
 
 	bot, ok := s.store.GetBot(ctx, botID)
@@ -298,7 +421,7 @@ func (s *Service) sendBotMessage(
 		if err := ValidateEncryptedPayload(true, payload); err != nil {
 			return nil, err
 		}
-		if markup != nil || len(fileIDs) > 0 || location != nil {
+		if markup != nil || location != nil {
 			return nil, ErrBotMarkupInvalid
 		}
 	} else if encrypted {
@@ -307,6 +430,11 @@ func (s *Service) sendBotMessage(
 	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
 	if !ok || bc.BotID != botID {
 		return nil, ErrChatNotFound
+	}
+	// Blocking a bot is the user's only way to stop unsolicited messages;
+	// the bot path must honour it just like a private user-to-user chat.
+	if s.IsBlockedBetween(ctx, botID, bc.UserID) {
+		return nil, ErrUserBlocked
 	}
 	user, ok := s.store.GetUserByID(ctx, botID)
 	if !ok {
@@ -325,45 +453,61 @@ func (s *Service) sendBotMessage(
 		return nil, ErrMessageTooLong
 	}
 	resolvedFiles := s.ResolveMessageFiles(ctx, botID, fileIDs, nil)
+	if encrypted && !s.filesEncrypted(ctx, resolvedFiles) {
+		return nil, ErrBotEncryptionRequired
+	}
 	if len(resolvedFiles) > MaxMessageFiles {
 		return nil, ErrTooManyFiles
 	}
 	if text == "" && len(resolvedFiles) == 0 && location == nil {
 		return nil, ErrEmptyMessage
 	}
-	if encrypted && (len(resolvedFiles) > 0 || location != nil) {
+	if location != nil && !ValidCoords(location.Lat, location.Lng) {
+		return nil, ErrInvalidCoordinates
+	}
+	if encrypted && location != nil {
 		return nil, ErrBotMarkupInvalid
 	}
-	if chat.RemoteServer != "" && (len(resolvedFiles) > 0 || location != nil || markup != nil) {
+	if chat.RemoteServer != "" && (location != nil || markup != nil) {
 		return nil, ErrBotAttachmentRemote
 	}
 	if err := validateInlineKeyboard(markup); err != nil {
 		return nil, err
 	}
-	msg, created, err := s.store.AddMessage(ctx, chatID, "", botID, user.DisplayName, text, "", "", location, encrypted, payload)
+	msg, created, err := s.store.AddMessage(ctx, chatID, "", botID, user.DisplayName, text, messageID, "", location, encrypted, payload)
 	if err != nil {
 		return nil, err
 	}
-	if created {
-		if len(resolvedFiles) > 0 {
-			if err := s.store.AddMessageFiles(ctx, msg.ID, resolvedFiles); err != nil {
-				return nil, err
-			}
-			files, _ := s.store.GetMessageFiles(ctx, msg.ID) //nolint:errcheck // best-effort
-			msg.Files = files
+	// Attachments and markup are idempotent: a retry whose first attempt
+	// inserted the row but failed to attach files/markup must repair them.
+	if len(resolvedFiles) > 0 {
+		if err := s.store.AddMessageFiles(ctx, msg.ID, resolvedFiles); err != nil &&
+			(created || !errors.Is(err, store.ErrFileNotFound)) {
+
+			return nil, err
 		}
-		if markup != nil {
-			if err := s.store.SetMessageReplyMarkup(ctx, msg.ID, markup); err != nil {
-				return nil, err
-			}
-			msg.ReplyMarkup = markup
+		files, _ := s.store.GetMessageFiles(ctx, msg.ID) //nolint:errcheck // best-effort
+		msg.Files = files
+	}
+	// Never overwrite a markup that a later edit may have set on a replay.
+	if markup != nil && created {
+		if err := s.store.SetMessageReplyMarkup(ctx, msg.ID, markup); err != nil {
+			return nil, err
+		}
+		msg.ReplyMarkup = markup
+	}
+	if created {
+		// A bot message is still a new message: it must bring a hidden chat
+		// back, otherwise the push arrives while the chat stays invisible.
+		if err := s.store.ClearChatDeletes(ctx, chat.ID, bc.UserID); err != nil {
+			log().Warn("failed to unhide bot chat after a message", "chat", chat.ID, "err", err)
 		}
 		s.sendEvent(bc.UserID, sse.Event{Event: eventNewMessage, Data: msg})
 		s.SendPushForMessage(ctx, chat, msg, "", bc.UserID)
 		if chat.RemoteServer != "" && s.fed != nil {
 			s.queueFederation(ctx, chat.RemoteServer, "POST", "/api/federated/chats/"+chat.ID+"/messages", map[string]any{
 				"id": msg.ID, "fromId": botID, "fromNick": user.DisplayName,
-				keyText: msg.Text, keyEncrypted: encrypted, keyEncryptedPayload: payload,
+				keyText: msg.Text, keyEncrypted: encrypted, keyEncryptedPayload: payload, keyFiles: msg.Files,
 			})
 		}
 	}
@@ -371,6 +515,16 @@ func (s *Service) sendBotMessage(
 }
 
 // AppendBotMessageUpdate queues a user message for the bot's getUpdates.
+func (s *Service) filesEncrypted(ctx context.Context, fileIDs []string) bool {
+	for _, id := range fileIDs {
+		file, err := s.store.GetFile(ctx, id)
+		if err != nil || !file.Encrypted {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) AppendBotMessageUpdate(ctx context.Context, chatID string, msg *model.Message) {
 	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
 	if !ok {
@@ -395,7 +549,7 @@ func (s *Service) AppendBotMessageUpdate(ctx context.Context, chatID string, msg
 			keyEncrypted:        msg.Encrypted,
 			"encrypted_payload": msg.EncryptedPayload,
 			keyLocation:         msg.Location,
-			"files":             msg.Files,
+			keyFiles:            msg.Files,
 			"date":              msg.CreatedAt,
 		},
 	})
@@ -476,11 +630,30 @@ func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, message
 			return nil, ErrBotMarkupInvalid
 		}
 	}
-	user, _ := s.store.GetUserByID(ctx, userID)
 	query := &model.BotCallbackQuery{
 		ID: ids.Generate(), BotID: bc.BotID, ChatID: chatID,
 		MessageID: messageID, UserID: userID, Data: data, CreatedAt: time.Now().UTC(),
 	}
+	// The root bot has no external polling client, so its buttons are
+	// handled in-process; queueing the update would leave it unanswered
+	// forever.
+	if s.isMasterBot(ctx, bc.BotID) {
+		if bot, ok := s.store.GetBot(ctx, bc.BotID); !ok || !bot.IsActive {
+			return nil, ErrBotNotActive
+		}
+		// Persist the query so the returned id is truthful for clients that
+		// later answer it; it is not queued in bot_updates because the root
+		// bot has no poller.
+		if err := s.store.CreateBotCallbackQuery(ctx, query); err != nil {
+			return nil, err
+		}
+		if err := s.HandleRootBotCallback(ctx, chatID, userID, data); err != nil {
+			return nil, err
+		}
+
+		return query, nil
+	}
+	user, _ := s.store.GetUserByID(ctx, userID)
 	if err := s.store.CreateBotCallbackQuery(ctx, query); err != nil {
 		return nil, err
 	}
@@ -512,6 +685,14 @@ func (s *Service) AnswerBotCallback(
 	if !ok {
 		return ErrMessageNotFound
 	}
+	// The user may have blocked the bot after pressing the button: the answer
+	// travels to that user over SSE, so the block applies here as well.
+	if s.IsBlockedBetween(ctx, botID, query.UserID) {
+		return ErrUserBlocked
+	}
+	if utf8.RuneCountInString(text) > maxBotCallbackAnswerRunes {
+		return ErrBotAnswerTooLong
+	}
 	bot, ok := s.store.GetBot(ctx, botID)
 	if !ok || !bot.IsActive {
 		return ErrBotNotActive
@@ -537,6 +718,9 @@ func (s *Service) AnswerBotCallback(
 		"showAlert":        showAlert,
 		"encrypted":        encrypted,
 		"encryptedPayload": payload,
+		"botId":            query.BotID,
+		keyChatID:          query.ChatID,
+		"messageId":        query.MessageID,
 	}})
 	return nil
 }
@@ -547,7 +731,7 @@ func (s *Service) RotateBotToken(ctx context.Context, ownerID, username string) 
 		return "", ErrBotUsernameInvalid
 	}
 	bot, ok := s.store.GetBot(ctx, username+":"+s.ServerDomain())
-	if !ok || bot.OwnerID != ownerID || !bot.IsActive {
+	if !ok || bot.OwnerID != ownerID {
 		return "", ErrBotNotActive
 	}
 	token, hash, prefix := newBotToken()
@@ -566,7 +750,7 @@ func (s *Service) SetBotEnabled(ctx context.Context, ownerID, username string, e
 	if !ok || bot.OwnerID != ownerID {
 		return ErrBotNotActive
 	}
-	return s.store.SetBotActive(ctx, bot.UserID, enabled)
+	return s.store.SetBotActive(ctx, bot.UserID, enabled, nil)
 }
 
 //nolint:gocyclo,cyclop // mode, markup, reply markup and federation share one edit path.
@@ -689,52 +873,70 @@ func (s *Service) ListOwnedBots(ctx context.Context, ownerID string) ([]BotManag
 }
 
 type DeviceKey struct {
-	ID        string    `json:"id"`
-	PublicKey string    `json:"publicKey"`
-	CreatedAt time.Time `json:"createdAt"`
+	ID         string `json:"id"`
+	PublicKey  string `json:"publicKey"`
+	KeyVersion int    `json:"keyVersion"`
 }
 
+// ListUserDeviceKeys returns the account's master key. The name is kept for
+// the Bot API shape; v3 keys messages to the account, not to a device.
 func (s *Service) ListUserDeviceKeys(ctx context.Context, userID string) ([]DeviceKey, error) {
 	remote := RemoteServerFromIDFor(userID, s.cfg.Federation.AllowPrivateAddresses)
 	if remote != "" && remote != s.cfg.Server.Domain {
 		if s.fed == nil {
 			return nil, ErrUserNotFound
 		}
-		data, err := s.fed.Request(ctx, "GET", s.fed.URL(remote, "/api/federated/users/"+url.PathEscape(userID)+"/device-keys"), nil)
+		data, err := s.fed.Request(ctx, "GET", s.fed.URL(remote, "/api/federated/users/"+url.PathEscape(userID)+"/public-key"), nil)
 		if err != nil {
+			var statusErr *federation.StatusError
+			if errors.As(err, &statusErr) && statusErr.Status == 404 {
+				return nil, ErrUserNotFound
+			}
 			return nil, err
 		}
 		var result struct {
-			Devices []struct {
-				ID        string `json:"id"`
-				PublicKey string `json:"publicKey"`
-			} `json:"devices"`
+			PublicKey        string `json:"publicKey"`
+			MasterKeyVersion int    `json:"masterKeyVersion"`
 		}
-		if err := json.Unmarshal(data, &result); err != nil {
-			return nil, err
+		if err := json.Unmarshal(data, &result); err != nil || result.PublicKey == "" {
+			return nil, ErrUserNotFound
 		}
-		out := make([]DeviceKey, 0, len(result.Devices))
-		for _, device := range result.Devices {
-			out = append(out, DeviceKey{ID: device.ID, PublicKey: device.PublicKey})
+		if _, err := DecodePublicKey(result.PublicKey); err != nil {
+			return nil, ErrUserNotFound
 		}
-		return out, nil
+		if result.MasterKeyVersion < 1 {
+			result.MasterKeyVersion = 1
+		}
+		return []DeviceKey{{
+			ID: userID, PublicKey: result.PublicKey, KeyVersion: result.MasterKeyVersion,
+		}}, nil
 	}
-	devices, err := s.store.ListUserDevices(ctx, userID)
+
+	publicKey, _, version, ok := s.store.GetUserMasterKey(ctx, userID)
+	if !ok {
+		return nil, ErrUserNotFound
+	}
+	return []DeviceKey{{ID: userID, PublicKey: publicKey, KeyVersion: version}}, nil
+}
+
+// FetchFederatedFile returns the bytes of a remote file placeholder through
+// the signed federation client.
+func (s *Service) FetchFederatedFile(ctx context.Context, fileID string) ([]byte, *model.File, error) {
+	file, err := s.store.GetFile(ctx, fileID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := make([]DeviceKey, 0, len(devices))
-	for idx := range devices {
-		out = append(out, DeviceKey{
-			ID: devices[idx].ID, PublicKey: devices[idx].PublicKey, CreatedAt: devices[idx].CreatedAt,
-		})
+	if file.RemoteServer == "" {
+		return nil, file, nil
 	}
-	if len(out) == 0 {
-		if key, ok := s.store.GetUserPublicKey(ctx, userID); ok && key != "" {
-			out = append(out, DeviceKey{ID: userID, PublicKey: key})
-		}
+	if s.fed == nil {
+		return nil, nil, ErrFileNotFound
 	}
-	return out, nil
+	body, err := s.fed.Request(ctx, "GET", s.fed.URL(file.RemoteServer, "/api/federated/files/"+url.PathEscape(fileID)), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return body, file, nil
 }
 
 func (s *Service) GetBotChatForUser(ctx context.Context, botID, userID string) (*model.BotChat, bool) {
@@ -766,6 +968,11 @@ func (s *Service) BotChatAction(ctx context.Context, botID, chatID, action strin
 	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
 	if !ok || bc.BotID != botID {
 		return ErrChatNotFound
+	}
+	// A blocked bot must not keep sending typing events either: they reach
+	// the user over the same hub as messages.
+	if s.IsBlockedBetween(ctx, botID, bc.UserID) {
+		return ErrUserBlocked
 	}
 	if action != "typing" {
 		return ErrBotActionInvalid

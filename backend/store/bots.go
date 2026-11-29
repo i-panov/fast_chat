@@ -15,8 +15,13 @@ import (
 )
 
 var (
-	ErrBotNotFound      = errors.New("bot not found")
-	ErrBotTokenNotFound = errors.New("bot token not found")
+	ErrBotNotFound         = errors.New("bot not found")
+	ErrBotTokenNotFound    = errors.New("bot token not found")
+	ErrBotIdentityConflict = errors.New("bot identity already configured")
+	// ErrBotCallbackAlreadyAnswered marks a callback query that already has
+	// an answer. Bot SDKs retry after a lost response, so this is a normal
+	// conflict, not a server error.
+	ErrBotCallbackAlreadyAnswered = errors.New("bot callback query already answered")
 )
 
 func (s *Store) CreateBot(ctx context.Context, bot *model.Bot, initialChat *model.Chat) error {
@@ -42,6 +47,13 @@ func (s *Store) CreateBot(ctx context.Context, bot *model.Bot, initialChat *mode
 	})
 }
 
+const (
+	fieldIsActive = "is_active"
+	// fieldDisabledByBan marks the bots a ban switched off, so an unban
+	// restores exactly those and not the ones the owner turned off earlier.
+	fieldDisabledByBan = "disabled_by_ban"
+)
+
 func (s *Store) GetBot(ctx context.Context, userID string) (*model.Bot, bool) {
 	var bot model.Bot
 	if err := s.db.WithContext(ctx).First(&bot, "user_id = ?", userID).Error; err != nil {
@@ -58,6 +70,15 @@ func (s *Store) GetBotByTokenHash(ctx context.Context, tokenHash string) (*model
 		return nil, false
 	}
 	return &bot, true
+}
+
+// CountBotsByOwner reports how many bot identities an account owns.
+func (s *Store) CountBotsByOwner(ctx context.Context, ownerID string) int64 {
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&model.Bot{}).Where("owner_id = ?", ownerID).Count(&count).Error; err != nil {
+		slog.Warn("CountBotsByOwner failed", "err", err)
+	}
+	return count
 }
 
 func (s *Store) ListBotsByOwner(ctx context.Context, ownerID string) ([]model.Bot, error) {
@@ -84,10 +105,23 @@ func (s *Store) UpdateBotToken(ctx context.Context, userID, tokenHash, prefix st
 	return nil
 }
 
-func (s *Store) SetBotActive(ctx context.Context, userID string, active bool) error {
-	return s.db.WithContext(ctx).Model(&model.Bot{}).
-		Where("user_id = ?", userID).
-		Updates(map[string]any{"is_active": active, fieldUpdatedAt: time.Now().UTC()}).Error
+func (s *Store) SetBotActive(ctx context.Context, userID string, active bool, audit *model.AdminAuditLog) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// An explicit state change supersedes the ban marker. Without clearing
+		// it, an unban later restores a bot that an admin (or the owner) had
+		// just switched off on purpose.
+		if err := tx.Model(&model.Bot{}).
+			Where("user_id = ?", userID).
+			Updates(map[string]any{
+				fieldIsActive:      active,
+				fieldDisabledByBan: false,
+				fieldUpdatedAt:     time.Now().UTC(),
+			}).Error; err != nil {
+			return err
+		}
+
+		return insertAuditTx(tx, audit)
+	})
 }
 
 func (s *Store) DeleteBot(ctx context.Context, userID string) error {
@@ -124,8 +158,13 @@ func (s *Store) GetBotChatByChatID(ctx context.Context, chatID string) (*model.B
 }
 
 func (s *Store) CreateBotChat(ctx context.Context, botID, userID, chatID string) error {
-	return s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&model.BotChat{BotID: botID, UserID: userID, ChatID: chatID, CreatedAt: time.Now().UTC()}).Error
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "bot_id"}, {Name: colUserID}},
+		// Reopening a bot chat after the old row was deleted otherwise kept
+		// the stale chat_id and every bot operation failed with "chat not
+		// found" while the UI showed a fresh chat.
+		DoUpdates: clause.AssignmentColumns([]string{"chat_id", "created_at"}),
+	}).Create(&model.BotChat{BotID: botID, UserID: userID, ChatID: chatID, CreatedAt: time.Now().UTC()}).Error
 }
 
 func (s *Store) AppendBotUpdate(ctx context.Context, botID, updateType, payload string) (*model.BotUpdate, error) {
@@ -134,6 +173,19 @@ func (s *Store) AppendBotUpdate(ctx context.Context, botID, updateType, payload 
 		return nil, err
 	}
 	return update, nil
+}
+
+// DeleteBotUpdatesBefore acknowledges every update below offset. Telegram's
+// getUpdates has the same contract; without it a restarted bot replays all
+// updates retained for seven days.
+func (s *Store) DeleteBotUpdatesBefore(ctx context.Context, botID string, offset uint64) error {
+	if offset == 0 {
+		return nil
+	}
+
+	return s.db.WithContext(ctx).
+		Where("bot_id = ? AND id < ?", botID, offset).
+		Delete(&model.BotUpdate{}).Error
 }
 
 func (s *Store) GetBotUpdates(ctx context.Context, botID string, offset uint64, limit int) ([]model.BotUpdate, error) {
@@ -167,7 +219,7 @@ func (s *Store) AnswerBotCallbackQuery(ctx context.Context, id, botID, text stri
 		return res.Error
 	}
 	if res.RowsAffected == 0 {
-		return ErrBotNotFound
+		return ErrBotCallbackAlreadyAnswered
 	}
 	return nil
 }
@@ -220,15 +272,39 @@ func (s *Store) SetMessageReplyMarkup(ctx context.Context, messageID string, mar
 		Update("reply_markup", string(data)).Error
 }
 
-func (s *Store) SetBotEncryptionKey(ctx context.Context, userID, publicKey string) error {
+func (s *Store) SetBotEncryptionKey(
+	ctx context.Context,
+	userID, publicKey, identityPublicKey string,
+	expectedVersion int,
+	keyVersion int,
+) error {
+
+	if keyVersion < 1 {
+		keyVersion = 1
+	}
+	if expectedVersion < 1 {
+		expectedVersion = 1
+	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&model.Bot{}).Where("user_id = ?", userID).
 			Updates(map[string]any{"encryption_mode": "e2ee", "updated_at": time.Now().UTC()}).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&model.User{}).Where("id = ?", userID).
-			Update("public_key", publicKey).Error; err != nil {
-			return err
+		result := tx.Model(&model.User{}).
+			Where(
+				"id = ? AND key_version = ? AND (public_key = ? OR public_key = '') AND (identity_public_key = '' OR identity_public_key = ?)",
+				userID, expectedVersion, publicKey, identityPublicKey,
+			).
+			Updates(map[string]any{
+				fieldPublicKey:        publicKey,
+				"identity_public_key": identityPublicKey,
+				"key_version":         keyVersion,
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrBotIdentityConflict
 		}
 		return tx.Model(&model.Chat{}).Where("bot_id = ?", userID).
 			Update("bot_encryption_mode", "e2ee").Error

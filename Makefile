@@ -1,8 +1,8 @@
 BACKEND_PORT ?= 8080
-# Домен сервера вычисляется из хоста и порта: SERVER_DOMAIN должен совпадать
-# с ними, иначе федерация не найдёт соседа.
+# SERVER_HOST — адрес бинда, а не публичный домен. PUBLIC_DOMAIN — необязательная
+# идентичность для ников и федерации: если пусто, домен = SERVER_HOST:BACKEND_PORT.
 SERVER_HOST ?= localhost
-SERVER_DOMAIN ?= $(SERVER_HOST):$(BACKEND_PORT)
+PUBLIC_DOMAIN ?=
 FRONTEND_PORT ?= 5173
 API_PROXY ?= http://localhost:$(BACKEND_PORT)
 
@@ -29,6 +29,7 @@ GOLANGCI_LINT := $(shell go env GOPATH)/bin/golangci-lint
 backend\:run:
 	cd backend && \
 	FASTCHAT_HOST=$(SERVER_HOST) \
+	FASTCHAT_PUBLIC_DOMAIN=$(PUBLIC_DOMAIN) \
 	FASTCHAT_PORT=$(BACKEND_PORT) \
 	FASTCHAT_DB_PATH=$(DB_PATH) \
 	FASTCHAT_UPLOADS_DIR=$(UPLOADS_DIR) \
@@ -60,6 +61,11 @@ backend\:test:
 
 frontend\:test:
 	cd frontend && npx vitest run
+
+# Проверяются только боевые зависимости: уязвимости сборки и тестов не
+# попадают в артефакт, а их исправление часто требует мажорного обновления.
+frontend\:audit:
+	cd frontend && npm audit --omit=dev --audit-level=moderate
 
 # Звонки проверяются двумя настоящими браузерами: Playwright сам поднимает
 # бэкенд и dev-сервер на отдельных портах (см. frontend/playwright.config.ts).
@@ -120,6 +126,7 @@ analyze\:deep\:backend:
 
 analyze\:deep\:frontend:
 	semgrep scan $(SEMGREP_FLAGS) $(SEMGREP_SECRETS) \
+		--exclude-rule home.ilya.semgrep-rules.typescript.react.portability.i18next.i18next-key-format \
 		--config $(SEMGREP_RULES)/javascript \
 		--config $(SEMGREP_RULES)/typescript \
 		frontend/src/

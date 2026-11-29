@@ -3,8 +3,17 @@ import { messagesRepo } from "../db/messagesRepo.ts";
 import { metaRepo } from "../db/metaRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
-import { applyDelta, maxSyncRounds, pullDelta } from "./deltaApplier.ts";
-import { extractRetryAfterMs, processOutbox } from "./outboxProcessor.ts";
+import {
+	applyDelta,
+	maxSyncRounds,
+	pullDelta,
+	resetLocalTombstones,
+} from "./deltaApplier.ts";
+import {
+	extractRetryAfterMs,
+	type OutboxResult,
+	processOutbox,
+} from "./outboxProcessor.ts";
 
 export type SyncState = "idle" | "syncing" | "error";
 
@@ -33,6 +42,11 @@ const RETRY_JITTER_MS = 1000;
 
 // In-flight delta fetch, abortable when the account changes mid-flight.
 let inFlightController: AbortController | null = null;
+
+// Parked continuation of a tick that hit maxSyncRounds. The keyset cursor is
+// (updated_at, id); without the id a group of rows sharing one timestamp is
+// re-read from its start on every tick.
+let parkedCursor: { since: string; sinceId: string } | null = null;
 
 function clearRetryTimer(): void {
 	if (retryTimer !== null) {
@@ -71,12 +85,88 @@ export function subscribeSyncState(fn: Listener): () => void {
 	};
 }
 
+type BackgroundSyncRegistration = ServiceWorkerRegistration & {
+	sync?: { register(tag: string): Promise<void> };
+	periodicSync?: {
+		register(tag: string, options: { minInterval: number }): Promise<void>;
+	};
+};
+
+// Ask the browser to wake the worker when the connection returns, so queued
+// operations leave even after the tab was closed. Browsers without the API
+// (Safari, Firefox) simply keep the open-window path.
+function registerBackgroundSync(): void {
+	if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+		return;
+	}
+
+	void navigator.serviceWorker.ready
+		.then((registration) => {
+			const sync = (registration as BackgroundSyncRegistration).sync;
+			return sync?.register("fastchat-outbox");
+		})
+		.catch(() => {});
+}
+
+// Periodic sync needs an installed application and a permission; where it is
+// unsupported or denied the call rejects and the regular sync keeps working.
+function registerPeriodicOutboxSync(): void {
+	if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+		return;
+	}
+
+	void navigator.serviceWorker.ready
+		.then((registration) => {
+			const periodic = (registration as BackgroundSyncRegistration)
+				.periodicSync;
+			return periodic?.register("fastchat-outbox", {
+				minInterval: 15 * 60 * 1000,
+			});
+		})
+		.catch(() => {});
+}
+
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+	navigator.serviceWorker.addEventListener("message", (event) => {
+		if ((event.data as { type?: string } | null)?.type === "FASTCHAT_SYNC") {
+			scheduleSync();
+		}
+	});
+
+	registerPeriodicOutboxSync();
+}
+
+if (typeof window !== "undefined") {
+	// Closing the tab while still online leaves no "online" transition to
+	// register the sync on: register it on the way out instead.
+	window.addEventListener("pagehide", registerBackgroundSync);
+}
+
 export function scheduleSync(): void {
+	if (
+		typeof navigator !== "undefined" &&
+		"serviceWorker" in navigator &&
+		!navigator.onLine
+	) {
+		registerBackgroundSync();
+	}
 	if (debounceTimer !== null) clearTimeout(debounceTimer);
 	debounceTimer = setTimeout(() => {
 		debounceTimer = null;
 		void runSync();
 	}, debounceMs);
+}
+
+function scheduleTransientRetry(retryAfterMs: number | null): void {
+	const accountKey = getActiveAccountKey();
+	clearRetryTimer();
+	retryTimer = setTimeout(() => {
+		retryTimer = null;
+		// The account may have changed while waiting: do not sync a
+		// foreign database with a stale tick.
+		if (getActiveAccountKey() !== accountKey) return;
+		void runSync();
+	}, retryDelayMs(retryAfterMs));
 }
 
 export async function runSync(): Promise<void> {
@@ -88,11 +178,24 @@ export async function runSync(): Promise<void> {
 	running = true;
 	setState("syncing");
 	try {
-		await processOutboxAndPull();
+		const outbox = await processOutboxAndPull();
+		if (!outbox.completed) {
+			// The queue paused on a transient failure. That is not a
+			// successful tick: keep the retry timer armed instead of
+			// clearing the backoff and leaving the op queued forever.
+			lastError = null;
+			setState("idle");
+			scheduleTransientRetry(outbox.retryAfterMs);
+			return;
+		}
 		lastError = null;
 		retryAttempt = 0;
 		clearRetryTimer();
 		setState("idle");
+		// The delta was parked at the continuation (maxSyncRounds): schedule
+		// the next tick now, otherwise history stops silently until some
+		// unrelated event (SSE, online transition) triggers a sync.
+		if (outbox.hasMore === true) scheduleSync();
 	} catch (err) {
 		if (isTransientSyncError(err)) {
 			// Transient failures (429 rate limiting, 5xx, network) must
@@ -101,16 +204,7 @@ export async function runSync(): Promise<void> {
 			// successful tick clears the state.
 			lastError = null;
 			setState("idle");
-			const accountKey = getActiveAccountKey();
-			const retryAfterMs = extractRetryAfterMs(err);
-			clearRetryTimer();
-			retryTimer = setTimeout(() => {
-				retryTimer = null;
-				// The account may have changed while waiting: do not sync
-				// a foreign database with a stale tick.
-				if (getActiveAccountKey() !== accountKey) return;
-				void runSync();
-			}, retryDelayMs(retryAfterMs));
+			scheduleTransientRetry(extractRetryAfterMs(err));
 		} else {
 			lastError = err;
 			setState("error");
@@ -141,9 +235,30 @@ function isTransientSyncError(err: unknown): boolean {
 	return true;
 }
 
-async function processOutboxAndPull(): Promise<void> {
+// SyncTickResult extends the outbox outcome with the delta continuation flag.
+type SyncTickResult = OutboxResult & { hasMore?: boolean };
+
+type LockManagerLike = {
+	request(
+		name: string,
+		callback: (lock: unknown) => Promise<SyncTickResult>,
+	): Promise<SyncTickResult>;
+};
+
+function processOutboxAndPull(): Promise<SyncTickResult> {
+	const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks;
+	if (locks !== undefined) {
+		const accountKey = getActiveAccountKey();
+		return locks.request(`fastchat-sync:${accountKey}`, () =>
+			processOutboxAndPullUnlocked(),
+		);
+	}
+	return processOutboxAndPullUnlocked();
+}
+
+async function processOutboxAndPullUnlocked(): Promise<SyncTickResult> {
 	const token = currentToken();
-	if (token === null) return;
+	if (token === null) return { completed: true, retryAfterMs: null };
 	// Capture the account up front: getDB() resolves the database lazily,
 	// so an in-flight sync must not apply a foreign delta after a switch.
 	const accountKey = getActiveAccountKey();
@@ -164,26 +279,32 @@ async function processOutboxAndPull(): Promise<void> {
 				{ once: true },
 			);
 		}
-		return;
+		return { completed: true, retryAfterMs: null };
 	}
 
-	await processOutbox(token);
-	if (getActiveAccountKey() !== accountKey) return;
+	const outbox = await processOutbox(token);
+	if (getActiveAccountKey() !== accountKey) {
+		return { completed: true, retryAfterMs: null };
+	}
 
 	const since = await metaRepo.getLastSyncedAt();
-	if (getActiveAccountKey() !== accountKey) return;
+	if (getActiveAccountKey() !== accountKey) {
+		return { completed: true, retryAfterMs: null };
+	}
 
 	// Page through the delta: one response is bounded server-side, and
 	// NextSince points at the continuation. Pages apply as they arrive
 	// (bounded memory); every application is idempotent, so the overlap
-	// at the cursor is harmless. applyDelta advances the stored cursor to
-	// each page's serverNow; if the round budget runs out with more
-	// pending, the cursor is parked back at the continuation so nothing
-	// is skipped.
+	// at the cursor is harmless. The persistent cursor advances only when
+	// the delta is completely drained; a failure or a closed tab mid-loop
+	// must restart from the old cursor, not jump over the continuation.
 	const controller = new AbortController();
 	inFlightController = controller;
 	let cursor: string | null = since;
-	let cursorID = "";
+	let cursorID =
+		parkedCursor !== null && parkedCursor.since === since
+			? parkedCursor.sinceId
+			: "";
 	try {
 		for (let round = 0; ; round++) {
 			const delta = await pullDelta(
@@ -193,17 +314,31 @@ async function processOutboxAndPull(): Promise<void> {
 				undefined,
 				cursorID,
 			);
-			if (getActiveAccountKey() !== accountKey) return;
-			await applyDelta(delta);
-			if (getActiveAccountKey() !== accountKey) return;
+			if (getActiveAccountKey() !== accountKey) {
+				return { completed: true, retryAfterMs: null };
+			}
+			await applyDelta(delta, accountKey);
+			if (getActiveAccountKey() !== accountKey) {
+				return { completed: true, retryAfterMs: null };
+			}
 			const next = delta.nextSince ?? null;
-			if (next === null || round + 1 >= maxSyncRounds) {
-				if (next !== null) {
-					// Park at the continuation (time-only across ticks;
-					// the boundary tail redelivers idempotently).
-					await metaRepo.setLastSyncedAt(next);
-				}
+			if (next === null) {
+				// A complete drain may advance to serverNow. Page-level
+				// serverNow would skip the unapplied continuation.
+				parkedCursor = null;
+				await metaRepo.setLastSyncedAt(delta.serverNow);
 				break;
+			}
+			if (round + 1 >= maxSyncRounds) {
+				// Park at the continuation and let the caller schedule the next
+				// tick immediately; the boundary tail redelivers idempotently.
+				parkedCursor = { since: next, sinceId: delta.nextSinceId ?? "" };
+				await metaRepo.setLastSyncedAt(next);
+				return {
+					completed: outbox.completed,
+					retryAfterMs: outbox.retryAfterMs,
+					hasMore: true,
+				};
 			}
 			cursor = next;
 			cursorID = delta.nextSinceId ?? "";
@@ -211,6 +346,10 @@ async function processOutboxAndPull(): Promise<void> {
 	} finally {
 		if (inFlightController === controller) inFlightController = null;
 	}
+
+	// The delta is pulled even when the outbox paused on a transient error:
+	// receiving history and reactions must not wait for a rate-limit window.
+	return { completed: outbox.completed, retryAfterMs: outbox.retryAfterMs };
 }
 
 let tokenProvider: (() => string | null) | null = null;
@@ -222,6 +361,9 @@ export function setTokenProvider(fn: () => string | null): void {
 	inFlightController = null;
 	clearRetryTimer();
 	retryAttempt = 0;
+	// Cursors and tombstones are account-scoped state.
+	parkedCursor = null;
+	resetLocalTombstones();
 	tokenProvider = fn;
 }
 

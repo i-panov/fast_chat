@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 
 	"fast_chat/config"
 	"fast_chat/federation"
+	"fast_chat/internal/httputil"
 	"fast_chat/ratelimit"
 	"fast_chat/service"
 	"fast_chat/sse"
@@ -86,7 +88,11 @@ func New(deps *Deps) *Transport {
 	api := humachi.New(mux, humaConfig)
 	api.UseMiddleware(AuthMiddleware(deps.Store))
 	api.UseMiddleware(FederatedAuthMiddleware(deps.FedManager))
-	api.UseMiddleware(requestStashMiddleware)
+	var ipExtractor *ratelimit.ClientIPExtractor
+	if deps.RateLimiters != nil {
+		ipExtractor = deps.RateLimiters.Extractor
+	}
+	api.UseMiddleware(requestStashMiddleware(ipExtractor))
 
 	cfg := deps.Cfg
 	apiCfg := &APIConfig{
@@ -104,7 +110,8 @@ func New(deps *Deps) *Transport {
 	RegisterChats(api, deps.Svc, deps.FedClient, cfg)
 	RegisterMessages(api, deps.Svc, deps.Store, deps.FedClient, cfg)
 	RegisterFiles(api, deps.Store, deps.Svc, deps.FedClient, cfg)
-	registerBots(api, deps.Store, deps.Svc, cfg)
+	registerBots(api, deps.Store, deps.Svc, deps.FedClient, cfg)
+	RegisterAdmin(api, deps.Svc)
 	RegisterSync(api, deps.Svc)
 	RegisterFederated(api, deps.Store, deps.Svc, deps.FedManager, cfg)
 
@@ -138,7 +145,7 @@ func rateLimitMiddleware(rl *RateLimiters) func(http.Handler) http.Handler {
 				if token != "" {
 					sum := sha256.Sum256([]byte(token))
 					if !rl.BotAPI.Allow(hex.EncodeToString(sum[:])) {
-						http.Error(w, "too many requests", http.StatusTooManyRequests)
+						httputil.WriteRateLimited(w, rl.BotAPI.Window())
 						return
 					}
 				}
@@ -160,7 +167,7 @@ func rateLimitMiddleware(rl *RateLimiters) func(http.Handler) http.Handler {
 			if limiter != nil {
 				ip := rl.Extractor.ClientIP(r)
 				if !limiter.Allow(ip) {
-					http.Error(w, "too many requests", http.StatusTooManyRequests)
+					httputil.WriteRateLimited(w, limiter.Window())
 					return
 				}
 			}
@@ -532,7 +539,10 @@ func runSSE(ctx context.Context, hctx huma.Context, hub *sse.Hub, st *store.Stor
 				})
 			}
 
-			writeComment(writer, flusher, "heartbeat")
+			// A real event, not an SSE comment: comments are invisible to
+			// EventSource, so the browser cannot use them as a liveness
+			// signal for a half-open stream.
+			writeEvent(writer, flusher, "ping", map[string]any{})
 
 		case evt, ok := <-conn.Channel:
 			if !pumpSSEEvent(conn, writer, flusher, evt, ok) {
@@ -620,11 +630,6 @@ func writeEvent(w io.Writer, flusher http.Flusher, event string, data any) {
 	flusher.Flush()
 }
 
-func writeComment(w io.Writer, flusher http.Flusher, comment string) {
-	fmt.Fprintf(w, ": %s\n\n", comment) //nolint:errcheck // best-effort: SSE writer
-	flusher.Flush()
-}
-
 // --- Transport middleware ---
 
 // federationScheme names the security scheme used by server-to-server
@@ -662,10 +667,30 @@ func responseWriterFromContext(ctx context.Context) (http.ResponseWriter, bool) 
 }
 
 // requestStashMiddleware stores the raw request and writer in the context so
-// operations that need them (multipart upload) can retrieve them.
-func requestStashMiddleware(ctx huma.Context, next func(huma.Context)) {
-	r, w := humachi.Unwrap(ctx)
-	next(huma.WithValue(huma.WithValue(ctx, requestContextKey{}, r), responseWriterKey{}, w))
+// operations that need them (multipart upload) can retrieve them. It also
+// attaches the request metadata the moderation audit log records.
+func requestStashMiddleware(extractor *ratelimit.ClientIPExtractor) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		r, w := humachi.Unwrap(ctx)
+		ctx = huma.WithValue(huma.WithValue(ctx, requestContextKey{}, r), responseWriterKey{}, w)
+		ctx = huma.WithContext(ctx, service.WithAuditRequest(ctx.Context(), auditRequest(extractor, r)))
+		next(ctx)
+	}
+}
+
+// auditRequest derives the client address and user agent for the audit log.
+// The address goes through the shared extractor, so a trusted proxy's
+// X-Forwarded-For is honored and a spoofed one is not; without an extractor
+// the raw peer address is recorded.
+func auditRequest(extractor *ratelimit.ClientIPExtractor, r *http.Request) service.AuditRequest {
+	ip := r.RemoteAddr
+	if extractor != nil {
+		ip = extractor.ClientIP(r)
+	} else if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		ip = host
+	}
+
+	return service.AuditRequest{IP: ip, UserAgent: r.UserAgent()}
 }
 
 // FederatedAuthMiddleware verifies federation signature headers on operations
@@ -730,13 +755,16 @@ func verifyFederatedRequest(fm *federation.Manager, w http.ResponseWriter, r *ht
 		return false, false
 	}
 
-	// Version 1 is the pre-versioning protocol. A future incompatible
-	// version is refused instead of being parsed as v1.
-	if version := r.Header.Get(federation.ProtocolHeader); version != "" {
-		parsed, err := strconv.Atoi(version)
-		if err != nil || parsed != federation.CurrentProtocolVersion {
-			return false, false
-		}
+	// A missing header means the pre-versioning protocol (v1), which this
+	// server no longer speaks. Refuse it explicitly rather than accepting a
+	// payload it cannot read.
+	version := r.Header.Get(federation.ProtocolHeader)
+	if version == "" {
+		version = "1"
+	}
+	parsed, err := strconv.Atoi(version)
+	if err != nil || parsed != federation.CurrentProtocolVersion {
+		return false, false
 	}
 
 	timestamp, err := strconv.ParseInt(timestampStr, 10, 64)

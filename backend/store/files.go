@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"fast_chat/model"
@@ -13,6 +14,7 @@ import (
 
 var (
 	ErrFileNotFound = errors.New("file not found")
+	ErrFileConflict = errors.New("federated file id conflict")
 )
 
 // SaveFile inserts a new file record owned by uploadedBy. The same content
@@ -23,6 +25,15 @@ var (
 // uploadedBy is the account that performed the upload. It is what makes the
 // attachment rights checkable later: only the owner may attach the file.
 func (s *Store) SaveFile(ctx context.Context, hash, mimeType string, size int64, originalName, storagePath, uploadedBy string) (*model.File, error) {
+	return s.SaveFileEncrypted(ctx, hash, mimeType, size, originalName, storagePath, uploadedBy, false)
+}
+
+// SaveFileEncrypted stores file metadata and whether the bytes are ciphertext.
+func (s *Store) SaveFileEncrypted(
+	ctx context.Context, hash, mimeType string, size int64,
+	originalName, storagePath, uploadedBy string, encrypted bool,
+) (*model.File, error) {
+
 	file := &model.File{
 		ID:           GenerateID(),
 		Hash:         hash,
@@ -31,6 +42,7 @@ func (s *Store) SaveFile(ctx context.Context, hash, mimeType string, size int64,
 		OriginalName: originalName,
 		StoragePath:  storagePath,
 		UploadedBy:   uploadedBy,
+		Encrypted:    encrypted,
 		CreatedAt:    time.Now().UTC(),
 	}
 
@@ -46,7 +58,7 @@ func (s *Store) SaveFile(ctx context.Context, hash, mimeType string, size int64,
 // file dedup needs.
 func (s *Store) FindFileByHash(ctx context.Context, hash string) (*model.File, bool) {
 	var f model.File
-	if err := s.db.WithContext(ctx).Where("hash = ?", hash).First(&f).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("hash = ? AND encrypted = ? AND remote_server = ?", hash, false, "").First(&f).Error; err != nil {
 		return nil, false
 	}
 
@@ -57,12 +69,15 @@ func (s *Store) FindFileByHash(ctx context.Context, hash string) (*model.File, b
 // hash. A user may only attach files they uploaded themselves, so resolving
 // a client-supplied hash has to be scoped to the caller.
 func (s *Store) FindFileByHashForUploader(ctx context.Context, hash, uploadedBy string) (*model.File, bool) {
-	var f model.File
-	if err := s.db.WithContext(ctx).Where("hash = ? AND uploaded_by = ?", hash, uploadedBy).First(&f).Error; err != nil {
+	var file model.File
+	err := s.db.WithContext(ctx).
+		Where("hash = ? AND uploaded_by = ? AND encrypted = ? AND remote_server = ?", hash, uploadedBy, false, "").
+		First(&file).Error
+	if err != nil {
 		return nil, false
 	}
 
-	return &f, true
+	return &file, true
 }
 
 // FindLegacyFileByHash returns a record stored before the ownership column
@@ -83,7 +98,7 @@ func (s *Store) FindLegacyFileByHash(ctx context.Context, hash string) (*model.F
 func (s *Store) FileExistsByHash(ctx context.Context, hash, uploadedBy string) bool {
 	var count int64
 	if err := s.db.WithContext(ctx).Model(&model.File{}).
-		Where("hash = ? AND uploaded_by = ?", hash, uploadedBy).
+		Where("hash = ? AND uploaded_by = ? AND encrypted = ? AND remote_server = ?", hash, uploadedBy, false, "").
 		Count(&count).Error; err != nil {
 		return false
 	}
@@ -95,21 +110,30 @@ func (s *Store) FileExistsByHash(ctx context.Context, hash, uploadedBy string) b
 // (hash, original name) pair. It is used to reuse the user's own record when
 // the same content is uploaded again under the same name.
 func (s *Store) FindFileByHashAndName(ctx context.Context, hash, name, uploadedBy string) (*model.File, bool) {
-	var f model.File
-	if err := s.db.WithContext(ctx).Where("hash = ? AND original_name = ? AND uploaded_by = ?", hash, name, uploadedBy).First(&f).Error; err != nil {
+	var file model.File
+	err := s.db.WithContext(ctx).
+		Where("hash = ? AND original_name = ? AND uploaded_by = ? AND encrypted = ? AND remote_server = ?", hash, name, uploadedBy, false, "").
+		First(&file).Error
+	if err != nil {
 		return nil, false
 	}
 
-	return &f, true
+	return &file, true
 }
 
 func (s *Store) GetFile(ctx context.Context, fileID string) (*model.File, error) {
-	var f model.File
-	if err := s.db.WithContext(ctx).First(&f, "id = ?", fileID).Error; err != nil {
-		return nil, ErrFileNotFound
+	var file model.File
+	if err := s.db.WithContext(ctx).First(&file, "id = ?", fileID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrFileNotFound
+		}
+
+		// A database failure is not "no such file": reporting it as 404
+		// hides the incident from the operator and the client.
+		return nil, err
 	}
 
-	return &f, nil
+	return &file, nil
 }
 
 func (s *Store) AddMessageFiles(ctx context.Context, messageID string, fileIDs []string) error {
@@ -301,7 +325,137 @@ func (s *Store) CreateRemoteFile(ctx context.Context, file *model.File) error {
 	if file.CreatedAt.IsZero() {
 		file.CreatedAt = time.Now().UTC()
 	}
-	return s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(file).Error
+	var existing model.File
+	err := s.db.WithContext(ctx).Where("id = ?", file.ID).First(&existing).Error
+	if err == nil {
+		if existing.RemoteServer == file.RemoteServer && existing.UploadedBy == file.UploadedBy {
+			return nil
+		}
+		return ErrFileConflict
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	return s.db.WithContext(ctx).Create(file).Error
+}
+
+// DeleteOrphanFilesBefore removes file records created before the cutoff that
+// are not attached to a message and are not a user or chat avatar. It returns
+// the deleted row count and the storage paths that no surviving row references
+// any more; the caller removes those bytes from disk.
+//
+// Remote placeholders are skipped: their bytes live on another server and the
+// row itself is the only way to proxy them. The reference check and the delete
+// run in one transaction, so an upload that is attached concurrently is either
+// seen by the check or fails to attach to a removed id.
+func (s *Store) DeleteOrphanFilesBefore(ctx context.Context, before time.Time, limit int) (int, []string, error) {
+	if limit <= 0 {
+		return 0, nil, nil
+	}
+
+	messageFiles := s.db.Model(&model.MessageFile{}).Select("file_id")
+	userAvatars := s.db.Model(&model.User{}).Select("avatar_file_id").Where("avatar_file_id <> ''")
+	chatAvatars := s.db.Model(&model.Chat{}).Select("avatar_file_id").Where("avatar_file_id <> ''")
+
+	var candidates []model.File
+	if err := s.db.WithContext(ctx).
+		Where("created_at < ? AND remote_server = ''", before).
+		Where("id NOT IN (?)", messageFiles).
+		Where("id NOT IN (?)", userAvatars).
+		Where("id NOT IN (?)", chatAvatars).
+		Order("created_at ASC").
+		Limit(limit).
+		Find(&candidates).Error; err != nil {
+		return 0, nil, err
+	}
+	if len(candidates) == 0 {
+		return 0, nil, nil
+	}
+
+	paths := make(map[string]struct{}, len(candidates))
+	deleted := 0
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for i := range candidates {
+			file := &candidates[i]
+			var references int64
+
+			for _, ref := range []struct {
+				model any
+				where string
+			}{
+				{&model.MessageFile{}, "file_id = ?"},
+				{&model.User{}, "avatar_file_id = ?"},
+				{&model.Chat{}, "avatar_file_id = ?"},
+			} {
+				var count int64
+				if err := tx.Model(ref.model).Where(ref.where, file.ID).Count(&count).Error; err != nil {
+					return err
+				}
+				references += count
+			}
+
+			if references > 0 {
+				continue
+			}
+
+			result := tx.Delete(&model.File{}, "id = ?", file.ID)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				continue
+			}
+			deleted++
+			if file.StoragePath != "" {
+				paths[file.StoragePath] = struct{}{}
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+
+	unused := make([]string, 0, len(paths))
+	for path := range paths {
+		var stillUsed int64
+		if err := s.db.WithContext(ctx).Model(&model.File{}).
+			Where("storage_path = ?", path).Count(&stillUsed).Error; err != nil {
+			// Keep the bytes: reporting the row as deleted but leaving the
+			// file is harmless, deleting a shared blob is not.
+			slog.Warn("orphan file GC: reference check failed", "path", path, "err", err)
+			continue
+		}
+		if stillUsed == 0 {
+			unused = append(unused, path)
+		}
+	}
+
+	return deleted, unused, nil
+}
+
+// UnattachedFileBytes sums the size of a user's uploads that no message and no
+// avatar references yet. Those files stay on disk for the whole orphan
+// retention window, so the upload path needs this number to enforce a per-user
+// quota: without it one account can fill the instance disk.
+func (s *Store) UnattachedFileBytes(ctx context.Context, userID string) (int64, error) {
+	var total int64
+
+	messageFiles := s.db.Model(&model.MessageFile{}).Select("file_id")
+	userAvatars := s.db.Model(&model.User{}).Select("avatar_file_id").Where("avatar_file_id <> ''")
+	chatAvatars := s.db.Model(&model.Chat{}).Select("avatar_file_id").Where("avatar_file_id <> ''")
+
+	err := s.db.WithContext(ctx).Model(&model.File{}).
+		Where("uploaded_by = ? AND remote_server = ''", userID).
+		Where("id NOT IN (?)", messageFiles).
+		Where("id NOT IN (?)", userAvatars).
+		Where("id NOT IN (?)", chatAvatars).
+		Select("COALESCE(SUM(size), 0)").
+		Scan(&total).Error
+
+	return total, err
 }
 
 // GetFilesByIDs loads file metadata for many ids in one query.
