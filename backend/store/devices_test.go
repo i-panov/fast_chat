@@ -40,6 +40,19 @@ func TestUserDevices(t *testing.T) {
 	if len(devices) != 1 || devices[0].ID != "dev-2" {
 		t.Fatalf("after revoke = %+v", devices)
 	}
+
+	// Re-registering the same device on the next page load must not revive a
+	// key the user revoked.
+	if err := s.UpsertUserDevice(ctx, "alice:test", "dev-1", "pk-4"); err != nil {
+		t.Fatal(err)
+	}
+	devices, err = s.ListUserDevices(ctx, "alice:test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devices) != 1 || devices[0].ID != "dev-2" {
+		t.Fatalf("revoked key revived by upsert: %+v", devices)
+	}
 }
 
 func TestDeviceKeyFollowsSessionRevocation(t *testing.T) {

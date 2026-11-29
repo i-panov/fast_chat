@@ -19,6 +19,7 @@ const (
 	msgSessionRequired   = "session required"
 	msgInvalidBackup     = "invalid backup"
 	msgNotGroup          = "not a group"
+	msgInternalError     = "internal error"
 )
 
 // statusError implements huma.StatusError using the pre-migration error
@@ -145,7 +146,7 @@ func mapServerError(err error) huma.StatusError { //nolint:ireturn // huma.Statu
 
 	slog.Error("huma: unmapped service error", "err", err)
 
-	return &statusError{ErrorMessage: "internal error", code: http.StatusInternalServerError}
+	return &statusError{ErrorMessage: msgInternalError, code: http.StatusInternalServerError}
 }
 
 func isEncryptedPayloadError(err error) bool {
@@ -170,6 +171,10 @@ type sentinelErrPair struct {
 var errThreadNotFound = &statusError{ErrorMessage: "thread not found", code: http.StatusNotFound}
 
 var sentinelErrors = []sentinelErrPair{
+	{
+		sentinel: service.ErrBotGroupMember,
+		target:   &statusError{ErrorMessage: "bots can only be used in 1-1 chats", code: http.StatusBadRequest},
+	},
 	{
 		sentinel: service.ErrBotEncryptionRequired,
 		target:   &statusError{ErrorMessage: service.ErrBotEncryptionRequired.Error(), code: http.StatusBadRequest},
@@ -209,11 +214,7 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrNickInvalid,
-		target:   &statusError{ErrorMessage: "nick must be 1-20 characters", code: http.StatusBadRequest},
-	},
-	{
-		sentinel: service.ErrNickColon,
-		target:   &statusError{ErrorMessage: "nick must not contain ':'", code: http.StatusBadRequest},
+		target:   &statusError{ErrorMessage: service.ErrNickInvalid.Error(), code: http.StatusBadRequest},
 	},
 	{
 		sentinel: service.ErrNicknameTaken,
@@ -222,6 +223,10 @@ var sentinelErrors = []sentinelErrPair{
 	{
 		sentinel: service.ErrEmailAlreadyTaken,
 		target:   &statusError{ErrorMessage: "email already registered", code: http.StatusConflict},
+	},
+	{
+		sentinel: service.ErrInternal,
+		target:   &statusError{ErrorMessage: msgInternalError, code: http.StatusInternalServerError},
 	},
 
 	// Chat domain.
@@ -269,6 +274,10 @@ var sentinelErrors = []sentinelErrPair{
 		sentinel: service.ErrFileNotFound,
 		target:   &statusError{ErrorMessage: msgFileNotFound, code: http.StatusNotFound},
 	},
+	{
+		sentinel: service.ErrUploadQuotaExceeded,
+		target:   &statusError{ErrorMessage: "storage quota exceeded", code: http.StatusRequestEntityTooLarge},
+	},
 
 	// Message domain.
 	{
@@ -298,6 +307,10 @@ var sentinelErrors = []sentinelErrPair{
 	{
 		sentinel: service.ErrMessageTooLong,
 		target:   &statusError{ErrorMessage: "message too long", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrMessageIDInvalid,
+		target:   &statusError{ErrorMessage: service.ErrMessageIDInvalid.Error(), code: http.StatusBadRequest},
 	},
 	{
 		sentinel: service.ErrInvalidCoordinates,
@@ -450,5 +463,17 @@ var sentinelErrors = []sentinelErrPair{
 	{
 		sentinel: calls.ErrExpired,
 		target:   &statusError{ErrorMessage: "call was not answered in time", code: http.StatusConflict},
+	},
+	{
+		sentinel: calls.ErrOfferTooLarge,
+		target:   &statusError{ErrorMessage: "call offer is too large", code: http.StatusRequestEntityTooLarge},
+	},
+	{
+		sentinel: calls.ErrAnswerTooLarge,
+		target:   &statusError{ErrorMessage: "call answer is too large", code: http.StatusRequestEntityTooLarge},
+	},
+	{
+		sentinel: calls.ErrICECandidateTooLarge,
+		target:   &statusError{ErrorMessage: "ICE candidate is too large", code: http.StatusRequestEntityTooLarge},
 	},
 }

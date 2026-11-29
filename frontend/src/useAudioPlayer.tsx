@@ -7,6 +7,13 @@ import {
 	useRef,
 	useState,
 } from "react";
+import {
+	hasLocalLock,
+	isLocalLockUnlocked,
+	LOCAL_LOCK_CHANGED_EVENT,
+} from "./e2ee/keys.ts";
+import { releaseBlobUrl, retainBlobUrl } from "./utils/blobUrlRefs.ts";
+import { FILE_CACHE_CLEARED_EVENT } from "./utils/fileCache.ts";
 
 export interface AudioTrack {
 	fileId: string;
@@ -32,6 +39,8 @@ export function AudioProvider({ children }: { children: ReactNode }) {
 	const audioRef = useRef<HTMLAudioElement | null>(null);
 	const currentTrackRef = useRef(currentTrack);
 	const generationRef = useRef(0);
+	// The URL the player itself keeps alive while the track is loaded.
+	const ownedUrlRef = useRef<string | null>(null);
 	useEffect(() => {
 		currentTrackRef.current = currentTrack;
 	}, [currentTrack]);
@@ -42,6 +51,10 @@ export function AudioProvider({ children }: { children: ReactNode }) {
 		return () => {
 			audioRef.current?.pause();
 			audioRef.current = null;
+			if (ownedUrlRef.current !== null) {
+				releaseBlobUrl(ownedUrlRef.current);
+				ownedUrlRef.current = null;
+			}
 		};
 	}, []);
 
@@ -51,7 +64,8 @@ export function AudioProvider({ children }: { children: ReactNode }) {
 
 		if (currentTrack === null) {
 			audio.pause();
-			audio.src = "";
+			audio.removeAttribute("src");
+			audio.load();
 			setIsPlaying(false);
 
 			return;
@@ -122,6 +136,13 @@ export function AudioProvider({ children }: { children: ReactNode }) {
 			}
 			return;
 		}
+		// Retain only URLs this app created (the decrypted-file hook owns
+		// them). A foreign object URL must not be revoked by the player.
+		const owned = retainBlobUrl(track.url);
+		if (ownedUrlRef.current !== null) {
+			releaseBlobUrl(ownedUrlRef.current);
+		}
+		ownedUrlRef.current = owned ? track.url : null;
 		setCurrentTrack(track);
 	}, []);
 
@@ -152,10 +173,47 @@ export function AudioProvider({ children }: { children: ReactNode }) {
 	const stop = useCallback(() => {
 		generationRef.current += 1;
 		audioRef.current?.pause();
-		if (audioRef.current) audioRef.current.src = "";
+		if (audioRef.current) {
+			// An empty src points at the document URL: the browser may try to
+			// load the page HTML as media. Removing the attribute and calling
+			// load() releases the resource without that request.
+			audioRef.current.removeAttribute("src");
+			audioRef.current.load();
+		}
+		if (ownedUrlRef.current !== null) {
+			releaseBlobUrl(ownedUrlRef.current);
+			ownedUrlRef.current = null;
+		}
 		setCurrentTrack(null);
 		setIsPlaying(false);
 	}, []);
+
+	// A locked account must not keep playing decrypted audio behind the
+	// lock overlay.
+	useEffect(() => {
+		const onLock = () => {
+			// Rotation/key creation also fires this event: only stop when a
+			// local lock is actually configured and closed.
+			void hasLocalLock()
+				.then((locked) => {
+					if (locked && !isLocalLockUnlocked()) stop();
+				})
+				.catch(() => {});
+		};
+		window.addEventListener(LOCAL_LOCK_CHANGED_EVENT, onLock);
+		return () => window.removeEventListener(LOCAL_LOCK_CHANGED_EVENT, onLock);
+	}, [stop]);
+
+	// The account switched or the storage was wiped: the decrypted track of
+	// the previous account must not keep playing. The auth layer clears the
+	// file cache on switch/logout, and the player reacts to that instead of
+	// depending on the auth context it sits above.
+	useEffect(() => {
+		const onCleared = () => stop();
+		window.addEventListener(FILE_CACHE_CLEARED_EVENT, onCleared);
+		return () =>
+			window.removeEventListener(FILE_CACHE_CLEARED_EVENT, onCleared);
+	}, [stop]);
 
 	const toggle = useCallback(() => {
 		if (isPlaying) {

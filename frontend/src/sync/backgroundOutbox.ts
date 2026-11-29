@@ -1,4 +1,4 @@
-import { setActiveAccountKey } from "../db/init.ts";
+import { getActiveAccountKey, setActiveAccountKey } from "../db/init.ts";
 import {
 	clearBackgroundSession,
 	readBackgroundSession,
@@ -23,18 +23,50 @@ function isUnauthorized(error: unknown): boolean {
  * the same token will never work again; the credentials are dropped and the
  * application mirrors fresh ones on the next login.
  */
-export async function runBackgroundOutbox(): Promise<void> {
+// Background Sync events may overlap: a second one can start while the first
+// is still awaiting the network. Both mutate the process-wide active account,
+// so they run one after another instead of interleaving their IDB writes.
+let runQueue: Promise<void> = Promise.resolve();
+
+type LockManagerLike = {
+	request<T>(name: string, callback: (lock: unknown) => Promise<T>): Promise<T>;
+};
+
+// The worker shares the outbox with open tabs, so it must take the same Web
+// Lock the tab takes in syncEngine (`fastchat-sync:<account>`). Without it a
+// background run started by Background Sync could send the same queued ops
+// while a tab is already sending them.
+function withAccountLock<T>(
+	accountKey: string,
+	run: () => Promise<T>,
+): Promise<T> {
+	const locks = (navigator as Navigator & { locks?: LockManagerLike }).locks;
+	if (locks === undefined) return run();
+	return locks.request(`fastchat-sync:${accountKey}`, () => run());
+}
+
+export function runBackgroundOutbox(): Promise<void> {
+	const run = runQueue.then(() => runBackgroundOutboxLocked());
+	// Keep the queue alive after a rejection: the next event still runs.
+	runQueue = run.catch(() => undefined);
+	return run;
+}
+
+async function runBackgroundOutboxLocked(): Promise<void> {
 	const session = await readBackgroundSession();
 	if (session === null) return;
 
+	const previousAccount = getActiveAccountKey();
 	setActiveAccountKey(session.accountKey);
 	try {
-		const completed = await processOutbox(session.token);
-		if (!completed) {
-			// The browser retries a rejected sync event with its own backoff;
-			// a resolved one would drop the queue until the next launch.
-			throw new Error("background outbox paused by a transient failure");
-		}
+		await withAccountLock(session.accountKey, async () => {
+			const { completed } = await processOutbox(session.token);
+			if (!completed) {
+				// The browser retries a rejected sync event with its own backoff;
+				// a resolved one would drop the queue until the next launch.
+				throw new Error("background outbox paused by a transient failure");
+			}
+		});
 	} catch (error) {
 		if (isUnauthorized(error)) {
 			await clearBackgroundSession();
@@ -43,6 +75,6 @@ export async function runBackgroundOutbox(): Promise<void> {
 
 		throw error;
 	} finally {
-		setActiveAccountKey(null);
+		setActiveAccountKey(previousAccount);
 	}
 }
