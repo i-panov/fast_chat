@@ -1,13 +1,20 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
-import { setActiveAccountKey } from "../db/init.ts";
+import { getDB, setActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
+import { metaRepo } from "../db/metaRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
 import type { StoredMessage } from "../db/schema.ts";
+import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import type { KeyPair } from "../e2ee/crypto.ts";
 import { generateKeyPair } from "../e2ee/crypto.ts";
+import {
+	clearLocalKeys,
+	confirmNewKey,
+	ensureAccountKeys,
+} from "../e2ee/keys.ts";
 import { decryptMessage } from "../e2ee/message.ts";
 import type { PendingFile } from "../types/api.ts";
 
@@ -18,6 +25,7 @@ const keyStore = vi.hoisted(() => ({
 
 vi.mock("../api.ts", () => ({
 	fileExistsByHash: vi.fn(() => Promise.resolve(false)),
+	getChatInfo: vi.fn(() => Promise.reject(new Error("offline"))),
 	uploadPublicKey: vi.fn(),
 	getPublicKey: vi.fn((_token: string, userId: string) => {
 		if (userId === "alice:test" && keyStore.alice !== null) {
@@ -31,6 +39,12 @@ vi.mock("../api.ts", () => ({
 	getKeyBackup: vi.fn(() => {
 		throw new Error("http 404: no key backup");
 	}),
+	getSessions: vi.fn(() =>
+		Promise.resolve({
+			currentSessionId: "s1",
+			sessions: [{ id: "s1", current: true }],
+		}),
+	),
 	setKeyBackup: vi.fn(),
 	deleteKeyBackup: vi.fn(),
 }));
@@ -72,7 +86,10 @@ function pendingFile(): PendingFile {
 
 beforeEach(async () => {
 	setActiveAccountKey("alice:test");
-	keyStore.alice = await generateKeyPair();
+	confirmNewKey();
+	// The sender's own device envelope is part of every message; use the
+	// locally stored pair rather than an unrelated test key.
+	keyStore.alice = await ensureAccountKeys("tok");
 	keyStore.bob = await generateKeyPair();
 
 	await chatsRepo.upsert({
@@ -159,7 +176,96 @@ describe("useMessageSender", () => {
 		expect(ops.map((o) => o.kind)).toContain("edit");
 	});
 
-	it("deletes a queued message via the outbox path", async () => {
+	it("edits a message that started a thread (parent lives in the main feed)", async () => {
+		// The bubble passes the thread it links to, not the store the row lives
+		// in: an edit used to look only in the thread store and silently fail.
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({ chatId: "c1", text: "parent v1" });
+		const [parent] = await messagesRepo.getByChat("c1");
+
+		const ok = await result.current.editMessage({
+			chatId: "c1",
+			messageId: parent.id,
+			text: "parent v2",
+			threadId: "th-of-parent",
+		});
+
+		expect(ok).toBe(true);
+		const [stored] = await messagesRepo.getByChat("c1");
+		expect((await decryptAsBob(stored)).text).toBe("parent v2");
+		const ops = await outboxRepo.list();
+		// The edit must be addressed to the chat, not to the link thread.
+		const edit = ops.find((o) => o.kind === "edit");
+		expect(edit).toBeDefined();
+		expect(edit?.kind === "edit" ? edit.threadId : "x").toBeUndefined();
+	});
+
+	it("edits a message inside a thread", async () => {
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({
+			chatId: "c1",
+			text: "reply v1",
+			threadId: "t1",
+		});
+		const [reply] = await threadMessagesRepo.getByThread("t1");
+
+		const ok = await result.current.editMessage({
+			chatId: "c1",
+			messageId: reply.id,
+			text: "reply v2",
+			threadId: "t1",
+		});
+
+		expect(ok).toBe(true);
+		const [stored] = await threadMessagesRepo.getByThread("t1");
+		expect((await decryptAsBob(stored)).text).toBe("reply v2");
+		const ops = await outboxRepo.list();
+		const edit = ops.find((o) => o.kind === "edit");
+		expect(edit?.kind === "edit" ? edit.threadId : undefined).toBe("t1");
+	});
+
+	it("deletes a delivered message whose edit failed with a server delete", async () => {
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({ chatId: "c1", text: "delivered" });
+		const [message] = await messagesRepo.getByChat("c1");
+		// The send op is gone: the message reached the server (processOutbox
+		// removes it on success). Only a failed edit is left in the queue.
+		for (const op of await outboxRepo.list()) {
+			await outboxRepo.remove(op.opId);
+		}
+		// Simulate an edit that was terminally rejected: the row is still on the
+		// server, so deletion must go through the server, not just locally.
+		await outboxRepo.enqueue({
+			kind: "edit",
+			opId: "failed-edit",
+			chatId: "c1",
+			messageId: message.id,
+			text: "edited",
+			pendingFileClientIds: [],
+			keptFileIds: [],
+			filesToRemove: [],
+			clientEditedAt: "2026-08-30T10:00:00.000Z",
+			createdAt: "2026-08-30T10:00:00.000Z",
+			attempts: 1,
+			status: "failed",
+		});
+		await messagesRepo.markStatus("c1", message.id, "failed");
+
+		await result.current.deleteMessage("c1", message.id);
+
+		const ops = await outboxRepo.list();
+		expect(
+			ops.some((o) => o.kind === "delete" && o.messageId === message.id),
+		).toBe(true);
+		expect(ops.some((o) => o.kind === "edit")).toBe(false);
+		const stored = await messagesRepo.getById("c1", message.id);
+		expect(stored?.status).toBe("deleted");
+	});
+
+	it("cancels a queued send instead of delivering and deleting it", async () => {
 		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
 
 		await result.current.sendMessage({ chatId: "c1", text: "bye" });
@@ -167,11 +273,8 @@ describe("useMessageSender", () => {
 
 		await result.current.deleteMessage("c1", first.id);
 
-		const stored = await messagesRepo.getById("c1", first.id);
-		expect(stored?.status).toBe("deleted");
-
-		const ops = await outboxRepo.list();
-		expect(ops.map((o) => o.kind)).toContain("delete");
+		expect(await messagesRepo.getById("c1", first.id)).toBeUndefined();
+		expect(await outboxRepo.list()).toHaveLength(0);
 	});
 
 	it("retries a failed send", async () => {
@@ -233,5 +336,110 @@ describe("useMessageSender", () => {
 		expect(await messagesRepo.getByChat("c1")).toEqual([]);
 		expect(await outboxRepo.list()).toEqual([]);
 		expect(await pendingBlobsRepo.get(blobId)).toBeUndefined();
+	});
+
+	it("keeps the old files' keys when editing without new files", async () => {
+		// Seed the local key pair with alice's test key so the edit path can
+		// decrypt the current message and recover its file keys.
+		if (keyStore.alice === null) throw new Error("no alice key");
+		await clearLocalKeys();
+		await metaRepo.setNoNotify("e2ee.publicKey", keyStore.alice.publicKey);
+		await metaRepo.setNoNotify("e2ee.privateKey", keyStore.alice.privateKey);
+		await chatsRepo.upsert({
+			id: "c-kept",
+			type: "group",
+			name: "kept",
+			ownerId: "alice:test",
+			members: [
+				{ id: "alice:test", nick: "alice" },
+				{ id: "bob:test", nick: "bob" },
+			],
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({
+			chatId: "c-kept",
+			text: "with file",
+			pendingFiles: [pendingFile()],
+		});
+		const [first] = await messagesRepo.getByChat("c-kept");
+
+		await result.current.editMessage({
+			chatId: "c-kept",
+			messageId: first.id,
+			text: "edited, same file",
+		});
+
+		const [stored] = await messagesRepo.getByChat("c-kept");
+		const out = await decryptAsBob(stored);
+		expect(out.text).toBe("edited, same file");
+		// Without merging the kept files' keys this is empty and the
+		// receiver can no longer decrypt the attachment.
+		expect(Object.keys(out.fileKeys ?? {})).toHaveLength(1);
+	});
+
+	it("passes clearLocation through to the outbox edit op", async () => {
+		await chatsRepo.upsert({
+			id: "c-clearloc",
+			type: "group",
+			name: "clearloc",
+			ownerId: "alice:test",
+			members: [
+				{ id: "alice:test", nick: "alice" },
+				{ id: "bob:test", nick: "bob" },
+			],
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({
+			chatId: "c-clearloc",
+			text: "here",
+			location: { lat: 10, lng: 20 },
+		});
+		const [first] = await messagesRepo.getByChat("c-clearloc");
+
+		await result.current.editMessage({
+			chatId: "c-clearloc",
+			messageId: first.id,
+			text: "no longer here",
+			clearLocation: true,
+		});
+
+		const ops = await outboxRepo.list();
+		const edit = ops.find((o) => o.kind === "edit" && o.messageId === first.id);
+		if (edit?.kind !== "edit") throw new Error("expected an edit op");
+		expect(edit.clearLocation).toBe(true);
+	});
+
+	it("drops staged blobs when encryption is skipped", async () => {
+		await chatsRepo.upsert({
+			id: "c-nokey",
+			type: "group",
+			name: "nokey",
+			ownerId: "alice:test",
+			members: [
+				{ id: "alice:test", nick: "alice" },
+				{ id: "carol:test", nick: "carol" },
+			],
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		const db = await getDB();
+		const blobsBefore = await db.getAll("pendingBlobs");
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		// carol has no key: encryptForChat returns null after staging the
+		// attachment blob.
+		const ok = await result.current.sendMessage({
+			chatId: "c-nokey",
+			text: "will not send",
+			pendingFiles: [pendingFile()],
+		});
+
+		expect(ok).toBe(false);
+		expect(await messagesRepo.getByChat("c-nokey")).toEqual([]);
+		// No orphan blobs left behind.
+		expect(await db.getAll("pendingBlobs")).toHaveLength(blobsBefore.length);
 	});
 });

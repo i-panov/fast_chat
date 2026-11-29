@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getMessages } from "../api.ts";
+import { getActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import type { StoredMessage } from "../db/schema.ts";
 import { useLiveQuery } from "../db/useLiveQuery.ts";
-import { getMyKeyPair } from "../e2ee/keys.ts";
+import {
+	getMyKeyPair,
+	hasLocalLock,
+	isLocalLockUnlocked,
+} from "../e2ee/keys.ts";
 import { decryptMessage } from "../e2ee/message.ts";
 import i18n from "../i18n.ts";
 import type { Message, MessageStatus } from "../types/api.ts";
 import { useAuth } from "../useAuth.tsx";
 import { stripMeta } from "../utils/helpers.ts";
 import { emitNotification } from "../utils/notify.ts";
+import { useLocalLockRevision } from "./useLocalLockRevision.ts";
 
 interface MessageWithStatus extends Message {
 	status: MessageStatus;
@@ -59,8 +65,11 @@ export function useMessages({
 	const [hasMore, setHasMore] = useState(false);
 	const [isLoadingMore, setIsLoadingMore] = useState(false);
 
+	// Cursors and in-flight flags are keyed by account+chat so two chats (or
+	// two accounts sharing a chat id) never block or reuse each other's
+	// pagination state.
 	const nextCursorsRef = useRef<Record<string, string | null>>({});
-	const loadingMoreRef = useRef(false);
+	const loadingMoreRef = useRef<Set<string>>(new Set());
 
 	const query = useCallback(() => {
 		if (chatId === null) return Promise.resolve([] as StoredMessage[]);
@@ -77,7 +86,12 @@ export function useMessages({
 	// result array keeps a stable reference while contents are unchanged
 	// so unrelated notify() cycles do not re-render the message list.
 	const [visible, setVisible] = useState<MessageWithStatus[]>([]);
+	const lockRevision = useLocalLockRevision();
 	const decryptCacheRef = useRef<Map<string, MessageWithStatus>>(new Map());
+	// Revision index: message id → cache keys of its known revisions, so
+	// dropping a superseded revision is O(1) instead of scanning the whole
+	// cache for every inserted message.
+	const decryptRevisionsRef = useRef<Map<string, Set<string>>>(new Map());
 	const cacheOwnerRef = useRef<string | undefined>(undefined);
 	const lastVisibleRef = useRef<{
 		key: string;
@@ -91,11 +105,29 @@ export function useMessages({
 			if (cacheOwnerRef.current !== userId) {
 				cacheOwnerRef.current = userId;
 				decryptCacheRef.current.clear();
+				decryptRevisionsRef.current.clear();
 			}
 
-			const signature = (stored ?? [])
+			// While the lock is closed, drop decrypted text instead of leaving
+			// it in the cache/DOM behind the overlay. A DB reset during
+			// teardown must not turn into an unhandled rejection.
+			let locked = false;
+			try {
+				locked = (await hasLocalLock()) && !isLocalLockUnlocked();
+			} catch {
+				locked = false;
+			}
+			if (locked) {
+				decryptCacheRef.current.clear();
+				decryptRevisionsRef.current.clear();
+				lastVisibleRef.current = null;
+				if (alive) setVisible([]);
+				return;
+			}
+
+			const signature = `${chatId ?? "none"}|${lockRevision}|${(stored ?? [])
 				.map((s) => `${s.id}:${s.status}:${s._updatedAt}`)
-				.join("|");
+				.join("|")}`;
 			const prev = lastVisibleRef.current;
 			if (prev !== null && prev.key === signature) {
 				if (alive) setVisible(prev.value);
@@ -106,7 +138,14 @@ export function useMessages({
 			const out: MessageWithStatus[] = [];
 
 			for (const sm of stored ?? []) {
+				// The effect may be superseded by a lock/account change while
+				// the previous loop is still decrypting.
+				if (!alive) return;
 				if (sm.status === "deleted") continue;
+				// The live query still holds the previous chat's array until the
+				// new IDB read lands: never render one chat's decrypted text
+				// under another chat's header.
+				if (chatId !== null && sm.chatId !== chatId) continue;
 
 				const cacheKey = `${sm.id}:${sm._updatedAt}:${sm.status}`;
 				const cached = decryptCacheRef.current.get(cacheKey);
@@ -119,70 +158,112 @@ export function useMessages({
 					userId !== undefined ? await decryptMessage(sm, userId, key) : sm;
 				const client = toClientMessage({ ...sm, ...decrypted });
 				decryptCacheRef.current.set(cacheKey, client);
+				// Drop stale revisions of the same message so old plaintext
+				// does not linger in memory until the generic eviction.
+				let revs = decryptRevisionsRef.current.get(sm.id);
+				if (revs === undefined) {
+					// Bound the index itself: worst case a stale revision
+					// waits for the generic size eviction, as before.
+					if (decryptRevisionsRef.current.size > DECRYPT_CACHE_MAX * 2) {
+						decryptRevisionsRef.current.clear();
+					}
+					revs = new Set();
+					decryptRevisionsRef.current.set(sm.id, revs);
+				} else {
+					for (const k of revs) {
+						if (k !== cacheKey) {
+							decryptCacheRef.current.delete(k);
+							revs.delete(k);
+						}
+					}
+				}
+				revs.add(cacheKey);
 				evictDecryptCache(decryptCacheRef.current);
 				out.push(client);
 			}
 
 			lastVisibleRef.current = { key: signature, value: out };
 			if (alive) setVisible(out);
-		})();
+		})().catch(() => {
+			// A DB reset during teardown must not become an unhandled rejection.
+		});
 
 		return () => {
 			alive = false;
 		};
-	}, [stored, userId]);
+	}, [stored, userId, lockRevision, chatId]);
 	const loadMore = useCallback(async () => {
 		if (chatId === null || token === undefined) return;
-		if (loadingMoreRef.current) return;
+		const cursorKey = `${userId ?? ""}:${chatId}`;
+		if (loadingMoreRef.current.has(cursorKey)) return;
 
-		const cursor = nextCursorsRef.current[chatId] ?? null;
-		if (cursor === null && nextCursorsRef.current[chatId] !== undefined) return;
+		const cursor = nextCursorsRef.current[cursorKey] ?? null;
+		if (cursor === null && nextCursorsRef.current[cursorKey] !== undefined)
+			return;
 
 		if (typeof navigator !== "undefined" && !navigator.onLine) {
-			setHasMore(false);
+			// The history exists; only the network is gone. Keep hasMore so the
+			// list can retry once the connection returns (see the online
+			// listener below) instead of disabling pagination for the session.
+			setHasMore(true);
 			return;
 		}
 
-		loadingMoreRef.current = true;
+		const accountKey = getActiveAccountKey();
+		loadingMoreRef.current.add(cursorKey);
 		setIsLoadingMore(true);
 
 		try {
-			// Get list of message IDs already in cache
-			const cachedMessages = await messagesRepo.getByChat(chatId);
-			const cachedIds = cachedMessages.map((m) => m.id);
-
-			// Fetch messages with status info for missing IDs
+			// Do not send the local cache as missingIDs: it grows past the
+			// server's 100-id cap and the server uses that list to pick which
+			// rows get status enrichment. Without it the whole page is
+			// enriched, which is what the history view needs.
 			const res = await getMessages(token, chatId, {
 				limit: PAGE_SIZE,
 				before: cursor === null ? undefined : cursor,
-				missingIDs: cachedIds,
 			});
 
+			// The account may have switched while the request was in flight:
+			// history of the old account must not land in the new account's DB.
+			if (getActiveAccountKey() !== accountKey) return;
 			await messagesRepo.upsertMany(res.messages);
 
 			const nxt =
 				res.nextCursor != null && res.nextCursor !== "" ? res.nextCursor : null;
-			nextCursorsRef.current[chatId] = nxt;
+			nextCursorsRef.current[cursorKey] = nxt;
 			setHasMore(nxt !== null);
 		} catch {
 			emitNotification(i18n.t("error.loadMessages"));
 		} finally {
 			setIsLoadingMore(false);
-			loadingMoreRef.current = false;
+			loadingMoreRef.current.delete(cursorKey);
 		}
-	}, [chatId, token]);
+	}, [chatId, token, userId]);
 
 	useEffect(() => {
 		if (chatId === null || token === undefined) {
 			setHasMore(false);
 			return;
 		}
-		if (nextCursorsRef.current[chatId] === undefined) {
+		const cursorKey = `${userId ?? ""}:${chatId}`;
+		if (nextCursorsRef.current[cursorKey] === undefined) {
 			void loadMore();
 		} else {
-			setHasMore(nextCursorsRef.current[chatId] !== null);
+			setHasMore(nextCursorsRef.current[cursorKey] !== null);
 		}
-	}, [chatId, token, loadMore]);
+	}, [chatId, token, userId, loadMore]);
+
+	// A page skipped while offline is retried when the connection returns:
+	// the effect above does not re-run on a network transition.
+	useEffect(() => {
+		if (!hasMore || chatId === null) return;
+		if (typeof window === "undefined") return;
+		const onOnline = () => {
+			void loadMore();
+		};
+		window.addEventListener("online", onOnline);
+		return () => window.removeEventListener("online", onOnline);
+	}, [hasMore, chatId, loadMore]);
 
 	return {
 		messages: visible,

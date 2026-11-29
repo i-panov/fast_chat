@@ -1,3 +1,4 @@
+import { notifications } from "@mantine/notifications";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
@@ -15,8 +16,20 @@ vi.mock("../sync/syncEngine.ts", () => ({
 	scheduleSync: vi.fn(),
 }));
 
+// The local-lock state is the only part of the key module the notification
+// path consults; everything else stays real.
+vi.mock("../e2ee/keys.ts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../e2ee/keys.ts")>();
+	return {
+		...actual,
+		hasLocalLock: vi.fn(() => Promise.resolve(false)),
+		isLocalLockUnlocked: vi.fn(() => false),
+	};
+});
+
 const { useSse } = await import("../useSse.ts");
 const { scheduleSync } = await import("../sync/syncEngine.ts");
+const { hasLocalLock, isLocalLockUnlocked } = await import("../e2ee/keys.ts");
 const { useSseEvents } = await import("./useSseEvents.ts");
 
 type Handler = (event: string, data: unknown) => Promise<void>;
@@ -31,7 +44,7 @@ function handler(): Handler {
 function baseParams(overrides: Record<string, unknown> = {}) {
 	return {
 		token: "tok",
-		knownThreadIdsRef: { current: new Set<string>() },
+		userId: "alice:test",
 		addTypingUser: vi.fn(),
 		clearTyping: vi.fn(),
 		onTokenExpiring: vi.fn(async (_t: string) => {}),
@@ -83,11 +96,31 @@ describe("useSseEvents", () => {
 		});
 	});
 
+	it("updates reaction aggregates in both stores", async () => {
+		await messagesRepo.upsertMany([msg("m1")]);
+		await threadMessagesRepo.upsert(msg("m1"), "th1");
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("message_reactions_updated", {
+			messageId: "m1",
+			reactions: [{ emoji: "👍", count: 2, me: true }],
+		});
+
+		await waitFor(async () => {
+			expect((await messagesRepo.getById("c1", "m1"))?.reactions).toEqual([
+				{ emoji: "👍", count: 2, me: true },
+			]);
+			expect(
+				(await threadMessagesRepo.getById("th1", "m1"))?.reactions,
+			).toEqual([{ emoji: "👍", count: 2, me: true }]);
+		});
+	});
+
 	it("deletes messages from the chat or the thread", async () => {
 		await messagesRepo.upsertMany([msg("m1")]);
 		await threadMessagesRepo.upsert(msg("tm1"), "th1");
-		const ref = { current: new Set<string>(["th1"]) };
-		renderHook(() => useSseEvents(baseParams({ knownThreadIdsRef: ref })));
+		renderHook(() => useSseEvents(baseParams()));
 		const h = handler();
 
 		await h("message_deleted", { chatId: "c1", messageId: "m1" });
@@ -99,6 +132,38 @@ describe("useSseEvents", () => {
 			expect((await threadMessagesRepo.getById("th1", "tm1"))?.status).toBe(
 				"deleted",
 			);
+		});
+	});
+
+	it("routes thread deletions by messageId even with a real chatId", async () => {
+		await threadMessagesRepo.upsert(msg("tm1"), "th1");
+		// knownThreadIds is empty: the old chatId-based routing would have
+		// deleted from the wrong store.
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("message_deleted", { chatId: "c1", messageId: "tm1" });
+
+		await waitFor(async () => {
+			expect((await threadMessagesRepo.getById("th1", "tm1"))?.status).toBe(
+				"deleted",
+			);
+		});
+	});
+
+	it("does not clobber a queued message with an incoming SSE copy", async () => {
+		await messagesRepo.upsert({ ...msg("m1"), text: "local queued" }, "queued");
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("new_message", msg("m1"));
+
+		await waitFor(async () => {
+			// The lifecycle stays queued so the outbox still finishes the
+			// send; only the content follows the canonical server copy.
+			const stored = await messagesRepo.getById("c1", "m1");
+			expect(stored?.status).toBe("queued");
+			expect(stored?.text).toBe("text m1");
 		});
 	});
 
@@ -168,6 +233,23 @@ describe("useSseEvents", () => {
 		});
 	});
 
+	// The membership events carry the chat wrapped: { chatId, userId, chat }.
+	// Reading the whole payload as a chat would write a record without an id.
+	it("stores the chat of a membership event", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("chat_member_added", {
+			chatId: "c1",
+			userId: "carol:test",
+			chat: { ...chat(), name: "with carol" },
+		});
+
+		await waitFor(async () => {
+			expect((await chatsRepo.getById("c1"))?.name).toBe("with carol");
+		});
+	});
+
 	it("stores threads and thread messages", async () => {
 		renderHook(() => useSseEvents(baseParams()));
 		const h = handler();
@@ -200,6 +282,54 @@ describe("useSseEvents", () => {
 			const members = (await chatsRepo.getById("c1"))?.members ?? [];
 			expect(members.find((m) => m.id === "bob:test")?.online).toBe(true);
 		});
+	});
+
+	it("routes the call events to the call manager", async () => {
+		const callManager = {
+			handleIncoming: vi.fn(),
+			handleAccepted: vi.fn(),
+			handleEnded: vi.fn(),
+			handleIce: vi.fn(),
+		};
+
+		renderHook(() => useSseEvents(baseParams({ callManager })));
+		const h = handler();
+
+		await h("call_incoming", {
+			callId: "c-1",
+			chatId: "chat-1",
+			offer: "offer-sdp",
+			from: { id: "bob:test", nick: "bob" },
+		});
+		await h("call_accepted", { callId: "c-1", answer: "a" });
+		await h("call_ended", { callId: "c-1", reason: "hangup" });
+		await h("call_ice", { callId: "c-1", candidate: {} });
+
+		expect(callManager.handleIncoming).toHaveBeenCalledWith({
+			callId: "c-1",
+			chatId: "chat-1",
+			offer: "offer-sdp",
+			from: { id: "bob:test", nick: "bob" },
+		});
+		expect(callManager.handleAccepted).toHaveBeenCalledWith({
+			callId: "c-1",
+			answer: "a",
+		});
+		expect(callManager.handleEnded).toHaveBeenCalledWith({
+			callId: "c-1",
+			reason: "hangup",
+		});
+		expect(callManager.handleIce).toHaveBeenCalledWith({
+			callId: "c-1",
+			candidate: {},
+		});
+	});
+
+	it("ignores the call events without a call manager", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("call_incoming", { callId: "c-1" });
 	});
 
 	it("forwards typing events", async () => {
@@ -246,6 +376,82 @@ describe("useSseEvents", () => {
 		await h("sse_closed", {});
 
 		expect(vi.mocked(scheduleSync)).toHaveBeenCalledTimes(1);
+	});
+
+	it("catches up with a sync after a silent reconnect", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		// The first connection belongs to the login: its sync already ran.
+		await h("connected", null);
+		expect(vi.mocked(scheduleSync)).not.toHaveBeenCalled();
+
+		// A reconnect within the same EventSource effect delivered nothing
+		// while the socket was down.
+		await h("connected", null);
+		expect(vi.mocked(scheduleSync)).toHaveBeenCalledTimes(1);
+	});
+
+	it("counts thread messages once in the thread record", async () => {
+		await threadsRepo.upsert({
+			id: "th1",
+			chatId: "c1",
+			parentMessageId: "p1",
+			parentMessageText: "p",
+			parentMessageFrom: "bob",
+			createdAt: "2026-01-01T00:00:00Z",
+			messageCount: 0,
+		});
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("thread_message_new", { threadId: "th1", message: msg("tm1") });
+		// A replayed event must not inflate the counter.
+		await h("thread_message_new", { threadId: "th1", message: msg("tm1") });
+
+		await waitFor(async () => {
+			expect((await threadsRepo.getById("th1"))?.messageCount).toBe(1);
+		});
+	});
+
+	it("drops events of a previous account after a switch", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		// The tab switched to another account while the event was queued.
+		setActiveAccountKey("bob:test");
+		await h("new_message", msg("m1"));
+
+		expect(await messagesRepo.getById("c1", "m1")).toBeUndefined();
+	});
+
+	it("shows a bot answer notification when the local lock is open", async () => {
+		const show = vi.spyOn(notifications, "show");
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("bot_callback_answer", { text: "answer", showAlert: false });
+		await waitFor(() => {
+			expect(show).toHaveBeenCalledWith(
+				expect.objectContaining({ message: "answer" }),
+			);
+		});
+		show.mockRestore();
+	});
+
+	it("suppresses bot answer notifications while the local lock is closed", async () => {
+		vi.mocked(hasLocalLock).mockResolvedValueOnce(true);
+		vi.mocked(isLocalLockUnlocked).mockReturnValueOnce(false);
+		const show = vi.spyOn(notifications, "show");
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("bot_callback_answer", { text: "secret", showAlert: false });
+		// The handler is fire-and-forget; give it a turn to settle.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(show).not.toHaveBeenCalled();
+		show.mockRestore();
 	});
 
 	it("ignores unknown events", async () => {

@@ -10,27 +10,65 @@ import (
 	"fast_chat/model"
 )
 
-// migrateLegacyTokens re-hashes plaintext bearer tokens left over from
-// before tokens were stored as SHA-256 digests. It is idempotent: only
-// rows whose token is not already a 64-char hex digest are touched.
-func migrateLegacyTokens(db *gorm.DB) error {
-	var users []model.User
-	if err := db.Select("id", "token").Find(&users).Error; err != nil {
+// migrateLegacyUserColumns is the one-way migration away from the
+// users.token legacy mirror. It runs after AutoMigrate has created the
+// sessions table and before the token index is removed: existing users with a
+// valid legacy token get a session, then the columns are dropped.
+//
+// It is a no-op on a fresh database and on a database that has already been
+// migrated.
+func migrateLegacyUserColumns(db *gorm.DB) error {
+	if !db.Migrator().HasColumn(&model.User{}, "token") {
+		return nil
+	}
+
+	var rows []struct {
+		ID             string
+		Token          string
+		TokenExpiresAt time.Time
+	}
+	if err := db.Raw("SELECT id, token, token_expires_at FROM users").Scan(&rows).Error; err != nil {
 		return err
 	}
 
-	for idx := range users {
-		if len(users[idx].Token) == 64 {
+	now := time.Now().UTC()
+	for _, row := range rows {
+		if row.Token == "" {
 			continue
 		}
-
-		if err := db.Model(&model.User{}).Where("id = ?", users[idx].ID).
-			Update("token", hashToken(users[idx].Token)).Error; err != nil {
+		var count int64
+		if err := db.Model(&model.Session{}).Where("user_id = ?", row.ID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			continue
+		}
+		tokenHash := row.Token
+		if len(tokenHash) != 64 {
+			tokenHash = hashToken(tokenHash)
+		}
+		session := model.Session{
+			ID:         GenerateID(),
+			UserID:     row.ID,
+			DeviceID:   legacyDeviceID,
+			DeviceName: "Legacy session",
+			TokenHash:  tokenHash,
+			CreatedAt:  now,
+			LastSeenAt: now,
+			ExpiresAt:  row.TokenExpiresAt.UTC(),
+		}
+		if err := db.Create(&session).Error; err != nil {
 			return err
 		}
 	}
 
-	return nil
+	if err := db.Exec("DROP INDEX IF EXISTS idx_users_token").Error; err != nil {
+		return err
+	}
+	if err := db.Exec("ALTER TABLE users DROP COLUMN token").Error; err != nil {
+		return err
+	}
+	return db.Exec("ALTER TABLE users DROP COLUMN token_expires_at").Error
 }
 
 // createIndexes adds the secondary indexes that the hot read paths rely
@@ -66,15 +104,16 @@ func createIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_chat_members_user ON chat_members(user_id)",
 		"CREATE INDEX IF NOT EXISTS idx_chat_members_chat ON chat_members(chat_id)",
 
-		// Users: the auth middleware authenticates by token on every
-		// request, so it must be O(log n).
-		"CREATE INDEX IF NOT EXISTS idx_users_token ON users(token)",
-
 		// Files: UploadFile dedupes by sha256 hash on every upload.
 		"CREATE INDEX IF NOT EXISTS idx_files_hash ON files(hash)",
 
 		// Threads: GetThreadsForChat filters by chat_id.
 		"CREATE INDEX IF NOT EXISTS idx_threads_chat ON threads(chat_id)",
+
+		// Threads: one thread per parent message. The application checks this
+		// before inserting, but only a unique index makes concurrent creates
+		// safe: the loser hits the constraint and maps to ErrThreadExists.
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_threads_chat_parent ON threads(chat_id, parent_message_id)",
 
 		// MessageFile: batch lookups filter by message_id; ServeFile
 		// authorization also joins the other way by file_id.
@@ -91,6 +130,22 @@ func createIndexes(db *gorm.DB) error {
 		// read statuses; user lookups for sync queries.
 		"CREATE INDEX IF NOT EXISTS idx_message_read_statuses_message ON message_read_statuses(message_id)",
 		"CREATE INDEX IF NOT EXISTS idx_message_read_statuses_user ON message_read_statuses(user_id)",
+
+		// Chats: the federation lists the peers of this server and the chats
+		// it shares with them. Both filter by remote_server, which would
+		// otherwise mean a full scan of the chats table every poll.
+		"CREATE INDEX IF NOT EXISTS idx_chats_remote_server ON chats(remote_server)",
+
+		// FederationOp: the outbox picks the operations that are due and
+		// checks, for every peer, that no earlier operation of that peer is
+		// still waiting. The composite index serves both the barrier and the
+		// ordering.
+		"CREATE INDEX IF NOT EXISTS idx_federation_ops_peer_created ON federation_ops(remote_server, created_at, id)",
+
+		// FederationOp: DueFederationOps filters by next_attempt_at on every
+		// tick, so the due scan needs its own index rather than walking the
+		// peer/created one.
+		"CREATE INDEX IF NOT EXISTS idx_federation_ops_next_attempt ON federation_ops(next_attempt_at)",
 	}
 
 	for _, stmt := range statements {
@@ -174,10 +229,14 @@ func backfillMessageThreadID(db *gorm.DB) error {
 // builds the message itself. Those rows then failed the `updated_at >= since`
 // filter of every sync delta and were never delivered to a catch-up client.
 //
-// The predicate is timezone-independent: a genuine edit always moves
-// updated_at to at or after created_at, so only poisoned rows match.
+// The comparison runs over unixepoch, not over the stored text: timestamps
+// carry numeric offsets, so a lexicographic `<` compares wall-clock digits
+// instead of instants (an edit at 09:31-04:00 after a creation at 13:30+00:00
+// reads as "09:31" < "13:30" and would be clobbered). InitDB normalizes to
+// UTC first; the epoch comparison keeps the repair correct even if it ever
+// runs before normalization.
 func repairFrozenUpdatedAt(db *gorm.DB) error {
-	return db.Exec("UPDATE messages SET updated_at = created_at WHERE updated_at < created_at").Error
+	return db.Exec("UPDATE messages SET updated_at = created_at WHERE unixepoch(updated_at) < unixepoch(created_at)").Error
 }
 
 // utcTimestampColumns lists every persisted timestamp that is later filtered
@@ -201,7 +260,11 @@ var utcTimestampColumns = map[string][]string{
 	"deleted_chats":         {"deleted_at"},
 	"message_read_statuses": {"read_at"},
 	"push_subscriptions":    {fieldCreatedAt},
-	"users":                 {"token_expires_at", fieldKeyBackupAt},
+	"users":                 {fieldKeyBackupAt},
+	// The outbox filters by next_attempt_at and orders by created_at, so
+	// both columns are compared in SQL like the ones above. The cursor of
+	// the catch-up is only compared in Go and stays out of the list.
+	"federation_ops": {fieldCreatedAt, "next_attempt_at"},
 }
 
 // normalizeTimestampsToUTC rewrites stored timestamps that carry a non-zero
@@ -241,6 +304,11 @@ func normalizeTimestampsToUTC(db *gorm.DB) error {
 // idempotent: no row is rewritten on later boots. The probe itself is still a
 // scan of the column on every boot, which is why InitDB runs this before
 // serving traffic rather than lazily.
+// normalizeBatchSize bounds one normalize write transaction. Each chunk runs
+// in its own transaction so a large legacy database does not hold the write
+// lock for the whole table or accumulate every rewrite in memory.
+const normalizeBatchSize = 500
+
 func normalizeTimestampColumnUTC(db *gorm.DB, table, column string) error {
 	qual := table + "." + column
 
@@ -262,48 +330,90 @@ func normalizeTimestampColumnUTC(db *gorm.DB, table, column string) error {
 		when  time.Time
 	}
 
-	rewrites := make([]rewrite, 0, pendingCount)
+	var lastRowID int64
 
-	rows, err := db.Raw("SELECT rowid, " + qual + " FROM " + table + " WHERE " + convertible).Rows()
-	if err != nil {
-		return err
-	}
-
-	defer rows.Close() //nolint:errcheck // best-effort: close errors are not actionable
-
-	for rows.Next() {
-		var rw rewrite
-
-		if err := rows.Scan(&rw.rowID, &rw.when); err != nil {
+	for {
+		rows, err := db.Raw(
+			"SELECT rowid, "+qual+" FROM "+table+" WHERE "+convertible+" AND rowid > ? ORDER BY rowid LIMIT ?",
+			lastRowID, normalizeBatchSize,
+		).Rows()
+		if err != nil {
 			return err
 		}
 
-		if rw.when.IsZero() {
-			continue
+		batch := make([]rewrite, 0, normalizeBatchSize)
+		chunkLast := lastRowID
+
+		for rows.Next() {
+			var rw rewrite
+
+			if err := rows.Scan(&rw.rowID, &rw.when); err != nil {
+				if cerr := rows.Close(); cerr != nil {
+					return cerr
+				}
+				return err
+			}
+
+			chunkLast = rw.rowID
+
+			if rw.when.IsZero() {
+				continue
+			}
+
+			batch = append(batch, rewrite{rowID: rw.rowID, when: rw.when.UTC()})
 		}
 
-		rewrites = append(rewrites, rewrite{rowID: rw.rowID, when: rw.when.UTC()})
-	}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			if cerr := rows.Close(); cerr != nil {
+				return cerr
+			}
+			return rowsErr
+		}
 
-	if err := rows.Err(); err != nil {
-		return err
-	}
+		if err := rows.Close(); err != nil {
+			return err
+		}
 
-	// Release the read cursor before opening the write transaction. An
-	// exhausted cursor is already closed by database/sql, but relying on that
-	// would tie this to a driver detail while the pool can hand out several
-	// connections; closing explicitly also documents the ordering.
-	if err := rows.Close(); err != nil {
-		return err
-	}
+		if len(batch) > 0 {
+			if err := db.Transaction(func(tx *gorm.DB) error {
+				for _, rw := range batch {
+					if err := tx.Exec("UPDATE "+table+" SET "+column+" = ? WHERE rowid = ?", rw.when, rw.rowID).Error; err != nil {
+						return err
+					}
+				}
 
-	return db.Transaction(func(tx *gorm.DB) error {
-		for _, rw := range rewrites {
-			if err := tx.Exec("UPDATE "+table+" SET "+column+" = ? WHERE rowid = ?", rw.when, rw.rowID).Error; err != nil {
+				return nil
+			}); err != nil {
 				return err
 			}
 		}
 
+		if chunkLast == lastRowID {
+			return nil
+		}
+
+		lastRowID = chunkLast
+	}
+}
+
+// migrateLegacyUserColumnNames renames the old users.nick column before
+// AutoMigrate adds users.username. The project had no production users, but a
+// development database may still carry the old shape.
+func migrateLegacyUserColumnNames(db *gorm.DB) error {
+	if !db.Migrator().HasTable(&model.User{}) {
 		return nil
-	})
+	}
+	hasNick := db.Migrator().HasColumn(&model.User{}, "nick")
+	hasUsername := db.Migrator().HasColumn(&model.User{}, "username")
+	switch {
+	case hasNick && !hasUsername:
+		return db.Exec("ALTER TABLE users RENAME COLUMN nick TO username").Error
+	case hasNick && hasUsername:
+		if err := db.Exec("UPDATE users SET username = nick WHERE username = ''").Error; err != nil {
+			return err
+		}
+		return db.Exec("ALTER TABLE users DROP COLUMN nick").Error
+	default:
+		return nil
+	}
 }

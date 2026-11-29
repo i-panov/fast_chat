@@ -6,7 +6,10 @@ package service
 
 import (
 	"log/slog"
+	"sync"
+	"time"
 
+	"fast_chat/calls"
 	"fast_chat/config"
 	"fast_chat/email"
 	"fast_chat/model"
@@ -34,12 +37,66 @@ type pushSender interface {
 // by New and cannot be swapped afterwards.
 type Service struct {
 	store *store.Store
-	// hub is wired now but unused by the auth domain; it will be consumed by
-	// the realtime fan-out (chat/user-status) work in later migration steps.
-	hub   *sse.Hub
-	cfg   *config.Config
-	email email.Sender
-	push  pushSender
+	// hub is the realtime hub. It stays concrete: the typing state and the
+	// federation tests work with the connections themselves.
+	hub *sse.Hub
+	// events is the fan-out of the service. It is an interface, so the rules
+	// can be tested without a hub: the real one satisfies it unchanged.
+	events eventSender
+	cfg    *config.Config
+	email  email.Sender
+	push   pushSender
+	// fed is the signed server-to-server client. It is optional: without it
+	// the federation catch-up does not run, and only the local server talks
+	// to its peers.
+	fed federationSender
+	// calls is the registry of the ongoing calls. It is optional: without it
+	// the call domain is disabled.
+	calls *calls.Manager
+	// authMu serializes the per-account login + trim step. Without it two
+	// concurrent logins can both pass the session cap before either trims,
+	// or race the same-device SELECT→INSERT.
+	authMu       sync.Mutex
+	botPruneMu   sync.Mutex
+	lastBotPrune time.Time
+	// fileMu serializes the upload dedup insert against the orphan sweep.
+	// Dedup points a new row at a path found by hash while the GC decides to
+	// delete bytes from the rows; interleaved, the GC can remove the blob
+	// between the lookup and the insert and leave a record that answers 404
+	// forever and blocks re-uploading the same content.
+	fileMu sync.Mutex
+	// botLastSeen tracks the Bot API activity of external bots. Bots have no
+	// SSE connection, so their presence is driven by polling requests and a
+	// five-minute expiry sweep.
+	botPresenceMu sync.Mutex
+	botLastSeen   map[string]time.Time
+	// masterBotOnce makes the legacy identity migration a startup concern
+	// instead of an immediate write transaction on every root bot message.
+	masterBotOnce sync.Once
+	masterBotErr  error
+}
+
+// ServerDomain returns the local federation domain.
+func (s *Service) ServerDomain() string {
+	if s.cfg == nil {
+		return ""
+	}
+	return s.cfg.Server.Domain
+}
+
+// eventSender is the part of the SSE hub the service uses.
+type eventSender interface {
+	Send(userID string, event sse.Event)
+}
+
+// sendEvent delivers an event to the connections of a user. A service without
+// a fan-out (some of the tests build one by hand) drops the events.
+func (s *Service) sendEvent(userID string, event sse.Event) {
+	if s.events == nil {
+		return
+	}
+
+	s.events.Send(userID, event)
 }
 
 // New builds a Service bound to the given store, hub and config. The email
@@ -47,10 +104,17 @@ type Service struct {
 // have to reason about SMTP vs debug mode.
 func New(s *store.Store, cfg *config.Config, hub *sse.Hub, ps *push.Service) *Service {
 	svc := &Service{
-		store: s,
-		hub:   hub,
-		cfg:   cfg,
-		email: newEmailSender(cfg),
+		store:       s,
+		hub:         hub,
+		cfg:         cfg,
+		email:       newEmailSender(cfg),
+		botLastSeen: make(map[string]time.Time),
+	}
+	// Guard against a nil *sse.Hub being wrapped in a non-nil eventSender
+	// interface, which would defeat the `s.events == nil` check in sendEvent
+	// and panic on Hub.Send.
+	if hub != nil {
+		svc.events = hub
 	}
 	// Guard against a nil *push.Service being wrapped in a non-nil pushSender
 	// interface, which would defeat the `s.push == nil` check in SendPushForMessage.

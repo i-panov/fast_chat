@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -26,6 +27,9 @@ func RegisterUsers(api huma.API, st *store.Store, fed *federation.Client, cfg *c
 	registerUserSearch(api, st, fed, cfg)
 	registerUserKeys(api, st, fed, cfg)
 	registerKeyBackup(api, st)
+	registerUserAvatar(api, st)
+	registerUserBlocks(api, st)
+	registerUserDevices(api, st)
 }
 
 // registerClientConfig registers a subset of the operations.
@@ -62,7 +66,7 @@ func registerUserSearch(api huma.API, st *store.Store, fed *federation.Client, c
 
 		query := input.Q
 		if before, after, has := strings.Cut(query, ":"); has {
-			return searchFederated(ctx, st, fed, before, after, user.ID, cfg.Server.Domain)
+			return searchFederated(ctx, st, fed, before, after, user.ID, cfg.Server.Domain, cfg.Federation.AllowPrivateAddresses)
 		}
 
 		if utf8.RuneCountInString(strings.TrimSpace(query)) < service.MinSearchRunes {
@@ -71,10 +75,7 @@ func registerUserSearch(api huma.API, st *store.Store, fed *federation.Client, c
 			}{Users: []model.PublicUser{}}}, nil
 		}
 
-		users := st.SearchUsers(ctx, query, user.ID)
-		if users == nil {
-			users = []model.PublicUser{}
-		}
+		users := filterBlockedUsers(ctx, st, user.ID, st.SearchUsers(ctx, query, user.ID))
 
 		return &searchUsersOutput{Body: struct {
 			Users []model.PublicUser `json:"users"`
@@ -98,12 +99,25 @@ func registerUserKeys(api huma.API, st *store.Store, fed *federation.Client, cfg
 
 		rawKey, err := service.DecodePublicKey(input.Body.PublicKey)
 		if err != nil {
-			return nil, &statusError{ErrorMessage: "invalid public key", code: http.StatusBadRequest}
+			return nil, &statusError{ErrorMessage: msgInvalidPublicKey, code: http.StatusBadRequest}
+		}
+		rawIdentity, identityErr := service.DecodePublicKey(input.Body.IdentityPublicKey)
+		if identityErr != nil {
+			return nil, &statusError{ErrorMessage: msgInvalidPublicKey, code: http.StatusBadRequest}
 		}
 
 		normalized := base64.StdEncoding.EncodeToString(rawKey)
+		normalizedIdentity := base64.StdEncoding.EncodeToString(rawIdentity)
+		version := max(input.Body.MasterKeyVersion, 1)
 
-		if err := st.UpdateUserPublicKey(ctx, user.ID, normalized); err != nil {
+		if err := st.UpdateUserMasterKey(ctx, user.ID, normalized, normalizedIdentity, version); err != nil {
+			if errors.Is(err, store.ErrStaleMasterKey) {
+				return nil, &statusError{
+					ErrorMessage: "stale E2EE key version",
+					ErrorCode:    "stale-master-key",
+					code:         http.StatusConflict,
+				}
+			}
 			slog.Error("failed to update public key", "err", err)
 			return nil, errInternal
 		}
@@ -120,14 +134,22 @@ func registerUserKeys(api huma.API, st *store.Store, fed *federation.Client, cfg
 		Summary:     "Fetch a user's E2E public key (proxied for federated users)",
 		Security:    []map[string][]string{{bearerScheme: {}}},
 	}, func(ctx context.Context, input *publicKeyPathInput) (*publicKeyOutput, error) {
-		remoteDomain := service.RemoteServerFromID(input.UserID)
+		if _, ok := userFromContext(ctx); !ok {
+			return nil, errUnauthorized
+		}
+
+		remoteDomain := service.RemoteServerFromIDFor(input.UserID, cfg.Federation.AllowPrivateAddresses)
 		if remoteDomain == "" || remoteDomain == cfg.Server.Domain {
-			key, exists := st.GetUserPublicKey(ctx, input.UserID)
+			publicKey, identityKey, version, exists := st.GetUserMasterKey(ctx, input.UserID)
 			if !exists {
 				return nil, &statusError{ErrorMessage: "user has no public key", code: http.StatusNotFound}
 			}
 
-			return publicKeyResponseBody(key), nil
+			return publicKeyResponseBody(publicKey, identityKey, version), nil
+		}
+
+		if fed == nil {
+			return nil, &statusError{ErrorMessage: "failed to fetch public key", code: http.StatusBadGateway}
 		}
 
 		remoteURL := fed.URL(remoteDomain, "/api/federated/users/"+url.PathEscape(input.UserID)+"/public-key")
@@ -139,22 +161,40 @@ func registerUserKeys(api huma.API, st *store.Store, fed *federation.Client, cfg
 		}
 
 		var result struct {
-			PublicKey  string `json:"publicKey"`
-			KeyVersion string `json:"keyVersion"`
+			PublicKey         string `json:"publicKey"`
+			IdentityPublicKey string `json:"identityPublicKey"`
+			KeyVersion        string `json:"keyVersion"`
+			MasterKeyVersion  int    `json:"masterKeyVersion"`
 		}
 
 		if err := json.Unmarshal(data, &result); err != nil || result.PublicKey == "" {
-			return nil, &statusError{ErrorMessage: "failed to parse remote response", code: http.StatusBadGateway}
+			return nil, &statusError{ErrorMessage: msgFailedParseRemote, code: http.StatusBadGateway}
+		}
+
+		// A peer must not plant arbitrary bytes as someone's E2E keys: both
+		// must decode to 32-byte public keys like locally stored ones.
+		if _, err := service.DecodePublicKey(result.PublicKey); err != nil {
+			return nil, &statusError{ErrorMessage: "invalid remote public key", code: http.StatusBadGateway}
+		}
+		// Identity is optional for encryption and old/partial accounts may
+		// not have it; only reject bytes that are present but malformed.
+		if result.IdentityPublicKey != "" {
+			if _, err := service.DecodePublicKey(result.IdentityPublicKey); err != nil {
+				return nil, &statusError{ErrorMessage: "invalid remote identity key", code: http.StatusBadGateway}
+			}
 		}
 
 		keyVersion := result.KeyVersion
 		if keyVersion == "" {
 			keyVersion = service.KeyVersionFor(result.PublicKey)
 		}
+		version := max(result.MasterKeyVersion, 1)
 
 		var out publicKeyOutput
 		out.Body.PublicKey = result.PublicKey
+		out.Body.IdentityPublicKey = result.IdentityPublicKey
 		out.Body.KeyVersion = keyVersion
+		out.Body.MasterKeyVersion = version
 
 		return &out, nil
 	})
@@ -175,14 +215,22 @@ func registerKeyBackup(api huma.API, st *store.Store) {
 		}
 
 		if input.Body.Backup == "" || len(input.Body.Backup) > maxKeyBackupLen {
-			return nil, &statusError{ErrorMessage: "invalid backup", code: http.StatusBadRequest}
+			return nil, &statusError{ErrorMessage: msgInvalidBackup, code: http.StatusBadRequest}
 		}
 
-		if _, err := base64.StdEncoding.DecodeString(input.Body.Backup); err != nil {
-			return nil, &statusError{ErrorMessage: "invalid backup", code: http.StatusBadRequest}
+		if !validKeyBackupBlob(input.Body.Backup) {
+			return nil, &statusError{ErrorMessage: msgInvalidBackup, code: http.StatusBadRequest}
 		}
 
-		if err := st.SetKeyBackup(ctx, user.ID, input.Body.Backup); err != nil {
+		version := max(input.Body.MasterKeyVersion, 1)
+		if err := st.SetKeyBackup(ctx, user.ID, input.Body.Backup, version); err != nil {
+			if errors.Is(err, store.ErrStaleKeyBackup) {
+				return nil, &statusError{
+					ErrorMessage: "stale E2EE key backup",
+					ErrorCode:    "stale-key-backup",
+					code:         http.StatusConflict,
+				}
+			}
 			slog.Error("failed to store key backup", "err", err)
 			return nil, errInternal
 		}
@@ -220,13 +268,20 @@ func registerKeyBackup(api huma.API, st *store.Store) {
 		Path:        pathKeyBackup,
 		Summary:     "Revoke the caller's key backup",
 		Security:    []map[string][]string{{bearerScheme: {}}},
-	}, func(ctx context.Context, _ *struct{}) (*statusOutput, error) {
+	}, func(ctx context.Context, input *deleteKeyBackupInput) (*statusOutput, error) {
 		user, ok := userFromContext(ctx)
 		if !ok {
 			return nil, errUnauthorized
 		}
 
-		if err := st.DeleteKeyBackup(ctx, user.ID); err != nil {
+		if err := st.DeleteKeyBackup(ctx, user.ID, max(input.MasterKeyVersion, 1)); err != nil {
+			if errors.Is(err, store.ErrStaleKeyBackup) {
+				return nil, &statusError{
+					ErrorMessage: "stale E2EE key backup",
+					ErrorCode:    "stale-key-backup",
+					code:         http.StatusConflict,
+				}
+			}
 			slog.Error("failed to delete key backup", "err", err)
 			return nil, errInternal
 		}
@@ -239,9 +294,10 @@ func registerKeyBackup(api huma.API, st *store.Store) {
 	})
 }
 
-// maxKeyBackupLen bounds the accepted backup blob size, matching the pre-migration
-// transport (a base64 blob holding two 32-byte keys plus salt/nonce).
-const maxKeyBackupLen = 4 << 10
+// maxKeyBackupLen bounds the accepted backup blob size. The v4 container can
+// carry a password wrapper, a passkey wrapper and the capped key/identity
+// history; 64 KiB was no longer enough for the worst case.
+const maxKeyBackupLen = 128 << 10
 
 type configOutput struct {
 	Body struct {
@@ -264,7 +320,9 @@ type searchUsersOutput struct {
 
 type updatePublicKeyInput struct {
 	Body struct {
-		PublicKey string `json:"publicKey"`
+		PublicKey         string `json:"publicKey"`
+		IdentityPublicKey string `json:"identityPublicKey"`
+		MasterKeyVersion  int    `json:"masterKeyVersion"`
 	}
 }
 
@@ -280,23 +338,60 @@ type publicKeyPathInput struct {
 
 type publicKeyOutput struct {
 	Body struct {
-		PublicKey  string `json:"publicKey"`
-		KeyVersion string `json:"keyVersion"`
+		PublicKey         string `json:"publicKey"`
+		IdentityPublicKey string `json:"identityPublicKey"`
+		KeyVersion        string `json:"keyVersion"`
+		MasterKeyVersion  int    `json:"masterKeyVersion"`
+		EncryptionMode    string `json:"encryptionMode,omitempty"`
 	}
 }
 
-func publicKeyResponseBody(key string) *publicKeyOutput {
+func publicKeyResponseBody(key, identityKey string, version int) *publicKeyOutput {
+	version = max(version, 1)
 	var out publicKeyOutput
 	out.Body.PublicKey = key
+	out.Body.IdentityPublicKey = identityKey
 	out.Body.KeyVersion = service.KeyVersionFor(key)
+	out.Body.MasterKeyVersion = version
+	out.Body.EncryptionMode = "server"
 
 	return &out
 }
 
 type setKeyBackupInput struct {
 	Body struct {
-		Backup string `json:"backup"`
+		Backup           string `json:"backup"`
+		MasterKeyVersion int    `json:"masterKeyVersion"`
 	}
+}
+
+// validKeyBackupBlob accepts only the v4 master-key container. The server
+// cannot decrypt it, but rejecting older shapes stops a stale tab from
+// replacing the current backup with an unreadable v2 blob.
+func validKeyBackupBlob(blob string) bool {
+	raw, err := base64.StdEncoding.DecodeString(blob)
+	if err != nil {
+		return false
+	}
+	var container struct {
+		V        int     `json:"v"`
+		Password *string `json:"password"`
+		Passkey  *struct {
+			CredentialID string `json:"credentialId"`
+			Salt         string `json:"salt"`
+			Blob         string `json:"blob"`
+		} `json:"passkey"`
+	}
+	if json.Unmarshal(raw, &container) != nil || container.V != 4 {
+		return false
+	}
+	// Password is the portable recovery factor and must always be present;
+	// passkey is only an additional wrapper.
+	return container.Password != nil && *container.Password != ""
+}
+
+type deleteKeyBackupInput struct {
+	MasterKeyVersion int `query:"masterKeyVersion"`
 }
 
 type keyBackupOutput struct {
@@ -308,6 +403,11 @@ type keyBackupOutput struct {
 // pathKeyBackup is the key-backup route (PUT/GET/DELETE).
 const pathKeyBackup = "/api/users/key-backup"
 
+// maxFederatedSearchResults caps how many proxied remote users one search
+// answers. The peer may send far more; forwarding all of it would amplify
+// one remote reply into our client's response.
+const maxFederatedSearchResults = 20
+
 // searchFederated handles "nick:domain" search queries, proxying to the
 // remote server when needed (mirrors the pre-migration searchFederated handler).
 func searchFederated(
@@ -315,6 +415,7 @@ func searchFederated(
 	st *store.Store,
 	fed *federation.Client,
 	remoteNick, remoteDomain, callerID, localDomain string,
+	allowPrivate bool,
 ) (*searchUsersOutput, error) {
 
 	badRequest := &statusError{ErrorMessage: "invalid search query", code: http.StatusBadRequest}
@@ -323,19 +424,20 @@ func searchFederated(
 		return nil, badRequest
 	}
 
-	if !service.IsValidRemoteDomain(remoteDomain) {
+	if !service.IsValidRemoteDomainFor(remoteDomain, allowPrivate) {
 		return nil, badRequest
 	}
 
 	if remoteDomain == localDomain {
-		users := st.SearchUsers(ctx, remoteNick, callerID)
-		if users == nil {
-			users = []model.PublicUser{}
-		}
+		users := filterBlockedUsers(ctx, st, callerID, st.SearchUsers(ctx, remoteNick, callerID))
 
 		return &searchUsersOutput{Body: struct {
 			Users []model.PublicUser `json:"users"`
 		}{Users: users}}, nil
+	}
+
+	if fed == nil {
+		return nil, &statusError{ErrorMessage: "remote search failed", code: http.StatusBadGateway}
 	}
 
 	remoteURL := fed.URL(remoteDomain, "/api/federated/users/search?q="+url.QueryEscape(remoteNick))
@@ -351,18 +453,94 @@ func searchFederated(
 	}
 
 	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, &statusError{ErrorMessage: "failed to parse remote response", code: http.StatusInternalServerError}
+		return nil, &statusError{ErrorMessage: msgFailedParseRemote, code: http.StatusInternalServerError}
 	}
 
-	// Strip trailing ":domain" from ID for display purposes.
-	for idx := range result.Users {
-		nick := result.Users[idx].ID
-		if before, _, has := strings.Cut(nick, ":"); has {
-			result.Users[idx].Nick = before
-		}
+	if result.Users == nil {
+		result.Users = []model.PublicUser{}
 	}
+
+	if len(result.Users) > maxFederatedSearchResults {
+		result.Users = result.Users[:maxFederatedSearchResults]
+	}
+	result.Users = filterBlockedUsers(ctx, st, callerID, result.Users)
+
+	// The peer is untrusted: keep only fields that are safe to render. An id
+	// from another server would let a peer inject a local-looking account,
+	// isAdmin would draw an admin badge, and a foreign avatarUrl would make
+	// the browser fetch from an arbitrary host.
+	validated := result.Users[:0]
+	for idx := range result.Users {
+		user := result.Users[idx]
+		if service.RemoteServerFromIDFor(user.ID, allowPrivate) != remoteDomain {
+			continue
+		}
+		user.IsAdmin = false
+		user.AvatarURL = ""
+		user.Online = false
+		if user.Nick == "" {
+			if before, _, has := strings.Cut(user.ID, ":"); has {
+				user.Nick = before
+			}
+		}
+		validated = append(validated, user)
+	}
+	result.Users = validated
 
 	return &searchUsersOutput{Body: struct {
 		Users []model.PublicUser `json:"users"`
 	}{Users: result.Users}}, nil
+}
+
+// registerUserAvatar lets a user set or clear their profile avatar. The file
+// must belong to the user and be an image; the file access rule in the
+// service makes it readable to authenticated users.
+func registerUserAvatar(api huma.API, st *store.Store) {
+	huma.Register(api, huma.Operation{
+		OperationID: "update-user-avatar",
+		Method:      http.MethodPost,
+		Path:        "/api/users/avatar",
+		Summary:     "Set the profile avatar by file ID",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *userAvatarInput) (*userAvatarOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+
+		fileID := input.Body.FileID
+		if fileID != "" {
+			file, err := st.GetFile(ctx, fileID)
+			if err != nil {
+				return nil, &statusError{ErrorMessage: msgFileNotFound, code: http.StatusBadRequest}
+			}
+			if file.UploadedBy != user.ID {
+				return nil, &statusError{ErrorMessage: "invalid avatar file", code: http.StatusBadRequest}
+			}
+			if !strings.HasPrefix(file.MimeType, "image/") {
+				return nil, &statusError{ErrorMessage: "avatar must be an image", code: http.StatusBadRequest}
+			}
+		}
+
+		updated, err := st.UpdateUserAvatar(ctx, user.ID, fileID)
+		if err != nil {
+			return nil, &statusError{ErrorMessage: msgUserNotFound, code: http.StatusNotFound}
+		}
+
+		var out userAvatarOutput
+		out.Body.User = updated.Public()
+		return &out, nil
+	})
+}
+
+type userAvatarInput struct {
+	Body struct {
+		FileID string `json:"fileId"`
+	}
+}
+
+type userAvatarOutput struct {
+	Body struct {
+		User model.PublicUser `json:"user"`
+	}
 }

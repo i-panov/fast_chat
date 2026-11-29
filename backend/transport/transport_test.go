@@ -46,11 +46,12 @@ func newTransportTestServerWithHub(t *testing.T, rl *RateLimiters) (*Transport, 
 	}
 
 	if err := db.AutoMigrate(
-		&model.User{}, &model.Chat{}, &store.ChatMember{},
-		&model.Message{}, &model.Thread{}, &model.File{},
+		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
+		&model.Message{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{},
 		&model.MessageFile{}, &model.DeletedMessage{},
-		&model.DeletedChat{}, &model.PushSubscription{},
-		&model.MessageReadStatus{},
+		&model.DeletedChat{}, &model.PushSubscription{}, &model.FederationOp{}, &model.FederationCursor{},
+		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
+		&model.AdminAuditLog{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -163,14 +164,15 @@ func TestTransportRateLimit(t *testing.T) {
 			continue
 		}
 
-		// Second request from the same IP exceeds the limit; pre-migration shape is a
-		// plain-text 429 from http.Error.
 		if rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("second request: expected 429, got %d: %s", rec.Code, rec.Body.String())
 		}
 
-		if got := rec.Body.String(); got != "too many requests\n" {
-			t.Errorf("429 body = %q, want pre-migration plain-text form", got)
+		if got := rec.Body.String(); got != "{\"error\":\"too many requests\"}\n" {
+			t.Errorf("429 body = %q, want JSON error", got)
+		}
+		if rec.Header().Get("Retry-After") == "" {
+			t.Error("429 response must carry Retry-After")
 		}
 	}
 }
@@ -331,6 +333,11 @@ func TestFallbackSSEPresenceCleanup(t *testing.T) {
 	h, st, _ := newFallbackTestServer(t)
 	user := createTestUser(t, st)
 
+	session, _, ok := st.GetSessionByToken(context.Background(), user.Token)
+	if !ok {
+		t.Fatal("test user has no session")
+	}
+
 	ts := httptest.NewServer(h)
 	defer ts.Close()
 
@@ -373,6 +380,9 @@ func TestFallbackSSEPresenceCleanup(t *testing.T) {
 	if !st.IsOnline(user.ID) {
 		t.Fatal("expected user to be online after sse-auth")
 	}
+	if !st.IsSessionOnline(session.ID) {
+		t.Fatal("expected session to be online after sse-auth")
+	}
 
 	// Close the stream; the deferred cleanup must remove presence.
 	cancel()
@@ -380,7 +390,7 @@ func TestFallbackSSEPresenceCleanup(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if !st.IsOnline(user.ID) {
+		if !st.IsOnline(user.ID) && !st.IsSessionOnline(session.ID) {
 			return
 		}
 
@@ -524,6 +534,116 @@ func TestFallbackSSEUnauthorizedNoEvents(t *testing.T) {
 	}
 }
 
+// The heartbeat validates the session by ID, so a revoked session expires its
+// stream even when the connection's recorded expiry is still in the future.
+func TestSSEHeartbeatRevalidatesSession(t *testing.T) {
+	st := newTestStore(t)
+	hub := newTestHub()
+	t.Cleanup(hub.Close)
+	cfg := testAPIConfig()
+	user := createTestUser(t, st)
+
+	session, _, ok := st.GetSessionByToken(context.Background(), user.Token)
+	if !ok {
+		t.Fatal("test user has no session")
+	}
+
+	conn := hub.Register("c1")
+	if err := hub.AuthenticateSession("c1", user.ID, session.ID, session.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+
+	if expired, warn, _ := checkSSEHeartbeat(context.Background(), conn, st, cfg); expired || warn {
+		t.Fatalf("live session: expired=%v warn=%v", expired, warn)
+	}
+
+	if err := st.RevokeSession(context.Background(), user.ID, session.ID); err != nil {
+		t.Fatalf("RevokeSession: %v", err)
+	}
+
+	if expired, _, _ := checkSSEHeartbeat(context.Background(), conn, st, cfg); !expired {
+		t.Fatal("revoked session must expire the stream")
+	}
+}
+
+// Closing the session ends its live stream and removes its presence.
+func TestSSECloseSessionEndsStream(t *testing.T) {
+	h, st, hub := newFallbackTestServer(t)
+	user := createTestUser(t, st)
+
+	session, _, ok := st.GetSessionByToken(context.Background(), user.Token)
+	if !ok {
+		t.Fatal("test user has no session")
+	}
+
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/events?connectionId=session-close", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	reader := bufio.NewReader(resp.Body)
+
+	event, _ := readSSEEvent(t, reader)
+	if event != "connected" {
+		t.Fatalf("first SSE event = %q, want connected", event)
+	}
+
+	authBody := fmt.Sprintf(`{"connectionId":"session-close","token":%q}`, user.Token)
+	authReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost, ts.URL+"/api/auth/sse-auth", strings.NewReader(authBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authReq.Header.Set("Content-Type", "application/json")
+	authResp, err := http.DefaultClient.Do(authReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authResp.Body.Close()
+
+	if authResp.StatusCode != http.StatusOK {
+		t.Fatalf("sse-auth: expected 200, got %d", authResp.StatusCode)
+	}
+
+	hub.CloseSession(session.ID)
+
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := reader.ReadString('\n')
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected the stream to end after its session was closed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream did not end after its session was closed")
+	}
+
+	if st.IsSessionOnline(session.ID) {
+		t.Error("session presence must be removed when its stream ends")
+	}
+	if st.IsOnline(user.ID) {
+		t.Error("user presence must be removed with the last stream")
+	}
+}
+
 // recordingWriter is a minimal http.ResponseWriter/Flusher that records what
 // reaches the real transport.
 type recordingWriter struct {
@@ -594,11 +714,11 @@ func TestFallbackBufferStreamsThrough(t *testing.T) {
 	}
 
 	// Subsequent writes keep flowing straight through.
-	if _, err := buf.Write([]byte(": heartbeat\n\n")); err != nil {
+	if _, err := buf.Write([]byte("event: ping\ndata: {}\n\n")); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := underlying.body.String(); got != "event: connected\n\n: heartbeat\n\n" {
+	if got := underlying.body.String(); got != "event: connected\n\nevent: ping\ndata: {}\n\n" {
 		t.Fatalf("underlying body = %q", got)
 	}
 }

@@ -1,5 +1,6 @@
 import {
 	ActionIcon,
+	Badge,
 	Button,
 	Group,
 	Paper,
@@ -7,15 +8,18 @@ import {
 	TextInput,
 } from "@mantine/core";
 import { Plus, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { User } from "../../types/api.ts";
+import { useAuth } from "../../useAuth.tsx";
+import { UserAvatar } from "../shared/UserAvatar.tsx";
 
 interface Props {
 	query: string;
 	results: User[];
 	showResults: boolean;
 	onQueryChange: (value: string) => void;
-	onSelectUser: (userId: string, nick: string) => void;
+	onSelectUser: (userId: string, nick: string, isBot?: boolean) => void;
 	onCreateGroup: () => void;
 }
 
@@ -28,9 +32,56 @@ export function SearchBox({
 	onCreateGroup,
 }: Props) {
 	const { t } = useTranslation();
+	const { activeAccount } = useAuth();
+	const boxRef = useRef<HTMLDivElement>(null);
+	const [dismissed, setDismissed] = useState(false);
+	const [activeIndex, setActiveIndex] = useState(-1);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset effect intentionally re-runs when the query changes.
+	useEffect(() => {
+		setDismissed(false);
+		setActiveIndex(-1);
+	}, [query]);
+
+	useEffect(() => {
+		if (!showResults || dismissed) return;
+		function onKey(e: KeyboardEvent) {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				setDismissed(true);
+			} else if (e.key === "ArrowDown" && results.length > 0) {
+				e.preventDefault();
+				setActiveIndex((i) => Math.min(i + 1, results.length - 1));
+			} else if (e.key === "ArrowUp" && results.length > 0) {
+				e.preventDefault();
+				setActiveIndex((i) => Math.max(i - 1, 0));
+			} else if (e.key === "Enter" && activeIndex >= 0) {
+				const user = results[activeIndex];
+				if (user !== undefined) {
+					e.preventDefault();
+					onSelectUser(user.id, user.nick, user.isBot === true);
+				}
+			}
+		}
+		function onPointer(e: PointerEvent) {
+			if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+				setDismissed(true);
+			}
+		}
+		window.addEventListener("keydown", onKey);
+		window.addEventListener("pointerdown", onPointer);
+		return () => {
+			window.removeEventListener("keydown", onKey);
+			window.removeEventListener("pointerdown", onPointer);
+		};
+	}, [showResults, dismissed, results, activeIndex, onSelectUser]);
+
+	const open = showResults && !dismissed;
+	const hasList = open && results.length > 0;
 
 	return (
 		<div
+			ref={boxRef}
 			style={{
 				padding: "12px",
 				borderBottom: "1px solid var(--mantine-color-dark-4)",
@@ -44,6 +95,13 @@ export function SearchBox({
 						value={query}
 						onChange={(e) => onQueryChange(e.currentTarget.value)}
 						size="sm"
+						role="combobox"
+						aria-expanded={open}
+						aria-controls={hasList ? "user-search-listbox" : undefined}
+						aria-activedescendant={
+							activeIndex >= 0 ? `user-search-option-${activeIndex}` : undefined
+						}
+						aria-label={t("search.placeholder")}
 						rightSection={
 							query.length > 0 ? (
 								<ActionIcon
@@ -51,6 +109,7 @@ export function SearchBox({
 									color="gray"
 									size="sm"
 									onClick={() => onQueryChange("")}
+									aria-label={t("search.clear")}
 								>
 									<X size={14} />
 								</ActionIcon>
@@ -68,7 +127,7 @@ export function SearchBox({
 					<Plus size={16} />
 				</ActionIcon>
 			</Group>
-			{showResults && (
+			{open && (
 				<Paper
 					style={{
 						position: "absolute",
@@ -83,28 +142,50 @@ export function SearchBox({
 					withBorder
 				>
 					{results.length === 0 ? (
-						<Text size="sm" c="dimmed" p="sm">
+						<Text size="sm" c="dimmed" p="sm" role="status">
 							{t("search.noResults")}
 						</Text>
 					) : (
-						results.map((u) => (
-							<Button
-								key={u.id}
-								variant="subtle"
-								color="gray"
-								fullWidth
-								justify="flex-start"
-								style={{ borderRadius: 0 }}
-								onClick={() => onSelectUser(u.id, u.nick)}
-							>
-								<Text size="sm">@{u.nick}</Text>
-								{u.online && (
-									<Text size="xs" c="dimmed" ml={4}>
-										{t("search.online")}
-									</Text>
-								)}
-							</Button>
-						))
+						<div role="listbox" id="user-search-listbox">
+							{results.map((u, i) => (
+								<Button
+									key={u.id}
+									id={`user-search-option-${i}`}
+									variant="subtle"
+									color="gray"
+									fullWidth
+									justify="flex-start"
+									style={{ borderRadius: 0 }}
+									onClick={() => onSelectUser(u.id, u.nick, u.isBot === true)}
+									role="option"
+									aria-selected={i === activeIndex}
+								>
+									<Group gap="xs" wrap="nowrap" style={{ flex: 1 }}>
+										<UserAvatar
+											nick={u.nick}
+											avatarUrl={u.avatarUrl}
+											token={activeAccount?.token}
+											size={24}
+										/>
+										<Text size="sm">
+											{u.displayName !== undefined && u.displayName !== ""
+												? u.displayName
+												: `@${u.username ?? u.nick}`}
+										</Text>
+										{u.isBot === true && (
+											<Badge size="xs" variant="light" color="grape">
+												{t("search.bot")}
+											</Badge>
+										)}
+										{u.online && (
+											<Text size="xs" c="dimmed" ml={4}>
+												{t("search.online")}
+											</Text>
+										)}
+									</Group>
+								</Button>
+							))}
+						</div>
 					)}
 				</Paper>
 			)}

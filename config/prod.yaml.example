@@ -12,9 +12,16 @@
 # - Use strong random values for any secrets.
 
 server:
-    # Public host the server binds to (0.0.0.0 to listen on all interfaces).
-    host: 0.0.0.0
+    # Address the server binds to. Behind a local reverse proxy use 127.0.0.1;
+    # 0.0.0.0 (or ::) listens on all interfaces.
+    host: 127.0.0.1
     port: 8080
+    # Address the server is reachable at from other servers. It becomes the
+    # domain part of every user id (nick:domain) and the target of federation
+    # requests, so it must be what peers can actually reach. When omitted, it
+    # falls back to host:port — fine only while the bind address is reachable;
+    # a wildcard bind requires this value.
+    public_domain: chat.example.com
     # Path to the built frontend assets (output of `make build:frontend`).
     static_dir: ../frontend/dist
     # Optional: list the reverse proxies in front of this server, so the client
@@ -25,20 +32,34 @@ server:
     # and a forged address becomes its rate limit key. And the proxy must
     # OVERWRITE X-Real-IP (nginx: `proxy_set_header X-Real-IP $remote_addr`),
     # not forward the client's copy, or the limiter can be bypassed again.
+    # The proxy must also send X-Forwarded-Proto: the server uses it to tell
+    # whether the request was secure, and sends Strict-Transport-Security
+    # only then.
     # trusted_proxies:
     #     - "10.0.0.0/8"
 
+    # E-mail addresses that get the administrator role (the /admin section).
+    # The list is applied at startup to accounts that already exist: register
+    # the administrator first, add the address, then restart the server. The
+    # role is also grantable in /admin; the startup list re-applies, and
+    # removing an address here does not demote the account.
+    # FASTCHAT_ADMINS (comma-separated) overrides the list.
+    # admins:
+    #     - "alice@example.com"
+
 database:
     # SQLite database file path. Use an absolute path on production.
+    # Relative paths are resolved against the config file directory.
     path: /var/lib/fastchat/fastchat.db
 
 uploads:
     # Directory for uploaded files. Must be writable by the server process.
+    # Relative paths are resolved against the config file directory.
     dir: /var/lib/fastchat/uploads
 
 cors:
-    # Comma-separated list of allowed origins for browser requests.
-    # Must match the public URL of the frontend (no trailing slash).
+    # The origin allowed for browser requests. It must match the public URL
+    # of the frontend (no trailing slash). Only one origin is accepted.
     origin: https://chat.example.com
 
 email:
@@ -50,6 +71,9 @@ email:
         host: smtp.example.com
         port: 587
         username: <SMTP_USERNAME>
+        # Prefer the environment over this file: set FASTCHAT_SMTP_PASSWORD
+        # directly, or FASTCHAT_SMTP_PASSWORD_FILE to a 0600 file holding it.
+        # A _FILE value wins when both are set.
         password: <SMTP_PASSWORD>
         from: noreply@example.com
 
@@ -60,6 +84,31 @@ federation:
     timeout: 10
     # Directory for federation signing keys.
     key_path: /var/lib/fastchat/federation
+    # Keep it off in production: it lifts the SSRF protection of the
+    # federation client, so peers on private networks become reachable.
+    allow_private_addresses: false
+
+ice:
+    # STUN helps the browser find its public address.
+    stun:
+        - "stun:stun.l.google.com:19302"
+    # TURN relays the media when a direct connection is impossible.
+    turn:
+        # The TURN REST API is the recommended setup: coturn runs with
+        # use-auth-secret and the same static-auth-secret, and every client
+        # gets its own short-lived credentials. The key stays on the server.
+        # Prefer the environment: FASTCHAT_TURN_SECRET or
+        # FASTCHAT_TURN_SECRET_FILE (0600 file, wins when both are set) -->
+        # overrides the secret of every TURN server below.
+        - urls:
+              - "turn:turn.example.com:3478?transport=udp"
+          secret: "<TURN_SECRET>"
+        # Static credentials work too, but they reach every authorized
+        # client and never expire: the server warns about them at startup.
+        # - urls:
+        #       - "turn:turn.example.com:3478?transport=udp"
+        #   username: "fastchat"
+        #   credential: "<TURN_CREDENTIAL>"
 
 push:
     # VAPID subject for web push notifications (usually a mailto: link).
@@ -68,10 +117,15 @@ push:
     key_path: /var/lib/fastchat/keys
 
 auth:
-    # JWT token lifetime.
+    # Session token lifetime.
     token_expiry: 24h
     # When to warn the client that the token is about to expire.
     token_expiry_warning: 5m
+    # Maximum active devices per account. 0 means the default 50 and a
+    # negative value is rejected; unlimited mode is not supported. When the
+    # cap is exceeded, the oldest session is revoked on login (its SSE stream
+    # is closed and its push subscriptions are removed).
+    max_sessions_per_user: 50
 
 rate_limits:
     send_code:

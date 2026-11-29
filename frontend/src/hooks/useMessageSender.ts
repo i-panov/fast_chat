@@ -1,16 +1,24 @@
+/* eslint-disable max-lines -- the plaintext bot and encrypted paths share the same send/edit pipeline. */
 import { useCallback } from "react";
-import { fileExistsByHash } from "../api.ts";
+import { chatsRepo } from "../db/chatsRepo.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
+import type { StoredMessage, StoredThreadMessage } from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
-import { type EncryptResult, encryptForChat } from "../e2ee/chat-encrypt.ts";
+import { threadsRepo } from "../db/threadsRepo.ts";
 import {
-	computePlaintextHash,
-	encryptFileStream,
-	type FileKey,
-	generateFileKey,
-} from "../e2ee/file-crypto.ts";
+	buildFileMaps,
+	dropPreparedBlobs,
+	type EncryptResult,
+	encryptForChat,
+	type PreparedFile,
+	prepareFiles,
+} from "../e2ee/chat-encrypt.ts";
+import type { FileMeta } from "../e2ee/crypto.ts";
+import type { FileKey } from "../e2ee/file-crypto.ts";
+import { getMyKeyPair } from "../e2ee/keys.ts";
+import { recoverKeptFileKeys } from "../e2ee/message.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type {
 	FileInfo,
@@ -46,8 +54,11 @@ interface EditMessageParams {
 }
 
 interface UseMessageSenderReturn {
-	sendMessage: (params: SendMessageParams) => Promise<void>;
-	editMessage: (params: EditMessageParams) => Promise<void>;
+	// send/edit resolve to true when the op was enqueued and false when
+	// encryption was skipped (e.g. missing keys). They throw only when
+	// encryption itself fails, so the submit form can keep the draft.
+	sendMessage: (params: SendMessageParams) => Promise<boolean>;
+	editMessage: (params: EditMessageParams) => Promise<boolean>;
 	deleteMessage: (
 		chatId: string,
 		messageId: string,
@@ -84,76 +95,6 @@ function buildStoredFile(pf: PendingFile): FileInfo {
 	};
 }
 
-interface PreparedFile {
-	clientId: string;
-	fileKey?: FileKey;
-	plaintextHash: string;
-	// onServer indicates the file already exists on the server (matched by
-	// plaintext hash). No upload is needed; the message only needs the hash.
-	onServer?: boolean;
-}
-
-// prepareFiles prepares each pending file for sending. It first checks whether
-// the file already exists on the server (by plaintext hash) to skip the upload
-// entirely. Files that exist on the server are recorded hash-only. Remaining
-// files are encrypted (unless opted out) and stored as pending blobs for
-// outbox upload.
-async function prepareFiles(
-	pending: PendingFile[],
-	token: string | undefined,
-): Promise<PreparedFile[]> {
-	const out: PreparedFile[] = [];
-
-	for (const pf of pending) {
-		const clientId = genId();
-		const plaintextHash = await computePlaintextHash(pf.file);
-
-		// Check if the server already has this file to skip uploading.
-		if (token !== undefined) {
-			try {
-				if (await fileExistsByHash(token, plaintextHash)) {
-					out.push({ clientId, plaintextHash, onServer: true });
-					continue;
-				}
-			} catch {
-				// On any error, fall through to upload the file.
-			}
-		}
-
-		if (pf.encrypted === false) {
-			// Unencrypted: store plaintext blob, no file key.
-			await pendingBlobsRepo.put({
-				id: clientId,
-				blob: pf.file,
-				name: pf.originalName,
-				mimeType: pf.mimeType,
-				size: pf.size,
-				plaintextHash,
-				encrypted: false,
-			});
-			out.push({ clientId, plaintextHash });
-			continue;
-		}
-
-		// Encrypted: generate file key, encrypt blob, store ciphertext.
-		const fileKey = await generateFileKey();
-		const ciphertext = await encryptFileStream(pf.file, fileKey);
-
-		await pendingBlobsRepo.put({
-			id: clientId,
-			blob: new Blob([ciphertext as unknown as ArrayBuffer]),
-			name: pf.originalName,
-			mimeType: pf.mimeType,
-			size: pf.size,
-			plaintextHash,
-			encrypted: true,
-		});
-		out.push({ clientId, fileKey, plaintextHash });
-	}
-
-	return out;
-}
-
 interface SenderDeps {
 	user: { id: string; nick: string } | null;
 	prepareFiles: (
@@ -165,11 +106,72 @@ interface SenderDeps {
 		chatId: string,
 		content: { text: string; location?: Location },
 		fileKeys: Record<string, FileKey>,
+		fileMeta?: Record<string, FileMeta>,
+		binding?: {
+			messageId: string;
+			fromId: string;
+			threadId?: string;
+		},
 	) => Promise<EncryptResult | null>;
 	token: string | undefined;
 }
 
-async function doSendMessage(params: SendMessageParams, deps: SenderDeps) {
+// removeSendOrEditOp removes the pending send/edit op for a message together
+// with its staged blobs (shared by the failed-delete and cancel paths).
+async function removeSendOrEditOp(
+	chatId: string,
+	messageId: string,
+): Promise<void> {
+	const ops = await outboxRepo.list();
+	const op = ops.find(
+		(o) =>
+			o.chatId === chatId &&
+			((o.kind === "send" && o.msgId === messageId) ||
+				(o.kind === "edit" && o.messageId === messageId)),
+	);
+	if (op !== undefined && (op.kind === "send" || op.kind === "edit")) {
+		if (op.pendingFileClientIds.length > 0) {
+			await pendingBlobsRepo.deleteMany(op.pendingFileClientIds);
+		}
+		await outboxRepo.remove(op.opId);
+	}
+}
+
+// encryptContentOrCleanup encrypts via deps and, when encryption throws,
+// drops the staged blobs before rethrowing so failures leave no orphans.
+async function encryptContentOrCleanup(request: {
+	deps: SenderDeps;
+	prepared: PreparedFile[];
+	token: string | undefined;
+	chatId: string;
+	content: { text: string; location?: Location };
+	fileKeys: Record<string, FileKey>;
+	fileMeta?: Record<string, FileMeta>;
+	binding?: {
+		messageId: string;
+		fromId: string;
+		threadId?: string;
+	};
+}): Promise<EncryptResult | null> {
+	try {
+		return await request.deps.encryptForChat(
+			request.token,
+			request.chatId,
+			request.content,
+			request.fileKeys,
+			request.fileMeta,
+			request.binding,
+		);
+	} catch (err) {
+		await dropPreparedBlobs(request.prepared);
+		throw err;
+	}
+}
+
+async function doSendMessage(
+	params: SendMessageParams,
+	deps: SenderDeps,
+): Promise<boolean> {
 	const {
 		chatId,
 		text,
@@ -179,48 +181,110 @@ async function doSendMessage(params: SendMessageParams, deps: SenderDeps) {
 		threadId: inThreadId,
 	} = params;
 	const { user, token } = deps;
-	if (user === null) return;
+	if (user === null) return false;
+	const chat = await chatsRepo.getById(chatId);
+
+	if (
+		chat?.isBotChat === true &&
+		chat.botEncryptionMode !== "server" &&
+		chat.botEncryptionMode !== "e2ee"
+	) {
+		// Fail closed: a bot chat with an unknown mode must not silently
+		// downgrade to plaintext.
+		return false;
+	}
+	if (chat?.isBotChat === true && chat.botEncryptionMode === "server") {
+		// Plaintext bot chats: files stay plaintext too, because the bot
+		// protocol has no encrypted file transport.
+		const forcedFiles = (pendingFiles ?? []).map((file) => ({
+			...file,
+			encrypted: false,
+		}));
+		const prepared = await deps.prepareFiles(forcedFiles, token);
+		const fileInfos = forcedFiles.map(buildStoredFile);
+		const { fileHashes, uploadClientIds } = buildFileMaps(prepared);
+		const botMsgId = genId();
+		const botNow = new Date().toISOString();
+		const stored: Message = {
+			id: botMsgId,
+			chatId,
+			fromId: user.id,
+			fromNick: user.nick,
+			text,
+			encrypted: false,
+			createdAt: botNow,
+			files: fileInfos.length > 0 ? fileInfos : undefined,
+			location,
+		};
+		if (inThreadId !== undefined) {
+			await threadMessagesRepo.upsert(stored, inThreadId, "queued");
+			await threadsRepo.bumpMessageCount(inThreadId, 1);
+		} else {
+			await messagesRepo.upsert(stored, "queued");
+		}
+		await outboxRepo.enqueue({
+			kind: "send",
+			opId: genId(),
+			chatId,
+			msgId: botMsgId,
+			text,
+			encrypted: false,
+			replyToId,
+			pendingFileClientIds: uploadClientIds,
+			fileHashes,
+			location,
+			createdAt: botNow,
+			attempts: 0,
+			threadId: inThreadId,
+		});
+		scheduleSync();
+		return true;
+	}
 
 	const msgId = genId();
 	const now = new Date().toISOString();
 
 	// Prepare files: skip upload for files already on server (by hash).
+	// Keys are indexed by plaintext hash (not file ID) because the server
+	// assigns different IDs to the same content on each side.
 	const prepared = await deps.prepareFiles(pendingFiles ?? [], token);
-	const fileInfos: FileInfo[] = (pendingFiles ?? []).map(buildStoredFile);
+	const fileInfos: FileInfo[] = (pendingFiles ?? []).map((file, index) => ({
+		...buildStoredFile(file),
+		hash: prepared[index]?.plaintextHash,
+	}));
+	const { fileKeys, fileMeta, fileHashes, uploadClientIds } =
+		buildFileMaps(prepared);
 
-	// Build fileKeys map: plaintextHash → key. Only encrypted files have a key.
-	// Keyed by hash (not file ID) because the server assigns different IDs to
-	// the same content, but the hash stays the same for sender and receiver.
-	const fileKeys: Record<string, FileKey> = {};
-	for (let i = 0; i < prepared.length; i++) {
-		const key = prepared[i].fileKey;
-		if (key !== undefined) {
-			fileKeys[prepared[i].plaintextHash] = key;
-		}
-	}
-
-	const encrypted = await deps.encryptForChat(
+	const encrypted = await encryptContentOrCleanup({
+		deps,
+		prepared,
 		token,
 		chatId,
-		{ text, location },
+		content: { text, location },
 		fileKeys,
-	);
-	if (encrypted === null) return;
+		fileMeta,
+		binding: {
+			messageId: msgId,
+			fromId: user.id,
+			threadId: inThreadId,
+		},
+	});
+	if (encrypted === null) {
+		// Encryption did not run (e.g. missing keys): drop the staged blobs
+		// so they do not linger as orphans in IDB.
+		await dropPreparedBlobs(prepared);
+		return false;
+	}
 
 	const payload = JSON.stringify({
-		v: 1,
+		v: encrypted.version,
 		nonce: encrypted.nonce,
+		senderKey: encrypted.senderKey,
+		identityKey: encrypted.identityKey,
+		identitySig: encrypted.identitySig,
+		identityChain: encrypted.identityChain,
 		envelopes: encrypted.envelopes,
 	});
-
-	// Files already on server are sent as hashes; the server resolves them
-	// to existing file IDs. Other files are uploaded via the outbox.
-	const fileHashes = prepared
-		.filter((p) => p.onServer)
-		.map((p) => p.plaintextHash);
-	const uploadClientIds = prepared
-		.filter((p) => !p.onServer)
-		.map((p) => p.clientId);
 
 	const stored: Message = {
 		id: msgId,
@@ -239,6 +303,7 @@ async function doSendMessage(params: SendMessageParams, deps: SenderDeps) {
 
 	if (inThreadId !== undefined) {
 		await threadMessagesRepo.upsert(stored, inThreadId, "queued");
+		await threadsRepo.bumpMessageCount(inThreadId, 1);
 	} else {
 		await messagesRepo.upsert(stored, "queued");
 	}
@@ -260,9 +325,42 @@ async function doSendMessage(params: SendMessageParams, deps: SenderDeps) {
 	});
 
 	scheduleSync();
+	return true;
 }
 
-async function doEditMessage(params: EditMessageParams, deps: SenderDeps) {
+// resolveEditTarget finds the row an edit refers to. The caller passes the
+// thread that contains the message (undefined for the main feed): a parent
+// message that started a thread lives in messagesRepo, a reply inside a thread
+// lives in the thread store, and the edit must be written back to the store it
+// came from.
+async function resolveEditTarget(
+	chatId: string,
+	messageId: string,
+	threadId: string | undefined,
+): Promise<{
+	current: StoredMessage | StoredThreadMessage;
+	storageThreadId: string | undefined;
+} | null> {
+	if (threadId !== undefined) {
+		const inThread = await threadMessagesRepo.getById(threadId, messageId);
+		if (inThread !== undefined)
+			return { current: inThread, storageThreadId: threadId };
+	}
+	const inChat = await messagesRepo.getById(chatId, messageId);
+	if (inChat !== undefined)
+		return { current: inChat, storageThreadId: undefined };
+
+	const inAnyThread = await threadMessagesRepo.getByIdAny(messageId);
+	if (inAnyThread !== undefined && inAnyThread.chatId === chatId) {
+		return { current: inAnyThread, storageThreadId: inAnyThread.threadId };
+	}
+	return null;
+}
+
+async function doEditMessage(
+	params: EditMessageParams,
+	deps: SenderDeps,
+): Promise<boolean> {
 	const {
 		chatId,
 		messageId,
@@ -271,26 +369,41 @@ async function doEditMessage(params: EditMessageParams, deps: SenderDeps) {
 		location,
 		clearLocation,
 		filesToRemove,
-		threadId: inThreadId,
+		threadId,
 	} = params;
-	const { token } = deps;
+	const { token, user } = deps;
+	const chat = await chatsRepo.getById(chatId);
 
-	const current = inThreadId
-		? await threadMessagesRepo.getById(inThreadId, messageId)
-		: await messagesRepo.getById(chatId, messageId);
-	if (current === undefined) return;
+	const target = await resolveEditTarget(chatId, messageId, threadId);
+	if (target === null) return false;
+	const { current, storageThreadId } = target;
 
-	const blobIds = await deps.prepareFiles(pendingFiles ?? [], token);
-	const newFileInfos: FileInfo[] = (pendingFiles ?? []).map(buildStoredFile);
+	const filesForEdit =
+		chat?.isBotChat === true && chat.botEncryptionMode === "server"
+			? (pendingFiles ?? []).map((file) => ({ ...file, encrypted: false }))
+			: (pendingFiles ?? []);
+	const blobIds = await deps.prepareFiles(filesForEdit, token);
+	const newFileInfos: FileInfo[] = filesForEdit.map((file, index) => ({
+		...buildStoredFile(file),
+		hash: blobIds[index]?.plaintextHash,
+	}));
+	const {
+		fileKeys: newKeys,
+		fileMeta: newMeta,
+		fileHashes,
+		uploadClientIds,
+	} = buildFileMaps(blobIds);
 
-	// Build fileKeys map for new files: plaintextHash → key.
-	const fileKeys: Record<string, FileKey> = {};
-	for (let i = 0; i < blobIds.length; i++) {
-		const key = blobIds[i].fileKey;
-		if (key !== undefined) {
-			fileKeys[blobIds[i].plaintextHash] = key;
-		}
-	}
+	// Kept files must stay decryptable after the edit: recover the previous
+	// content's fileKeys/fileMeta (keyed by plaintext hash) and merge them
+	// under the new files' entries. Unknown removed hashes simply leave
+	// harmless extra keys behind; missing keys would break recipients.
+	const kept =
+		user !== null
+			? await recoverKeptFileKeys(current, user.id, await getMyKeyPair())
+			: { fileKeys: {}, fileMeta: {} };
+	const fileKeys = { ...kept.fileKeys, ...newKeys };
+	const fileMeta = { ...kept.fileMeta, ...newMeta };
 
 	const removeSet = new Set(filesToRemove ?? []);
 	const keptFileIds: string[] = (current.files ?? [])
@@ -310,6 +423,14 @@ async function doEditMessage(params: EditMessageParams, deps: SenderDeps) {
 	const nextLocation: Location | undefined =
 		clearLocation === true ? undefined : (location ?? current.location);
 
+	if (
+		chat?.isBotChat === true &&
+		chat.botEncryptionMode !== "server" &&
+		chat.botEncryptionMode !== "e2ee"
+	) {
+		await dropPreparedBlobs(blobIds);
+		return false;
+	}
 	const nextStatus = statusForEdit(
 		current.status === "deleted" ? "sent" : current.status,
 	);
@@ -317,28 +438,70 @@ async function doEditMessage(params: EditMessageParams, deps: SenderDeps) {
 	void _ignored;
 	void _u;
 
-	const encrypted = await deps.encryptForChat(
+	if (chat?.isBotChat === true && chat.botEncryptionMode === "server") {
+		const updated: Message = {
+			...base,
+			text,
+			encrypted: false,
+			encryptedPayload: undefined,
+			files: mergedFiles,
+			location: nextLocation,
+			editedAt: now,
+		};
+		if (storageThreadId !== undefined) {
+			await threadMessagesRepo.upsert(updated, storageThreadId, nextStatus);
+		} else {
+			await messagesRepo.upsert(updated, nextStatus);
+		}
+		await outboxRepo.enqueue({
+			kind: "edit",
+			opId: genId(),
+			chatId,
+			messageId,
+			text,
+			encrypted: false,
+			pendingFileClientIds: uploadClientIds,
+			fileHashes,
+			keptFileIds,
+			filesToRemove: filesToRemove ?? [],
+			clearLocation: clearLocation === true,
+			clientEditedAt: now,
+			createdAt: now,
+			attempts: 0,
+			threadId: storageThreadId,
+		});
+		scheduleSync();
+		return true;
+	}
+
+	const encrypted = await encryptContentOrCleanup({
+		deps,
+		prepared: blobIds,
 		token,
 		chatId,
-		{ text, location: nextLocation },
+		content: { text, location: nextLocation },
 		fileKeys,
-	);
-	if (encrypted === null) return;
+		fileMeta,
+		binding: {
+			messageId,
+			fromId: current.fromId,
+			threadId: storageThreadId,
+		},
+	});
+	if (encrypted === null) {
+		await dropPreparedBlobs(blobIds);
+		return false;
+	}
 
 	const payload = JSON.stringify({
-		v: 1,
+		v: encrypted.version,
 		nonce: encrypted.nonce,
+		senderKey: encrypted.senderKey,
+		identityKey: encrypted.identityKey,
+		identitySig: encrypted.identitySig,
+		identityChain: encrypted.identityChain,
 		envelopes: encrypted.envelopes,
 	});
-
-	// Files already on server are sent as hashes; the server resolves them
-	// to existing file IDs. Other files are uploaded via the outbox.
-	const fileHashes = blobIds
-		.filter((p) => p.onServer)
-		.map((p) => p.plaintextHash);
-	const uploadClientIds = blobIds
-		.filter((p) => !p.onServer)
-		.map((p) => p.clientId);
 
 	const updated: Message = {
 		...base,
@@ -350,8 +513,8 @@ async function doEditMessage(params: EditMessageParams, deps: SenderDeps) {
 		editedAt: now,
 	};
 
-	if (inThreadId !== undefined) {
-		await threadMessagesRepo.upsert(updated, inThreadId, nextStatus);
+	if (storageThreadId !== undefined) {
+		await threadMessagesRepo.upsert(updated, storageThreadId, nextStatus);
 	} else {
 		await messagesRepo.upsert(updated, nextStatus);
 	}
@@ -368,14 +531,15 @@ async function doEditMessage(params: EditMessageParams, deps: SenderDeps) {
 		fileHashes,
 		keptFileIds,
 		filesToRemove: filesToRemove ?? [],
-		clearLocation: false,
+		clearLocation: clearLocation === true,
 		clientEditedAt: now,
 		createdAt: now,
 		attempts: 0,
-		threadId: inThreadId,
+		threadId: storageThreadId,
 	});
 
 	scheduleSync();
+	return true;
 }
 
 async function doDeleteMessage(
@@ -387,26 +551,41 @@ async function doDeleteMessage(
 		? await threadMessagesRepo.getById(threadId, messageId)
 		: await messagesRepo.getById(chatId, messageId);
 
-	if (current?.status === "failed") {
-		const ops = await outboxRepo.list();
-		const op = ops.find(
-			(o) =>
-				o.chatId === chatId &&
-				((o.kind === "send" && o.msgId === messageId) ||
-					(o.kind === "edit" && o.messageId === messageId)),
-		);
-		if (op !== undefined && op.kind !== "delete") {
-			if (op.pendingFileClientIds.length > 0) {
-				await pendingBlobsRepo.deleteMany(op.pendingFileClientIds);
-			}
-			await outboxRepo.remove(op.opId);
-		}
+	// A failed *edit* does not mean the message never reached the server: the
+	// row was delivered earlier and must be deleted server-side. Only a failed
+	// or queued send is still local and can be cancelled outright.
+	const ops = await outboxRepo.list();
+	const sendOp = ops.find(
+		(o) => o.kind === "send" && o.msgId === messageId && o.chatId === chatId,
+	);
+	const editOp = ops.find(
+		(o) =>
+			o.kind === "edit" && o.messageId === messageId && o.chatId === chatId,
+	);
+	const failedEditOnly =
+		current?.status === "failed" &&
+		sendOp === undefined &&
+		editOp !== undefined;
+
+	// A queued send has not left the device yet: deleting it must cancel the
+	// operation (and its staged blobs), not enqueue a delete that runs after
+	// the message has already reached every recipient.
+	if (
+		(current?.status === "queued" || current?.status === "failed") &&
+		!failedEditOnly
+	) {
+		await removeSendOrEditOp(chatId, messageId);
 		if (threadId !== undefined) {
 			await threadMessagesRepo.remove(threadId, messageId);
 		} else {
 			await messagesRepo.remove(chatId, messageId);
 		}
 	} else {
+		if (failedEditOnly) {
+			// The edit is dead (its target is being deleted); drop it together
+			// with its staged blobs before queueing the real delete.
+			await removeSendOrEditOp(chatId, messageId);
+		}
 		if (current !== undefined) {
 			if (threadId !== undefined) {
 				await threadMessagesRepo.applyDelete(threadId, messageId);
@@ -471,19 +650,7 @@ async function doCancelSendMessage(
 	if (current === undefined) return;
 	if (current.status !== "queued" && current.status !== "failed") return;
 
-	const ops = await outboxRepo.list();
-	const op = ops.find(
-		(o) =>
-			o.chatId === chatId &&
-			((o.kind === "send" && o.msgId === messageId) ||
-				(o.kind === "edit" && o.messageId === messageId)),
-	);
-	if (op !== undefined && op.kind !== "delete") {
-		if (op.pendingFileClientIds.length > 0) {
-			await pendingBlobsRepo.deleteMany(op.pendingFileClientIds);
-		}
-		await outboxRepo.remove(op.opId);
-	}
+	await removeSendOrEditOp(chatId, messageId);
 
 	if (threadId !== undefined) {
 		await threadMessagesRepo.remove(threadId, messageId);

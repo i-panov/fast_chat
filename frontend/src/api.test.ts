@@ -1,5 +1,7 @@
+/* eslint-disable max-lines */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	acceptCall,
 	addChatMember,
 	completeRegistration,
 	createChat,
@@ -11,6 +13,8 @@ import {
 	fileExistsByHash,
 	getChatInfo,
 	getConfig,
+	getCurrentCall,
+	getIceServers,
 	getKeyBackup,
 	getMessages,
 	getPublicKey,
@@ -18,15 +22,20 @@ import {
 	getThreadMessages,
 	getThreads,
 	getVapidPublicKey,
+	hangupCall,
+	hangupCallOnLeave,
 	markMessagesRead,
 	refreshToken,
+	rejectCall,
 	removeChatMember,
 	searchUsers,
+	sendCallIce,
 	sendCode,
 	sendMessage,
 	sendTyping,
 	setKeyBackup,
 	sseAuth,
+	startCall,
 	subscribePush,
 	updateChat,
 	uploadChatAvatar,
@@ -135,6 +144,34 @@ describe("request()", () => {
 		expect(unauthSpy).not.toHaveBeenCalled();
 		off();
 	});
+
+	it("ends the session when sse-auth rejects a revoked token", async () => {
+		const unauthSpy = vi.fn();
+		const off = onUnauthorized(unauthSpy);
+		fetchMock.mockResolvedValue(jsonResponse(401, {}));
+
+		await expect(sseAuth("conn-1", "revoked")).rejects.toThrow("unauthorized");
+		expect(unauthSpy).toHaveBeenCalledWith("revoked");
+		off();
+	});
+
+	it("forwards an abort signal to fetch", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse(200, {
+				serverNow: "2026-01-01T00:00:00Z",
+				chats: [],
+				deletedChats: [],
+				messages: [],
+				deletedMessages: [],
+			}),
+		);
+		const controller = new AbortController();
+
+		await getSync("tok", "2026-08-30T10:00:00.000Z", controller.signal);
+
+		const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(init.signal).toBe(controller.signal);
+	});
 });
 
 describe("endpoint helpers", () => {
@@ -218,6 +255,20 @@ describe("endpoint helpers", () => {
 		const body = parseBody(init);
 		expect(body.clearLocation).toBe(true);
 		expect(body.text).toBe("edited");
+	});
+
+	it("editMessage reads clearLocation from opts (the outbox shape)", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { message: {} }));
+
+		await editMessage("tok", {
+			chatId: "chat-1",
+			messageId: "m1",
+			text: "edited",
+			opts: { clearLocation: true },
+		});
+
+		const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(parseBody(init).clearLocation).toBe(true);
 	});
 
 	it("editMessage passes encrypted flag and payload", async () => {
@@ -386,7 +437,11 @@ describe("endpoint helpers", () => {
 
 		await completeRegistration("setup", "nick");
 		const [, regInit] = fetchMock.mock.calls[0] as [string, RequestInit];
-		expect(parseBody(regInit)).toEqual({ setupToken: "setup", nick: "nick" });
+		expect(parseBody(regInit)).toEqual({
+			setupToken: "setup",
+			username: "nick",
+			displayName: "nick",
+		});
 
 		await sseAuth("conn-1", "tok");
 		const [authPath, authInit] = fetchMock.mock.calls[1] as [
@@ -439,8 +494,8 @@ describe("endpoint helpers", () => {
 	it("manages keys and backups", async () => {
 		fetchMock.mockResolvedValue(jsonResponse(200, { status: "ok" }));
 
-		await uploadPublicKey("tok", "pub");
-		await setKeyBackup("tok", "blob");
+		await uploadPublicKey("tok", "pub", "identity", 1);
+		await setKeyBackup("tok", "blob", 1);
 
 		fetchMock.mockResolvedValue(jsonResponse(200, { publicKey: "pub" }));
 		expect(await getPublicKey("tok", "u1")).toEqual({ publicKey: "pub" });
@@ -448,9 +503,10 @@ describe("endpoint helpers", () => {
 		fetchMock.mockResolvedValue(jsonResponse(200, { backup: "blob" }));
 		expect(await getKeyBackup("tok")).toEqual({ backup: "blob" });
 
-		await deleteKeyBackup("tok");
+		await deleteKeyBackup("tok", 3);
 		const [delPath, delInit] = fetchMock.mock.calls[4] as [string, RequestInit];
-		expect(delPath).toBe("/api/users/key-backup");
+		// biome-ignore lint/security/noSecrets: URL assertion, not a credential.
+		expect(delPath).toBe("/api/users/key-backup?masterKeyVersion=3");
 		expect(delInit.method).toBe("DELETE");
 	});
 
@@ -503,5 +559,100 @@ describe("endpoint helpers", () => {
 			p256dh: "p256",
 			auth: "auth",
 		});
+	});
+});
+
+describe("calls", () => {
+	it("starts a call in a chat", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse(201, { callId: "c-1", state: "ringing" }),
+		);
+
+		const result = await startCall("tok", "chat-1", "v=0");
+
+		expect(result.callId).toBe("c-1");
+
+		const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(path).toBe("/api/calls");
+		expect(init.method).toBe("POST");
+		expect(parseBody(init)).toEqual({ chatId: "chat-1", offer: "v=0" });
+	});
+
+	it("accepts a call with the answer", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse(200, { callId: "c-1", state: "active" }),
+		);
+
+		await acceptCall("tok", "c-1", "answer-sdp");
+
+		const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(path).toBe("/api/calls/c-1/accept");
+		expect(parseBody(init)).toEqual({ answer: "answer-sdp" });
+	});
+
+	it("rejects a call", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { status: "ok" }));
+
+		await rejectCall("tok", "c-1");
+
+		const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(path).toBe("/api/calls/c-1/reject");
+		expect(init.method).toBe("POST");
+	});
+
+	it("ends a call", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { status: "ok" }));
+
+		await hangupCall("tok", "c-1", "peer-left");
+
+		const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(path).toBe("/api/calls/c-1/hangup");
+		expect(parseBody(init)).toEqual({ reason: "peer-left" });
+	});
+
+	it("ends a call that outlives the page", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { status: "ok" }));
+
+		await hangupCallOnLeave("tok", "c-1");
+
+		const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(path).toBe("/api/calls/c-1/hangup");
+		expect(parseBody(init)).toEqual({ reason: "peer-left" });
+		// The request must survive the unload of the page.
+		expect(init.keepalive).toBe(true);
+	});
+
+	it("forwards an ICE candidate", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { status: "ok" }));
+
+		await sendCallIce("tok", "c-1", { candidate: "candidate-data" });
+
+		const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(path).toBe("/api/calls/c-1/ice");
+		expect(parseBody(init)).toEqual({
+			candidate: { candidate: "candidate-data" },
+		});
+	});
+
+	it("reads the current call", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse(200, { callId: "c-1", peer: "bob", state: "active" }),
+		);
+
+		const call = await getCurrentCall("tok");
+
+		expect(call.state).toBe("active");
+		expect(fetchMock.mock.calls[0][0]).toBe("/api/calls/current");
+	});
+
+	it("reads the ICE configuration", async () => {
+		fetchMock.mockResolvedValue(
+			jsonResponse(200, { stun: ["stun:stun.test"], turn: [] }),
+		);
+
+		const config = await getIceServers("tok");
+
+		expect(config.stun).toEqual(["stun:stun.test"]);
+		expect(fetchMock.mock.calls[0][0]).toBe("/api/ice");
 	});
 });

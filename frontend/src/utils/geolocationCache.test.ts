@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setActiveAccountKey } from "../db/init.ts";
 import {
+	clearLastCachedLocation,
 	getLastCachedLocation,
 	requestGeolocation,
 } from "./geolocationCache.ts";
@@ -19,8 +21,12 @@ function mockPosition(lat: number, lng: number) {
 	});
 }
 
+beforeEach(() => {
+	setActiveAccountKey("alice:test");
+	clearLastCachedLocation();
+});
+
 afterEach(() => {
-	localStorage.clear();
 	Reflect.deleteProperty(navigator, "geolocation");
 });
 
@@ -36,24 +42,8 @@ describe("geolocationCache", () => {
 		expect(getLastCachedLocation()).toEqual({ lat: 10, lng: 20 });
 	});
 
-	it("returns null for invalid stored JSON", () => {
-		localStorage.setItem("lastGeolocation", "not-json{");
-
-		expect(getLastCachedLocation()).toBeNull();
-	});
-
-	it("returns null for non-numeric coordinates", () => {
-		localStorage.setItem(
-			"lastGeolocation",
-			JSON.stringify({ lat: "10", lng: 20 }),
-		);
-
-		expect(getLastCachedLocation()).toBeNull();
-
-		localStorage.setItem(
-			"lastGeolocation",
-			JSON.stringify({ lat: Number.NaN, lng: 20 }),
-		);
+	it("ignores legacy localStorage entries", () => {
+		localStorage.setItem("lastGeolocation", JSON.stringify({ lat: 1, lng: 2 }));
 
 		expect(getLastCachedLocation()).toBeNull();
 	});
@@ -78,5 +68,23 @@ describe("geolocationCache", () => {
 		});
 
 		await expect(requestGeolocation()).rejects.toThrow("denied");
+	});
+
+	it("keeps the geolocation error code", async () => {
+		mockPositions((_ok, err) => {
+			err?.({ message: "timeout", code: 3 } as GeolocationPositionError);
+		});
+
+		await expect(requestGeolocation()).rejects.toMatchObject({ code: 3 });
+	});
+
+	it("does not leak a position across accounts", async () => {
+		mockPosition(10, 20);
+		await requestGeolocation();
+		expect(getLastCachedLocation()).toEqual({ lat: 10, lng: 20 });
+
+		setActiveAccountKey("bob:test");
+
+		expect(getLastCachedLocation()).toBeNull();
 	});
 });

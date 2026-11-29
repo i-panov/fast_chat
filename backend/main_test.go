@@ -19,6 +19,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
+	"fast_chat/calls"
 	"fast_chat/config"
 	"fast_chat/federation"
 	"fast_chat/internal/httputil"
@@ -184,11 +185,11 @@ func TestFullMiddlewareChainIntegration(t *testing.T) {
 	}
 
 	if err := db.AutoMigrate(
-		&model.User{}, &model.Chat{}, &store.ChatMember{},
-		&model.Message{}, &model.Thread{}, &model.File{},
+		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
+		&model.Message{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{},
 		&model.MessageFile{}, &model.DeletedMessage{},
 		&model.DeletedChat{}, &model.PushSubscription{},
-		&model.MessageReadStatus{},
+		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -209,14 +210,14 @@ func TestFullMiddlewareChainIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fm := federation.New(key, cfg.Server.Domain, "http", 5)
+	fm := federation.New(key, cfg.Server.Domain, "http", 5, false)
 	api := transport.New(&transport.Deps{
 		Hub:           hub,
 		Store:         st,
 		Svc:           svc,
 		Cfg:           cfg,
 		FedManager:    fm,
-		FedClient:     federation.NewClient(fm, cfg.Server.Domain, "http", 5),
+		FedClient:     federation.NewClient(fm, cfg.Server.Domain, "http", 5, false),
 		PushPublicKey: func() (string, bool) { return "", false },
 	})
 
@@ -237,7 +238,7 @@ func TestFullMiddlewareChainIntegration(t *testing.T) {
 
 	root := httputil.RequestIDMiddleware(
 		requestLogMiddleware(
-			securityHeadersMiddleware(
+			securityHeadersMiddleware(extractor)(
 				corsMiddleware("*")(
 					rateLimitMiddleware(rl, extractor)(
 						spaFallbackMiddleware(staticDir)(api.FallbackHandler(infraMux)),
@@ -274,6 +275,14 @@ func TestFullMiddlewareChainIntegration(t *testing.T) {
 		if rec.Header().Get(header) == "" {
 			t.Errorf("missing security header %s", header)
 		}
+	}
+
+	// The crypto library of the interface needs the WebAssembly: without
+	// it the browser refuses to compile the module and the client cannot
+	// generate the keys of the account.
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self' 'wasm-unsafe-eval'") {
+		t.Errorf("Content-Security-Policy = %q, want the WebAssembly allowed", csp)
 	}
 
 	// Legacy mux fallback: health probes stay reachable.
@@ -315,6 +324,80 @@ func TestFullMiddlewareChainIntegration(t *testing.T) {
 	}
 }
 
+// TestShutdownEndsCallsBeforeTheHub covers the order of the shutdown for the
+// calls: the clients have to receive the final state, and after the hub is
+// closed no event is delivered any more.
+func TestShutdownEndsCallsBeforeTheHub(t *testing.T) {
+	dir := t.TempDir()
+
+	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "t.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.AutoMigrate(
+		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
+		&model.Message{}, &model.Thread{}, &model.File{},
+		&model.MessageFile{}, &model.DeletedMessage{},
+		&model.DeletedChat{}, &model.PushSubscription{},
+		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	st := store.New(db)
+
+	hub := sse.NewHub(time.Minute)
+	cfg := &config.Config{
+		Server: config.ServerConfig{Domain: "localhost:8080", Port: 8080},
+		CORS:   config.CORSConfig{Origin: "*"},
+	}
+	svc := service.New(st, cfg, hub, nil)
+
+	callManager := calls.NewManager(st.OfflineSince)
+	svc.SetCallManager(callManager)
+
+	call, err := callManager.CreateCall("alice:localhost:8080", "bob:localhost:8080", "chat-1", "offer")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A connection of one of the participants, so the ending reaches it.
+	conn := hub.Register("conn-1")
+	if err := hub.AuthenticateSession("conn-1", "alice:localhost:8080", "", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	deps := shutdownDeps{
+		server:   &http.Server{Addr: ":0"},
+		hub:      hub,
+		store:    st,
+		limiters: newLimiters(testConfig()),
+		calls:    callManager,
+		budget:   time.Second,
+	}
+
+	shutdown(&deps, context.Background())
+
+	stored, ok := callManager.Get(call.ID)
+	if !ok {
+		t.Fatal("the call is gone")
+	}
+
+	if stored.State != calls.StateEnded {
+		t.Fatalf("state = %q, want ended", stored.State)
+	}
+
+	select {
+	case event := <-conn.Channel:
+		if event.Event != "call_ended" {
+			t.Fatalf("event = %q, want call_ended", event.Event)
+		}
+	default:
+		t.Fatal("the ending did not reach the hub")
+	}
+}
+
 // TestShutdownDrainsWithAnOpenSSEStream covers the shutdown order that broke
 // graceful restarts. An open event stream never becomes idle, so draining with
 // one still attached blocks until the deadline expires. Closing the hub first
@@ -328,11 +411,11 @@ func TestShutdownDrainsWithAnOpenSSEStream(t *testing.T) {
 	}
 
 	if err := db.AutoMigrate(
-		&model.User{}, &model.Chat{}, &store.ChatMember{},
+		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
 		&model.Message{}, &model.Thread{}, &model.File{},
 		&model.MessageFile{}, &model.DeletedMessage{},
 		&model.DeletedChat{}, &model.PushSubscription{},
-		&model.MessageReadStatus{},
+		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -353,8 +436,8 @@ func TestShutdownDrainsWithAnOpenSSEStream(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fedManager := federation.New(fedKey, "localhost:8080", "http", 1)
-	fedClient := federation.NewClient(fedManager, "localhost:8080", "http", 1)
+	fedManager := federation.New(fedKey, "localhost:8080", "http", 1, false)
+	fedClient := federation.NewClient(fedManager, "localhost:8080", "http", 1, false)
 
 	tr := transport.New(&transport.Deps{
 		Hub: hub, Store: st, Svc: svc, Cfg: cfg,
@@ -432,7 +515,7 @@ func TestShutdownDrainsWithAnOpenSSEStream(t *testing.T) {
 	go func() {
 		defer close(done)
 
-		shutdown(shutdownDeps{
+		shutdown(&shutdownDeps{
 			server:     srv.Config,
 			hub:        hub,
 			fedManager: fedManager,
@@ -490,7 +573,7 @@ func TestServeUntilSignalFailsFastOnABindConflict(t *testing.T) {
 	go func() {
 		done <- serveUntilSignal(
 			func() error { return http.ListenAndServe(addr, http.NotFoundHandler()) },
-			shutdownDeps{
+			&shutdownDeps{
 				server:     &http.Server{Addr: addr, Handler: http.NotFoundHandler()},
 				hub:        hub,
 				fedManager: fedManager,
@@ -543,7 +626,7 @@ func TestServeUntilSignalReturnsNilOnShutdown(t *testing.T) {
 	done := make(chan error, 1)
 
 	go func() {
-		done <- serveUntilSignal(func() error { return srv.Serve(listener) }, shutdownDeps{
+		done <- serveUntilSignal(func() error { return srv.Serve(listener) }, &shutdownDeps{
 			server:     srv,
 			hub:        hub,
 			fedManager: fedManager,
@@ -604,11 +687,11 @@ func newTestStore(t *testing.T, dir string) *store.Store {
 	}
 
 	if err := db.AutoMigrate(
-		&model.User{}, &model.Chat{}, &store.ChatMember{},
+		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
 		&model.Message{}, &model.Thread{}, &model.File{},
 		&model.MessageFile{}, &model.DeletedMessage{},
 		&model.DeletedChat{}, &model.PushSubscription{},
-		&model.MessageReadStatus{},
+		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -626,6 +709,79 @@ func newTestFederation(t *testing.T, dir string) (*federation.Manager, *federati
 		t.Fatal(err)
 	}
 
-	return federation.New(fedKey, "localhost:8080", "http", 1),
-		federation.NewClient(federation.New(fedKey, "localhost:8080", "http", 1), "localhost:8080", "http", 1)
+	return federation.New(fedKey, "localhost:8080", "http", 1, false),
+		federation.NewClient(federation.New(fedKey, "localhost:8080", "http", 1, false), "localhost:8080", "http", 1, false)
+}
+
+// The strict transport security header is only sent on a secure connection.
+// The typical deployment terminates TLS at a reverse proxy, so the scheme
+// comes from the header of a trusted proxy.
+func TestStrictTransportSecurityFollowsTheForwardedScheme(t *testing.T) {
+	handler := securityHeadersMiddleware(ratelimit.NewClientIPExtractor([]string{"10.0.0.0/8"}))(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}),
+	)
+
+	do := func(remoteAddr, forwardedProto string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
+		req.RemoteAddr = remoteAddr
+
+		if forwardedProto != "" {
+			req.Header.Set("X-Forwarded-Proto", forwardedProto)
+		}
+
+		handler.ServeHTTP(rec, req)
+
+		return rec
+	}
+
+	// A trusted proxy that reports https.
+	if got := do("10.1.2.3:1234", "https").Header().Get("Strict-Transport-Security"); got == "" {
+		t.Error("expected the strict transport security header behind a trusted proxy")
+	}
+
+	// A trusted proxy that reports plain http.
+	if got := do("10.1.2.3:1234", "http").Header().Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("strict transport security header on a plain connection: %q", got)
+	}
+
+	// An untrusted peer cannot claim a secure connection.
+	if got := do("203.0.113.7:1234", "https").Header().Get("Strict-Transport-Security"); got != "" {
+		t.Errorf("strict transport security header from an untrusted peer: %q", got)
+	}
+}
+
+// The map tiles are drawn from the OpenStreetMap servers. They are listed in
+// img-src for the page, and in connect-src because a request routed through
+// the Service Worker is a fetch checked against the worker policy.
+func TestContentSecurityPolicyAllowsMediaAndMapTiles(t *testing.T) {
+	handler := securityHeadersMiddleware(
+		ratelimit.NewClientIPExtractor([]string{"10.0.0.0/8"}),
+		"http://localhost:5173",
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
+	handler.ServeHTTP(rec, req)
+
+	csp := rec.Header().Get("Content-Security-Policy")
+	for _, directive := range []string{
+		"img-src 'self' data: blob: " + mapTileOrigin,
+		"media-src 'self' blob:",
+		"connect-src 'self' http://localhost:5173 blob: " + mapTileOrigin,
+	} {
+		if !strings.Contains(csp, directive) {
+			t.Errorf("Content-Security-Policy = %q, want %q", csp, directive)
+		}
+	}
+
+	// The development origin is appended, not substituted: the tile origin
+	// must survive the extension.
+	if strings.Contains(csp, "connect-src 'self' http://localhost:5173 blob:;") {
+		t.Errorf("Content-Security-Policy = %q, tile origin was dropped", csp)
+	}
 }

@@ -4,11 +4,51 @@ import { setActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import { threadsRepo } from "../db/threadsRepo.ts";
-import type { KeyPair } from "../e2ee/crypto.ts";
-import { ensureAccountKeys } from "../e2ee/keys.ts";
-import { encryptMessageText } from "../e2ee/message.ts";
+import { messageAAD } from "../e2ee/chat-encrypt.ts";
+import {
+	type EncryptedPayload,
+	encryptContent,
+	type KeyPair,
+	sealMessageKey,
+	signSenderBinding,
+} from "../e2ee/crypto.ts";
+import {
+	confirmNewKey,
+	ensureAccountKeys,
+	ensureIdentityKeys,
+} from "../e2ee/keys.ts";
 import type { Message, Thread } from "../types/api.ts";
 import { onNotification } from "../utils/notify.ts";
+
+async function encryptThreadMessage(
+	text: string,
+	messageId: string,
+	fromId: string,
+	threadId?: string,
+) {
+	const identity = await ensureIdentityKeys();
+	const binding = { chatId: "c1", messageId, fromId, threadId };
+	const msgKey = crypto.getRandomValues(new Uint8Array(32));
+	const aad = messageAAD(binding);
+	const content = await encryptContent({ text }, msgKey, aad);
+	const envelopes = await sealMessageKey(
+		msgKey,
+		[{ keyId: "alice:test", publicKey: keys.publicKey, keyVersion: 1 }],
+		keys,
+	);
+	const payload: EncryptedPayload = {
+		v: 3,
+		nonce: content.nonce,
+		senderKey: keys.publicKey,
+		identityKey: identity.publicKey,
+		identitySig: await signSenderBinding(identity, aad, keys.publicKey),
+		envelopes,
+	};
+	return {
+		text: content.ciphertext,
+		encryptedPayload: JSON.stringify(payload),
+	};
+}
 
 vi.mock("../api.ts", () => ({
 	createThread: vi.fn(),
@@ -19,6 +59,12 @@ vi.mock("../api.ts", () => ({
 	getKeyBackup: vi.fn(() => {
 		throw new Error("http 404: no key backup");
 	}),
+	getSessions: vi.fn(() =>
+		Promise.resolve({
+			currentSessionId: "s1",
+			sessions: [{ id: "s1", current: true }],
+		}),
+	),
 	setKeyBackup: vi.fn(),
 	deleteKeyBackup: vi.fn(),
 }));
@@ -72,11 +118,16 @@ function plainMsg(id: string, text: string): Message {
 
 let keys: KeyPair;
 
+let scopeCounter = 0;
+
 beforeEach(async () => {
-	setActiveAccountKey("alice:test");
+	// A unique database per test: a local PIN/passkey lock left in the
+	// shared scope would make the decryptors correctly blank all text.
+	setActiveAccountKey(`alice-threads-${scopeCounter++}:test`);
 	vi.clearAllMocks();
 	mockApi().getThreads.mockResolvedValue({ threads: [] });
 	mockApi().getThreadMessages.mockResolvedValue({ messages: [] });
+	confirmNewKey();
 	keys = await ensureAccountKeys("tok");
 });
 
@@ -154,10 +205,12 @@ describe("useThreads", () => {
 			30,
 			"cur1",
 		);
-		expect(result.current.activeThreadMessages.map((m) => m.id)).toEqual([
-			"m1",
-			"m2",
-		]);
+		await waitFor(() => {
+			expect(result.current.activeThreadMessages.map((m) => m.id)).toEqual([
+				"m1",
+				"m2",
+			]);
+		});
 
 		act(() => {
 			result.current.closeThread();
@@ -223,19 +276,24 @@ describe("useThreads", () => {
 	});
 
 	it("decrypts thread messages and the encrypted parent text", async () => {
-		const enc = await encryptMessageText("reply secret", [
-			{ keyId: "alice:test", publicKey: keys.publicKey },
-		]);
-		const parentEnc = await encryptMessageText("parent secret", [
-			{ keyId: "alice:test", publicKey: keys.publicKey },
-		]);
+		const enc = await encryptThreadMessage(
+			"reply secret",
+			"tm1",
+			"alice:test",
+			"th-enc",
+		);
+		const parentEnc = await encryptThreadMessage(
+			"parent secret",
+			"p-enc",
+			"alice:test",
+		);
 
 		await messagesRepo.upsertMany([
 			{
 				id: "p-enc",
 				chatId: "c1",
-				fromId: "bob:test",
-				fromNick: "bob",
+				fromId: "alice:test",
+				fromNick: "alice",
 				text: parentEnc.text,
 				encrypted: true,
 				encryptedPayload: parentEnc.encryptedPayload,
@@ -247,8 +305,8 @@ describe("useThreads", () => {
 			{
 				id: "tm1",
 				chatId: "c1",
-				fromId: "bob:test",
-				fromNick: "bob",
+				fromId: "alice:test",
+				fromNick: "alice",
 				text: enc.text,
 				encrypted: true,
 				encryptedPayload: enc.encryptedPayload,
@@ -274,6 +332,74 @@ describe("useThreads", () => {
 			expect(result.current.activeThread?.parentMessageText).toBe(
 				"parent secret",
 			);
+		});
+	});
+
+	it("fetches on open even with cached messages", async () => {
+		await threadsRepo.upsert(thread("th-cached", "p1"));
+		await threadMessagesRepo.upsert(
+			plainMsg("m-cached", "cached"),
+			"th-cached",
+		);
+		mockApi().getThreadMessages.mockResolvedValueOnce({
+			messages: [plainMsg("m-new", "new")],
+			nextCursor: "cur1",
+		});
+
+		const { result } = renderHook(() =>
+			useThreads({ token: "tok", chatId: "c1" }),
+		);
+
+		act(() => {
+			result.current.openThread("th-cached");
+		});
+
+		// A non-empty IDB cache must not skip the initial fetch: without it
+		// hasMore is set from an unknown cursor and loadMore can never run.
+		await waitFor(() => {
+			expect(mockApi().getThreadMessages).toHaveBeenCalledWith(
+				"tok",
+				"c1",
+				"th-cached",
+				30,
+			);
+		});
+		await waitFor(() => {
+			expect(result.current.threadHasMore).toBe(true);
+		});
+		expect(result.current.activeThreadMessages.map((m) => m.id)).toContain(
+			"m-new",
+		);
+	});
+
+	it("hides a deleted thread message and a tombstoned parent", async () => {
+		await threadsRepo.upsert(thread("th-del", "p-del"));
+		await messagesRepo.upsert({ ...plainMsg("p-del", "parent"), chatId: "c1" });
+		await messagesRepo.applyDelete("c1", "p-del");
+		await threadMessagesRepo.upsert(plainMsg("m-alive", "alive"), "th-del");
+		await threadMessagesRepo.upsert(
+			plainMsg("m-deleted", "should stay hidden"),
+			"th-del",
+		);
+		await threadMessagesRepo.applyDelete("th-del", "m-deleted");
+
+		const { result } = renderHook(() =>
+			useThreads({ token: "tok", chatId: "c1" }),
+		);
+
+		act(() => {
+			result.current.openThread("th-del");
+		});
+
+		await waitFor(() => {
+			expect(result.current.activeThreadMessages.map((m) => m.id)).toEqual([
+				"m-alive",
+			]);
+		});
+		// The tombstone of the parent loses its preview instead of decrypting
+		// the deleted text back onto the screen.
+		await waitFor(() => {
+			expect(result.current.activeThread?.parentMessageText).toBe("");
 		});
 	});
 });

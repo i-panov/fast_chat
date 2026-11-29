@@ -24,11 +24,34 @@ describe("fileCacheRepo", () => {
 		expect(await fileCacheRepo.get("https://srv/missing")).toBeUndefined();
 	});
 
+	it("reports whether a file is cached", async () => {
+		expect(await fileCacheRepo.isCached("https://srv/none")).toBe(false);
+		await fileCacheRepo.put("https://srv/cached", blob("abc"), "text/plain");
+		expect(await fileCacheRepo.isCached("https://srv/cached")).toBe(true);
+	});
+
 	it("removes an entry", async () => {
 		await fileCacheRepo.put("https://srv/a", blob("abc"), "text/plain");
 		await fileCacheRepo.remove("https://srv/a");
 
 		expect(await fileCacheRepo.get("https://srv/a")).toBeUndefined();
+	});
+
+	it("does not store a file of another account", async () => {
+		setActiveAccountKey("alice:test");
+
+		const stored = await fileCacheRepo.put(
+			"https://srv/foreign",
+			blob("abc"),
+			"text/plain",
+			false,
+			"bob:test",
+		);
+
+		// A switch between the size check and the write must not leave one
+		// account's bytes in another account's database.
+		expect(stored).toBe(false);
+		expect(await fileCacheRepo.isCached("https://srv/foreign")).toBe(false);
 	});
 
 	it("evicts the oldest entries past the limit", async () => {

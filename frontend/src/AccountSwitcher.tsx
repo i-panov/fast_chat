@@ -3,7 +3,6 @@ import {
 	Drawer,
 	Modal,
 	ScrollArea,
-	Select,
 	Text,
 	Title,
 	UnstyledButton,
@@ -13,14 +12,29 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getConfig } from "./api.ts";
 import { BackupSettingsModal } from "./components/chat/BackupSettingsModal.tsx";
+import { BlockedUsersModal } from "./components/chat/BlockedUsersModal.tsx";
+import { BotsModal } from "./components/chat/BotsModal.tsx";
+import { ProfileModal } from "./components/chat/ProfileModal.tsx";
+import { SessionsModal } from "./components/chat/SessionsModal.tsx";
+import { LanguageSelect } from "./components/LanguageSelect.tsx";
+import { UserAvatar } from "./components/shared/UserAvatar.tsx";
 import type { KeyPair } from "./e2ee/crypto.ts";
-import { getMyKeyPair } from "./e2ee/keys.ts";
-import i18n, { getCurrentLocale, SUPPORTED_LANGS } from "./i18n.ts";
+import { getMyKeyPair, hasServerKeyBackup } from "./e2ee/keys.ts";
 import type { AppConfig } from "./types/api.ts";
 import { useAuth } from "./useAuth.tsx";
 import { clearAllData } from "./utils/clearAllData.ts";
+import { emitNotification } from "./utils/notify.ts";
 
 const dividerBorder = "1px solid var(--mantine-color-dark-4)";
+
+// domainOf returns the server part of a user identifier ("nick:domain").
+// Two accounts with the same nick on different servers must be tellable
+// apart in the list.
+function domainOf(userId: string): string {
+	const index = userId.indexOf(":");
+
+	return index === -1 ? "" : userId.slice(index + 1);
+}
 
 function ConfirmModal({
 	open,
@@ -68,12 +82,17 @@ function AccountRow({
 	isActive,
 	onClick,
 }: {
-	account: { token: string; user: { id: string; nick: string } };
+	account: {
+		token: string;
+		user: { id: string; nick: string; avatarUrl?: string };
+	};
 	isActive: boolean;
 	onClick: () => void;
 }) {
+	const domain = domainOf(account.user.id);
 	return (
 		<UnstyledButton
+			aria-current={isActive ? "true" : undefined}
 			style={{
 				display: "flex",
 				alignItems: "center",
@@ -93,28 +112,22 @@ function AccountRow({
 			}}
 			onClick={onClick}
 		>
-			<div
-				style={{
-					width: "32px",
-					height: "32px",
-					borderRadius: "50%",
-					background: "var(--mantine-color-blue-8)",
-					display: "flex",
-					alignItems: "center",
-					justifyContent: "center",
-					flexShrink: 0,
-				}}
-			>
-				<Text
-					span
-					style={{ color: "white", fontSize: "14px", fontWeight: 700 }}
-				>
-					{(account.user.nick[0] ?? "").toUpperCase()}
+			<UserAvatar
+				nick={account.user.nick}
+				avatarUrl={account.user.avatarUrl}
+				token={account.token}
+				size={32}
+			/>
+			<div style={{ flex: 1, minWidth: 0 }}>
+				<Text span style={{ fontSize: "14px", color: "white" }}>
+					@{account.user.nick}
 				</Text>
+				{domain !== "" && (
+					<Text size="xs" c="dimmed" truncate>
+						{domain}
+					</Text>
+				)}
 			</div>
-			<Text span style={{ flex: 1, fontSize: "14px", color: "white" }}>
-				@{account.user.nick}
-			</Text>
 			{isActive && (
 				<Text
 					span
@@ -133,8 +146,14 @@ function AccountList({
 	onSwitchAccount,
 	onClose,
 }: {
-	accounts: { token: string; user: { id: string; nick: string } }[];
-	activeAccount: { token: string; user: { id: string; nick: string } } | null;
+	accounts: {
+		token: string;
+		user: { id: string; nick: string; avatarUrl?: string };
+	}[];
+	activeAccount: {
+		token: string;
+		user: { id: string; nick: string; avatarUrl?: string };
+	} | null;
 	onSwitchAccount: (token: string) => void;
 	onClose: () => void;
 }) {
@@ -142,7 +161,7 @@ function AccountList({
 		<ScrollArea style={{ flex: 1 }}>
 			{accounts.map((acc) => (
 				<AccountRow
-					key={acc.token}
+					key={acc.user.id}
 					account={acc}
 					isActive={acc.token === activeAccount?.token}
 					onClick={() => {
@@ -157,14 +176,22 @@ function AccountList({
 	);
 }
 
+// The drawer grew with the profile and devices entries; extracting the
+// bottom action list is a separate cleanup.
+// eslint-disable-next-line max-lines-per-function
 export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 	const { t } = useTranslation();
-	const { accounts, activeAccount, switchAccount } = useAuth();
+	const { accounts, activeAccount, switchAccount, logoutAll } = useAuth();
 	const navigate = useNavigate();
 	const [confirmLogout, setConfirmLogout] = useState(false);
 	const [confirmClearData, setConfirmClearData] = useState(false);
 	const [clearDataLoading, setClearDataLoading] = useState(false);
 	const [backupOpen, setBackupOpen] = useState(false);
+	const [backupExists, setBackupExists] = useState(false);
+	const [sessionsOpen, setSessionsOpen] = useState(false);
+	const [botsOpen, setBotsOpen] = useState(false);
+	const [profileOpen, setProfileOpen] = useState(false);
+	const [blocksOpen, setBlocksOpen] = useState(false);
 	const [keyPair, setKeyPair] = useState<KeyPair | null>(null);
 	const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
@@ -176,7 +203,7 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 		const ctrl = new AbortController();
 		abortRef.current = ctrl;
 
-		getConfig()
+		getConfig(ctrl.signal)
 			.then((cfg) => {
 				if (!ctrl.signal.aborted) setAppConfig(cfg);
 			})
@@ -184,6 +211,24 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 
 		return () => ctrl.abort();
 	}, [open]);
+
+	useEffect(() => {
+		if (!open || activeAccount === null) {
+			setBackupExists(false);
+			return;
+		}
+		let cancelled = false;
+		void hasServerKeyBackup(activeAccount.token)
+			.then((exists) => {
+				if (!cancelled) setBackupExists(exists);
+			})
+			.catch(() => {
+				if (!cancelled) setBackupExists(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [open, activeAccount]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -199,10 +244,28 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 
 	async function handleClearData() {
 		setClearDataLoading(true);
+		let ok = false;
 		try {
-			await clearAllData();
+			const result = await clearAllData();
+			ok = result.ok;
+			if (!result.ok) {
+				// A delete that is blocked by another tab reports success from
+				// the platform; the account history (and its key) may still be
+				// on disk, so the user must not be sent away believing it is
+				// gone.
+				console.error(
+					"clearAllData left databases behind",
+					result.remainingDatabases,
+				);
+			}
 		} catch (err) {
 			console.error("clearAllData failed", err);
+		}
+		if (!ok) {
+			setClearDataLoading(false);
+			setConfirmClearData(false);
+			emitNotification(t("error.boundaryMessage"));
+			return;
 		}
 		onClose();
 		window.location.replace("/login");
@@ -213,7 +276,6 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 			opened={open}
 			onClose={onClose}
 			size="280px"
-			withCloseButton={false}
 			styles={{
 				body: {
 					height: "100%",
@@ -254,7 +316,52 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 					onClick={() => setBackupOpen(true)}
 					disabled={activeAccount === null}
 				>
-					{t("backup.open")}
+					{backupExists ? t("backup.manage") : t("backup.open")}
+				</Button>
+				<Button
+					variant="outline"
+					style={{ width: "100%", marginBottom: "8px" }}
+					onClick={() => setSessionsOpen(true)}
+					disabled={activeAccount === null}
+				>
+					{t("sessions.open")}
+				</Button>
+				<Button
+					variant="outline"
+					style={{ width: "100%", marginBottom: "8px" }}
+					onClick={() => setBotsOpen(true)}
+					disabled={activeAccount === null}
+				>
+					{t("bots.open")}
+				</Button>
+				{activeAccount?.user.isAdmin === true && (
+					<Button
+						variant="filled"
+						color="blue"
+						style={{ width: "100%", marginBottom: "8px" }}
+						onClick={() => {
+							onClose();
+							void navigate({ to: "/admin" });
+						}}
+					>
+						{t("admin.open")}
+					</Button>
+				)}
+				<Button
+					variant="outline"
+					style={{ width: "100%", marginBottom: "8px" }}
+					onClick={() => setProfileOpen(true)}
+					disabled={activeAccount === null}
+				>
+					{t("profile.open")}
+				</Button>
+				<Button
+					variant="outline"
+					style={{ width: "100%", marginBottom: "8px" }}
+					onClick={() => setBlocksOpen(true)}
+					disabled={activeAccount === null}
+				>
+					{t("blocks.open")}
 				</Button>
 				<Button
 					variant="outline"
@@ -265,7 +372,7 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 					}}
 					onClick={() => {
 						onClose();
-						void navigate({ to: "/login" });
+						void navigate({ to: "/login", search: { add: "1" } });
 					}}
 				>
 					{t("accounts.add")}
@@ -293,17 +400,7 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 						marginTop: "12px",
 					}}
 				>
-					<Select
-						data={SUPPORTED_LANGS.map((l) => ({
-							value: l,
-							label: t(`lang.${l}`),
-						}))}
-						value={getCurrentLocale()}
-						onChange={(val) => {
-							if (val !== null) void i18n.changeLanguage(val);
-						}}
-						size="xs"
-					/>
+					<LanguageSelect />
 					{appConfig?.version && appConfig.version !== "dev" && (
 						<Text size="xs" c="dimmed" ta="center" style={{ marginTop: "8px" }}>
 							v-{appConfig.version}-{appConfig.commit}
@@ -335,11 +432,46 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 				}}
 			/>
 			{activeAccount !== null && (
+				<BlockedUsersModal
+					open={blocksOpen}
+					onClose={() => setBlocksOpen(false)}
+					token={activeAccount.token}
+				/>
+			)}
+			{activeAccount !== null && (
+				<ProfileModal
+					open={profileOpen}
+					onClose={() => setProfileOpen(false)}
+					token={activeAccount.token}
+					user={activeAccount.user}
+				/>
+			)}
+			{activeAccount !== null && (
+				<SessionsModal
+					open={sessionsOpen}
+					onClose={() => setSessionsOpen(false)}
+					token={activeAccount.token}
+					onLogoutAll={logoutAll}
+				/>
+			)}
+			{activeAccount !== null && (
+				<BotsModal
+					open={botsOpen}
+					onClose={() => setBotsOpen(false)}
+					token={activeAccount.token}
+				/>
+			)}
+			{activeAccount !== null && (
 				<BackupSettingsModal
 					open={backupOpen}
 					onClose={() => {
 						setBackupOpen(false);
 						void refreshKeyPair();
+						if (activeAccount !== null) {
+							void hasServerKeyBackup(activeAccount.token)
+								.then(setBackupExists)
+								.catch(() => setBackupExists(false));
+						}
 					}}
 					token={activeAccount.token}
 					keyPair={keyPair}

@@ -2,7 +2,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
 	plugins: [
@@ -39,6 +39,40 @@ export default defineConfig({
 			},
 		}),
 	],
+	build: {
+		// The app is a PWA that precaches the whole bundle, so large vendor
+		// modules are split into named chunks for cache reuse instead of one
+		// 900 kB entry chunk. Compressed budgets are enforced by
+		// `npx size-limit`.
+		rolldownOptions: {
+			output: {
+				codeSplitting: {
+					groups: [
+						{
+							name: "vendor-sodium",
+							test: /node_modules[\\/]libsodium/,
+							priority: 40,
+						},
+						{
+							name: "vendor-mantine",
+							test: /node_modules[\\/]@mantine[\\/]/,
+							priority: 30,
+						},
+						{
+							name: "vendor-react",
+							test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+							priority: 20,
+						},
+						{
+							name: "vendor-leaflet",
+							test: /node_modules[\\/](leaflet|react-leaflet|@react-leaflet)[\\/]/,
+							priority: 10,
+						},
+					],
+				},
+			},
+		},
+	},
 	server: {
 		proxy: {
 			"/api": process.env.VITE_API_PROXY ?? "http://localhost:8080",
@@ -48,6 +82,9 @@ export default defineConfig({
 		environment: "jsdom",
 		globals: true,
 		setupFiles: ["./vitest.setup.ts"],
+		// The end-to-end tests of Playwright run real browsers: they are not
+		// unit tests and the runner of the unit tests must not collect them.
+		exclude: [...configDefaults.exclude, "e2e/**"],
 		coverage: {
 			provider: "v8",
 			reporter: ["text", "html"],

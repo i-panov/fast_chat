@@ -8,6 +8,7 @@ const audioState = {
 	behavior: "resolve" as AudioBehavior,
 	playCalls: 0,
 	pauseCalls: 0,
+	loadCalls: 0,
 	endedHandlers: [] as Array<() => void>,
 };
 
@@ -16,6 +17,7 @@ class FakeAudio {
 
 	src = "";
 	paused = true;
+	removedSrc = false;
 
 	constructor() {
 		FakeAudio.last = this;
@@ -33,6 +35,16 @@ class FakeAudio {
 	pause() {
 		audioState.pauseCalls += 1;
 		this.paused = true;
+	}
+
+	removeAttribute(name: string) {
+		if (name !== "src") return;
+		this.src = "";
+		this.removedSrc = true;
+	}
+
+	load() {
+		audioState.loadCalls += 1;
 	}
 
 	addEventListener(type: string, cb: () => void) {
@@ -68,6 +80,7 @@ beforeEach(() => {
 	audioState.behavior = "resolve";
 	audioState.playCalls = 0;
 	audioState.pauseCalls = 0;
+	audioState.loadCalls = 0;
 	audioState.endedHandlers = [];
 	vi.stubGlobal("Audio", FakeAudio);
 });
@@ -165,7 +178,26 @@ describe("useAudioPlayer", () => {
 		});
 		expect(result.current.currentTrack).toBeNull();
 		expect(result.current.isPlaying).toBe(false);
-		expect(audio().src).toBe("");
+		// An empty src points at the document URL: it must be removed instead.
+		expect(audio().removedSrc).toBe(true);
+		expect(audioState.loadCalls).toBeGreaterThan(0);
+	});
+
+	it("stops when the account storage is cleared", async () => {
+		const { result } = renderHook(() => useAudioPlayer(), { wrapper });
+
+		await act(async () => {
+			result.current.play({ fileId: "f1", url: "blob:a", name: "a" });
+			await Promise.resolve();
+		});
+		expect(result.current.currentTrack?.fileId).toBe("f1");
+
+		act(() => {
+			window.dispatchEvent(new Event("app:fileCacheCleared"));
+		});
+
+		expect(result.current.currentTrack).toBeNull();
+		expect(result.current.isPlaying).toBe(false);
 	});
 
 	it("stops on track end", async () => {
@@ -193,5 +225,59 @@ describe("useAudioPlayer", () => {
 
 		expect(audioState.playCalls).toBe(0);
 		expect(result.current.isPlaying).toBe(false);
+	});
+
+	it("does not revoke foreign blob URLs on track change", async () => {
+		// Track URLs are owned by the attachments (useDecryptedFileUrl):
+		// revokeObjectURL is global, so revoking here would break the
+		// owner's copy and poison the shared fileCache entry.
+		const revoke = vi.fn();
+		vi.stubGlobal("URL", { revokeObjectURL: revoke });
+
+		try {
+			const { result } = renderHook(() => useAudioPlayer(), { wrapper });
+
+			await act(async () => {
+				result.current.play({ fileId: "f1", url: "blob:a", name: "a" });
+				await Promise.resolve();
+			});
+
+			await act(async () => {
+				result.current.play({ fileId: "f2", url: "blob:b", name: "b" });
+				await Promise.resolve();
+			});
+
+			await act(async () => {
+				result.current.stop();
+				await Promise.resolve();
+			});
+
+			expect(revoke).not.toHaveBeenCalled();
+		} finally {
+			vi.unstubAllGlobals();
+			vi.stubGlobal("Audio", FakeAudio);
+		}
+	});
+
+	it("rewinds the same track after it ended", async () => {
+		const { result } = renderHook(() => useAudioPlayer(), { wrapper });
+
+		await act(async () => {
+			result.current.play({ fileId: "f1", url: "blob:a", name: "a" });
+			await Promise.resolve();
+		});
+
+		(audio() as unknown as { ended: boolean }).ended = true;
+		(audio() as unknown as { paused: boolean }).paused = true;
+
+		await act(async () => {
+			result.current.play({ fileId: "f1", url: "blob:a", name: "a" });
+			await Promise.resolve();
+		});
+
+		expect((audio() as unknown as { currentTime?: number }).currentTime).toBe(
+			0,
+		);
+		expect(result.current.isPlaying).toBe(true);
 	});
 });

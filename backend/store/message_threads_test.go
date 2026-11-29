@@ -142,9 +142,12 @@ func TestSyncDeltaExcludesThreadMessages(t *testing.T) {
 
 	since := time.Now().UTC().Add(-time.Hour)
 
-	got := s.MessagesChangedSince(ctx, []string{fx.chat.ID}, since)
-	if len(got) != 1 || got[0].Text != "parent" {
-		t.Errorf("delta returned %d messages, want only the chat message", len(got))
+	got, err := s.MessagesChangedSince(ctx, []string{fx.chat.ID}, since, "", 0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(got.Rows) != 1 || got.Rows[0].Text != "parent" {
+		t.Errorf("delta returned %d messages, want only the chat message", len(got.Rows))
 	}
 }
 
@@ -286,7 +289,7 @@ func TestThreadAttachmentResolvesRealChat(t *testing.T) {
 
 	fx := threadFixture(t, s)
 
-	file, err := s.SaveFile(ctx, "hash-1", "image/png", 4, "a.png", "a.png")
+	file, err := s.SaveFile(ctx, "hash-1", "image/png", 4, "a.png", "a.png", "alice:local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,8 +409,10 @@ func TestBackfillMessageThreadIDMarksOrphans(t *testing.T) {
 
 	// It must stay out of the chat feed and the delta.
 	since := time.Now().UTC().Add(-time.Hour)
-	if got := s.MessagesChangedSince(ctx, []string{fx.chat.ID}, since); len(got) != 1 {
-		t.Errorf("delta returned %d messages, want only the chat message", len(got))
+	if page, err := s.MessagesChangedSince(ctx, []string{fx.chat.ID}, since, "", 0); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	} else if len(page.Rows) != 1 {
+		t.Errorf("delta returned %d messages, want only the chat message", len(page.Rows))
 	}
 }
 

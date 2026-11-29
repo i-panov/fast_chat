@@ -2,13 +2,16 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
+	"fast_chat/internal/ids"
 	"fast_chat/model"
 )
 
@@ -23,13 +26,11 @@ var (
 	ErrUserNotFound  = errors.New("user not found")
 )
 
+// GenerateID returns a random 128-bit identifier. It is a wrapper over
+// internal/ids so that packages without a database dependency can generate
+// identifiers too.
 func GenerateID() string {
-	buf := make([]byte, 16)
-	if _, err := rand.Read(buf); err != nil {
-		panic("crypto/rand.Read failed: " + err.Error())
-	}
-
-	return hex.EncodeToString(buf)
+	return ids.Generate()
 }
 
 // hashToken returns the SHA-256 hex digest of a bearer token. Tokens are
@@ -52,45 +53,115 @@ func escapeLike(value string) string {
 	return r.Replace(value)
 }
 
-func (s *Store) CreateUser(ctx context.Context, email, nick, serverDomain string, tokenExpiry time.Duration) (*model.User, error) {
-	fullID := nick + ":" + serverDomain
+// CreateUserWithSession creates the account and its first session in one
+// transaction. The returned token is plaintext and sent to the client once.
+func (s *Store) CreateUserWithSession(
+	ctx context.Context, email, username, displayName, serverDomain, deviceID, deviceName, userAgent string, ttl time.Duration,
+) (*model.User, *model.Session, string, error) {
+
+	if ttl <= 0 {
+		return nil, nil, "", errInvalidTTL
+	}
+
+	fullID := username + ":" + serverDomain
 	now := time.Now().UTC()
 	token := GenerateID()
 
 	user := &model.User{
-		ID:             fullID,
-		Email:          email,
-		Nick:           nick,
-		Token:          hashToken(token),
-		TokenExpiresAt: now.Add(tokenExpiry),
+		ID:          fullID,
+		Email:       email,
+		Username:    username,
+		DisplayName: displayName,
+	}
+	session := &model.Session{
+		ID:         GenerateID(),
+		UserID:     fullID,
+		DeviceID:   deviceID,
+		DeviceName: truncateDeviceName(deviceName),
+		TokenHash:  hashToken(token),
+		UserAgent:  truncateUserAgent(userAgent),
+		CreatedAt:  now,
+		LastSeenAt: now,
+		ExpiresAt:  now.Add(ttl),
+	}
+	if session.DeviceID == "" {
+		session.DeviceID = "legacy-" + GenerateID()
 	}
 
-	if err := s.db.WithContext(ctx).Create(user).Error; err != nil {
-		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-			if strings.Contains(err.Error(), "email") {
-				return nil, ErrEmailTaken
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(user).Error; err != nil {
+			return err
+		}
+		return tx.Create(session).Error
+	})
+	if err != nil {
+		// Match the column with or without table qualification
+		// ("users.email" and bare "email" both occur across sqlite driver
+		// versions): an unqualified Contains("email") would also misclassify
+		// id/token collisions, and any other UNIQUE failure must stay a
+		// raw error.
+		msg := err.Error()
+		if strings.Contains(msg, "UNIQUE constraint failed") {
+			switch {
+			case strings.Contains(msg, ".email") || strings.Contains(msg, ": email"):
+				return nil, nil, "", ErrEmailTaken
+			case strings.Contains(msg, ".username") || strings.Contains(msg, ": username"):
+				return nil, nil, "", ErrNicknameTaken
 			}
-
-			return nil, ErrNicknameTaken
 		}
 
-		return nil, err
+		return nil, nil, "", err
 	}
 
 	// Return the plaintext token to the caller (it is sent to the client
 	// exactly once); only the hash is persisted.
 	user.Token = token
 
-	return user, nil
+	return user, session, token, nil
 }
 
-func (s *Store) GetUserByToken(ctx context.Context, token string) (*model.User, bool) {
-	var user model.User
-	if err := s.db.WithContext(ctx).Where("token = ?", hashToken(token)).First(&user).Error; err != nil {
-		return nil, false
+// CreateUser keeps the pre-session signature working for callers that do not
+// have device information: it creates the account with a legacy session.
+func (s *Store) CreateUser(ctx context.Context, email, username, serverDomain string, tokenExpiry time.Duration) (*model.User, error) {
+	if tokenExpiry <= 0 {
+		tokenExpiry = 24 * time.Hour
 	}
+	user, _, _, err := s.CreateUserWithSession(ctx, email, username, username, serverDomain, legacyDeviceID, "Legacy session", "", tokenExpiry)
+	return user, err
+}
 
-	return &user, true
+// UpdateUserAvatar points the user at an uploaded file. An empty fileID
+// clears the avatar.
+func (s *Store) UpdateUserAvatar(ctx context.Context, userID, fileID string) (*model.User, error) {
+	var user model.User
+	if err := s.db.WithContext(ctx).First(&user, "id = ?", userID).Error; err != nil {
+		return nil, err
+	}
+	if err := s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).
+		Update("avatar_file_id", fileID).Error; err != nil {
+		return nil, err
+	}
+	user.AvatarFileID = fileID
+	return &user, nil
+}
+
+// GetUsersByAvatarFileID returns the users who use fileID as their avatar.
+func (s *Store) GetUsersByAvatarFileID(ctx context.Context, fileID string) ([]string, error) {
+	if fileID == "" {
+		return nil, nil
+	}
+	var userIDs []string
+	err := s.db.WithContext(ctx).Model(&model.User{}).
+		Where("avatar_file_id = ?", fileID).
+		Pluck("id", &userIDs).Error
+	return userIDs, err
+}
+
+// GetUserByToken resolves a bearer token through the sessions table, so only
+// active, unexpired sessions authenticate.
+func (s *Store) GetUserByToken(ctx context.Context, token string) (*model.User, bool) {
+	_, user, ok := s.GetSessionByToken(ctx, token)
+	return user, ok
 }
 
 func (s *Store) GetUserByID(ctx context.Context, id string) (*model.User, bool) {
@@ -102,6 +173,7 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (*model.User, bool) 
 	return &user, true
 }
 
+// GetUserByEmail resolves a user by their verified email address.
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (*model.User, bool) {
 	var user model.User
 	if err := s.db.WithContext(ctx).Where("email = ?", email).First(&user).Error; err != nil {
@@ -111,30 +183,92 @@ func (s *Store) GetUserByEmail(ctx context.Context, email string) (*model.User, 
 	return &user, true
 }
 
-// UpdateUserPublicKey stores the user's E2E X25519 public key (base64).
-func (s *Store) UpdateUserPublicKey(ctx context.Context, userID, publicKey string) error {
-	return s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).
-		Update("public_key", publicKey).Error
-}
-
-// GetUserPublicKey returns the user's E2E public key; ok=false when the
-// user has no key yet (they have not completed E2E setup).
-func (s *Store) GetUserPublicKey(ctx context.Context, userID string) (string, bool) {
-	var key string
-	if err := s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).
-		Select("public_key").Scan(&key).Error; err != nil || key == "" {
-		return "", false
+// PublicUserByID resolves a user for display. Unlike GetUserByID it never
+// drops an unknown id: a federated user has no local users row, and a block
+// placed on one must stay visible (and therefore removable) in the settings
+// list. The fallback nick is the local part of the federated id
+// ("nick:domain").
+func (s *Store) PublicUserByID(ctx context.Context, id string) model.PublicUser {
+	if user, ok := s.GetUserByID(ctx, id); ok {
+		return user.Public()
 	}
 
-	return key, true
+	nick := id
+	if idx := strings.Index(id, ":"); idx > 0 {
+		nick = id[:idx]
+	}
+
+	return model.PublicUser{ID: id, Username: nick, Nick: nick, DisplayName: nick}
 }
+
+const fieldPublicKey = "public_key"
+
+// ErrStaleMasterKey reports a key upload older than the stored version.
+var ErrStaleMasterKey = errors.New("stale E2EE key version")
+
+// UpdateUserMasterKey stores the account's master public key pair and its
+// version. The private halves never reach the server.
+func (s *Store) UpdateUserMasterKey(ctx context.Context, userID, publicKey, identityPublicKey string, version int) error {
+	version = max(version, 1)
+	// An upload may advance the version, or repeat the exact same key (a
+	// lost response retry). A different key or identity under an old/equal
+	// version is a rollback: it would leave the server handing out a key
+	// that the rotating device cannot read or peers cannot verify.
+	result := s.db.WithContext(ctx).Model(&model.User{}).
+		Where(
+			`id = ? AND (
+				key_version < ?
+				OR (key_version = ? AND identity_public_key = '')
+				OR (key_version = ? AND (public_key = ? OR public_key = '')
+					AND (identity_public_key = ? OR identity_public_key = ''))
+			)`,
+			userID, version, version, version, publicKey, identityPublicKey,
+		).
+		Updates(map[string]any{
+			fieldPublicKey:        publicKey,
+			"identity_public_key": identityPublicKey,
+			"key_version":         version,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrStaleMasterKey
+	}
+	return nil
+}
+
+// GetUserMasterKey returns the account's master public keys and version.
+func (s *Store) GetUserMasterKey(ctx context.Context, userID string) (string, string, int, bool) {
+	var user model.User
+	if err := s.db.WithContext(ctx).Select("public_key", "identity_public_key", "key_version").
+		Where("id = ?", userID).First(&user).Error; err != nil || user.PublicKey == "" {
+		return "", "", 0, false
+	}
+	version := user.KeyVersion
+	version = max(version, 1)
+	return user.PublicKey, user.IdentityPublicKey, version, true
+}
+
+// ErrStaleKeyBackup reports a backup whose version does not match the
+// published master key. Without this guard a device that missed a rotation
+// could overwrite the backup of the current key with an older private key.
+var ErrStaleKeyBackup = errors.New("stale E2EE key backup")
 
 // SetKeyBackup stores the client-encrypted private key backup blob for a
 // user. The server never decrypts it; it only stores and returns it.
-func (s *Store) SetKeyBackup(ctx context.Context, userID, blob string) error {
+func (s *Store) SetKeyBackup(ctx context.Context, userID, blob string, version int) error {
 	now := time.Now().UTC()
-	return s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).
-		Updates(map[string]any{fieldKeyBackup: blob, fieldKeyBackupAt: now}).Error
+	result := s.db.WithContext(ctx).Model(&model.User{}).
+		Where("id = ? AND key_version = ?", userID, max(version, 1)).
+		Updates(map[string]any{fieldKeyBackup: blob, fieldKeyBackupAt: now})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrStaleKeyBackup
+	}
+	return nil
 }
 
 // GetKeyBackup returns the stored backup blob; ok=false when none exists.
@@ -149,60 +283,75 @@ func (s *Store) GetKeyBackup(ctx context.Context, userID string) (string, bool) 
 }
 
 // DeleteKeyBackup removes a user's backup blob (key revocation).
-func (s *Store) DeleteKeyBackup(ctx context.Context, userID string) error {
-	return s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).
-		Updates(map[string]any{fieldKeyBackup: "", fieldKeyBackupAt: nil}).Error
+func (s *Store) DeleteKeyBackup(ctx context.Context, userID string, version int) error {
+	result := s.db.WithContext(ctx).Model(&model.User{}).
+		Where("id = ? AND key_version = ?", userID, max(version, 1)).
+		Updates(map[string]any{fieldKeyBackup: "", fieldKeyBackupAt: nil})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrStaleKeyBackup
+	}
+	return nil
 }
 
-func (s *Store) RefreshUserToken(ctx context.Context, userID string, tokenExpiry time.Duration) (*model.User, error) {
-	user, ok := s.GetUserByID(ctx, userID)
-	if !ok {
-		return nil, ErrUserNotFound
-	}
-
-	token := GenerateID()
-	user.Token = hashToken(token)
-	user.TokenExpiresAt = time.Now().UTC().Add(tokenExpiry)
-
-	if err := s.db.WithContext(ctx).Save(user).Error; err != nil {
-		return nil, err
-	}
-
-	// Return the plaintext token to the caller; only the hash is persisted.
-	user.Token = token
-
-	return user, nil
-}
-
-func (s *Store) GetUsersByIDs(ctx context.Context, ids []string) map[string]string {
-	out := make(map[string]string, len(ids))
-	if len(ids) == 0 {
+func (s *Store) GetUsersByIDs(ctx context.Context, userIDs []string) map[string]string {
+	out := make(map[string]string, len(userIDs))
+	if len(userIDs) == 0 {
 		return out
 	}
 
 	var rows []struct {
-		ID   string
-		Nick string
+		ID       string
+		Username string
 	}
 
-	s.db.WithContext(ctx).Model(&model.User{}).Where("id IN ?", ids).Select("id, nick").Scan(&rows)
+	for start := 0; start < len(userIDs); start += deleteBatchIDs {
+		end := min(start+deleteBatchIDs, len(userIDs))
+
+		var chunk []struct {
+			ID       string
+			Username string
+		}
+		query := s.db.WithContext(ctx).Model(&model.User{}).
+			Where("id IN ?", userIDs[start:end]).
+			Select(`id, COALESCE(NULLIF(display_name, ''), username) AS username`)
+		if err := query.Scan(&chunk).Error; err != nil {
+			slog.Warn("GetUsersByIDs failed", "err", err)
+			return map[string]string{}
+		}
+
+		rows = append(rows, chunk...)
+	}
 
 	for _, r := range rows {
-		out[r.ID] = r.Nick
+		out[r.ID] = r.Username
 	}
 
 	return out
 }
 
-// SearchUsers returns users whose nick contains the query (case-insensitive),
+const maxLocalSearchResults = 50
+
+// SearchUsers returns users whose username or display name contains the query (case-insensitive),
 // excluding excludeID. NOTE: LIKE '%...%' prevents index usage in SQLite.
 // Acceptable for the expected user base (<10K users). If performance becomes
 // an issue, add a FTS5 virtual table and migrate SearchUsers to MATCH.
 func (s *Store) SearchUsers(ctx context.Context, query, excludeID string) []model.PublicUser {
-	q := escapeLike(strings.ToLower(query))
+	pattern := escapeLike(strings.ToLower(query))
 
 	var users []model.User
-	s.db.WithContext(ctx).Where("LOWER(nick) LIKE ? ESCAPE '\\' AND id != ?", "%"+q+"%", excludeID).Find(&users)
+	// A bounded result set: the search box has no pagination, and an
+	// unbounded LIKE scan over every account is both a privacy leak and a
+	// cheap way to load the server.
+	if err := s.db.WithContext(ctx).
+		Where(`(LOWER(username) LIKE ? ESCAPE '\' OR LOWER(display_name) LIKE ? ESCAPE '\') AND id != ?`, "%"+pattern+"%", "%"+pattern+"%", excludeID).
+		Limit(maxLocalSearchResults).
+		Find(&users).Error; err != nil {
+		slog.Warn("SearchUsers failed", "err", err)
+		return []model.PublicUser{}
+	}
 
 	if len(users) == 0 {
 		return []model.PublicUser{}
@@ -214,8 +363,27 @@ func (s *Store) SearchUsers(ctx context.Context, query, excludeID string) []mode
 	out := make([]model.PublicUser, 0, len(users))
 	for i := range users {
 		_, online := s.online[users[i].ID]
-		out = append(out, model.PublicUser{ID: users[i].ID, Nick: users[i].Nick, Online: online})
+		users[i].Online = online
+		out = append(out, users[i].Public())
 	}
 
+	return out
+}
+
+// GetUsersFullByIDs returns users keyed by id in bounded chunks, for callers
+// that render many members at once.
+func (s *Store) GetUsersFullByIDs(ctx context.Context, userIDs []string) map[string]*model.User {
+	out := make(map[string]*model.User, len(userIDs))
+	for start := 0; start < len(userIDs); start += deleteBatchIDs {
+		end := min(start+deleteBatchIDs, len(userIDs))
+		var users []model.User
+		if err := s.db.WithContext(ctx).Where("id IN ?", userIDs[start:end]).Find(&users).Error; err != nil {
+			slog.Warn("GetUsersFullByIDs failed", "err", err)
+			continue
+		}
+		for idx := range users {
+			out[users[idx].ID] = &users[idx]
+		}
+	}
 	return out
 }

@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -14,13 +15,45 @@ import (
 	"fast_chat/store"
 )
 
+// federatedMutationTargets lists the peers that must receive an edit, delete
+// or typing event. A private chat has one remote owner; a locally owned group
+// fans out to every member domain (a replica only talks to its owner).
+func federatedMutationTargets(chat *model.Chat, cfg *config.Config) []string {
+	if chat == nil || cfg == nil {
+		return nil
+	}
+	if chat.RemoteServer != "" {
+		return []string{chat.RemoteServer}
+	}
+	if chat.Type != chatTypeGroup {
+		return nil
+	}
+
+	seen := make(map[string]struct{}, len(chat.Members))
+	out := make([]string, 0, len(chat.Members))
+	for _, memberID := range chat.Members {
+		domain := service.RemoteServerFromIDFor(memberID, cfg.Federation.AllowPrivateAddresses)
+		if domain == "" || domain == cfg.Server.Domain {
+			continue
+		}
+		if _, ok := seen[domain]; ok {
+			continue
+		}
+		seen[domain] = struct{}{}
+		out = append(out, domain)
+	}
+
+	return out
+}
+
 // RegisterMessages adds the message, thread, read-status, and typing
 // operations.
 func RegisterMessages(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client, cfg *config.Config) {
 	registerMessagePages(api, svc)
 	registerMessageMutations(api, svc, st, fed, cfg)
+	registerMessageReactions(api, svc)
 	registerThreads(api, svc, st, fed, cfg)
-	registerTyping(api, svc, fed)
+	registerTyping(api, svc, fed, cfg)
 }
 
 // registerMessagePages registers a subset of the message-domain operations.
@@ -44,7 +77,10 @@ func registerMessagePages(api huma.API, svc *service.Service) {
 
 		limit := messageLimit(input.Limit)
 
-		messages, nextCursor := svc.GetMessages(ctx, chat, user.ID, limit, input.Before, nil)
+		messages, nextCursor, err := svc.GetMessages(ctx, chat, user.ID, limit, input.Before, nil)
+		if err != nil {
+			return nil, errInternal
+		}
 		if messages == nil {
 			messages = []service.MessageWithStatus{}
 		}
@@ -74,7 +110,16 @@ func registerMessagePages(api huma.API, svc *service.Service) {
 			limit = service.DefaultMessagesLimit
 		}
 
-		messages, nextCursor := svc.GetMessages(ctx, chat, user.ID, limit, input.Body.Before, input.Body.MissingIDs)
+		// MissingIDs drives a batch status lookup: cap it like the read
+		// receipts endpoint so a 1MB body cannot turn into a 20k-row IN query.
+		if len(input.Body.MissingIDs) > service.MaxMessagesLimit {
+			return nil, &statusError{ErrorMessage: msgTooManyMessageIDs, code: http.StatusBadRequest}
+		}
+
+		messages, nextCursor, err := svc.GetMessages(ctx, chat, user.ID, limit, input.Body.Before, input.Body.MissingIDs)
+		if err != nil {
+			return nil, errInternal
+		}
 		if messages == nil {
 			messages = []service.MessageWithStatus{}
 		}
@@ -97,26 +142,34 @@ func registerMessageMutations(api huma.API, svc *service.Service, st *store.Stor
 			return nil, errUnauthorized
 		}
 
-		chat, threadID, err := resolveMessageTarget(ctx, svc, st, input.ID, "", user.ID)
+		chat, threadID, threadParentID, err := resolveMessageTarget(ctx, svc, st, input.ID, "", user.ID)
 		if err != nil {
 			return nil, err
 		}
 
-		out, err := sendMessage(ctx, svc, fed, chat, threadID, user, &service.SendMessageInput{
-			ID:               input.Body.ID,
-			Text:             input.Body.Text,
-			ReplyToID:        input.Body.ReplyToID,
-			FileIDs:          input.Body.FileIDs,
-			FileHashes:       input.Body.FileHashes,
-			Location:         input.Body.Location,
-			Encrypted:        input.Body.Encrypted,
-			EncryptedPayload: input.Body.EncryptedPayload,
-		})
+		out, created, err := sendMessage(
+			ctx, svc, fed, cfg.Federation.AllowPrivateAddresses, chat, threadID, threadParentID, user, &service.SendMessageInput{
+				ID:               input.Body.ID,
+				Text:             input.Body.Text,
+				ReplyToID:        input.Body.ReplyToID,
+				FileIDs:          input.Body.FileIDs,
+				FileHashes:       input.Body.FileHashes,
+				Location:         input.Body.Location,
+				Encrypted:        input.Body.Encrypted,
+				EncryptedPayload: input.Body.EncryptedPayload,
+			})
 		if err != nil {
 			return nil, err
 		}
 
-		return messageResponseBody(out, http.StatusCreated), nil
+		// A retry of an already stored id is not a creation: answering 201
+		// would tell the outbox it wrote a new row.
+		status := http.StatusCreated
+		if !created {
+			status = http.StatusOK
+		}
+
+		return messageResponseBody(out, status), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -155,7 +208,9 @@ func registerMessageMutations(api huma.API, svc *service.Service, st *store.Stor
 			return nil, messageOrInternalError(err)
 		}
 
-		fed.Delete(ctx, chat.RemoteServer, "/api/federated/chats/"+chat.ID+"/messages/"+input.MessageID)
+		for _, domain := range federatedMutationTargets(chat, cfg) {
+			fedDelete(ctx, fed, domain, "/api/federated/chats/"+chat.ID+"/messages/"+input.MessageID)
+		}
 
 		return deletedStatus(), nil
 	})
@@ -177,7 +232,7 @@ func registerMessageMutations(api huma.API, svc *service.Service, st *store.Stor
 		}
 
 		if len(input.Body.MessageIDs) > 100 {
-			return nil, &statusError{ErrorMessage: "too many message IDs", code: http.StatusBadRequest}
+			return nil, &statusError{ErrorMessage: msgTooManyMessageIDs, code: http.StatusBadRequest}
 		}
 
 		if _, err := requireChatMember(ctx, svc, input.Body.ChatID, user.ID); err != nil {
@@ -271,13 +326,20 @@ func registerThreadMessages(api huma.API, svc *service.Service, st *store.Store,
 			return nil, err
 		}
 
+		if thread.ChatID != input.ID {
+			return nil, errThreadNotFound
+		}
+
 		if _, err := requireChatMember(ctx, svc, thread.ChatID, user.ID); err != nil {
 			return nil, err
 		}
 
 		limit := messageLimit(input.Limit)
 
-		messages, nextCursor := svc.GetThreadMessages(ctx, thread.ID, limit, input.Before)
+		messages, nextCursor, err := svc.GetThreadMessages(ctx, thread.ID, user.ID, limit, input.Before)
+		if err != nil {
+			return nil, errInternal
+		}
 		if messages == nil {
 			messages = []model.Message{}
 		}
@@ -297,26 +359,32 @@ func registerThreadMessages(api huma.API, svc *service.Service, st *store.Store,
 			return nil, errUnauthorized
 		}
 
-		chat, threadID, err := resolveMessageTarget(ctx, svc, st, input.ID, input.ThreadID, user.ID)
+		chat, threadID, threadParentID, err := resolveMessageTarget(ctx, svc, st, input.ID, input.ThreadID, user.ID)
 		if err != nil {
 			return nil, err
 		}
 
-		out, err := sendMessage(ctx, svc, fed, chat, threadID, user, &service.SendMessageInput{
-			ID:               input.Body.ID,
-			Text:             input.Body.Text,
-			ReplyToID:        input.Body.ReplyToID,
-			FileIDs:          input.Body.FileIDs,
-			FileHashes:       input.Body.FileHashes,
-			Location:         input.Body.Location,
-			Encrypted:        input.Body.Encrypted,
-			EncryptedPayload: input.Body.EncryptedPayload,
-		})
+		out, created, err := sendMessage(
+			ctx, svc, fed, cfg.Federation.AllowPrivateAddresses, chat, threadID, threadParentID, user, &service.SendMessageInput{
+				ID:               input.Body.ID,
+				Text:             input.Body.Text,
+				ReplyToID:        input.Body.ReplyToID,
+				FileIDs:          input.Body.FileIDs,
+				FileHashes:       input.Body.FileHashes,
+				Location:         input.Body.Location,
+				Encrypted:        input.Body.Encrypted,
+				EncryptedPayload: input.Body.EncryptedPayload,
+			})
 		if err != nil {
 			return nil, err
 		}
 
-		return messageResponseBody(out, http.StatusCreated), nil
+		status := http.StatusCreated
+		if !created {
+			status = http.StatusOK
+		}
+
+		return messageResponseBody(out, status), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -336,7 +404,7 @@ func registerThreadMessages(api huma.API, svc *service.Service, st *store.Store,
 }
 
 // registerTyping registers a subset of the message-domain operations.
-func registerTyping(api huma.API, svc *service.Service, fed *federation.Client) {
+func registerTyping(api huma.API, svc *service.Service, fed *federation.Client, cfg *config.Config) {
 	huma.Register(api, huma.Operation{
 		OperationID: "typing",
 		Method:      http.MethodPost,
@@ -361,11 +429,14 @@ func registerTyping(api huma.API, svc *service.Service, fed *federation.Client) 
 			}{Status: "throttled"}}, nil
 		}
 
-		fed.Post(ctx, chat.RemoteServer, "/api/federated/chats/"+input.ID+"/typing", map[string]any{
+		typingBody := map[string]any{
 			"userId": user.ID,
 			"active": input.Body.Active,
 			"nick":   user.Nick,
-		})
+		}
+		for _, domain := range federatedMutationTargets(chat, cfg) {
+			fedPost(ctx, fed, domain, "/api/federated/chats/"+input.ID+"/typing", typingBody)
+		}
 
 		return &typingOutput{Body: struct {
 			Status string `example:"ok" json:"status"`
@@ -397,37 +468,52 @@ func messageLimit(limit int) int {
 }
 
 // resolveMessageTarget loads the chat a request addresses. For a thread the
-// chat comes from the thread, so callers must use chat.ID rather than the {id}
-// path parameter: a thread reached through a foreign chat id would otherwise
-// be written under a chat the caller was never authorised for.
-func resolveMessageTarget(ctx context.Context, svc *service.Service, st *store.Store, chatID, threadID, userID string) (*model.Chat, string, error) {
+// chat comes from the thread, and the thread must belong to the chat in the
+// path: a thread reached through a foreign chat id is a 404, not a write
+// under a chat the caller was never authorised for.
+func resolveMessageTarget(
+	ctx context.Context,
+	svc *service.Service,
+	st *store.Store,
+	chatID, threadID, userID string,
+) (*model.Chat, string, string, error) {
+
 	if threadID != "" {
 		thread, threadErr := requireThread(ctx, st, threadID)
 		if threadErr != nil {
-			return nil, "", threadErr
+			return nil, "", "", threadErr
+		}
+
+		if thread.ChatID != chatID {
+			return nil, "", "", errThreadNotFound
 		}
 
 		chat, chatErr := requireChatMember(ctx, svc, thread.ChatID, userID)
 		if chatErr != nil {
-			return nil, "", chatErr
+			return nil, "", "", chatErr
 		}
 
-		return chat, threadID, nil
+		return chat, threadID, thread.ParentMessageID, nil
 	}
 
 	chat, chatErr := requireChatMember(ctx, svc, chatID, userID)
 	if chatErr != nil {
-		return nil, "", chatErr
+		return nil, "", "", chatErr
 	}
 
-	return chat, "", nil
+	return chat, "", "", nil
 }
 
 // requireThread loads a thread or maps to the pre-migration 404.
 func requireThread(ctx context.Context, st *store.Store, threadID string) (*model.Thread, error) {
-	thread, ok := st.GetThread(ctx, threadID)
-	if !ok {
-		return nil, errThreadNotFound
+	thread, err := st.GetThreadE(ctx, threadID)
+	if err != nil {
+		if errors.Is(err, store.ErrThreadNotFound) {
+			return nil, errThreadNotFound
+		}
+		slog.Error("failed to load a thread", "threadID", threadID, "err", err)
+
+		return nil, errInternal
 	}
 
 	return &thread, nil
@@ -439,28 +525,71 @@ func sendMessage(
 	ctx context.Context,
 	svc *service.Service,
 	fed *federation.Client,
+	allowPrivate bool,
 	chat *model.Chat,
-	threadID string,
+	threadID, threadParentID string,
 	user *authUser,
 	input *service.SendMessageInput,
-) (*model.Message, error) {
+) (*model.Message, bool, error) {
 
-	msg, err := svc.SendMessage(ctx, chat, threadID, user.ID, user.Nick, input)
-	if err != nil {
-		return nil, messageOrInternalError(err)
+	// File references resolve with one store lookup each: reject an obviously
+	// abusive batch on the transport before the service fans out to the DB.
+	if len(input.FileIDs) > service.MaxMessageFiles || len(input.FileHashes) > service.MaxMessageFiles {
+		return nil, false, &statusError{ErrorMessage: msgTooManyFiles, code: http.StatusBadRequest}
 	}
 
-	if threadID == "" {
-		fed.Post(ctx, chat.RemoteServer, "/api/federated/chats/"+chat.ID+"/messages", map[string]any{
-			"id":               msg.ID,
-			"fromId":           msg.FromID,
-			"fromNick":         msg.FromNick,
-			"text":             msg.Text,
-			"replyToId":        input.ReplyToID,
-			"location":         input.Location,
-			"encrypted":        msg.Encrypted,
-			"encryptedPayload": msg.EncryptedPayload,
-		})
+	msg, created, err := svc.SendMessageWithResult(ctx, chat, threadID, user.ID, user.Nick, input)
+	if err != nil {
+		return nil, false, messageOrInternalError(err)
+	}
+
+	// A retry of an already stored id must not federate or push again: the
+	// members saw the first fan-out and the peer already inserted the row.
+	if !created {
+		return msg, false, nil
+	}
+
+	// The attachments are not federated: the peer does not have the file, and
+	// there is no endpoint that would hand it over. A message with an
+	// attachment therefore reaches the peer without it. Sending the file is a
+	// separate feature: it needs an endpoint, a size policy and a transfer of
+	// the encrypted content.
+	payload := map[string]any{
+		"id":               msg.ID,
+		"fromId":           msg.FromID,
+		"fromNick":         msg.FromNick,
+		"text":             msg.Text,
+		"replyToId":        input.ReplyToID,
+		"location":         input.Location,
+		"encrypted":        msg.Encrypted,
+		"encryptedPayload": msg.EncryptedPayload,
+		"files":            msg.Files,
+	}
+	path := "/api/federated/chats/" + chat.ID + "/messages"
+	if threadID != "" {
+		// Thread messages used to reach a peer only through the catch-up
+		// worker; the live relay makes the thread respond immediately.
+		payload["threadId"] = threadID
+		// For old randomly identified threads the parent is not the thread
+		// id; a replica needs the real parent to display the preview.
+		payload["threadParentId"] = threadParentID
+		path = "/api/federated/chats/" + chat.ID + "/threads/" + threadID + "/messages"
+	}
+	if chat.Type == chatTypeGroup && chat.RemoteServer == "" {
+		seen := make(map[string]struct{})
+		for _, memberID := range chat.Members {
+			domain := service.RemoteServerFromIDFor(memberID, allowPrivate)
+			if domain == "" || domain == svc.ServerDomain() {
+				continue
+			}
+			if _, ok := seen[domain]; ok {
+				continue
+			}
+			seen[domain] = struct{}{}
+			fedPost(ctx, fed, domain, path, payload)
+		}
+	} else {
+		fedPost(ctx, fed, chat.RemoteServer, path, payload)
 	}
 
 	for _, memberID := range chat.Members {
@@ -471,7 +600,7 @@ func sendMessage(
 		svc.SendPushForMessage(ctx, chat, msg, threadID, memberID)
 	}
 
-	return msg, nil
+	return msg, true, nil
 }
 
 // editMessage performs the shared edit flow for chat and thread messages.
@@ -494,6 +623,10 @@ func editMessage(
 			return nil, threadErr
 		}
 
+		if thread.ChatID != chatID {
+			return nil, errThreadNotFound
+		}
+
 		chat, threadErr = requireChatMember(ctx, svc, thread.ChatID, user.ID)
 		if threadErr != nil {
 			return nil, threadErr
@@ -504,6 +637,10 @@ func editMessage(
 		if chatErr != nil {
 			return nil, chatErr
 		}
+	}
+
+	if len(req.FileIDs) > service.MaxMessageFiles || len(req.FileHashes) > service.MaxMessageFiles {
+		return nil, &statusError{ErrorMessage: msgTooManyFiles, code: http.StatusBadRequest}
 	}
 
 	updated, edit, err := svc.EditMessage(ctx, chat.ID, threadID, messageID, user.ID, req, cfg.MessageEditTTL)
@@ -519,10 +656,12 @@ func editMessage(
 		"encryptedPayload": edit.EncryptedPayload,
 	}
 
+	path := "/api/federated/chats/" + chat.ID + "/messages/" + messageID
 	if threadID != "" {
-		fed.Patch(ctx, chat.RemoteServer, "/api/federated/chats/"+chat.ID+"/threads/"+threadID+"/messages/"+messageID, payload)
-	} else {
-		fed.Patch(ctx, chat.RemoteServer, "/api/federated/chats/"+chat.ID+"/messages/"+messageID, payload)
+		path = "/api/federated/chats/" + chat.ID + "/threads/" + threadID + "/messages/" + messageID
+	}
+	for _, domain := range federatedMutationTargets(chat, cfg) {
+		fedPatch(ctx, fed, domain, path, payload)
 	}
 
 	svc.BroadcastMessageUpdated(ctx, chat, threadID, &updated)
@@ -569,9 +708,9 @@ type queryMessagesInput struct {
 type sendMessageInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		ID               string          `json:"id,omitempty"`
+		ID               string          `json:"id,omitempty"               maxLength:"128"`
 		Text             string          `json:"text,omitempty"`
-		ReplyToID        string          `json:"replyToId,omitempty"`
+		ReplyToID        string          `json:"replyToId,omitempty"        maxLength:"128"`
 		FileIDs          []string        `json:"fileIDs,omitempty"`
 		FileHashes       []string        `json:"fileHashes,omitempty"`
 		Location         *model.Location `json:"location,omitempty"`
@@ -674,9 +813,9 @@ type sendThreadMessageInput struct {
 	ID       string `path:"id"`
 	ThreadID string `path:"threadId"`
 	Body     struct {
-		ID               string          `json:"id,omitempty"`
+		ID               string          `json:"id,omitempty"               maxLength:"128"`
 		Text             string          `json:"text,omitempty"`
-		ReplyToID        string          `json:"replyToId,omitempty"`
+		ReplyToID        string          `json:"replyToId,omitempty"        maxLength:"128"`
 		FileIDs          []string        `json:"fileIDs,omitempty"`
 		FileHashes       []string        `json:"fileHashes,omitempty"`
 		Location         *model.Location `json:"location,omitempty"`

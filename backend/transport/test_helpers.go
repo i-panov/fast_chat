@@ -27,11 +27,15 @@ func newTestDB(t *testing.T) *gorm.DB {
 	}
 
 	if err := db.AutoMigrate(
-		&model.User{}, &model.Chat{}, &store.ChatMember{},
-		&model.Message{}, &model.Thread{}, &model.File{},
+		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
+		&model.Message{}, &model.MessageReaction{}, &model.ReactionDeletion{},
+		&model.ChatPin{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{},
 		&model.MessageFile{}, &model.DeletedMessage{},
 		&model.DeletedChat{}, &model.PushSubscription{},
 		&model.MessageReadStatus{},
+		&model.FederationOp{}, &model.FederationCursor{},
+		&model.Bot{}, &model.BotChat{}, &model.BotUpdate{}, &model.BotCallbackQuery{}, &model.BotFatherState{},
+		&model.AdminAuditLog{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +60,7 @@ func testAPIConfig() *config.Config {
 	return &config.Config{
 		Server:           config.ServerConfig{Domain: "localhost:8080", Port: 8080},
 		CORS:             config.CORSConfig{Origin: "*"},
-		Auth:             config.AuthConfig{TokenExpiry: 24 * time.Hour, TokenExpiryWarning: 5 * time.Minute},
+		Auth:             config.AuthConfig{TokenExpiry: 24 * time.Hour, TokenExpiryWarning: 5 * time.Minute, MaxSessionsPerUser: 50},
 		Email:            config.EmailConfig{DebugMode: false},
 		MessageEditTTL:   300,
 		MessageDeleteTTL: 0,

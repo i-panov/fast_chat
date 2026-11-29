@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -131,15 +133,17 @@ func newFedInstance(t *testing.T, domain string) *fedInstance {
 	st := store.New(db)
 	hub := sse.NewHub(time.Minute)
 	cfg := fedTestConfig(t, domain)
-	mgr := federation.New(key, domain, "http", fedTestTimeoutSec)
-	cli := federation.NewClient(mgr, domain, "http", fedTestTimeoutSec)
+	mgr := federation.New(key, domain, "http", fedTestTimeoutSec, false)
+	cli := federation.NewClient(mgr, domain, "http", fedTestTimeoutSec, false)
+	svc := service.New(st, cfg, hub, nil)
+	svc.SetFederationClient(cli)
 
 	return &fedInstance{
 		domain:  domain,
 		cfg:     cfg,
 		sqlDB:   sqlDB,
 		store:   st,
-		svc:     service.New(st, cfg, hub, nil),
+		svc:     svc,
 		hub:     hub,
 		manager: mgr,
 		client:  cli,
@@ -164,6 +168,7 @@ func fedTestConfig(t *testing.T, domain string) *config.Config {
 		CORS:             config.CORSConfig{Origin: "*"},
 		Auth:             config.AuthConfig{TokenExpiry: time.Hour, TokenExpiryWarning: 5 * time.Minute},
 		Uploads:          config.UploadsConfig{Dir: t.TempDir()},
+		Federation:       config.FederationConfig{AllowPrivateAddresses: true},
 		MessageEditTTL:   300,
 		MessageDeleteTTL: 0,
 	}
@@ -223,7 +228,7 @@ func (f *fedInstance) listenSSE(t *testing.T, userID string) *sse.Connection {
 	connID := "it-" + userID
 	conn := f.hub.Register(connID)
 
-	if err := f.hub.Authenticate(connID, userID, "integration-test", time.Now().Add(time.Hour)); err != nil {
+	if err := f.hub.AuthenticateSession(connID, userID, "", time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("authenticate sse connection: %v", err)
 	}
 
@@ -579,9 +584,9 @@ func TestFederationPairTamperedSignatureRejected(t *testing.T) {
 
 	const path = "/api/federated/users/search?q=alice"
 
-	// Sign the request body with B's key.
+	// Sign the request body with B's key for A as the audience.
 	timestamp := time.Now().Unix()
-	signature, err := pair.b.manager.Sign(http.MethodGet, path, nil, timestamp)
+	signature, err := pair.b.manager.Sign(pair.a.domain, http.MethodGet, path, nil, timestamp, "test-nonce")
 	if err != nil {
 		t.Fatalf("sign request: %v", err)
 	}
@@ -618,4 +623,135 @@ func TestFederationPairTamperedSignatureRejected(t *testing.T) {
 	if ctrlErr != nil {
 		t.Fatalf("valid control request: %v", ctrlErr)
 	}
+}
+
+func TestFederationPairGroupReplication(t *testing.T) {
+	t.Parallel()
+
+	pair := newFederationPair(t)
+	alice := pair.a.createUser(t, "alice")
+	bob := pair.b.createUser(t, "bob")
+
+	status, body := pair.a.doJSON(t, http.MethodPost, "/api/chats", alice.Token, map[string]any{
+		"type":      "group",
+		"name":      "Remote group",
+		"memberIDs": []string{bob.ID},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create group: status = %d body = %v", status, body)
+	}
+	chat, ok := body["chat"].(map[string]any)
+	if !ok {
+		t.Fatalf("create group: chat missing: %v", body)
+	}
+	chatID, _ := chat["id"].(string)
+	if chatID == "" {
+		t.Fatalf("create group: id missing: %v", body)
+	}
+
+	eventually(t, "group replica on B", func() bool {
+		replica, ok := pair.b.store.GetChat(context.Background(), chatID)
+		return ok && replica.RemoteServer == pair.a.domain && replica.Type == "group"
+	})
+
+	status, body = pair.a.doJSON(t, http.MethodPost, "/api/chats/"+chatID+"/messages", alice.Token, map[string]any{
+		"text": "hello group",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("send group message: status = %d body = %v", status, body)
+	}
+	message, _ := body["message"].(map[string]any)
+	messageID, _ := message["id"].(string)
+	if messageID == "" {
+		t.Fatalf("send group message: id missing: %v", body)
+	}
+
+	eventually(t, "group message on B", func() bool {
+		_, err := pair.b.store.GetMessage(context.Background(), chatID, messageID)
+		return err == nil
+	})
+}
+
+func TestFederationPairRemoteBotChat(t *testing.T) {
+	t.Parallel()
+
+	pair := newFederationPair(t)
+	alice := pair.a.createUser(t, "alice")
+	bob := pair.b.createUser(t, "bob")
+	ctx := context.Background()
+
+	created, err := pair.b.svc.CreateBot(ctx, bob.ID, "remote_bot", "Remote Bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pair.b.svc.SetBotEncryptionKey(ctx, created.User.ID, "cHVibGlj", "aWRlbnRpdHk="); err != nil {
+		t.Fatal(err)
+	}
+
+	status, body := pair.a.doJSON(t, http.MethodPost, "/api/chats", alice.Token, map[string]any{
+		"withUserId": created.User.ID, "withUserIsBot": true,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create chat = %d %v", status, body)
+	}
+	chatBody, _ := body["chat"].(map[string]any)
+	chatID, _ := chatBody["id"].(string)
+	if chatID == "" {
+		t.Fatalf("chat id missing: %v", body)
+	}
+	if chatBody["isBotChat"] != true || chatBody["botId"] != created.User.ID ||
+		chatBody["botEncryptionMode"] != "e2ee" {
+
+		t.Fatalf("chat = %v", chatBody)
+	}
+	eventually(t, "bot chat replica on B", func() bool {
+		chat, ok := pair.b.store.GetChat(ctx, chatID)
+		if !ok || chat.BotID != created.User.ID {
+			return false
+		}
+		_, ok = pair.b.store.GetBotChat(ctx, created.User.ID, alice.ID)
+		return ok
+	})
+
+	nonce := base64.RawURLEncoding.EncodeToString(make([]byte, 24))
+	box := base64.RawURLEncoding.EncodeToString(make([]byte, 48))
+	senderKey := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	identityKey := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	identitySig := base64.RawURLEncoding.EncodeToString(make([]byte, 64))
+	payload := fmt.Sprintf(
+		`{"v":3,"nonce":%q,"senderKey":%q,"identityKey":%q,"identitySig":%q,"envelopes":[{"keyId":%q,"keyVersion":1,"box":%q,"nonce":%q}]}`,
+		nonce, senderKey, identityKey, identitySig, created.User.ID, box, nonce,
+	)
+	status, body = pair.a.doJSON(t, http.MethodPost, "/api/chats/"+chatID+"/messages", alice.Token, map[string]any{
+		"text": "ciphertext", "encrypted": true, "encryptedPayload": payload,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("send = %d %v", status, body)
+	}
+
+	status, body = pair.b.doJSON(t, http.MethodPost, "/api/bot-api/getUpdates", created.Token, map[string]any{"offset": 0, "limit": 100, "timeout": 1})
+	if status != http.StatusOK {
+		t.Fatalf("updates = %d %v", status, body)
+	}
+	result, _ := body["result"].([]any)
+	if len(result) == 0 {
+		t.Fatal("bot did not receive the remote message")
+	}
+
+	status, body = pair.b.doJSON(t, http.MethodPost, "/api/bot-api/sendMessage", created.Token, map[string]any{
+		"id": "bot-encrypted-reply", "chat_id": chatID, "text": "ciphertext", "encrypted": true, "encrypted_payload": payload,
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("reply = %d %v", status, body)
+	}
+	reply, _ := body["result"].(map[string]any)
+	replyID, _ := reply["message_id"].(string)
+	if replyID == "" {
+		t.Fatalf("reply id missing: %v", body)
+	}
+
+	eventually(t, "bot reply on A", func() bool {
+		msg, err := pair.a.store.GetMessage(ctx, chatID, replyID)
+		return err == nil && msg.Encrypted && msg.Text != ""
+	})
 }

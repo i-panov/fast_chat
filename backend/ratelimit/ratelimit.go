@@ -100,6 +100,17 @@ func (e *ClientIPExtractor) ClientIP(r *http.Request) string {
 	return remoteIP
 }
 
+// IsTrustedProxy reports whether the request came from a configured proxy.
+// The headers of a request are only believed when the direct peer is such a
+// proxy: otherwise a client could forge them.
+func (e *ClientIPExtractor) IsTrustedProxy(r *http.Request) bool {
+	if e == nil {
+		return false
+	}
+
+	return e.isTrusted(remoteHost(r.RemoteAddr))
+}
+
 // forwardedClientIP resolves the client address from the proxy headers.
 //
 // X-Forwarded-For is appended to, not replaced, by a proxy: nginx's
@@ -196,6 +207,11 @@ func New(limit int, window time.Duration, maxEntries int) *RateLimiter {
 	return rl
 }
 
+// Window reports the limiter window, used to populate Retry-After.
+func (rl *RateLimiter) Window() time.Duration {
+	return rl.window
+}
+
 func (rl *RateLimiter) Allow(ip string) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
@@ -245,18 +261,19 @@ func (rl *RateLimiter) Allow(ip string) bool {
 
 // pruneTimestamps returns the timestamps still inside the window.
 //
-// Timestamps are appended in order, so the live ones are the tail and the first
-// entry at or before the cutoff marks where they start. Reslicing keeps this
-// allocation-free on the request path, and it leaves the spare capacity after
-// the new length for the next append.
+// Timestamps are appended in order, so the live ones are the tail: every
+// entry at or before the cutoff is expired and dropped, the first entry
+// after it starts the live suffix. Reslicing keeps this allocation-free
+// on the request path, and it leaves the spare capacity after the new
+// length for the next append.
 func pruneTimestamps(timestamps []time.Time, cutoff time.Time) []time.Time {
 	for i, t := range timestamps {
-		if !t.After(cutoff) {
-			return timestamps[:i]
+		if t.After(cutoff) {
+			return timestamps[i:]
 		}
 	}
 
-	return timestamps
+	return nil
 }
 
 // Close stops the cleanup goroutine. It is safe to call more than once, so two

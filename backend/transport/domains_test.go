@@ -8,6 +8,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,6 +30,7 @@ type domainTestServer struct {
 	Cfg       *config.Config
 	Fed       *federation.Manager
 	Transport *Transport
+	Svc       *service.Service
 }
 
 // newDomainTestServer builds a full transport (all domains) wired with real
@@ -45,9 +48,9 @@ func newDomainTestServer(t *testing.T) *domainTestServer {
 		t.Fatal(err)
 	}
 
-	fm := federation.New(key, cfg.Server.Domain, "http", 5)
+	fm := federation.New(key, cfg.Server.Domain, "http", 5, false)
 	svc := service.New(st, cfg, hub, nil)
-	fed := federation.NewClient(fm, cfg.Server.Domain, "http", 5)
+	fed := federation.NewClient(fm, cfg.Server.Domain, "http", 5, false)
 	transport := New(&Deps{
 		Hub:           hub,
 		Store:         st,
@@ -60,7 +63,7 @@ func newDomainTestServer(t *testing.T) *domainTestServer {
 		Commit:        "test-commit",
 	})
 
-	return &domainTestServer{Handler: transport.Handler(), Store: st, Cfg: cfg, Fed: fm, Transport: transport}
+	return &domainTestServer{Handler: transport.Handler(), Store: st, Cfg: cfg, Fed: fm, Transport: transport, Svc: svc}
 }
 
 // bearerReq builds an authenticated JSON request.
@@ -146,7 +149,7 @@ func TestPublicKeyFlow(t *testing.T) {
 
 	// Invalid key is rejected with the pre-migration message.
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/public-key", user.Token, `{"publicKey":"not-base64!!"}`))
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/public-key", user.Token, `{"publicKey":"not-base64!!","identityPublicKey":"`+base64.StdEncoding.EncodeToString(make([]byte, 32))+`","masterKeyVersion":1}`))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -157,8 +160,9 @@ func TestPublicKeyFlow(t *testing.T) {
 
 	// A valid 32-byte base64 key is accepted.
 	valid := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	identity := base64.StdEncoding.EncodeToString(make([]byte, 32))
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/public-key", user.Token, `{"publicKey":"`+valid+`"}`))
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/public-key", user.Token, `{"publicKey":"`+valid+`","identityPublicKey":"`+identity+`","masterKeyVersion":1}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -171,8 +175,11 @@ func TestPublicKeyFlow(t *testing.T) {
 	}
 
 	resp := decodeBody(t, rec)
-	if resp["publicKey"] == "" {
-		t.Errorf("expected publicKey, got %v", resp)
+	if resp["publicKey"] == "" || resp["identityPublicKey"] == "" {
+		t.Errorf("expected master public keys, got %v", resp)
+	}
+	if resp["masterKeyVersion"] != float64(1) {
+		t.Errorf("masterKeyVersion = %v", resp["masterKeyVersion"])
 	}
 }
 
@@ -183,13 +190,21 @@ func TestKeyBackupFlow(t *testing.T) {
 	user := createTestUser(t, st)
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/key-backup", user.Token, `{"backup":"not base64!"}`))
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/key-backup", user.Token, `{"backup":"not base64!","masterKeyVersion":1}`))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}
 
+	legacy := base64.StdEncoding.EncodeToString([]byte(`{"v":2,"salt":"x"}`))
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/key-backup", user.Token, `{"backup":"QUJDRA=="}`))
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/key-backup", user.Token, `{"backup":"`+legacy+`","masterKeyVersion":1}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for legacy blob, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	validBackup := base64.StdEncoding.EncodeToString([]byte(`{"v":4,"password":"cGFzcw=="}`))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/key-backup", user.Token, `{"backup":"`+validBackup+`","masterKeyVersion":1}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -200,12 +215,12 @@ func TestKeyBackupFlow(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	if resp := decodeBody(t, rec); resp["backup"] != "QUJDRA==" {
+	if resp := decodeBody(t, rec); resp["backup"] != validBackup {
 		t.Errorf("backup = %v", resp["backup"])
 	}
 
 	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, bearerReq(t, http.MethodDelete, "/api/users/key-backup", user.Token, ""))
+	h.ServeHTTP(rec, bearerReq(t, http.MethodDelete, "/api/users/key-backup?masterKeyVersion=1", user.Token, ""))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
@@ -514,6 +529,47 @@ func TestFederatedEndpointRequiresSignature(t *testing.T) {
 	}
 }
 
+func TestMasterKeyVersionIsMonotonic(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	user := createTestUser(t, ts.Store)
+
+	keyA := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+	keyB := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	identity := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32))
+	putKey := func(publicKey string, version int) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		body := `{"publicKey":"` + publicKey + `","identityPublicKey":"` + identity + `","masterKeyVersion":` + strconv.Itoa(version) + `}`
+		h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/public-key", user.Token, body))
+		return rec
+	}
+
+	if rec := putKey(keyA, 1); rec.Code != http.StatusOK {
+		t.Fatalf("first key = %d: %s", rec.Code, rec.Body.String())
+	}
+	// A second key under the same version is a rollback, not an update.
+	if rec := putKey(keyB, 1); rec.Code != http.StatusConflict {
+		t.Fatalf("same-version different key = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := putKey(keyB, 2); rec.Code != http.StatusOK {
+		t.Fatalf("higher version = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	backup := base64.StdEncoding.EncodeToString([]byte(`{"v":4,"password":"cGFzcw=="}`))
+	putBackup := func(version int) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		body := `{"backup":"` + backup + `","masterKeyVersion":` + strconv.Itoa(version) + `}`
+		h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/key-backup", user.Token, body))
+		return rec
+	}
+	if rec := putBackup(1); rec.Code != http.StatusConflict {
+		t.Fatalf("stale backup = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := putBackup(2); rec.Code != http.StatusOK {
+		t.Fatalf("current backup = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestFederatedSignedRequestFlow(t *testing.T) {
 	ts := newDomainTestServer(t)
 	h := ts.Handler
@@ -527,15 +583,17 @@ func TestFederatedSignedRequestFlow(t *testing.T) {
 	uri := "/api/federated/users/search?q=alice"
 	ownDomain := fm.ServerDomain()
 
-	signature, err := fm.Sign(http.MethodGet, uri, nil, timestamp)
+	signature, err := fm.Sign(ownDomain, http.MethodGet, uri, nil, timestamp, "test-nonce")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	req := bearerReq(t, http.MethodGet, uri, "", "")
 	req.Header.Set("X-Federation-Server", ownDomain)
+	req.Header.Set(federation.ProtocolHeader, strconv.Itoa(federation.CurrentProtocolVersion))
 	req.Header.Set("X-Federation-Signature", signature)
 	req.Header.Set("X-Federation-Timestamp", strconv.FormatInt(timestamp, 10))
+	req.Header.Set(federation.NonceHeader, "test-nonce")
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -563,11 +621,30 @@ func TestFederatedSignedRequestFlow(t *testing.T) {
 		t.Errorf("alice not found in remote search results: %v", users)
 	}
 
+	// A request without the protocol header is v1 and must be refused before
+	// its v3 payload is silently dropped.
+	legacyTS := time.Now().Unix()
+	legacySig, err := fm.Sign(ownDomain, http.MethodGet, uri, nil, legacyTS, "no-proto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyReq := bearerReq(t, http.MethodGet, uri, "", "")
+	legacyReq.Header.Set("X-Federation-Server", ownDomain)
+	legacyReq.Header.Set("X-Federation-Signature", legacySig)
+	legacyReq.Header.Set("X-Federation-Timestamp", strconv.FormatInt(legacyTS, 10))
+	legacyReq.Header.Set(federation.NonceHeader, "no-proto")
+	legacyRec := httptest.NewRecorder()
+	h.ServeHTTP(legacyRec, legacyReq)
+	if legacyRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for v1 request, got %d: %s", legacyRec.Code, legacyRec.Body.String())
+	}
+
 	// A bad signature is rejected with the pre-migration 401 shape.
 	req = bearerReq(t, http.MethodGet, uri, "", "")
 	req.Header.Set("X-Federation-Server", "remote.example.com")
 	req.Header.Set("X-Federation-Signature", "badsig")
 	req.Header.Set("X-Federation-Timestamp", strconv.FormatInt(timestamp, 10))
+	req.Header.Set(federation.NonceHeader, "test-nonce")
 
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -628,13 +705,13 @@ func TestOversizedFederatedBodyRejected(t *testing.T) {
 	ts := newDomainTestServer(t)
 	h, fm := ts.Handler, ts.Fed
 
-	// A signed federated request whose body exceeds the 10 MiB signature cap
+	// A signed federated request whose body exceeds the 1 MiB signature cap
 	// must be rejected with 413 (pre-migration parity), not panic or hang.
 	timestamp := time.Now().Unix()
 	uri := "/api/federated/chats"
-	big := bytes.Repeat([]byte("a"), (10<<20)+1024)
+	big := bytes.Repeat([]byte("a"), (1<<20)+1024)
 
-	signature, err := fm.Sign(http.MethodPost, uri, big, timestamp)
+	signature, err := fm.Sign(fm.ServerDomain(), http.MethodPost, uri, big, timestamp, "test-nonce")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -642,8 +719,10 @@ func TestOversizedFederatedBodyRejected(t *testing.T) {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, uri, bytes.NewReader(big))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Federation-Server", fm.ServerDomain())
+	req.Header.Set(federation.ProtocolHeader, strconv.Itoa(federation.CurrentProtocolVersion))
 	req.Header.Set("X-Federation-Signature", signature)
 	req.Header.Set("X-Federation-Timestamp", strconv.FormatInt(timestamp, 10))
+	req.Header.Set(federation.NonceHeader, "test-nonce")
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -721,7 +800,7 @@ func TestFileServingSecurityPolicy(t *testing.T) {
 	chatID, _ := decodeBody(t, rec)["chat"].(map[string]any)["id"].(string)
 
 	attach := func(fileID, messageID string) {
-		msg, _, err := st.AddMessage(context.Background(), chatID, "", alice.ID, alice.Nick, "f", messageID, "", nil, false, "")
+		msg, _, err := st.AddMessage(context.Background(), chatID, "", alice.ID, alice.Username, "f", messageID, "", nil, false, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -829,5 +908,257 @@ func TestOpenAPIEndpointsServed(t *testing.T) {
 
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("GET /schemas/openapi.json = %d, want 404 (route disabled)", rec.Code)
+	}
+}
+
+func TestUpdateUserAvatarAndFileAccess(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	st := ts.Store
+	user := createTestUser(t, st)
+	other, err := st.CreateUser(context.Background(), "bob@test.local", "bob", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := st.SaveFile(context.Background(), "avatar-hash", "image/png", 12, "a.png", "a.png", user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ts.Cfg.Uploads.Dir, file.StoragePath), []byte("avatar"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/users/avatar", user.Token, `{"fileId":"`+file.ID+`"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set avatar = %d: %s", rec.Code, rec.Body.String())
+	}
+	resp := decodeBody(t, rec)
+	pub, _ := resp["user"].(map[string]any)
+	if pub["avatarUrl"] != "/api/files/"+file.ID {
+		t.Fatalf("avatarUrl = %v", pub["avatarUrl"])
+	}
+
+	// A profile avatar is readable by another authenticated user, even
+	// without a shared chat.
+	fileRec := httptest.NewRecorder()
+	h.ServeHTTP(fileRec, bearerReq(t, http.MethodGet, "/api/files/"+file.ID, other.Token, ""))
+	if fileRec.Code != http.StatusOK {
+		t.Fatalf("read avatar = %d: %s", fileRec.Code, fileRec.Body.String())
+	}
+
+	// A file uploaded by somebody else cannot be used as this user's avatar.
+	foreign, err := st.SaveFile(context.Background(), "foreign-hash", "image/png", 12, "b.png", "b.png", other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := httptest.NewRecorder()
+	h.ServeHTTP(bad, bearerReq(t, http.MethodPost, "/api/users/avatar", user.Token, `{"fileId":"`+foreign.ID+`"}`))
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("foreign avatar = %d: %s", bad.Code, bad.Body.String())
+	}
+}
+
+func TestMessageReactionEndpoints(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	st := ts.Store
+	user := createTestUser(t, st)
+	chat, err := st.EnsureSelfChat(context.Background(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _, err := st.AddMessage(context.Background(), chat.ID, "", user.ID, user.Username, "hi", "m-reaction", "", nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := "/api/chats/" + chat.ID + "/messages/" + msg.ID + "/reactions"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPost, path, user.Token, `{"emoji":"👍"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("add reaction = %d: %s", rec.Code, rec.Body.String())
+	}
+	resp := decodeBody(t, rec)
+	reactions, _ := resp["reactions"].([]any)
+	if len(reactions) != 1 {
+		t.Fatalf("reactions = %v", resp["reactions"])
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodDelete, path+"/"+url.PathEscape("👍"), user.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remove reaction = %d: %s", rec.Code, rec.Body.String())
+	}
+	resp = decodeBody(t, rec)
+	if got, _ := resp["reactions"].([]any); len(got) != 0 {
+		t.Fatalf("reactions after remove = %v", resp["reactions"])
+	}
+}
+
+func TestChatPinEndpoints(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	st := ts.Store
+	user := createTestUser(t, st)
+	chat, err := st.EnsureSelfChat(context.Background(), user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, _, err := st.AddMessage(context.Background(), chat.ID, "", user.ID, user.Username, "pin", "m-pin", "", nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/chats/"+chat.ID+"/pins/"+msg.ID, user.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pin = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodGet, "/api/chats/"+chat.ID+"/pins", user.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list pins = %d: %s", rec.Code, rec.Body.String())
+	}
+	resp := decodeBody(t, rec)
+	messages, _ := resp["messages"].([]any)
+	if len(messages) != 1 {
+		t.Fatalf("pins = %v", resp["messages"])
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodDelete, "/api/chats/"+chat.ID+"/pins/"+msg.ID, user.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unpin = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUserBlockEndpoints(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	st := ts.Store
+	alice := createTestUser(t, st)
+	bob, err := st.CreateUser(context.Background(), "bob-block@test.local", "bobblock", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/blocks/"+url.PathEscape(bob.ID), alice.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("block = %d: %s", rec.Code, rec.Body.String())
+	}
+	resp := decodeBody(t, rec)
+	users, _ := resp["users"].([]any)
+	if len(users) != 1 {
+		t.Fatalf("blocks = %v", resp["users"])
+	}
+
+	// Blocked users disappear from search in both directions.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodGet, "/api/users/search?q=bobblock", alice.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search = %d: %s", rec.Code, rec.Body.String())
+	}
+	search := decodeBody(t, rec)
+	if got, _ := search["users"].([]any); len(got) != 0 {
+		t.Fatalf("blocked user still searchable: %v", search["users"])
+	}
+
+	// A private chat and a call are refused.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/chats", alice.Token, `{"type":"private","withUserId":"`+bob.ID+`"}`))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("chat with blocked = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodDelete, "/api/blocks/"+url.PathEscape(bob.ID), alice.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unblock = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUserDeviceKeyEndpoints(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	st := ts.Store
+	user := createTestUser(t, st)
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodPut, "/api/users/device-key", user.Token, `{"publicKey":"`+key+`"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put device key = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodGet, "/api/users/"+user.ID+"/device-keys", user.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get device keys = %d: %s", rec.Code, rec.Body.String())
+	}
+	resp := decodeBody(t, rec)
+	devices, _ := resp["devices"].([]any)
+	if len(devices) != 1 {
+		t.Fatalf("devices = %v", resp["devices"])
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, bearerReq(t, http.MethodDelete, "/api/users/device-key", user.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete device key = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBotAPIRoundTrip(t *testing.T) {
+	ts := newDomainTestServer(t)
+	owner := createTestUser(t, ts.Store)
+	created, err := ts.Svc.CreateBot(context.Background(), owner.ID, "weather_bot", "Погода")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodGet, "/api/bot-api/getMe", created.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("getMe = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	view, err := ts.Svc.OpenBotChat(context.Background(), owner.ID, "weather_bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bot-api/sendMessage", created.Token,
+		`{"chat_id":"`+view.ID+`","text":"hello"}`))
+	if rec.Code != http.StatusOK && rec.Code != http.StatusCreated {
+		t.Fatalf("sendMessage = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestBotManagementAPI(t *testing.T) {
+	ts := newDomainTestServer(t)
+	owner := createTestUser(t, ts.Store)
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bots", owner.Token,
+		`{"username":"managed_bot","displayName":"Managed"}`))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create bot = %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Token == "" {
+		t.Fatalf("created = %+v err=%v", created, err)
+	}
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodGet, "/api/bots", owner.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list bots = %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bots/managed_bot/token", owner.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rotate = %d: %s", rec.Code, rec.Body.String())
 	}
 }

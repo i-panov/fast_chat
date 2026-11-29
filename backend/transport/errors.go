@@ -7,8 +7,19 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"fast_chat/calls"
 	"fast_chat/service"
 	"fast_chat/store"
+)
+
+const (
+	msgFileNotFound      = "file not found"
+	msgInvalidPublicKey  = "invalid public key"
+	msgFailedParseRemote = "failed to parse remote response"
+	msgSessionRequired   = "session required"
+	msgInvalidBackup     = "invalid backup"
+	msgNotGroup          = "not a group"
+	msgInternalError     = "internal error"
 )
 
 // statusError implements huma.StatusError using the pre-migration error
@@ -16,7 +27,11 @@ import (
 // JSON output is `{"error": "<msg>"}` — matching the old writeError format.
 type statusError struct {
 	ErrorMessage string `doc:"Human-readable error message" json:"error"` //nolint:tagliatelle // pre-migration `error` key required
-	code         int
+	// ErrorCode is the machine-readable reason of the error. It is set only
+	// where the status is not enough to tell two errors apart, and it is
+	// left empty everywhere else, so the other bodies stay as they were.
+	ErrorCode string `doc:"Machine-readable reason" json:"code,omitempty"` //nolint:tagliatelle // the key is the contract with the client
+	code      int
 }
 
 func (e *statusError) Error() string {
@@ -94,6 +109,33 @@ func MapError(err error) huma.StatusError { //nolint:ireturn // huma.StatusError
 	return nil
 }
 
+// mapFederatedCallError maps call-registry misses and expiries to 410 Gone
+// in the federated context: a missing shadow means the ringing window passed
+// or the owner already ended the call, so the peer must stop retrying instead
+// of treating the call as never-existed. A busy callee and a wrong peer keep
+// the shared mappings (409 busy-callee via calls.ErrBusyCallee, 403 via
+// service.ErrNotParticipant). Anything else passes through unchanged for
+// federatedOrInternalError.
+func mapFederatedCallError(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	if errors.Is(err, calls.ErrExpired) {
+		return &statusError{ErrorMessage: "call was not answered in time", code: http.StatusGone}
+	}
+
+	if errors.Is(err, calls.ErrNotFound) || errors.Is(err, service.ErrCallNotFound) {
+		return &statusError{ErrorMessage: "call not found", code: http.StatusGone}
+	}
+
+	if errors.Is(err, service.ErrUserBlocked) {
+		return &statusError{ErrorMessage: "user is blocked", code: http.StatusForbidden}
+	}
+
+	return err
+}
+
 // mapServerError translates a service error to a Huma status error, defaulting
 // to a generic 500 for unmapped errors (mirroring the pre-migration transport, which
 // logged and wrote 500 "internal error").
@@ -104,7 +146,7 @@ func mapServerError(err error) huma.StatusError { //nolint:ireturn // huma.Statu
 
 	slog.Error("huma: unmapped service error", "err", err)
 
-	return &statusError{ErrorMessage: "internal error", code: http.StatusInternalServerError}
+	return &statusError{ErrorMessage: msgInternalError, code: http.StatusInternalServerError}
 }
 
 func isEncryptedPayloadError(err error) bool {
@@ -129,6 +171,22 @@ type sentinelErrPair struct {
 var errThreadNotFound = &statusError{ErrorMessage: "thread not found", code: http.StatusNotFound}
 
 var sentinelErrors = []sentinelErrPair{
+	{
+		sentinel: service.ErrBotGroupMember,
+		target:   &statusError{ErrorMessage: "bots can only be used in 1-1 chats", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrBotEncryptionRequired,
+		target:   &statusError{ErrorMessage: service.ErrBotEncryptionRequired.Error(), code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrBotEncryptionForbidden,
+		target:   &statusError{ErrorMessage: service.ErrBotEncryptionForbidden.Error(), code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrBotMarkupInvalid,
+		target:   &statusError{ErrorMessage: service.ErrBotMarkupInvalid.Error(), code: http.StatusBadRequest},
+	},
 	// Auth domain.
 	{
 		sentinel: service.ErrInvalidEmail,
@@ -143,6 +201,10 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: "failed to send email", code: http.StatusInternalServerError},
 	},
 	{
+		sentinel: service.ErrUserBanned,
+		target:   &statusError{ErrorMessage: "account banned", code: http.StatusForbidden},
+	},
+	{
 		sentinel: service.ErrInvalidCode,
 		target:   &statusError{ErrorMessage: "invalid code", code: http.StatusUnauthorized},
 	},
@@ -152,11 +214,7 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrNickInvalid,
-		target:   &statusError{ErrorMessage: "nick must be 1-20 characters", code: http.StatusBadRequest},
-	},
-	{
-		sentinel: service.ErrNickColon,
-		target:   &statusError{ErrorMessage: "nick must not contain ':'", code: http.StatusBadRequest},
+		target:   &statusError{ErrorMessage: service.ErrNickInvalid.Error(), code: http.StatusBadRequest},
 	},
 	{
 		sentinel: service.ErrNicknameTaken,
@@ -166,6 +224,10 @@ var sentinelErrors = []sentinelErrPair{
 		sentinel: service.ErrEmailAlreadyTaken,
 		target:   &statusError{ErrorMessage: "email already registered", code: http.StatusConflict},
 	},
+	{
+		sentinel: service.ErrInternal,
+		target:   &statusError{ErrorMessage: msgInternalError, code: http.StatusInternalServerError},
+	},
 
 	// Chat domain.
 	{
@@ -174,7 +236,7 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrUserNotFound,
-		target:   &statusError{ErrorMessage: "user not found", code: http.StatusNotFound},
+		target:   &statusError{ErrorMessage: msgUserNotFound, code: http.StatusNotFound},
 	},
 	{
 		sentinel: service.ErrWithUserRequired,
@@ -210,7 +272,11 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrFileNotFound,
-		target:   &statusError{ErrorMessage: "file not found", code: http.StatusNotFound},
+		target:   &statusError{ErrorMessage: msgFileNotFound, code: http.StatusNotFound},
+	},
+	{
+		sentinel: service.ErrUploadQuotaExceeded,
+		target:   &statusError{ErrorMessage: "storage quota exceeded", code: http.StatusRequestEntityTooLarge},
 	},
 
 	// Message domain.
@@ -220,7 +286,19 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrMessageNotFound,
-		target:   &statusError{ErrorMessage: "message not found", code: http.StatusNotFound},
+		target:   &statusError{ErrorMessage: msgMessageNotFound, code: http.StatusNotFound},
+	},
+	{
+		sentinel: service.ErrInvalidReaction,
+		target:   &statusError{ErrorMessage: "invalid reaction", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrUserBlocked,
+		target:   &statusError{ErrorMessage: "user is blocked", code: http.StatusForbidden},
+	},
+	{
+		sentinel: service.ErrCannotBlockSelf,
+		target:   &statusError{ErrorMessage: "cannot block yourself", code: http.StatusBadRequest},
 	},
 	{
 		sentinel: service.ErrEmptyMessage,
@@ -231,12 +309,16 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: "message too long", code: http.StatusBadRequest},
 	},
 	{
+		sentinel: service.ErrMessageIDInvalid,
+		target:   &statusError{ErrorMessage: service.ErrMessageIDInvalid.Error(), code: http.StatusBadRequest},
+	},
+	{
 		sentinel: service.ErrInvalidCoordinates,
 		target:   &statusError{ErrorMessage: "invalid coordinates", code: http.StatusBadRequest},
 	},
 	{
 		sentinel: service.ErrTooManyFiles,
-		target:   &statusError{ErrorMessage: "too many files", code: http.StatusBadRequest},
+		target:   &statusError{ErrorMessage: msgTooManyFiles, code: http.StatusBadRequest},
 	},
 	{
 		sentinel: service.ErrNotYourMessage,
@@ -280,7 +362,7 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrTooManyReadIDs,
-		target:   &statusError{ErrorMessage: "too many message IDs", code: http.StatusBadRequest},
+		target:   &statusError{ErrorMessage: msgTooManyMessageIDs, code: http.StatusBadRequest},
 	},
 
 	// Federation domain.
@@ -309,5 +391,89 @@ var sentinelErrors = []sentinelErrPair{
 	{
 		sentinel: service.ErrInvalidPublicKey,
 		target:   &statusError{ErrorMessage: "invalid public key", code: http.StatusBadRequest},
+	},
+
+	// Call domain.
+	{
+		sentinel: service.ErrCallNotFound,
+		target:   errCallNotFound,
+	},
+	{
+		sentinel: service.ErrNotParticipant,
+		target:   &statusError{ErrorMessage: "not a participant of the call", code: http.StatusForbidden},
+	},
+	{
+		sentinel: service.ErrNotPrivateChat,
+		target:   &statusError{ErrorMessage: "calls are only possible in a private chat", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrCallWithSelf,
+		target:   &statusError{ErrorMessage: "cannot call yourself", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrRemoteCallee,
+		target: &statusError{
+			ErrorMessage: "federated calls are unavailable",
+			ErrorCode:    "federation-unavailable",
+			code:         http.StatusForbidden,
+		},
+	},
+	{
+		sentinel: service.ErrEmptyOffer,
+		target:   &statusError{ErrorMessage: "the offer of a call is empty", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: calls.ErrEmptyAnswer,
+		target:   &statusError{ErrorMessage: "the answer of a call is empty", code: http.StatusBadRequest},
+	},
+
+	// Call registry.
+	{
+		sentinel: calls.ErrBusyCaller,
+		target: &statusError{
+			ErrorMessage: "you are already in a call",
+			ErrorCode:    "busy-caller",
+			code:         http.StatusConflict,
+		},
+	},
+	{
+		sentinel: calls.ErrBusyCallee,
+		target: &statusError{
+			ErrorMessage: "the callee is already in a call",
+			ErrorCode:    "busy-callee",
+			code:         http.StatusConflict,
+		},
+	},
+	{
+		sentinel: calls.ErrBusy,
+		target:   &statusError{ErrorMessage: "user is already in a call", code: http.StatusConflict},
+	},
+	{
+		sentinel: calls.ErrNotFound,
+		target:   errCallNotFound,
+	},
+	{
+		sentinel: calls.ErrNotRinging,
+		target:   &statusError{ErrorMessage: "call is not ringing", code: http.StatusConflict},
+	},
+	{
+		sentinel: calls.ErrEnded,
+		target:   &statusError{ErrorMessage: "call is already ended", code: http.StatusConflict},
+	},
+	{
+		sentinel: calls.ErrExpired,
+		target:   &statusError{ErrorMessage: "call was not answered in time", code: http.StatusConflict},
+	},
+	{
+		sentinel: calls.ErrOfferTooLarge,
+		target:   &statusError{ErrorMessage: "call offer is too large", code: http.StatusRequestEntityTooLarge},
+	},
+	{
+		sentinel: calls.ErrAnswerTooLarge,
+		target:   &statusError{ErrorMessage: "call answer is too large", code: http.StatusRequestEntityTooLarge},
+	},
+	{
+		sentinel: calls.ErrICECandidateTooLarge,
+		target:   &statusError{ErrorMessage: "ICE candidate is too large", code: http.StatusRequestEntityTooLarge},
 	},
 }

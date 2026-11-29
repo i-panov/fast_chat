@@ -6,12 +6,16 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -20,6 +24,7 @@ import (
 
 	"fast_chat/config"
 	"fast_chat/federation"
+	"fast_chat/internal/httputil"
 	"fast_chat/ratelimit"
 	"fast_chat/service"
 	"fast_chat/sse"
@@ -83,7 +88,11 @@ func New(deps *Deps) *Transport {
 	api := humachi.New(mux, humaConfig)
 	api.UseMiddleware(AuthMiddleware(deps.Store))
 	api.UseMiddleware(FederatedAuthMiddleware(deps.FedManager))
-	api.UseMiddleware(requestStashMiddleware)
+	var ipExtractor *ratelimit.ClientIPExtractor
+	if deps.RateLimiters != nil {
+		ipExtractor = deps.RateLimiters.Extractor
+	}
+	api.UseMiddleware(requestStashMiddleware(ipExtractor))
 
 	cfg := deps.Cfg
 	apiCfg := &APIConfig{
@@ -95,10 +104,14 @@ func New(deps *Deps) *Transport {
 	transport.registerSSE(api, deps.Hub, deps.Store, deps.Svc, cfg)
 	RegisterAuth(api, deps.Svc, deps.Store, deps.Hub, apiCfg)
 	RegisterUsers(api, deps.Store, deps.FedClient, cfg, apiCfg)
+	RegisterICE(api, cfg)
+	RegisterCalls(api, deps.Svc)
 	RegisterPush(api, deps.Store, deps.PushPublicKey)
 	RegisterChats(api, deps.Svc, deps.FedClient, cfg)
 	RegisterMessages(api, deps.Svc, deps.Store, deps.FedClient, cfg)
-	RegisterFiles(api, deps.Store, deps.Svc, cfg)
+	RegisterFiles(api, deps.Store, deps.Svc, deps.FedClient, cfg)
+	registerBots(api, deps.Store, deps.Svc, deps.FedClient, cfg)
+	RegisterAdmin(api, deps.Svc)
 	RegisterSync(api, deps.Svc)
 	RegisterFederated(api, deps.Store, deps.Svc, deps.FedManager, cfg)
 
@@ -112,6 +125,7 @@ type RateLimiters struct {
 	VerifyCode *ratelimit.RateLimiter
 	Register   *ratelimit.RateLimiter
 	SSEAuth    *ratelimit.RateLimiter
+	BotAPI     *ratelimit.RateLimiter
 }
 
 // rateLimitMiddleware applies route-specific rate limits before the request
@@ -125,6 +139,17 @@ func rateLimitMiddleware(rl *RateLimiters) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var limiter *ratelimit.RateLimiter
+
+			if strings.HasPrefix(r.URL.Path, "/api/bot-api/") && rl.BotAPI != nil {
+				token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+				if token != "" {
+					sum := sha256.Sum256([]byte(token))
+					if !rl.BotAPI.Allow(hex.EncodeToString(sum[:])) {
+						httputil.WriteRateLimited(w, rl.BotAPI.Window())
+						return
+					}
+				}
+			}
 
 			if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/auth/") {
 				switch r.URL.Path {
@@ -142,7 +167,7 @@ func rateLimitMiddleware(rl *RateLimiters) func(http.Handler) http.Handler {
 			if limiter != nil {
 				ip := rl.Extractor.ClientIP(r)
 				if !limiter.Allow(ip) {
-					http.Error(w, "too many requests", http.StatusTooManyRequests)
+					httputil.WriteRateLimited(w, limiter.Window())
 					return
 				}
 			}
@@ -242,7 +267,8 @@ func (f *fallbackBuffer) Write(payload []byte) (int, error) {
 	if f.passthrough {
 		// Middleware passthrough: fallbackBuffer forwards handler-produced
 		// responses (JSON/SSE/file streams) to the real writer and never renders
-		// user input itself. codeql[go/reflected-xss]
+		// user input itself.
+		// codeql[go/reflected-xss]
 		return f.ResponseWriter.Write(payload)
 	}
 
@@ -328,21 +354,113 @@ type sseInput struct {
 	ConnectionID string `doc:"Unique connection identifier" query:"connectionId"`
 }
 
+// sseAuthDeadline bounds how long an unauthenticated SSE stream may stay
+// open. The client opens the stream first and authenticates it with a
+// separate sse-auth request; without a deadline an anonymous client could
+// hold streams (each with a 128-event buffer) forever.
+const sseAuthDeadline = 30 * time.Second
+
+// maxSSEConnections caps concurrent SSE streams process-wide. Per-user/IP
+// accounting lives in the hub; this is only a backstop so one anonymous
+// client cannot hold thousands of streams.
+const maxSSEConnections = 1024
+
+// sseActive counts live SSE streams for the maxSSEConnections backstop.
+var sseActive atomic.Int64
+
+// validConnectionID reports whether a client-chosen connection ID is safe to
+// register: 1-128 chars of [A-Za-z0-9._-]. UUIDs (what the frontend sends)
+// pass; separators and control characters do not.
+func validConnectionID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+
+	for i := range len(id) {
+		if !isConnectionIDChar(id[i]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// isConnectionIDChar reports whether c may appear in a client-chosen SSE
+// connection ID.
+func isConnectionIDChar(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z',
+		c >= 'A' && c <= 'Z',
+		c >= '0' && c <= '9',
+		c == '.' || c == '_' || c == '-':
+		return true
+	default:
+		return false
+	}
+}
+
+// rejectSSE answers an SSE open request with a JSON error before the stream
+// starts, matching the pre-migration validation shape.
+func rejectSSE(hctx huma.Context, status int, message string) {
+	hctx.SetHeader("Content-Type", "application/json")
+	hctx.SetStatus(status)
+	_, _ = fmt.Fprintf(hctx.BodyWriter(), `{"error":%q}`, message) //nolint:errcheck // best-effort: validation error before stream starts
+}
+
 // runSSE mirrors the existing handler.SSE behavior: register a connection,
 // write the connected event, then loop between heartbeats and hub events.
+//
+// The stream registers before authentication by design (the client
+// authenticates with sse-auth once the headers arrive), so an
+// unauthenticated stream is closed sseAuthDeadline after opening and the
+// total number of streams is capped by maxSSEConnections.
 func runSSE(ctx context.Context, hctx huma.Context, hub *sse.Hub, st *store.Store, svc *service.Service, cfg *config.Config, connectionID string) {
 	if connectionID == "" {
-		hctx.SetHeader("Content-Type", "application/json")
-		hctx.SetStatus(http.StatusBadRequest)
-		_, _ = fmt.Fprint(hctx.BodyWriter(), `{"error":"connectionId required"}`) //nolint:errcheck // best-effort: validation error before stream starts
+		rejectSSE(hctx, http.StatusBadRequest, "connectionId required")
+
 		return
 	}
 
 	if len(connectionID) > 128 {
-		hctx.SetHeader("Content-Type", "application/json")
-		hctx.SetStatus(http.StatusBadRequest)
-		_, _ = fmt.Fprint(hctx.BodyWriter(), `{"error":"connectionId too long"}`) //nolint:errcheck // best-effort: validation error before stream starts
+		rejectSSE(hctx, http.StatusBadRequest, "connectionId too long")
+
 		return
+	}
+
+	if !validConnectionID(connectionID) {
+		rejectSSE(hctx, http.StatusBadRequest, "invalid connectionId")
+
+		return
+	}
+
+	if hub == nil {
+		rejectSSE(hctx, http.StatusInternalServerError, "internal error")
+
+		return
+	}
+
+	if sseActive.Add(1) > maxSSEConnections {
+		sseActive.Add(-1)
+		rejectSSE(hctx, http.StatusTooManyRequests, "too many connections")
+
+		return
+	}
+
+	defer sseActive.Add(-1)
+
+	// Never evict an authenticated connection with an unauthenticated
+	// registration: connection IDs are client-chosen, so anyone could
+	// otherwise close somebody else's stream by reusing its ID.
+	if existing := hub.GetConnection(connectionID); existing != nil {
+		existing.Lock()
+		authorized := existing.Authorized
+		existing.Unlock()
+
+		if authorized {
+			rejectSSE(hctx, http.StatusConflict, "connection id in use")
+
+			return
+		}
 	}
 
 	writer := hctx.BodyWriter()
@@ -354,54 +472,58 @@ func runSSE(ctx context.Context, hctx huma.Context, hub *sse.Hub, st *store.Stor
 		return
 	}
 
-	hctx.SetHeader("Content-Type", "text/event-stream")
-	hctx.SetHeader("Cache-Control", "no-cache")
-	hctx.SetHeader("Connection", "keep-alive")
-	hctx.SetHeader("Access-Control-Allow-Origin", cfg.CORS.Origin)
-	hctx.SetStatus(http.StatusOK)
-
-	// Register the connection BEFORE writing the connected event (pre-migration
-	// parity): the client reacts to connected by calling /api/auth/sse-auth,
-	// which would 404 if the connection is not registered yet.
+	// Register the connection BEFORE the response headers are sent. The
+	// client authenticates the stream with a separate request as soon as the
+	// headers arrive, and that request 404s when the connection is not
+	// registered yet: a stream that stayed open but unauthorized would
+	// silently deliver no events.
 	conn := hub.Register(connectionID)
 	defer func() { //nolint:contextcheck // request context is cancelled by now, need fresh context.Background()
 		hub.Unregister(connectionID, conn)
 		conn.Lock()
 		uid := conn.UserID
+		sid := conn.SessionID
 		conn.Unlock()
 
-		if uid != "" && st.RemoveConnection(uid) {
+		if uid != "" && st != nil && svc != nil && st.RemoveConnectionForSession(uid, sid) {
 			svc.BroadcastUserStatus(context.Background(), uid, false)
 		}
 	}()
+
+	hctx.SetHeader("Content-Type", "text/event-stream")
+	hctx.SetHeader("Cache-Control", "no-cache")
+	hctx.SetHeader("Connection", "keep-alive")
+	// Same guard as corsMiddleware: a missing or malformed origin sets no
+	// header instead of an empty one.
+	if cfg != nil && (cfg.CORS.Origin == "*" || config.IsValidCORSOrigin(cfg.CORS.Origin)) {
+		hctx.SetHeader("Access-Control-Allow-Origin", cfg.CORS.Origin)
+	}
+	hctx.SetStatus(http.StatusOK)
 
 	writeEvent(writer, flusher, "connected", map[string]string{"status": "ok"})
 
 	heartbeat := time.NewTicker(sse.HeartbeatInterval)
 	defer heartbeat.Stop()
 
+	// An unauthenticated stream never becomes useful: close it even when the
+	// client just holds the connection open.
+	authDeadline := time.NewTimer(sseAuthDeadline)
+	defer authDeadline.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-heartbeat.C:
-			expired := false
-			warn := false
-
+		case <-authDeadline.C:
 			conn.Lock()
-			if conn.Authorized {
-				remaining := time.Until(conn.ExpiresAt)
-				if remaining <= 0 {
-					conn.Authorized = false
-					expired = true
-				} else if remaining <= cfg.Auth.TokenExpiryWarning && !conn.Warned {
-					conn.Warned = true
-					warn = true
-				}
-			}
-
-			expiresAt := conn.ExpiresAt
+			authorized := conn.Authorized
 			conn.Unlock()
+
+			if !authorized {
+				return
+			}
+		case <-heartbeat.C:
+			expired, warn, expiresAt := checkSSEHeartbeat(ctx, conn, st, cfg)
 
 			if expired {
 				writeEvent(writer, flusher, "token_expired", map[string]any{
@@ -417,24 +539,85 @@ func runSSE(ctx context.Context, hctx huma.Context, hub *sse.Hub, st *store.Stor
 				})
 			}
 
-			writeComment(writer, flusher, "heartbeat")
+			// A real event, not an SSE comment: comments are invisible to
+			// EventSource, so the browser cannot use them as a liveness
+			// signal for a half-open stream.
+			writeEvent(writer, flusher, "ping", map[string]any{})
 
 		case evt, ok := <-conn.Channel:
-			if !ok {
+			if !pumpSSEEvent(conn, writer, flusher, evt, ok) {
 				return
 			}
-
-			conn.Lock()
-			authorized := conn.Authorized
-			conn.Unlock()
-
-			if !authorized {
-				continue
-			}
-
-			writeEvent(writer, flusher, evt.Event, evt.Data)
 		}
 	}
+}
+
+// pumpSSEEvent delivers one hub event to an authorized stream. It reports
+// whether the loop continues: a closed channel ends the stream, an event for
+// an unauthorized connection is skipped.
+func pumpSSEEvent(conn *sse.Connection, w io.Writer, flusher http.Flusher, evt sse.Event, ok bool) bool {
+	if !ok {
+		return false
+	}
+
+	conn.Lock()
+	authorized := conn.Authorized
+	conn.Unlock()
+
+	if !authorized {
+		return true
+	}
+
+	writeEvent(w, flusher, evt.Event, evt.Data)
+
+	return true
+}
+
+// checkSSEHeartbeat processes one heartbeat tick for a stream: token-expiry
+// bookkeeping plus revalidation of the session token against the store.
+// Logout revokes the token in the store without touching the hub, so a
+// stream whose token stopped working is expired here instead of receiving
+// events until ExpiresAt.
+func checkSSEHeartbeat(ctx context.Context, conn *sse.Connection, st *store.Store, cfg *config.Config) (bool, bool, time.Time) {
+	var expired, warn bool
+
+	conn.Lock()
+	if conn.Authorized {
+		remaining := time.Until(conn.ExpiresAt)
+		if remaining <= 0 {
+			conn.Authorized = false
+			expired = true
+		} else if cfg != nil && remaining <= cfg.Auth.TokenExpiryWarning && !conn.Warned {
+			conn.Warned = true
+			warn = true
+		}
+	}
+
+	authorized := conn.Authorized
+	sessionID := conn.SessionID
+	expiresAt := conn.ExpiresAt
+	conn.Unlock()
+
+	if authorized && !expired && st != nil {
+		if sessionID != "" {
+			// The session is the source of truth: logout and per-device
+			// revocation invalidate the stream even when its recorded expiry
+			// is still in the future.
+			session, ok := st.GetSessionByID(ctx, sessionID)
+			if !ok || !session.Active(time.Now().UTC()) {
+				conn.Lock()
+				conn.Authorized = false
+				conn.Unlock()
+				expired = true
+			} else {
+				// A long-lived stream is activity too: keep last_seen_at
+				// fresh (the store throttles the write).
+				touchSession(ctx, st, sessionID)
+			}
+		}
+	}
+
+	return expired, warn, expiresAt
 }
 
 func writeEvent(w io.Writer, flusher http.Flusher, event string, data any) {
@@ -444,11 +627,6 @@ func writeEvent(w io.Writer, flusher http.Flusher, event string, data any) {
 	}
 
 	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, jsonData) //nolint:errcheck // best-effort: SSE writer
-	flusher.Flush()
-}
-
-func writeComment(w io.Writer, flusher http.Flusher, comment string) {
-	fmt.Fprintf(w, ": %s\n\n", comment) //nolint:errcheck // best-effort: SSE writer
 	flusher.Flush()
 }
 
@@ -489,10 +667,30 @@ func responseWriterFromContext(ctx context.Context) (http.ResponseWriter, bool) 
 }
 
 // requestStashMiddleware stores the raw request and writer in the context so
-// operations that need them (multipart upload) can retrieve them.
-func requestStashMiddleware(ctx huma.Context, next func(huma.Context)) {
-	r, w := humachi.Unwrap(ctx)
-	next(huma.WithValue(huma.WithValue(ctx, requestContextKey{}, r), responseWriterKey{}, w))
+// operations that need them (multipart upload) can retrieve them. It also
+// attaches the request metadata the moderation audit log records.
+func requestStashMiddleware(extractor *ratelimit.ClientIPExtractor) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		r, w := humachi.Unwrap(ctx)
+		ctx = huma.WithValue(huma.WithValue(ctx, requestContextKey{}, r), responseWriterKey{}, w)
+		ctx = huma.WithContext(ctx, service.WithAuditRequest(ctx.Context(), auditRequest(extractor, r)))
+		next(ctx)
+	}
+}
+
+// auditRequest derives the client address and user agent for the audit log.
+// The address goes through the shared extractor, so a trusted proxy's
+// X-Forwarded-For is honored and a spoofed one is not; without an extractor
+// the raw peer address is recorded.
+func auditRequest(extractor *ratelimit.ClientIPExtractor, r *http.Request) service.AuditRequest {
+	ip := r.RemoteAddr
+	if extractor != nil {
+		ip = extractor.ClientIP(r)
+	} else if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		ip = host
+	}
+
+	return service.AuditRequest{IP: ip, UserAgent: r.UserAgent()}
 }
 
 // FederatedAuthMiddleware verifies federation signature headers on operations
@@ -537,16 +735,35 @@ func FederatedAuthMiddleware(fm *federation.Manager) func(ctx huma.Context, next
 }
 
 // verifyFederatedRequest checks federation headers, timestamp tolerance, and
-// the request signature, capping the signature body at 10 MiB. It mirrors
+// the request signature, capping the signature body at 1 MiB. It mirrors
 // handler.VerifyFederatedRequest minus the response writing (the transport
 // owns the wire response). tooLarge reports a body over the cap so the caller
 // can answer 413 like the pre-migration transport.
 func verifyFederatedRequest(fm *federation.Manager, w http.ResponseWriter, r *http.Request) (bool, bool) {
+	// Without a federation manager (federation disabled) no inbound
+	// server-to-server request can verify: fail closed instead of panicking
+	// on a nil manager.
+	if fm == nil {
+		return false, false
+	}
 	serverDomain := r.Header.Get("X-Federation-Server")
 	signature := r.Header.Get("X-Federation-Signature")
 	timestampStr := r.Header.Get("X-Federation-Timestamp")
+	nonce := r.Header.Get(federation.NonceHeader)
 
-	if serverDomain == "" || signature == "" || timestampStr == "" {
+	if serverDomain == "" || signature == "" || timestampStr == "" || nonce == "" {
+		return false, false
+	}
+
+	// A missing header means the pre-versioning protocol (v1), which this
+	// server no longer speaks. Refuse it explicitly rather than accepting a
+	// payload it cannot read.
+	version := r.Header.Get(federation.ProtocolHeader)
+	if version == "" {
+		version = "1"
+	}
+	parsed, err := strconv.Atoi(version)
+	if err != nil || parsed != federation.CurrentProtocolVersion {
 		return false, false
 	}
 
@@ -573,7 +790,7 @@ func verifyFederatedRequest(fm *federation.Manager, w http.ResponseWriter, r *ht
 
 	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
-	if !fm.Verify(r.Context(), serverDomain, signature, r.Method, r.URL.RequestURI(), bodyBytes, timestamp) {
+	if !fm.Verify(r.Context(), serverDomain, signature, r.Method, r.URL.RequestURI(), bodyBytes, timestamp, nonce) {
 		return false, false
 	}
 
@@ -590,4 +807,31 @@ func federatedServerFromContext(ctx context.Context) string {
 	}
 
 	return ""
+}
+
+// The fedPost/fedPatch/fedDelete helpers fan out fire-and-forget federation
+// requests. A nil client (federation disabled, e.g. in tests) is a no-op
+// instead of a panic; an empty server is skipped like the client itself does.
+func fedPost(ctx context.Context, c *federation.Client, server, path string, body any) {
+	if c == nil || server == "" {
+		return
+	}
+
+	c.Post(ctx, server, path, body)
+}
+
+func fedPatch(ctx context.Context, c *federation.Client, server, path string, body any) {
+	if c == nil || server == "" {
+		return
+	}
+
+	c.Patch(ctx, server, path, body)
+}
+
+func fedDelete(ctx context.Context, c *federation.Client, server, path string) {
+	if c == nil || server == "" {
+		return
+	}
+
+	c.Delete(ctx, server, path)
 }

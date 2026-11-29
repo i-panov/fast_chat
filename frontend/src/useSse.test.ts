@@ -99,7 +99,7 @@ describe("useSse", () => {
 		expect(mockSseAuth()).toHaveBeenCalledWith(connectionId, "tok");
 	});
 
-	it("dispatches parsed JSON events", () => {
+	it("dispatches parsed JSON events", async () => {
 		const onEvent = vi.fn();
 		renderHook(() => useSse("tok", onEvent));
 
@@ -107,9 +107,63 @@ describe("useSse", () => {
 			lastSource().emit("new_message", { id: "m1" });
 			lastSource().emitRaw("typing", "not-json{");
 		});
+		// The serialized dispatch runs on microtasks (fake timers stay
+		// untouched): drain the queue and assert the settled calls.
+		await act(async () => {});
 
 		expect(onEvent).toHaveBeenCalledTimes(1);
 		expect(onEvent).toHaveBeenCalledWith("new_message", { id: "m1" });
+	});
+
+	it("dispatches token lifecycle events", async () => {
+		const onEvent = vi.fn();
+		renderHook(() => useSse("tok", onEvent));
+
+		act(() => {
+			lastSource().emit("token_expiring", { expiresIn: 60 });
+			lastSource().emit("token_expired", {});
+		});
+		await act(async () => {});
+
+		expect(onEvent).toHaveBeenCalledWith("token_expiring", {
+			expiresIn: 60,
+		});
+		expect(onEvent).toHaveBeenCalledWith("token_expired", {});
+	});
+
+	it("dispatches data events strictly in arrival order", async () => {
+		const order: string[] = [];
+		const onEvent = vi.fn((event: string) => {
+			order.push(event);
+		});
+		renderHook(() => useSse("tok", onEvent));
+
+		act(() => {
+			lastSource().emit("new_message", { id: "m1" });
+			lastSource().emit("message_deleted", { messageId: "m1" });
+		});
+		await act(async () => {});
+
+		expect(onEvent).toHaveBeenCalledTimes(2);
+		expect(order).toEqual(["new_message", "message_deleted"]);
+	});
+
+	it("uses a fresh connectionId when the token changes", () => {
+		const { rerender } = renderHook(({ token }) => useSse(token, vi.fn()), {
+			initialProps: { token: "t1" },
+		});
+		const firstId = new URL(lastSource().url, "http://x").searchParams.get(
+			"connectionId",
+		);
+
+		rerender({ token: "t2" });
+		const secondId = new URL(lastSource().url, "http://x").searchParams.get(
+			"connectionId",
+		);
+
+		expect(firstId).toBeTruthy();
+		expect(secondId).toBeTruthy();
+		expect(secondId).not.toBe(firstId);
 	});
 
 	it("emits connected and resets the backoff", () => {
@@ -235,7 +289,9 @@ describe("useSse", () => {
 		expect(onEvent).not.toHaveBeenCalled();
 	});
 
-	it("keeps the stream when auth fails", async () => {
+	// A stream that is open but not authenticated delivers nothing and
+	// reports no error, so the authentication has to be retried here.
+	it("retries the authentication when the first attempt fails", async () => {
 		mockSseAuth().mockRejectedValueOnce(new Error("down"));
 		const onEvent = vi.fn();
 		renderHook(() => useSse("tok", onEvent));
@@ -243,9 +299,110 @@ describe("useSse", () => {
 		act(() => {
 			lastSource().onopen?.();
 		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(250);
+		});
+
+		expect(mockSseAuth()).toHaveBeenCalledTimes(2);
+		expect(MockEventSource.instances).toHaveLength(1);
+		expect(onEvent).not.toHaveBeenCalled();
+	});
+
+	it("closes the stream when the authentication keeps failing", async () => {
+		mockSseAuth().mockRejectedValue(new Error("down"));
+		const onEvent = vi.fn();
+		renderHook(() => useSse("tok", onEvent));
+
+		const source = lastSource();
+		act(() => {
+			source.onopen?.();
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(4000);
+		});
+
+		expect(source.closed).toBe(true);
+		expect(onEvent).toHaveBeenCalledWith("sse_closed", null);
+	});
+
+	it("does not retry an expired session", async () => {
+		mockSseAuth().mockRejectedValue(new Error("unauthorized"));
+		const onEvent = vi.fn();
+		renderHook(() => useSse("tok", onEvent));
+
+		act(() => {
+			lastSource().onopen?.();
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(4000);
+		});
+
+		expect(mockSseAuth()).toHaveBeenCalledTimes(1);
+	});
+
+	it("stops the stream for good on the per-account connection cap", async () => {
+		mockSseAuth().mockRejectedValue(
+			Object.assign(new Error("http 429: too many open connections"), {
+				status: 429,
+				code: "sse_limit",
+			}),
+		);
+		const onEvent = vi.fn();
+		renderHook(() => useSse("tok", onEvent));
+
+		act(() => {
+			lastSource().onopen?.();
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(100);
+		});
+
+		expect(onEvent).toHaveBeenCalledWith("sse_limit", null);
+		expect(onEvent).not.toHaveBeenCalledWith("sse_closed", null);
+
+		act(() => {
+			vi.advanceTimersByTime(120_000);
+		});
+		expect(MockEventSource.instances).toHaveLength(1);
+	});
+
+	it("reconnects with backoff on the sse-auth rate limit", async () => {
+		// 60 requests per minute per IP: transient, unlike the per-account cap.
+		mockSseAuth().mockRejectedValue(
+			Object.assign(new Error("http 429: too many requests"), { status: 429 }),
+		);
+		const onEvent = vi.fn();
+		renderHook(() => useSse("tok", onEvent));
+
+		act(() => {
+			lastSource().onopen?.();
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(100);
+		});
+
+		expect(onEvent).not.toHaveBeenCalledWith("sse_limit", null);
+		expect(onEvent).toHaveBeenCalledWith("sse_closed", null);
+
+		act(() => {
+			vi.advanceTimersByTime(31_000);
+		});
+		expect(MockEventSource.instances).toHaveLength(2);
+	});
+
+	it("drops events queued by the previous account after a token switch", async () => {
+		const onEvent = vi.fn();
+		const { rerender } = renderHook(({ token }) => useSse(token, onEvent), {
+			initialProps: { token: "t1" },
+		});
+		const previous = lastSource();
+		previous.emit("new_message", { id: "m1" });
+
+		// The new account reopens the stream: the event queued by the old
+		// socket must not run against the new account's database.
+		rerender({ token: "t2" });
 		await act(async () => {});
 
-		expect(MockEventSource.instances).toHaveLength(1);
 		expect(onEvent).not.toHaveBeenCalled();
 	});
 

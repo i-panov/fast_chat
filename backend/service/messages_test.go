@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -62,6 +64,18 @@ func TestParseLocationPatch(t *testing.T) {
 	if _, _, err := parseLocationPatch(json.RawMessage(`{bad`)); !errors.Is(err, ErrInvalidCoordinates) {
 		t.Fatalf("malformed: expected ErrInvalidCoordinates, got %v", err)
 	}
+
+	// Explicit nulls decode to zero without an error from encoding/json,
+	// which would pin the message to (0,0).
+	for _, raw := range []string{
+		`{"lat":null,"lng":37.6}`,
+		`{"lat":55.7,"lng":null}`,
+		`{"lat":null,"lng":null}`,
+	} {
+		if _, _, err := parseLocationPatch(json.RawMessage(raw)); !errors.Is(err, ErrInvalidCoordinates) {
+			t.Fatalf("%s: expected ErrInvalidCoordinates, got %v", raw, err)
+		}
+	}
 }
 
 // newHubbedTestService returns a service with a live SSE hub so a test can
@@ -75,6 +89,7 @@ func newHubbedTestService(t *testing.T) (*Service, *sse.Hub) {
 	t.Cleanup(hub.Close)
 
 	svc.hub = hub
+	svc.events = hub
 
 	return svc, hub
 }
@@ -87,7 +102,7 @@ func subscribe(t *testing.T, hub *sse.Hub, userID string) chan sse.Event {
 	connID := "conn-" + userID
 	hub.Register(connID)
 
-	if err := hub.Authenticate(connID, userID, "token", time.Now().Add(time.Hour)); err != nil {
+	if err := hub.AuthenticateSession(connID, userID, "", time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("Authenticate(%s): %v", userID, err)
 	}
 
@@ -205,5 +220,32 @@ func TestSendMessageRejectsIDUsedByAnotherChat(t *testing.T) {
 	_, err = svc.SendMessage(ctx, chatTwo, "", alice, "alice", &SendMessageInput{ID: "shared-id", Text: "in chat two"})
 	if !errors.Is(err, store.ErrMessageIDConflict) {
 		t.Fatalf("err = %v, want store.ErrMessageIDConflict", err)
+	}
+}
+
+func TestValidateEncryptedPayloadV3(t *testing.T) {
+	nonce := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 24))
+	easyBox := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 48))
+	senderKey := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32))
+	identityKey := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{4}, 32))
+	identitySig := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{5}, 64))
+	envelopes := `[{"keyId":"u1","keyVersion":1,"box":"` + easyBox + `","nonce":"` + nonce + `"}]`
+
+	valid := `{"v":3,"nonce":"` + nonce + `","senderKey":"` + senderKey +
+		`","identityKey":"` + identityKey + `","identitySig":"` + identitySig +
+		`","envelopes":` + envelopes + `}`
+	if err := ValidateEncryptedPayload(true, valid); err != nil {
+		t.Fatalf("valid v3 payload rejected: %v", err)
+	}
+
+	withoutIdentity := `{"v":3,"nonce":"` + nonce + `","senderKey":"` + senderKey +
+		`","envelopes":` + envelopes + `}`
+	if err := ValidateEncryptedPayload(true, withoutIdentity); err == nil {
+		t.Fatal("v3 payload without identity was accepted")
+	}
+
+	v1 := `{"v":1,"nonce":"` + nonce + `","envelopes":` + envelopes + `}`
+	if !errors.Is(ValidateEncryptedPayload(true, v1), ErrUnsupportedPayloadVersion) {
+		t.Fatal("legacy payload must be rejected")
 	}
 }

@@ -1,14 +1,26 @@
-import { useCallback, useEffect, useState } from "react";
-import { refreshToken } from "../api.ts";
-import { ensureAccountKeys, RecoveryRequiredError } from "../e2ee/keys.ts";
+/* eslint-disable max-lines -- the page hook composes chat list, composer, threads and calls; decomposition is a tracked follow-up. */
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CallManager } from "../calls/callManager.ts";
+import { decryptFileStream } from "../e2ee/file-crypto.ts";
+import {
+	ensureAccountKeys,
+	KeyBackupCheckFailedError,
+	LocalLockRequiredError,
+	NewKeyConfirmationRequiredError,
+	RecoveryRequiredError,
+	StaleKeyStateError,
+} from "../e2ee/keys.ts";
+import i18n from "../i18n.ts";
 import {
 	retryFailedOps,
 	scheduleSync,
 	setTokenProvider,
 } from "../sync/syncEngine.ts";
-import type { TypingPayload } from "../types/api.ts";
+import type { Message, PendingFile, TypingPayload } from "../types/api.ts";
 import type { ChatPageState } from "../types/chat.ts";
 import { useAuth } from "../useAuth";
+import { emitNotification } from "../utils/notify.ts";
+import { useCall } from "./useCall.ts";
 import { useChatList } from "./useChatList";
 import { useChatSubmit } from "./useChatSubmit";
 import { useGroupSettings } from "./useGroupSettings";
@@ -27,27 +39,33 @@ import { useTyping } from "./useTyping";
 
 interface ChatLifecycleDeps {
 	token: string | undefined;
-	knownThreadIdsRef: React.MutableRefObject<Set<string>>;
+	userId: string | undefined;
 	addTypingUser: (payload: TypingPayload) => void;
 	clearTyping: (chatId: string, userId: string) => void;
-	updateAccountToken: (
+	refreshAccountToken: (
+		userId: string,
 		oldToken: string,
-		newToken: string,
-		newExpiresAt: string,
-	) => void;
-	logout: () => void;
+	) => Promise<{ token: string; expiresAt: string }>;
+	sessionExpired: () => void;
+	// callManager receives the signaling events of the call domain.
+	callManager?: CallManager;
 }
 
 function useChatLifecycle({
 	token,
-	knownThreadIdsRef,
+	userId,
 	addTypingUser,
 	clearTyping,
-	updateAccountToken,
-	logout,
+	refreshAccountToken,
+	sessionExpired,
+	callManager,
 }: ChatLifecycleDeps) {
 	useEffect(() => {
 		setTokenProvider(() => token ?? null);
+		// Logout/unmount must stop later ticks from using a token that no
+		// longer belongs to an account; otherwise a pending sync can write
+		// the signed-out history into the shared pre-account database.
+		return () => setTokenProvider(() => null);
 	}, [token]);
 
 	// E2E: make sure the account has a key pair and its public key is
@@ -55,9 +73,20 @@ function useChatLifecycle({
 	useEffect(() => {
 		if (token === undefined) return;
 		void ensureAccountKeys(token).catch((err) => {
-			// Recovery is surfaced by the UI via the recovery-needed event;
-			// not a fatal error worth logging as a failure.
-			if (err instanceof RecoveryRequiredError) return;
+			if (err instanceof KeyBackupCheckFailedError) {
+				emitNotification(i18n.t("error.backupCheckFailed"));
+				return;
+			}
+			// Expected key states are surfaced by the UI through their events;
+			// they are not failures worth logging.
+			if (
+				err instanceof RecoveryRequiredError ||
+				err instanceof LocalLockRequiredError ||
+				err instanceof NewKeyConfirmationRequiredError ||
+				err instanceof StaleKeyStateError
+			) {
+				return;
+			}
 			console.error("E2E key generation failed:", err);
 		});
 	}, [token]);
@@ -69,31 +98,38 @@ function useChatLifecycle({
 
 	useSseEvents({
 		token: token ?? "",
-		knownThreadIdsRef,
+		userId,
 		addTypingUser,
 		clearTyping,
 		onTokenExpiring: async (currentToken: string) => {
+			if (userId === undefined) {
+				sessionExpired();
+				return;
+			}
 			try {
-				const { token: newToken, expiresAt } = await refreshToken(currentToken);
-				updateAccountToken(currentToken, newToken, expiresAt);
-			} catch {
-				logout();
+				await refreshAccountToken(userId, currentToken);
+			} catch (err) {
+				// A 401 already went through the unauthorized handler, which
+				// dropped the token. A transient failure must not erase local
+				// data or force a logout; the next request retries or 401s.
+				if (err instanceof Error && err.message === "unauthorized") {
+					sessionExpired();
+				}
 			}
 		},
 		onTokenExpired: () => {
-			logout();
+			// The session is dead, but the account database and its E2EE key
+			// stay: a fresh login on this device must be able to resume.
+			sessionExpired();
 		},
+		callManager,
 	});
 }
 
 interface ChatActionsDeps {
 	activeChatId: string | null;
 	removeFile: (id: string) => void;
-	clearEditing: () => void;
-	setInputText: (text: string) => void;
-	clearAllPendingFiles: () => void;
-	clearPendingLocation: () => void;
-	clearReply: () => void;
+	cancelEdit: () => void;
 	deleteMessage: (
 		chatId: string,
 		messageId: string,
@@ -109,11 +145,7 @@ interface ChatActionsDeps {
 function useChatActions({
 	activeChatId,
 	removeFile,
-	clearEditing,
-	setInputText,
-	clearAllPendingFiles,
-	clearPendingLocation,
-	clearReply,
+	cancelEdit,
 	deleteMessage,
 	retryMessage,
 }: ChatActionsDeps) {
@@ -125,18 +157,8 @@ function useChatActions({
 	);
 
 	const handleCancelEdit = useCallback(() => {
-		clearEditing();
-		setInputText("");
-		clearAllPendingFiles();
-		clearPendingLocation();
-		clearReply();
-	}, [
-		clearEditing,
-		setInputText,
-		clearAllPendingFiles,
-		clearPendingLocation,
-		clearReply,
-	]);
+		cancelEdit();
+	}, [cancelEdit]);
 
 	const handleDeleteThreadMessage = useCallback(
 		(threadId: string, messageId: string) => {
@@ -186,10 +208,53 @@ interface ChatPageStateParts {
 	editor: ReturnType<typeof useMessageEditor>;
 	groups: ReturnType<typeof useGroupSettings>;
 	actions: ReturnType<typeof useChatActions>;
+	call: ReturnType<typeof useCall>;
 	status: {
 		isOnline: ChatPageState["isOnline"];
 		syncState: ChatPageState["syncState"];
 	};
+}
+
+// forwardAttachments downloads each attachment, decrypts it when the source
+// message carried a key, and returns a pending file ready for the normal
+// encrypted upload path. The caller revokes the blob URLs after send.
+async function forwardAttachments(
+	message: Message,
+	token: string | undefined,
+): Promise<PendingFile[]> {
+	const out: PendingFile[] = [];
+	for (const file of message.files ?? []) {
+		const key =
+			(file.hash !== undefined ? message.fileKeys?.[file.hash] : undefined) ??
+			message.fileKeys?.[file.id];
+		const headers: Record<string, string> = {};
+		if (token !== undefined) headers.Authorization = `Bearer ${token}`;
+		const response = await fetch(file.url, { headers });
+		if (!response.ok) throw new Error(`forward fetch ${response.status}`);
+		const blob = await response.blob();
+		let plain = blob;
+		if (key !== undefined) {
+			const plainBytes = await decryptFileStream(
+				new Uint8Array(await blob.arrayBuffer()),
+				key,
+			);
+			plain = new Blob([plainBytes as unknown as ArrayBuffer], {
+				type: file.mimeType,
+			});
+		}
+		const local = new File([plain], file.originalName, { type: file.mimeType });
+		out.push({
+			id: crypto.randomUUID(),
+			file: local,
+			blobUrl: URL.createObjectURL(plain),
+			originalName: file.originalName,
+			size: plain.size,
+			mimeType: file.mimeType,
+			fileType: file.fileType,
+			encrypted: true,
+		});
+	}
+	return out;
 }
 
 function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
@@ -231,8 +296,43 @@ function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 		handleSearchChange: parts.search.handleSearchChange,
 		pendingChatWith: parts.search.pendingChatWith,
 		pendingChatNick: parts.search.pendingChatNick,
+		pendingChatIsBot: parts.search.pendingChatIsBot,
 		selectPendingChat: parts.search.selectPendingChat,
+		cancelPendingChat: parts.search.clearPendingChat,
 		handleDeleteMessage: parts.sender.deleteMessage,
+		handleForwardMessage: async (targetChatId, message) => {
+			if (message.undecryptable === true) return false;
+			if (
+				message.text.trim() === "" &&
+				(message.files ?? []).length === 0 &&
+				message.location === undefined
+			) {
+				return false;
+			}
+			const token = parts.account.activeAccount?.token;
+			let pendingFiles: PendingFile[] = [];
+			let stored = false;
+			try {
+				pendingFiles = await forwardAttachments(message, token);
+				stored = await parts.sender.sendMessage({
+					chatId: targetChatId,
+					text: message.text,
+					location: message.location,
+					pendingFiles,
+				});
+				return stored;
+			} catch {
+				return false;
+			} finally {
+				// A stored row renders the forwarded photo from these previews
+				// until the server copy replaces it; the row owns them then.
+				if (!stored) {
+					for (const file of pendingFiles) {
+						URL.revokeObjectURL(file.blobUrl);
+					}
+				}
+			}
+		},
 		editingMessage: parts.editor.editingMessage,
 		handleStartEdit: parts.editor.handleStartEdit,
 		handleCancelEdit: parts.actions.handleCancelEdit,
@@ -247,29 +347,86 @@ function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 		handleRetryThreadMessage: parts.actions.handleRetryThreadMessage,
 		...parts.location,
 		...parts.groups,
+		call: parts.call.state,
+		startCall: parts.call.start,
+		acceptCall: parts.call.accept,
+		rejectCall: parts.call.reject,
+		hangupCall: parts.call.hangup,
+		toggleCallMute: parts.call.toggleMute,
+		toggleCallCamera: parts.call.toggleCamera,
+		dismissCall: parts.call.dismiss,
 		isOnline: parts.status.isOnline,
 		syncState: parts.status.syncState,
 	};
 }
 
+// Cap for per-conversation input drafts kept in memory.
+const MAX_DRAFTS = 50;
+
 export function useChatPage(): ChatPageState {
-	const { activeAccount, logout, updateAccountToken } = useAuth();
+	const { activeAccount, logout, sessionExpired, refreshAccountToken } =
+		useAuth();
 	const user = activeAccount?.user ?? null;
 	const token = activeAccount?.token;
 	const { config } = useServerConfig(token);
-
 	const [switcherOpen, setSwitcherOpen] = useState(false);
-	const [inputText, setInputText] = useState("");
+	const [inputText, setInputTextState] = useState("");
+	// Per-chat/per-account (+thread) drafts so switching chats or accounts
+	// neither loses text nor leaks it into another conversation. Every
+	// keystroke is written through to the map, so switching only loads.
+	const [drafts, setDrafts] = useState<Record<string, string>>({});
+	// User search feeds the composer key (pending chat): the draft of an
+	// active conversation must not leak into a new private chat.
+	const search = useMessageSearch(token);
 
 	const chatList = useChatList({ token });
 	const messages = useMessages({ token, chatId: chatList.activeChatId });
 	const threads = useThreads({ token, chatId: chatList.activeChatId });
+	// A thread belongs to exactly one chat. After switching chats the old id
+	// may still be in state while its thread record is gone; using it would
+	// address a thread of another chat and lose the message server-side.
+	const activeThreadId =
+		threads.activeThread !== null &&
+		threads.activeThread.chatId === chatList.activeChatId
+			? threads.activeThreadId
+			: null;
+	const draftKey = `${user?.id ?? "anon"}::${chatList.activeChatId ?? "none"}::${activeThreadId ?? "main"}::${search.pendingChatWith ?? ""}`;
+	// Load the stored draft only when switching conversations. Keystrokes go
+	// through setInputText (which writes both the field and the map), so
+	// re-running on every drafts change would redo the same setState on
+	// each keystroke. The closure holds the drafts of the render that
+	// changed the key, which is exactly the current map at switch time.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the draft map is read only on a conversation switch, see above
+	useEffect(() => {
+		setInputTextState(drafts[draftKey] ?? "");
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [draftKey]);
+	const setInputText = useCallback(
+		(value: string) => {
+			setInputTextState(value);
+			setDrafts((prev) => {
+				if (prev[draftKey] === value) return prev;
+				const next = { ...prev, [draftKey]: value };
+				// Bound memory: drop the oldest entries past the cap.
+				const keys = Object.keys(next);
+				if (keys.length > MAX_DRAFTS) {
+					for (const k of keys.slice(0, keys.length - MAX_DRAFTS)) {
+						delete next[k];
+					}
+				}
+				return next;
+			});
+		},
+		[draftKey],
+	);
 	const typing = useTyping({ token });
 	const pendingFiles = usePendingFiles();
-	const sender = useMessageSender({ token: token ?? "" });
+	const sender = useMessageSender({ token });
 	const location = useLocationPicker();
-	const search = useMessageSearch(token);
-	const editor = useMessageEditor(messages.messages);
+	const editor = useMessageEditor(
+		messages.messages,
+		threads.activeThreadMessages,
+	);
 	const groups = useGroupSettings({
 		token,
 		userId: user?.id,
@@ -277,16 +434,92 @@ export function useChatPage(): ChatPageState {
 		selectChat: chatList.selectChat,
 	});
 
+	// Attachments, the picked location, the reply target and the edit target
+	// are conversation state, not page state. Keeping them across a switch
+	// sends one conversation's private content to another. A ref compares the
+	// conversation key after every render; the alternative (a dependency
+	// array with draftKey) cannot express "run only when this key changes"
+	// without also re-running on every callback identity change.
+	const conversationRef = useRef(draftKey);
+	useEffect(() => {
+		if (conversationRef.current === draftKey) return;
+		conversationRef.current = draftKey;
+		editor.clearEditing();
+		editor.clearReply();
+		pendingFiles.clearAllPendingFiles();
+		location.clearPendingLocation();
+	});
+
+	// Entering edit mode replaces the composer draft with the message text.
+	// The draft (text and reply target) is kept so cancelling the edit brings
+	// it back instead of wiping what the user was writing.
+	const editDraft = useRef<{
+		text: string;
+		reply: typeof editor.replyToMessage;
+	} | null>(null);
+	const { handleStartEdit: startEditingMessage, clearReply: clearReplyTarget } =
+		editor;
+	const startEdit = useCallback(
+		(...args: Parameters<typeof startEditingMessage>) => {
+			const text = args[2];
+			if (editor.editingMessage === null) {
+				editDraft.current = {
+					text: inputText,
+					reply: editor.replyToMessage,
+				};
+			}
+			startEditingMessage(...args);
+			clearReplyTarget();
+			setInputText(text);
+		},
+		[
+			editor.editingMessage,
+			editor.replyToMessage,
+			inputText,
+			startEditingMessage,
+			clearReplyTarget,
+			setInputText,
+		],
+	);
+
+	const restoreEditDraft = useCallback(() => {
+		const draft = editDraft.current;
+		editDraft.current = null;
+		editor.clearEditing();
+		setInputText(draft?.text ?? "");
+		if (draft?.reply !== null && draft?.reply !== undefined) {
+			editor.setReplyToMessage(draft.reply);
+		}
+		// Attachments and the picked location belong to the draft, not to the
+		// edit: they stay attached while the edit text is discarded.
+	}, [editor, setInputText]);
+
+	// A user picked from the search becomes a pending chat. It owns the
+	// composer from now on: an open thread or an edit of the current chat must
+	// not receive (or silently swallow) the first message meant for the new
+	// contact.
+	const selectPendingChat = useCallback(
+		(...args: Parameters<typeof search.selectPendingChat>) => {
+			search.selectPendingChat(...args);
+			threads.closeThread();
+			editor.clearEditing();
+			editor.clearReply();
+		},
+		[search, threads, editor],
+	);
+
 	const isOnline = useNetworkStatus();
 	const syncState = useSyncStatus();
+	const call = useCall(token, user?.id);
 
 	useChatLifecycle({
 		token,
-		knownThreadIdsRef: threads.knownThreadIdsRef,
+		userId: user?.id,
 		addTypingUser: typing.addTypingUser,
 		clearTyping: typing.clearTyping,
-		updateAccountToken,
-		logout,
+		refreshAccountToken,
+		sessionExpired,
+		callManager: call.manager ?? undefined,
 	});
 
 	const {
@@ -297,11 +530,7 @@ export function useChatPage(): ChatPageState {
 	} = useChatActions({
 		activeChatId: chatList.activeChatId,
 		removeFile: pendingFiles.handleRemoveFile,
-		clearEditing: editor.clearEditing,
-		setInputText,
-		clearAllPendingFiles: pendingFiles.clearAllPendingFiles,
-		clearPendingLocation: location.clearPendingLocation,
-		clearReply: editor.clearReply,
+		cancelEdit: restoreEditDraft,
 		deleteMessage: sender.deleteMessage,
 		retryMessage: sender.retryMessage,
 	});
@@ -320,14 +549,15 @@ export function useChatPage(): ChatPageState {
 		pendingLocation: location.pendingLocation,
 		editingMessage: editor.editingMessage,
 		pendingChatWith: search.pendingChatWith,
+		pendingChatIsBot: search.pendingChatIsBot,
 		activeChatId: chatList.activeChatId,
-		activeThreadId: threads.activeThreadId,
+		activeThreadId,
 		replyToMessage: editor.replyToMessage,
 		sendMessage: sender.sendMessage,
 		editMessage: sender.editMessage,
 		selectChat: chatList.selectChat,
 		closeThread: threads.closeThread,
-		clearAllPendingFiles: pendingFiles.clearAllPendingFiles,
+		removePendingFiles: pendingFiles.removePendingFiles,
 		clearEditing: editor.clearEditing,
 		clearPendingChat: search.clearPendingChat,
 		clearReply: editor.clearReply,
@@ -335,6 +565,9 @@ export function useChatPage(): ChatPageState {
 		setInputText,
 	});
 
+	// The returned handlers read the edit-draft ref only from event handlers;
+	// the compiler cannot prove that across the state object boundary.
+	// eslint-disable-next-line react-hooks/refs
 	return buildChatPageState({
 		account: { activeAccount: activeAccount ?? null, user, logout },
 		ui: {
@@ -348,15 +581,16 @@ export function useChatPage(): ChatPageState {
 		},
 		chatList,
 		messages,
-		threads,
+		threads: { ...threads, activeThreadId },
 		typing,
 		pendingFiles,
 		sender,
 		location,
-		search,
-		editor,
+		search: { ...search, selectPendingChat },
+		editor: { ...editor, handleStartEdit: startEdit },
 		groups,
 		actions,
+		call,
 		status: { isOnline, syncState },
 	});
 }
