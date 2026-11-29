@@ -11,14 +11,21 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fast_chat/model"
 	"fast_chat/sse"
+	"fast_chat/store"
 )
 
 const (
 	groupNameField  = "name"
 	groupNameMaxLen = 60
+	chatTypeGroup   = "group"
+	// MaxGroupMembers bounds one request's work: every member costs a
+	// block check and a lookup, so an unbounded memberIDs list would tie up
+	// the small SQLite pool for the whole edit of a 1MB body.
+	MaxGroupMembers = 1000
 )
 
 // Realtime event names and event payload keys shared across the chat domain.
@@ -47,6 +54,8 @@ var (
 	ErrChatWithSelf     = errors.New("cannot chat with yourself")
 	ErrUserNotFound     = errors.New("user not found")
 	ErrGroupNameInvalid = errors.New("group name must be 1-60 characters")
+	ErrDeleteGroupChat  = errors.New("group chats are deleted for everyone")
+	ErrDeleteSelfChat   = errors.New("the favorites chat cannot be deleted")
 	ErrTooManyMembers   = errors.New("too many members")
 	ErrGroupRemoteMemb  = errors.New("group chat members must be on the same server")
 	ErrUserIDRequired   = errors.New("userId required")
@@ -112,7 +121,8 @@ func (s *Service) Chat(ctx context.Context, chatID string) (*model.Chat, error) 
 
 // EnrichChatFromNicks builds a ChatView, resolving avatar URL, member nicks
 // and online status from the store. When nicks is non-nil it is used as a
-// ready-made nick lookup (skipping per-member DB queries).
+// ready-made nick lookup; the member profiles themselves are loaded in one
+// batched query, not per member.
 func (s *Service) EnrichChatFromNicks(ctx context.Context, chat *model.Chat, nicks map[string]string) ChatView {
 	view := ChatView{
 		ID:                chat.ID,
@@ -141,25 +151,28 @@ func (s *Service) EnrichChatFromNicks(ctx context.Context, chat *model.Chat, nic
 		view.PinnedMessageIDs = ids
 	}
 
+	users := s.store.GetUsersFullByIDs(ctx, chat.Members)
+
 	for _, member := range chat.Members {
 		nick, ok := nicks[member]
+		profile := users[member]
 		avatarURL := ""
-		if u, found := s.store.GetUserByID(ctx, member); found {
+		if profile != nil {
 			if !ok {
-				nick = u.Username
+				nick = profile.Username
 			}
-			if u.AvatarFileID != "" {
-				avatarURL = "/api/files/" + u.AvatarFileID
+			if profile.AvatarFileID != "" {
+				avatarURL = "/api/files/" + profile.AvatarFileID
 			}
 		} else if !ok {
 			nick = member
 		}
 
 		memberView := MemberView{ID: member, Nick: nick, Online: s.store.IsOnline(member), AvatarURL: avatarURL}
-		if u, found := s.store.GetUserByID(ctx, member); found {
-			memberView.Username = u.Username
-			memberView.DisplayName = u.DisplayName
-			memberView.IsBot = u.IsBot
+		if profile != nil {
+			memberView.Username = profile.Username
+			memberView.DisplayName = profile.DisplayName
+			memberView.IsBot = profile.IsBot
 		}
 		view.Members = append(view.Members, memberView)
 	}
@@ -172,9 +185,52 @@ func (s *Service) EnrichChat(ctx context.Context, c *model.Chat) ChatView {
 	return s.EnrichChatFromNicks(ctx, c, nil)
 }
 
+// ChatViewFor builds the view a specific user may see: the enriched chat with
+// the presence of a blocked private peer masked. The profile itself stays —
+// the chat row still has to render — but online state is a live channel a
+// block must close, or the blocker keeps leaking activity to the blocked user.
+func (s *Service) ChatViewFor(ctx context.Context, c *model.Chat, viewerID string) ChatView {
+	view := s.EnrichChat(ctx, c)
+	s.maskBlockedPeerPresence(ctx, &view, viewerID)
+
+	return view
+}
+
+func (s *Service) maskBlockedPeerPresence(ctx context.Context, view *ChatView, viewerID string) {
+	if viewerID == "" || view.Type != callChatTypePrivate {
+		return
+	}
+
+	for idx := range view.Members {
+		if view.Members[idx].ID == viewerID {
+			continue
+		}
+
+		if s.IsBlockedBetween(ctx, viewerID, view.Members[idx].ID) {
+			view.Members[idx].Online = false
+		}
+	}
+}
+
 // GetChats returns the enriched views of all chats a user belongs to.
 func (s *Service) GetChats(ctx context.Context, userID string) []ChatView {
-	chats := s.store.GetUserChats(ctx, userID)
+	views, err := s.GetChatsE(ctx, userID)
+	if err != nil {
+		log().Warn("failed to list the chats", "userID", userID, "err", err)
+
+		return []ChatView{}
+	}
+
+	return views
+}
+
+// GetChatsE reports a storage failure instead of answering with an empty list:
+// for the client "no chats" and "the query failed" must not look the same.
+func (s *Service) GetChatsE(ctx context.Context, userID string) ([]ChatView, error) {
+	chats, err := s.store.GetUserChatsE(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 
 	_, memberIDs := collectChatAndMemberIDs(chats)
 
@@ -182,29 +238,39 @@ func (s *Service) GetChats(ctx context.Context, userID string) []ChatView {
 
 	out := make([]ChatView, 0, len(chats))
 	for _, c := range chats {
-		out = append(out, s.EnrichChatFromNicks(ctx, c, nicks))
+		view := s.EnrichChatFromNicks(ctx, c, nicks)
+		s.maskBlockedPeerPresence(ctx, &view, userID)
+		out = append(out, view)
 	}
 
-	return out
+	return out, nil
 }
 
 // BroadcastUserStatus notifies all chat partners of a user's online status.
+// Partners in a block with the user are skipped: presence must not reach
+// someone who asked for no contact.
 func (s *Service) BroadcastUserStatus(ctx context.Context, userID string, online bool) {
 	chats := s.store.GetUserChats(ctx, userID)
 	notified := make(map[string]bool)
 
 	for _, chat := range chats {
 		for _, memberID := range chat.Members {
-			if memberID != userID && !notified[memberID] {
-				s.sendEvent(memberID, sse.Event{
-					Event: eventUserStatusChanged,
-					Data: map[string]any{
-						keyUserID: userID,
-						keyOnline: online,
-					},
-				})
-				notified[memberID] = true
+			if memberID == userID || notified[memberID] {
+				continue
 			}
+			if chat.Type == callChatTypePrivate && s.IsBlockedBetween(ctx, userID, memberID) {
+				notified[memberID] = true
+
+				continue
+			}
+			s.sendEvent(memberID, sse.Event{
+				Event: eventUserStatusChanged,
+				Data: map[string]any{
+					keyUserID: userID,
+					keyOnline: online,
+				},
+			})
+			notified[memberID] = true
 		}
 	}
 }
@@ -243,18 +309,26 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 	if err != nil {
 		return ChatView{}, err
 	}
-	if isBot {
-		mode := EncryptionModeServer
-		if remoteServer != "" {
-			if remoteMode, ok := s.remoteBotEncryptionMode(ctx, withUserID, remoteServer); ok {
-				mode = remoteMode
+
+	// Only the opener's own tombstone is cleared. The other side keeps the
+	// chat hidden until a real message arrives: merely opening a dialog must
+	// not resurrect it in their list.
+	if err := s.store.ClearChatDeletes(ctx, chat.ID, userID); err != nil {
+		return ChatView{}, err
+	}
+
+	// isBot is a client hint, not proof: only an authoritative lookup (a local
+	// bot account or the peer's bot metadata) may mark a chat as a bot chat.
+	// Trusting the flag would let a caller downgrade a normal E2EE dialog to
+	// plaintext by claiming the peer is a server-mode bot.
+	if isBot && remoteServer != "" {
+		if mode, ok := s.remoteBotEncryptionMode(ctx, withUserID, remoteServer); ok {
+			if err := s.store.SetChatBot(ctx, chat.ID, withUserID, mode); err != nil {
+				return ChatView{}, err
 			}
+			chat.BotID = withUserID
+			chat.BotEncryptionMode = mode
 		}
-		if err := s.store.SetChatBot(ctx, chat.ID, withUserID, mode); err != nil {
-			return ChatView{}, err
-		}
-		chat.BotID = withUserID
-		chat.BotEncryptionMode = mode
 	}
 
 	view := s.EnrichChat(ctx, chat)
@@ -271,8 +345,13 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 // members over the realtime hub. Group members must be local to this server.
 func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, memberIDs []string) (ChatView, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > groupNameMaxLen {
+	if name == "" || utf8.RuneCountInString(name) > groupNameMaxLen {
 		return ChatView{}, ErrGroupNameInvalid
+	}
+
+	// Reject before the per-member block checks and lookups below.
+	if len(memberIDs) > MaxGroupMembers {
+		return ChatView{}, ErrTooManyMembers
 	}
 
 	seen := make(map[string]struct{}, len(memberIDs)+1)
@@ -327,10 +406,7 @@ func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, mem
 			"ownerId":      ownerID,
 			"members":      chat.Members,
 		}
-		groupURL := s.fed.URL(domain, "/api/federated/groups")
-		if _, err := s.fed.Request(ctx, "POST", groupURL, body); err != nil {
-			log().Warn("federated group create failed", "server", domain, "err", err)
-		}
+		s.queueFederation(ctx, domain, "POST", "/api/federated/groups", body)
 	}
 
 	return view, nil
@@ -340,7 +416,7 @@ func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, mem
 // notifies all members, returning the enriched view for the transport response.
 func (s *Service) UpdateChatName(ctx context.Context, chatID, name string) (ChatView, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > groupNameMaxLen {
+	if name == "" || utf8.RuneCountInString(name) > groupNameMaxLen {
 		return ChatView{}, ErrGroupNameInvalid
 	}
 
@@ -364,10 +440,8 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID, name string) (Chat
 				continue
 			}
 			seen[domain] = struct{}{}
-			groupURL := s.fed.URL(domain, "/api/federated/groups/"+updated.ID)
-			if _, err := s.fed.Request(ctx, "PATCH", groupURL, map[string]string{groupNameField: updated.Name}); err != nil {
-				log().Warn("federated group rename failed", "server", domain, "err", err)
-			}
+			s.queueFederation(ctx, domain, "PATCH", "/api/federated/groups/"+updated.ID,
+				map[string]string{groupNameField: updated.Name})
 		}
 	}
 
@@ -389,15 +463,42 @@ func (s *Service) DeleteChat(ctx context.Context, chat *model.Chat) error {
 		return err
 	}
 	for domain := range domains {
-		groupURL := s.fed.URL(domain, "/api/federated/groups/"+chat.ID)
-		if _, err := s.fed.Request(ctx, "DELETE", groupURL, nil); err != nil {
-			log().Warn("federated group delete failed", "server", domain, "err", err)
-		}
+		s.queueFederation(ctx, domain, "DELETE", "/api/federated/groups/"+chat.ID, nil)
 	}
 
 	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatDeleted, Data: map[string]string{keyChatID: chat.ID}})
 	}
+
+	return nil
+}
+
+// DeleteChatForUser hides a private chat for one member and notifies that
+// member. The other side keeps the chat; reopening it or receiving a new
+// message clears the tombstone.
+func (s *Service) DeleteChatForUser(ctx context.Context, chatID, userID string) error {
+	chat, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return ErrChatNotFound
+	}
+
+	if chat.Type == chatTypeGroup {
+		return ErrDeleteGroupChat
+	}
+
+	if chat.Type == "self" {
+		return ErrDeleteSelfChat
+	}
+
+	if !IsMember(chat, userID) {
+		return ErrChatNotFound
+	}
+
+	if err := s.store.HideChatForUser(ctx, chatID, userID); err != nil {
+		return err
+	}
+
+	s.sendEvent(userID, sse.Event{Event: eventChatDeleted, Data: map[string]string{keyChatID: chatID}})
 
 	return nil
 }
@@ -409,13 +510,29 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 		return ChatView{}, ErrUserIDRequired
 	}
 
+	chat, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return ChatView{}, ErrChatNotFound
+	}
+
+	// Adding is the same reach as creating: a group must not become a way
+	// around a block, so the owner's pair with the invitee is checked here
+	// like CreateGroupChat does.
+	if s.IsBlockedBetween(ctx, chat.OwnerID, userID) {
+		return ChatView{}, ErrUserBlocked
+	}
+
 	remoteServer := s.remoteServerFromID(userID)
 	if remoteServer != "" && remoteServer != s.cfg.Server.Domain {
 		if s.fed == nil {
 			return ChatView{}, ErrRemoteMember
 		}
-	} else if _, ok := s.store.GetUserByID(ctx, userID); !ok {
+	} else if target, ok := s.store.GetUserByID(ctx, userID); !ok {
 		return ChatView{}, ErrUserNotFound
+	} else if target.IsBot {
+		// Bot chats are 1-1 by design: a group bot has no bot_chats row,
+		// cannot read the group, and only leaks file access.
+		return ChatView{}, ErrBotGroupMember
 	}
 
 	if err := s.store.AddChatMember(ctx, chatID, userID, 0); err != nil {
@@ -436,18 +553,31 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 		}})
 	}
 
-	if remoteServer != "" && remoteServer != s.cfg.Server.Domain {
-		seen := make(map[string]struct{})
-		for _, memberID := range updated.Members {
-			domain := s.remoteServerFromID(memberID)
-			if domain == "" || domain == s.cfg.Server.Domain {
-				continue
+	if s.fed != nil {
+		if updated.RemoteServer != "" {
+			// A replica must tell the owner; the owner is authoritative for
+			// the membership and relays it to the other servers. Sending the
+			// whole member snapshot here would let a replica remove members,
+			// so only the addition is reported.
+			s.queueFederation(ctx, updated.RemoteServer, "POST",
+				"/api/federated/groups/"+url.PathEscape(chatID)+"/members",
+				map[string]any{keyUserID: userID})
+		} else {
+			// Any membership change on a locally owned group goes to every
+			// peer, not only when the added user is remote: a locally added
+			// member must be visible to the neighbours too.
+			seen := make(map[string]struct{})
+			for _, memberID := range updated.Members {
+				domain := s.remoteServerFromID(memberID)
+				if domain == "" || domain == s.cfg.Server.Domain {
+					continue
+				}
+				if _, ok := seen[domain]; ok {
+					continue
+				}
+				seen[domain] = struct{}{}
+				s.replicateGroupMembership(ctx, updated, domain)
 			}
-			if _, ok := seen[domain]; ok {
-				continue
-			}
-			seen[domain] = struct{}{}
-			s.replicateGroupMembership(ctx, updated, domain)
 		}
 	}
 
@@ -460,6 +590,10 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 	before, _ := s.store.GetChat(ctx, chatID)
 
 	if err := s.store.RemoveChatMember(ctx, chatID, targetUserID); err != nil {
+		if errors.Is(err, store.ErrNotMember) {
+			return ChatView{}, ErrUserNotFound
+		}
+
 		return ChatView{}, err
 	}
 
@@ -480,20 +614,26 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 
 	s.sendEvent(targetUserID, sse.Event{Event: eventChatDeleted, Data: map[string]string{keyChatID: chatID}})
 
-	if s.fed != nil && before.RemoteServer == "" {
-		seen := make(map[string]struct{})
-		for _, memberID := range before.Members {
-			domain := s.remoteServerFromID(memberID)
-			if domain == "" || domain == s.cfg.Server.Domain {
-				continue
-			}
-			if _, ok := seen[domain]; ok {
-				continue
-			}
-			seen[domain] = struct{}{}
-			groupURL := s.fed.URL(domain, "/api/federated/groups/"+chatID+"/members/"+url.PathEscape(targetUserID))
-			if _, err := s.fed.Request(ctx, "DELETE", groupURL, nil); err != nil {
-				log().Warn("federated group remove member failed", "server", domain, "err", err)
+	if s.fed != nil && before != nil {
+		if before.RemoteServer != "" {
+			// A replica has to tell the owner about a leave/removal too;
+			// otherwise the owner keeps federating the group to a user who
+			// left and the next membership sync re-adds them.
+			s.queueFederation(ctx, before.RemoteServer, "DELETE",
+				"/api/federated/groups/"+chatID+"/members/"+url.PathEscape(targetUserID), nil)
+		} else {
+			seen := make(map[string]struct{})
+			for _, memberID := range before.Members {
+				domain := s.remoteServerFromID(memberID)
+				if domain == "" || domain == s.cfg.Server.Domain {
+					continue
+				}
+				if _, ok := seen[domain]; ok {
+					continue
+				}
+				seen[domain] = struct{}{}
+				s.queueFederation(ctx, domain, "DELETE",
+					"/api/federated/groups/"+chatID+"/members/"+url.PathEscape(targetUserID), nil)
 			}
 		}
 	}
@@ -792,10 +932,7 @@ func (s *Service) replicateGroupMembership(ctx context.Context, chat *model.Chat
 		"ownerId":      chat.OwnerID,
 		"members":      chat.Members,
 	}
-	groupURL := s.fed.URL(domain, "/api/federated/groups")
-	if _, err := s.fed.Request(ctx, "POST", groupURL, body); err != nil {
-		log().Warn("federated group membership sync failed", "server", domain, "err", err)
-	}
+	s.queueFederation(ctx, domain, "POST", "/api/federated/groups", body)
 }
 
 func (s *Service) remoteBotEncryptionMode(ctx context.Context, userID, remoteServer string) (string, bool) {

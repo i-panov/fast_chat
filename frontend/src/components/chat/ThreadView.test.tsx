@@ -69,6 +69,7 @@ function state(overrides: Partial<ChatPageState> = {}): ChatPageState {
 		pendingChatWith: null,
 		pendingChatNick: null,
 		selectPendingChat: () => {},
+		cancelPendingChat: () => {},
 		inputText: "",
 		setInputText: () => {},
 		handleSend: () => Promise.resolve(),
@@ -184,6 +185,20 @@ describe("ThreadView", () => {
 
 		ml.onLoadMore();
 		expect(loadMoreThreadMessages).toHaveBeenCalledTimes(1);
+	});
+
+	it("tells the list which thread contains the messages", () => {
+		// Edit/reaction storage is addressed by the containing thread, not by
+		// the thread a parent message links to: without this prop the actions
+		// inside ThreadView silently address the main feed.
+		renderView(state());
+
+		const ml = mlPropsHolder.current as unknown as {
+			threadId?: string;
+			isInThread?: boolean;
+		};
+		expect(ml.isInThread).toBe(true);
+		expect(ml.threadId).toBe("th1");
 	});
 
 	it("forwards the input bar submit", () => {

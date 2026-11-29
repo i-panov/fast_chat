@@ -5,6 +5,21 @@ import type { FileInfo, PendingFile } from "../../types/api.ts";
 import { AuthProvider } from "../../useAuth.tsx";
 import { InputBar } from "./InputBar.tsx";
 
+const media = vi.hoisted(() => ({ mobile: false }));
+const RECORD_LABEL_RE = /input\.recordVoice|Voice message/;
+const ATTACH_LABEL_RE = /input\.attachFile|Attach file/;
+const SEND_LABEL_RE = /input\.send|Send/;
+const SAVE_LABEL_RE = /input\.save|Save/;
+const ATTACH_PHOTO_RE = /input\.attachPhoto|Photo/;
+const ATTACH_VIDEO_RE = /input\.attachVideo|Video/;
+const ATTACH_AUDIO_RE = /input\.attachAudio|Audio/;
+const ATTACH_LOCATION_RE = /input\.attachLocation|location/i;
+
+vi.mock("@mantine/hooks", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@mantine/hooks")>();
+	return { ...actual, useMediaQuery: () => media.mobile };
+});
+
 function seedAccount() {
 	localStorage.setItem(
 		"accounts",
@@ -172,7 +187,18 @@ describe("input bar", () => {
 				</AuthProvider>
 			</MantineProvider>,
 		);
-		expect(submitButton().disabled).toBe(true);
+		// Nothing to send: the send action is hidden and the microphone is
+		// the only action on the right.
+		expect(
+			[...document.querySelectorAll("button")].some(
+				(button) => button.type === "submit",
+			),
+		).toBe(false);
+		expect(
+			screen.getByRole("button", {
+				name: RECORD_LABEL_RE,
+			}),
+		).toBeTruthy();
 
 		rerender(
 			<MantineProvider>
@@ -187,6 +213,17 @@ describe("input bar", () => {
 			</MantineProvider>,
 		);
 		expect(submitButton().disabled).toBe(false);
+	});
+
+	it("renders send and save as icons", () => {
+		const send = renderBar(props({ text: "hello" }));
+		expect(submitButton().getAttribute("aria-label")).toMatch(SEND_LABEL_RE);
+		expect(submitButton().querySelector("svg")).toBeTruthy();
+		send.unmount();
+
+		renderBar(props({ text: "hello", editing: true }));
+		expect(submitButton().getAttribute("aria-label")).toMatch(SAVE_LABEL_RE);
+		expect(submitButton().querySelector("svg")).toBeTruthy();
 	});
 
 	it("enables send with only attachments", () => {
@@ -216,14 +253,27 @@ describe("input bar", () => {
 		expect(picker.value).toBe("");
 	});
 
-	it("opens the location picker", () => {
+	it("offers file, photo, video, audio and location from the attach menu", async () => {
+		const onAttachFiles = vi.fn();
 		const onOpenLocationPicker = vi.fn();
-		renderBar(props({ onOpenLocationPicker }));
+		renderBar(props({ onAttachFiles, onOpenLocationPicker }));
 
-		const buttons = [...document.querySelectorAll("button")];
-		const lastAction = buttons[1];
-		fireEvent.click(lastAction);
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: ATTACH_LABEL_RE,
+			}),
+		);
 
+		for (const label of [
+			ATTACH_PHOTO_RE,
+			ATTACH_VIDEO_RE,
+			ATTACH_AUDIO_RE,
+			ATTACH_LOCATION_RE,
+		]) {
+			expect(await screen.findByText(label)).toBeTruthy();
+		}
+
+		fireEvent.click(await screen.findByText(ATTACH_LOCATION_RE));
 		expect(onOpenLocationPicker).toHaveBeenCalledTimes(1);
 	});
 
