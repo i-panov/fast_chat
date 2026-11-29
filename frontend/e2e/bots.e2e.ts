@@ -1,5 +1,8 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
-import { decryptBotMessage } from "../../sdk/typescript/src/crypto.ts";
+import {
+	decryptBotMessage,
+	generateSigningKeyPair,
+} from "../../sdk/typescript/src/crypto.ts";
 import { BotClient } from "../../sdk/typescript/src/index.ts";
 
 interface Account {
@@ -138,9 +141,14 @@ test("E2EE bot sends encrypted file and location", async ({ request }) => {
 		publicKey: sodium.to_base64(userPair.publicKey),
 		privateKey: sodium.to_base64(userPair.privateKey),
 	};
-	const registered = await request.put("/api/users/device-key", {
+	const userIdentity = await generateSigningKeyPair();
+	const registered = await request.put("/api/users/public-key", {
 		headers: auth,
-		data: { publicKey: userKey.publicKey },
+		data: {
+			publicKey: userKey.publicKey,
+			identityPublicKey: userIdentity.publicKey,
+			masterKeyVersion: 1,
+		},
 	});
 	expect(registered.ok()).toBeTruthy();
 
@@ -148,8 +156,9 @@ test("E2EE bot sends encrypted file and location", async ({ request }) => {
 		token: creation.token,
 		baseUrl: "http://localhost:8081",
 	});
-	const botKey = await bot.enableE2EE();
-	expect(botKey.publicKey).not.toBe("");
+	const botKeys = await bot.enableE2EE();
+	expect(botKeys.encryptionKey.publicKey).not.toBe("");
+	const me = await bot.getMe();
 	const opened = await request.post("/api/bot-chats", {
 		headers: auth,
 		data: { username: creation.bot.username },
@@ -195,14 +204,16 @@ test("E2EE bot sends encrypted file and location", async ({ request }) => {
 	const fileContent = await decryptBotMessage(
 		fileMessage.text,
 		fileMessage.encryptedPayload,
-		user.sessionId ?? "bot-e2e",
+		user.user.id,
 		userKey,
+		{ chatId: chat.chat.id, messageId: fileMessage.id, fromId: me.id },
 	);
 	const locationContent = await decryptBotMessage(
 		locationMessage.text,
 		locationMessage.encryptedPayload,
-		user.sessionId ?? "bot-e2e",
+		user.user.id,
 		userKey,
+		{ chatId: chat.chat.id, messageId: locationMessage.id, fromId: me.id },
 	);
 	expect(locationContent.location).toEqual({ lat: 55.75, lng: 37.61 });
 	const file = fileMessage.files?.[0];
@@ -217,4 +228,65 @@ test("E2EE bot sends encrypted file and location", async ({ request }) => {
 		await import("../../sdk/typescript/src/crypto.ts")
 	).decryptFileBytes(new Uint8Array(await download.body()), fileKey);
 	expect(new TextDecoder().decode(decrypted)).toBe("encrypted attachment");
+});
+
+test("root bot answers with buttons and handles its callback", async ({
+	request,
+}) => {
+	const user = await account(request);
+	const auth = { Authorization: `Bearer ${user.token}` };
+
+	const opened = await request.post("/api/bot-chats", {
+		headers: auth,
+		data: { username: "root_bot" },
+	});
+	expect(opened.ok()).toBeTruthy();
+	const chat = (await opened.json()) as { chat: { id: string } };
+
+	const sent = await request.post(`/api/chats/${chat.chat.id}/messages`, {
+		headers: auth,
+		data: { text: "/start" },
+	});
+	expect(sent.ok()).toBeTruthy();
+
+	const page = await request.get(`/api/chats/${chat.chat.id}/messages`, {
+		headers: auth,
+	});
+	const { messages } = (await page.json()) as {
+		messages: Array<{
+			id: string;
+			text: string;
+			replyMarkup?: { inline_keyboard: Array<Array<{ text: string }>> };
+		}>;
+	};
+	const greeting = [...messages]
+		.reverse()
+		.find((message) => message.replyMarkup !== undefined);
+	if (greeting === undefined) throw new Error("root bot menu missing");
+	expect(greeting.text).toContain("Root Bot");
+	expect(greeting.text).not.toContain("Привет");
+	expect(
+		greeting.replyMarkup?.inline_keyboard.flat().map((button) => button.text),
+	).toEqual(["Create a bot", "My bots", "Help"]);
+
+	const pressed = await request.post(
+		`/api/bot-chats/${chat.chat.id}/callbacks`,
+		{
+			headers: auth,
+			data: { messageId: greeting.id, data: "root:newbot" },
+		},
+	);
+	expect(pressed.ok()).toBeTruthy();
+
+	const after = await request.get(`/api/chats/${chat.chat.id}/messages`, {
+		headers: auth,
+	});
+	const { messages: updated } = (await after.json()) as {
+		messages: Array<{ text: string }>;
+	};
+	expect(
+		updated.some((message) =>
+			message.text.includes("What should the bot be called"),
+		),
+	).toBe(true);
 });

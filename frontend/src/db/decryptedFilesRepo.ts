@@ -1,4 +1,4 @@
-import { getActiveAccountKey, getDB } from "./init.ts";
+import { getActiveAccountKey, getDB, getDBFor } from "./init.ts";
 import type { DecryptedFile } from "./schema.ts";
 
 // A separate limit from the ciphertext cache: the plaintext is what makes a
@@ -26,10 +26,25 @@ async function byteLimit(): Promise<number> {
 export const decryptedFilesRepo = {
 	async get(key: string): Promise<DecryptedFile | undefined> {
 		const db = await getDB();
-		const entry = await db.get("decryptedFiles", key);
-		if (entry === undefined) return;
-		// Touch for LRU eviction; the copy given to the caller stays as read.
-		await db.put("decryptedFiles", { ...entry, lastAccessedAt: Date.now() });
+		// The read and the LRU touch share one transaction: a concurrent
+		// clear (local lock, account switch) is serialized with them, so a
+		// touch cannot restore plaintext after the lock removed it.
+		const tx = db.transaction("decryptedFiles", "readwrite");
+		const entry = await tx.store.get(key);
+		if (entry !== undefined) {
+			try {
+				// The copy given to the caller stays as read. A failed touch
+				// must not break an already successful read.
+				await tx.store.put({
+					...entry,
+					lastAccessedAt: Date.now(),
+				});
+			} catch {
+				// A failed touch must not break an already successful read.
+			}
+		}
+		await tx.done.catch(() => {});
+
 		return entry;
 	},
 
@@ -44,6 +59,8 @@ export const decryptedFilesRepo = {
 		// again after every await: a switch in between must not write one
 		// account's plaintext into another account's database.
 		if (getActiveAccountKey() !== accountKey) return;
+		if (bytes.byteLength > (await byteLimit())) return;
+		if (getActiveAccountKey() !== accountKey) return;
 		const db = await getDB();
 		const now = Date.now();
 		const entry: DecryptedFile = {
@@ -55,7 +72,7 @@ export const decryptedFilesRepo = {
 			size: bytes.byteLength,
 		};
 		await db.put("decryptedFiles", entry);
-		await this.evictIfNeeded();
+		await this.evictIfNeeded(key);
 	},
 
 	async remove(key: string): Promise<void> {
@@ -63,12 +80,38 @@ export const decryptedFilesRepo = {
 		await db.delete("decryptedFiles", key);
 	},
 
+	// removeByFileUrl drops every decrypted copy of one attachment. Keys embed
+	// the file key version, so all versions must go when the message that owned
+	// the file is deleted; otherwise the plaintext outlives the message.
+	async removeByFileUrl(fileUrl: string): Promise<void> {
+		const db = await getDB();
+		const prefix = `decrypted:${fileUrl}:`;
+		const tx = db.transaction("decryptedFiles", "readwrite");
+		let cursor = await tx.store.openCursor();
+		while (cursor !== null) {
+			if (String(cursor.key).startsWith(prefix)) {
+				await cursor.delete();
+			}
+			cursor = await cursor.continue();
+		}
+		await tx.done;
+	},
+
 	async isCached(key: string): Promise<boolean> {
 		const db = await getDB();
 		return (await db.get("decryptedFiles", key)) !== undefined;
 	},
 
-	async evictIfNeeded(): Promise<void> {
+	// clear removes every cached plaintext attachment. Called when a local
+	// lock closes so decrypted media does not survive behind the PIN.
+	async clear(
+		accountKey: string | null = getActiveAccountKey(),
+	): Promise<void> {
+		const db = await getDBFor(accountKey);
+		await db.clear("decryptedFiles");
+	},
+
+	async evictIfNeeded(keepKey?: string): Promise<void> {
 		const db = await getDB();
 		const all = await db.getAll("decryptedFiles");
 		if (all.length === 0) return;
@@ -84,6 +127,7 @@ export const decryptedFilesRepo = {
 		let count = all.length;
 		for (const entry of all) {
 			if (count <= MAX_DECRYPTED_FILES && total <= maxBytes) break;
+			if (entry.key === keepKey) continue;
 			toDelete.push(entry);
 			count--;
 			total -= entry.size;

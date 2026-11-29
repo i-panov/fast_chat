@@ -49,6 +49,21 @@ describe("usePendingFiles", () => {
 		expect(result.current.pendingFiles[1].fileType).toBe("photo");
 	});
 
+	it("attaches at most ten files", async () => {
+		// The server rejects more than ten attachments per message; encrypting
+		// and uploading the extras first only produces a terminal 400 and
+		// orphaned blobs.
+		const { result } = renderHook(() => usePendingFiles());
+
+		await act(async () => {
+			await result.current.handleAttachFiles(
+				Array.from({ length: 12 }, (_, i) => smallFile(`f${i}.txt`)),
+			);
+		});
+
+		expect(result.current.pendingFiles).toHaveLength(10);
+	});
+
 	it("encrypts large files by default", async () => {
 		const { result } = renderHook(() => usePendingFiles());
 
@@ -104,6 +119,28 @@ describe("usePendingFiles", () => {
 
 		expect(result.current.pendingFiles).toEqual([]);
 		expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+	});
+
+	it("keeps the preview URL for a sent message until the row releases it", async () => {
+		// After a successful send the stored row renders the picked file from
+		// this URL; revoking it here would break the bubble for the whole
+		// upload. Ownership moves to the row, including on unmount.
+		const { result, unmount } = renderHook(() => usePendingFiles());
+
+		await act(async () => {
+			await result.current.handleAttachFiles([smallFile()]);
+		});
+		const [entry] = result.current.pendingFiles;
+
+		act(() => {
+			result.current.clearAllPendingFiles(true);
+		});
+
+		expect(result.current.pendingFiles).toEqual([]);
+		expect(revokeObjectURL).not.toHaveBeenCalledWith(entry.blobUrl);
+
+		unmount();
+		expect(revokeObjectURL).not.toHaveBeenCalledWith(entry.blobUrl);
 	});
 
 	it("revokes remaining URLs on unmount", async () => {

@@ -25,6 +25,23 @@ function isClosed(source: EventSource): boolean {
 	}
 }
 
+function isRateLimited(error: unknown): boolean {
+	return (
+		error instanceof Error &&
+		"status" in error &&
+		(error as { status?: number }).status === 429
+	);
+}
+
+// Only the per-account stream cap is terminal: any other 429 (the sse-auth
+// rate limit is 60/min per IP) clears on its own, and a reconnect with
+// backoff succeeds later.
+function isStreamLimit(error: unknown): boolean {
+	return (
+		error instanceof Error && (error as { code?: unknown }).code === "sse_limit"
+	);
+}
+
 function isConnecting(source: EventSource): boolean {
 	try {
 		return source.readyState === EventSource.CONNECTING;
@@ -65,12 +82,26 @@ export function useSse(token: string, onEvent: EventHandler) {
 		let reconnectAttempt = 0;
 		let closed = false;
 		let currentSource: EventSource | null = null;
+		let lastActivity = Date.now();
+		let watchdogTimer: ReturnType<typeof setInterval> | null = null;
+
+		// The server sends a real "ping" event every HeartbeatInterval
+		// (30s). A half-open connection delivers nothing and raises no
+		// error; without this watchdog the tab would sit silently forever.
+		const WATCHDOG_TIMEOUT_MS = 90_000;
+		function noteActivity() {
+			lastActivity = Date.now();
+		}
 
 		function teardown() {
 			closed = true;
 			if (reconnectTimer !== null) {
 				clearTimeout(reconnectTimer);
 				reconnectTimer = null;
+			}
+			if (watchdogTimer !== null) {
+				clearInterval(watchdogTimer);
+				watchdogTimer = null;
 			}
 			currentSource?.close();
 			currentSource = null;
@@ -94,6 +125,12 @@ export function useSse(token: string, onEvent: EventHandler) {
 			currentSource?.close();
 			const source = new EventSource(url);
 			currentSource = source;
+			noteActivity();
+
+			source.addEventListener("ping", () => {
+				if (source !== currentSource) return;
+				noteActivity();
+			});
 
 			function addJSONListener(
 				event: string,
@@ -102,6 +139,10 @@ export function useSse(token: string, onEvent: EventHandler) {
 				source.addEventListener(event, (e: MessageEvent) => {
 					try {
 						handler(JSON.parse(e.data as string) as Record<string, unknown>);
+						// A delivered data event proves the stream is both up
+						// and authenticated: only now is the backoff earned.
+						noteActivity();
+						reconnectAttempt = 0;
 					} catch {
 						/* ignore */
 					}
@@ -119,9 +160,12 @@ export function useSse(token: string, onEvent: EventHandler) {
 				"message_deleted",
 				"message_delivered",
 				"message_read",
+				"message_reactions_updated",
+				"chat_pinned",
 				"user_status_changed",
 				"thread_created",
 				"thread_message_new",
+				"thread_message_updated",
 				"typing",
 				"typing_stop",
 				"bot_callback_answer",
@@ -141,7 +185,13 @@ export function useSse(token: string, onEvent: EventHandler) {
 			for (const event of jsonEvents) {
 				addJSONListener(event, (data) => {
 					eventChain = eventChain
-						.then(() => onEventRef.current(event, data))
+						.then(() => {
+							// The stream is torn down on account switch: events
+							// queued by the previous account must not run against
+							// the new account's database.
+							if (closed || source !== currentSource) return;
+							return onEventRef.current(event, data);
+						})
 						.then(
 							() => undefined,
 							() => undefined,
@@ -154,15 +204,17 @@ export function useSse(token: string, onEvent: EventHandler) {
 				// closed by a manual reconnect while a queued event was still
 				// being delivered).
 				if (source !== currentSource) return;
-				// The server sends "connected" as soon as the stream is
-				// registered, before the authentication request is answered.
-				// The backoff is reset anyway: the stream itself is up.
-				reconnectAttempt = 0;
+				noteActivity();
+				// The server sends "connected" before the authentication
+				// request is answered, so the backoff is not reset here: a
+				// stream that never authenticates would otherwise reconnect
+				// every few seconds instead of backing off.
 				void onEventRef.current("connected", null);
 			});
 
 			source.onopen = () => {
 				if (source !== currentSource) return;
+				noteActivity();
 				void authenticate(source);
 			};
 
@@ -182,11 +234,25 @@ export function useSse(token: string, onEvent: EventHandler) {
 
 					try {
 						await sseAuth(connectionId, token);
+						reconnectAttempt = 0;
 						return;
 					} catch (err) {
 						if (err instanceof Error && err.message === "unauthorized") {
 							// The session is gone: the app logs out through the
 							// unauthorized event, retrying would not help.
+							break;
+						}
+						if (isStreamLimit(err)) {
+							// Per-account stream cap: reconnecting would only
+							// hammer the same limit. Stop this tab until reload.
+							teardown();
+							void onEventRef.current("sse_limit", null);
+							return;
+						}
+						if (isRateLimited(err)) {
+							// The sse-auth rate limit (per IP) is transient:
+							// stop retrying this stream and reconnect with the
+							// exponential backoff instead of dying until reload.
 							break;
 						}
 					}
@@ -221,6 +287,17 @@ export function useSse(token: string, onEvent: EventHandler) {
 				void onEventRef.current("error", null);
 			};
 		}
+
+		watchdogTimer = setInterval(() => {
+			if (closed || currentSource === null) return;
+			if (Date.now() - lastActivity <= WATCHDOG_TIMEOUT_MS) return;
+			// The stream is half-open: close it and reconnect from scratch.
+			const source = currentSource;
+			currentSource = null;
+			source.close();
+			void onEventRef.current("sse_closed", null);
+			scheduleReconnect();
+		}, 30_000);
 
 		open();
 

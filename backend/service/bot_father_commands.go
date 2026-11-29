@@ -21,55 +21,33 @@ func (s *Service) HandleRootBotManagement(ctx context.Context, bot *model.Bot, c
 	lower := strings.ToLower(strings.TrimSpace(text))
 	switch {
 	case lower == "/mybots":
-		bots, err := s.store.ListBotsByOwner(ctx, userID)
-		if err != nil {
-			s.rootReply(ctx, bot.UserID, chat.ID, "Не удалось получить список.")
-			return true
-		}
-		if len(bots) == 0 {
-			s.rootReply(ctx, bot.UserID, chat.ID, "У тебя пока нет ботов. /newbot")
-			return true
-		}
-		var builder strings.Builder
-		builder.WriteString("Твои боты:\n")
-		for i := range bots {
-			user, _ := s.store.GetUserByID(ctx, bots[i].UserID)
-			status := "активен"
-			if !bots[i].IsActive {
-				status = "отключён"
-			}
-			builder.WriteString("@")
-			builder.WriteString(user.Username)
-			builder.WriteString(" — ")
-			builder.WriteString(status)
-			builder.WriteString("\n")
-		}
-		s.rootReply(ctx, bot.UserID, chat.ID, strings.TrimSpace(builder.String()))
+		s.rootReply(ctx, bot.UserID, chat.ID, s.rootBotsText(ctx, userID))
 		return true
 	case strings.HasPrefix(lower, "/token "):
 		username := botCommandArg(text)
 		token, err := s.RotateBotToken(ctx, userID, username)
 		if err != nil {
-			s.rootReply(ctx, bot.UserID, chat.ID, "Не удалось выпустить токен: "+err.Error())
+			s.rootReply(ctx, bot.UserID, chat.ID, "Could not issue a token. Check that the bot exists and belongs to you.")
 			return true
 		}
-		s.rootReply(ctx, bot.UserID, chat.ID, "Новый токен для @"+username+" (показывается один раз):\n"+token)
+		s.rootReplySecret(ctx, bot.UserID, chat.ID,
+			"New token for @"+username+" (shown once, deleted in a minute):\n"+token)
 		return true
 	case strings.HasPrefix(lower, "/revoke "), strings.HasPrefix(lower, "/disable "):
 		username := botCommandArg(text)
 		if err := s.SetBotEnabled(ctx, userID, username, false); err != nil {
-			s.rootReply(ctx, bot.UserID, chat.ID, "Не удалось отключить: "+err.Error())
+			s.rootReply(ctx, bot.UserID, chat.ID, "Could not disable the bot. Check the username.")
 			return true
 		}
-		s.rootReply(ctx, bot.UserID, chat.ID, "@"+username+" отключён.")
+		s.rootReply(ctx, bot.UserID, chat.ID, "@"+username+" is disabled.")
 		return true
 	case strings.HasPrefix(lower, "/enable "):
 		username := botCommandArg(text)
 		if err := s.SetBotEnabled(ctx, userID, username, true); err != nil {
-			s.rootReply(ctx, bot.UserID, chat.ID, "Не удалось включить: "+err.Error())
+			s.rootReply(ctx, bot.UserID, chat.ID, "Could not enable the bot. Check the username.")
 			return true
 		}
-		s.rootReply(ctx, bot.UserID, chat.ID, "@"+username+" включён.")
+		s.rootReply(ctx, bot.UserID, chat.ID, "@"+username+" is enabled.")
 		return true
 	}
 	return false

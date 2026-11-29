@@ -7,7 +7,6 @@ import type {
 	CallInfo,
 	Chat,
 	CreateChatOptions,
-	DeviceKey,
 	EditMessageOptions,
 	FileInfo,
 	ICEConfig,
@@ -182,52 +181,14 @@ export async function revokeSession(token: string): Promise<void> {
 }
 
 export function sseAuth(connectionId: string, token: string) {
-	return request<{ status: string }>("/api/auth/sse-auth", undefined, {
+	// The token travels in the body (the stream is bound by connectionId),
+	// but request() also needs it to apply the 401 policy: a revoked session
+	// must emit `unauthorized` and stop the reconnect loop instead of
+	// hammering the server with a dead token forever.
+	return request<{ status: string }>("/api/auth/sse-auth", token, {
 		method: "POST",
 		body: JSON.stringify({ connectionId, token }),
 	});
-}
-
-export function registerDeviceKey(token: string, publicKey: string) {
-	return request<{ status: string }>("/api/users/device-key", token, {
-		method: "PUT",
-		body: JSON.stringify({ publicKey }),
-	});
-}
-
-export function setDeviceKeyBackup(token: string, backup: string) {
-	return request<{ status: string }>("/api/users/device-key/backup", token, {
-		method: "PUT",
-		body: JSON.stringify({ backup }),
-	});
-}
-
-export function getDeviceKeyBackup(token: string, deviceId: string) {
-	return request<{ backup: string }>(
-		`/api/users/device-keys/${encodeURIComponent(deviceId)}/backup`,
-		token,
-	);
-}
-
-export function deleteDeviceKeyBackup(token: string) {
-	return request<{ status: string }>("/api/users/device-key/backup", token, {
-		method: "DELETE",
-	});
-}
-
-export function revokeUserDeviceKey(token: string, deviceId: string) {
-	return request<{ status: string }>(
-		`/api/users/device-keys/${encodeURIComponent(deviceId)}`,
-		token,
-		{ method: "DELETE" },
-	);
-}
-
-export function getUserDeviceKeys(token: string, userId: string) {
-	return request<{ devices: DeviceKey[] }>(
-		`/api/users/${encodeURIComponent(userId)}/device-keys`,
-		token,
-	);
 }
 
 export function getBlockedUsers(token: string) {
@@ -391,24 +352,35 @@ export function sendMessage(token: string, params: SendMessageParams) {
 	});
 }
 
-export function uploadPublicKey(token: string, publicKey: string) {
+export function uploadPublicKey(
+	token: string,
+	publicKey: string,
+	identityPublicKey: string,
+	masterKeyVersion: number,
+) {
 	return request<{ status: string }>("/api/users/public-key", token, {
 		method: "PUT",
-		body: JSON.stringify({ publicKey }),
+		body: JSON.stringify({ publicKey, identityPublicKey, masterKeyVersion }),
 	});
 }
 
 export function getPublicKey(token: string, userId: string) {
-	return request<{ publicKey: string; keyVersion?: string }>(
-		`/api/users/${encodeURIComponent(userId)}/public-key`,
-		token,
-	);
+	return request<{
+		publicKey: string;
+		identityPublicKey: string;
+		keyVersion?: string;
+		masterKeyVersion: number;
+	}>(`/api/users/${encodeURIComponent(userId)}/public-key`, token);
 }
 
-export function setKeyBackup(token: string, backup: string) {
+export function setKeyBackup(
+	token: string,
+	backup: string,
+	masterKeyVersion: number,
+) {
 	return request<{ status: string }>(KEY_BACKUP_ENDPOINT, token, {
 		method: "PUT",
-		body: JSON.stringify({ backup }),
+		body: JSON.stringify({ backup, masterKeyVersion }),
 	});
 }
 
@@ -416,10 +388,12 @@ export function getKeyBackup(token: string) {
 	return request<{ backup: string }>(KEY_BACKUP_ENDPOINT, token);
 }
 
-export function deleteKeyBackup(token: string) {
-	return request<{ status: string }>(KEY_BACKUP_ENDPOINT, token, {
-		method: "DELETE",
-	});
+export function deleteKeyBackup(token: string, masterKeyVersion: number) {
+	return request<{ status: string }>(
+		`${KEY_BACKUP_ENDPOINT}?masterKeyVersion=${masterKeyVersion}`,
+		token,
+		{ method: "DELETE" },
+	);
 }
 
 export function uploadFile(
@@ -516,6 +490,8 @@ export interface EditMessageParams {
 	fileIDs?: string[];
 	fileHashes?: string[];
 	opts?: EditMessageOptions;
+	// Older flat shape, still accepted so an existing caller does not lose the
+	// flag. The outbox passes opts.
 	clearLocation?: boolean;
 	threadId?: string;
 	encrypted?: boolean;
@@ -526,7 +502,7 @@ function buildEditBody(params: EditMessageParams): Record<string, unknown> {
 	const body: Record<string, unknown> = { text: params.text };
 	if (params.fileIDs !== undefined) body.fileIDs = params.fileIDs;
 	if (params.fileHashes !== undefined) body.fileHashes = params.fileHashes;
-	if (params.clearLocation) {
+	if (params.opts?.clearLocation === true || params.clearLocation === true) {
 		body.clearLocation = true;
 	}
 	if (params.encrypted === true) {
@@ -604,8 +580,12 @@ export function sendTyping(token: string, chatId: string, active: boolean) {
 	});
 }
 
-export function getConfig() {
-	return request<AppConfig>("/api/config", undefined);
+export function getConfig(signal?: AbortSignal) {
+	return request<AppConfig>(
+		"/api/config",
+		undefined,
+		signal === undefined ? undefined : { signal },
+	);
 }
 
 export function getSync(
@@ -823,6 +803,7 @@ export function adminListUsers(
 	offset: number,
 ): Promise<AdminUserPage> {
 	return request<AdminUserPage>(
+		// nosemgrep: javascript.lang.correctness.missing-template-string-indicator -- adminQuery returns "?..." or ""
 		`/api/admin/users${adminQuery({ query, limit: 50, offset })}`,
 		token,
 	);
@@ -846,6 +827,7 @@ export function adminListChats(
 	offset: number,
 ): Promise<AdminChatPage> {
 	return request<AdminChatPage>(
+		// nosemgrep: javascript.lang.correctness.missing-template-string-indicator -- adminQuery returns "?..." or ""
 		`/api/admin/chats${adminQuery({ query, limit: 50, offset })}`,
 		token,
 	);
@@ -868,6 +850,7 @@ export function adminListMessages(
 	before?: string,
 ): Promise<{ messages: Message[]; nextCursor?: string; hasMore: boolean }> {
 	return request(
+		// nosemgrep: javascript.lang.correctness.missing-template-string-indicator -- adminQuery returns "?..." or ""
 		`/api/admin/chats/${encodeURIComponent(chatId)}/messages${adminQuery({ limit: 50, before })}`,
 		token,
 	);

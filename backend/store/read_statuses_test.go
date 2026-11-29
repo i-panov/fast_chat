@@ -20,7 +20,7 @@ func newTestStoreWithRead(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 
-	if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.Chat{}, &ChatMember{}, &model.Message{}, &model.MessageReaction{}, &model.ChatPin{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{}, &model.MessageFile{}, &model.DeletedMessage{}, &model.DeletedChat{}, &model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.Chat{}, &ChatMember{}, &model.Message{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{}, &model.MessageFile{}, &model.DeletedMessage{}, &model.DeletedChat{}, &model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -190,43 +190,6 @@ func TestGetMessageDeliveryStatuses(t *testing.T) {
 	}
 	if statuses[m2] != statusDelivered {
 		t.Errorf("m2 = %q, want delivered", statuses[m2])
-	}
-}
-
-func TestGetMessageReaders(t *testing.T) {
-	s := newTestStoreWithRead(t)
-	alice := createTestUser(t, s, "alice")
-	bob := createTestUser(t, s, "bob")
-	carol := createTestUser(t, s, "carol")
-
-	chat, err := s.CreateGroupChat(context.Background(), "room", alice.ID, []string{alice.ID, bob.ID, carol.ID}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	msgs := seedMessages(t, s, chat.ID, "hello")
-	id := msgs[0].ID
-
-	if err := s.MarkMessagesRead(context.Background(), []string{id}, bob.ID); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MarkMessagesRead(context.Background(), []string{id}, carol.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	readers, err := s.GetMessageReaders(context.Background(), id, 10)
-	if err != nil {
-		t.Fatalf("readers: %v", err)
-	}
-
-	if len(readers) != 2 {
-		t.Errorf("readers = %v, want 2 readers", readers)
-	}
-
-	// Limit applies.
-	limited, _ := s.GetMessageReaders(context.Background(), id, 1)
-	if len(limited) != 1 {
-		t.Errorf("limited readers = %v, want 1", limited)
 	}
 }
 
