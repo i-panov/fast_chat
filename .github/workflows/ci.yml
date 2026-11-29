@@ -55,7 +55,10 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          # Node 24 matches the deployment runtime (fastchat-deploy.sh uses the
+          # newest nvm node). On Node 22 the jsdom Blob/Response interop breaks
+          # tests that build `new Response(new Blob(...))`.
+          node-version: "24"
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
@@ -113,7 +116,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
