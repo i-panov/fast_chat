@@ -119,6 +119,18 @@ async function register(
 	return { ...created, email };
 }
 
+// dismissKeyPrompt closes the first-run E2EE prompt. Calls do not need
+// message encryption, so the prompt is not part of this suite.
+async function dismissKeyPrompt(page: Page): Promise<void> {
+	const close = page.getByRole("button", { name: "Close" });
+	await expect(close)
+		.toBeVisible({ timeout: 10_000 })
+		.catch(() => undefined);
+	if (await close.isVisible().catch(() => false)) {
+		await close.click();
+	}
+}
+
 async function open(
 	browser: Browser,
 	frontend: string,
@@ -193,6 +205,7 @@ async function open(
 
 	await page.goto(`${frontend}/chat`);
 	await stream;
+	await dismissKeyPrompt(page);
 	await page.getByRole("button", { name: `${peer.user.nick}` }).click();
 
 	return { account, context, page };
