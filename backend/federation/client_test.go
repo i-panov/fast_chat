@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -506,5 +507,129 @@ func TestSafeDialerDialsSafeLiteral(t *testing.T) {
 
 	if errors.Is(err, ErrUnsafeAddress) || errors.Is(err, ErrNoSafeAddress) {
 		t.Errorf("safe literal rejected as unsafe: %v", err)
+	}
+}
+
+func TestOpenStreamReturnsBodyWithoutBuffering(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	payload := bytes.Repeat([]byte("x"), 4096)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Range"); got != "bytes=0-4095" {
+			t.Errorf("Range = %q, want forwarded header", got)
+		}
+		w.Header().Set("Content-Range", "bytes 0-4095/8192")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(payload)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := NewClient(m, "local.test", "http", 5, false)
+	c.SetHTTPClient(srv.Client())
+
+	resp, err := c.OpenStream(
+		context.Background(), http.MethodGet, srv.URL+"/file", nil, 1<<20,
+		http.Header{"Range": []string{"bytes=0-4095"}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusPartialContent {
+		t.Fatalf("status = %d, want 206", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(body, payload) {
+		t.Fatalf("body length = %d, want %d", len(body), len(payload))
+	}
+}
+
+// A peer may not have a signed mutation delivered anywhere but to itself, and
+// a 302-to-200 must not look like a successful delivery of a body that was
+// dropped on the way.
+func TestRequestRefusesRedirectsForMutations(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	var victimHits atomic.Int64
+
+	victim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		victimHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer victim.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, victim.URL+"/collect", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	c := NewClient(m, "local.test", "http", 5, false)
+	c.SetHTTPClient(redirector.Client())
+
+	_, err := c.Request(context.Background(), http.MethodPost,
+		c.URL(peerHost(t, redirector), "/api/federated/chats"), map[string]string{"op": "create"})
+	if !errors.Is(err, ErrRedirectRefused) {
+		t.Fatalf("Request error = %v, want ErrRedirectRefused", err)
+	}
+
+	if hits := victimHits.Load(); hits != 0 {
+		t.Fatalf("the third host received %d requests, want none", hits)
+	}
+}
+
+func TestRequestRefusesCrossHostGETRedirect(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	victim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer victim.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, victim.URL+"/collect", http.StatusMovedPermanently)
+	}))
+	defer redirector.Close()
+
+	c := NewClient(m, "local.test", "http", 5, false)
+	c.SetHTTPClient(redirector.Client())
+
+	_, err := c.Request(context.Background(), http.MethodGet,
+		c.URL(peerHost(t, redirector), "/api/federated/sync"), nil)
+	if !errors.Is(err, ErrRedirectRefused) {
+		t.Fatalf("Request error = %v, want ErrRedirectRefused", err)
+	}
+}
+
+// A hostile peer answers with a huge error body; only the capped prefix may
+// reach the outbox row, the log line and the dead-letter queue.
+func TestRequestCapsTheBodyOfAFailedResponse(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 1<<20))
+	}))
+	defer srv.Close()
+
+	c := NewClient(m, "local.test", "http", 5, false)
+	c.SetHTTPClient(srv.Client())
+
+	_, err := c.Request(context.Background(), http.MethodPost, c.URL(peerHost(t, srv), "/x"), nil)
+
+	var statusErr *StatusError
+	if !errors.As(err, &statusErr) {
+		t.Fatalf("error = %v, want *StatusError", err)
+	}
+
+	if len(statusErr.Body) > statusErrorBodyLimit {
+		t.Fatalf("quoted body = %d bytes, want at most %d", len(statusErr.Body), statusErrorBodyLimit)
+	}
+
+	if statusErr.Body == "" {
+		t.Fatal("the quoted body is empty, want the capped prefix")
 	}
 }

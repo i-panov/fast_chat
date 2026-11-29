@@ -145,6 +145,16 @@ describe("request()", () => {
 		off();
 	});
 
+	it("ends the session when sse-auth rejects a revoked token", async () => {
+		const unauthSpy = vi.fn();
+		const off = onUnauthorized(unauthSpy);
+		fetchMock.mockResolvedValue(jsonResponse(401, {}));
+
+		await expect(sseAuth("conn-1", "revoked")).rejects.toThrow("unauthorized");
+		expect(unauthSpy).toHaveBeenCalledWith("revoked");
+		off();
+	});
+
 	it("forwards an abort signal to fetch", async () => {
 		fetchMock.mockResolvedValue(
 			jsonResponse(200, {
@@ -245,6 +255,20 @@ describe("endpoint helpers", () => {
 		const body = parseBody(init);
 		expect(body.clearLocation).toBe(true);
 		expect(body.text).toBe("edited");
+	});
+
+	it("editMessage reads clearLocation from opts (the outbox shape)", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { message: {} }));
+
+		await editMessage("tok", {
+			chatId: "chat-1",
+			messageId: "m1",
+			text: "edited",
+			opts: { clearLocation: true },
+		});
+
+		const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(parseBody(init).clearLocation).toBe(true);
 	});
 
 	it("editMessage passes encrypted flag and payload", async () => {
@@ -470,8 +494,8 @@ describe("endpoint helpers", () => {
 	it("manages keys and backups", async () => {
 		fetchMock.mockResolvedValue(jsonResponse(200, { status: "ok" }));
 
-		await uploadPublicKey("tok", "pub");
-		await setKeyBackup("tok", "blob");
+		await uploadPublicKey("tok", "pub", "identity", 1);
+		await setKeyBackup("tok", "blob", 1);
 
 		fetchMock.mockResolvedValue(jsonResponse(200, { publicKey: "pub" }));
 		expect(await getPublicKey("tok", "u1")).toEqual({ publicKey: "pub" });
@@ -479,9 +503,10 @@ describe("endpoint helpers", () => {
 		fetchMock.mockResolvedValue(jsonResponse(200, { backup: "blob" }));
 		expect(await getKeyBackup("tok")).toEqual({ backup: "blob" });
 
-		await deleteKeyBackup("tok");
+		await deleteKeyBackup("tok", 3);
 		const [delPath, delInit] = fetchMock.mock.calls[4] as [string, RequestInit];
-		expect(delPath).toBe("/api/users/key-backup");
+		// biome-ignore lint/security/noSecrets: URL assertion, not a credential.
+		expect(delPath).toBe("/api/users/key-backup?masterKeyVersion=3");
 		expect(delInit.method).toBe("DELETE");
 	});
 

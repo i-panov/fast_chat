@@ -22,19 +22,8 @@ func registerUserBlocks(api huma.API, st *store.Store) {
 		if !ok {
 			return nil, errUnauthorized
 		}
-		ids, err := st.BlockedIDs(ctx, user.ID)
-		if err != nil {
-			return nil, errInternal
-		}
-		users := make([]model.PublicUser, 0, len(ids))
-		for _, id := range ids {
-			if blocked, found := st.GetUserByID(ctx, id); found {
-				users = append(users, blocked.Public())
-			}
-		}
-		var out blocksOutput
-		out.Body.Users = users
-		return &out, nil
+
+		return listBlocks(ctx, st, user.ID)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -82,9 +71,7 @@ func listBlocks(ctx context.Context, st *store.Store, userID string) (*blocksOut
 	}
 	users := make([]model.PublicUser, 0, len(ids))
 	for _, id := range ids {
-		if blocked, found := st.GetUserByID(ctx, id); found {
-			users = append(users, blocked.Public())
-		}
+		users = append(users, st.PublicUserByID(ctx, id))
 	}
 	var out blocksOutput
 	out.Body.Users = users
@@ -97,11 +84,13 @@ func filterBlockedUsers(ctx context.Context, st *store.Store, viewerID string, u
 	}
 	blocked, err := st.BlockedIDs(ctx, viewerID)
 	if err != nil {
-		return users
+		// Fail closed: showing blocked users because the database is busy is
+		// worse than hiding the whole result for one request.
+		return []model.PublicUser{}
 	}
 	blockedBy, err := st.BlockedByIDs(ctx, viewerID)
 	if err != nil {
-		return users
+		return []model.PublicUser{}
 	}
 	hidden := make(map[string]struct{}, len(blocked)+len(blockedBy))
 	for _, id := range blocked {
