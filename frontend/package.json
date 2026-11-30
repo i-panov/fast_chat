@@ -1,6 +1,7 @@
 {
   "name": "fast_chat_frontend",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "size-limit": [
     {

@@ -540,3 +540,9 @@ make codeql:backend     # CodeQL (SSRF/taint-анализ, требует CodeQL
 `GET /api/federated/files/{fileId}` с сервера-источника (`/api/files/{id}`
 проксирует запрос). Добавление/удаление участников, переименование и удаление
 группы реплицируются на серверы участников подписанными запросами.
+
+## Лицензия
+
+MIT — см. [LICENSE](LICENSE).
+
+Copyright (c) 2026 Панов Илья (i-panov).
