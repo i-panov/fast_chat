@@ -75,6 +75,8 @@ fallback-хендлер.[^3] По отношению к другим серве�
 
 - [[mod-e2ee](pages/mod-e2ee.md)] — клиентское шифрование, из-за которого сервер видит только конверты.
 - [[api-federation-protocol](pages/api-federation-protocol.md)] — сервер-серверный контракт, который реализует пакет `federation`.
+- [[api-rest-conventions](pages/api-rest-conventions.md)] — форма ошибок, схемы безопасности, пагинация и лимиты `transport`.
+- [[flow-request-auth](pages/flow-request-auth.md)] — путь запроса через middleware до обработчика.
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — как сервер отдаёт дельту и tombstone'ы офлайн-клиенту.
 
 [^1]: raw/readme-2026-11-30.md §Стек L16 — "**Бэкенд:** Go 1.26, Huma v2 (HTTP-фреймворк поверх chi-адаптера), GORM + SQLite, SSE для реалтайма."

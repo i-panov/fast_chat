@@ -66,6 +66,8 @@ keys и закрытием SSE).
 - [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — один поллер, клиентский `id`, «песочница» для файлов.
 - [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — бот как пользовательская строка, хеш токена, квота и резерв имён.
 - [[flow-bot-message](pages/flow-bot-message.md)] — путь сообщения бота: update → long-poll → отправка → SSE/push/федерация.
+- [[api-rest-conventions](pages/api-rest-conventions.md)] — конвенции `/api/*`: ошибки, схемы auth, пагинация, лимиты, SSE.
+- [[flow-request-auth](pages/flow-request-auth.md)] — как запрос проходит middleware до обработчика.
 - [[mod-admin](pages/mod-admin.md)] — админка, audit log и семантика бана.
 - [[mod-client-storage](pages/mod-client-storage.md)] — IndexedDB, кэш расшифрованных файлов, фоновый outbox.
 - [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — почему tombstone сильнее очереди.
