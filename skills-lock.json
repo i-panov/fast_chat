@@ -1,0 +1,54 @@
+{
+  "version": 2,
+  "skills": {
+    "wiki-audit": {
+      "source": "kfchou/wiki-skills",
+      "commit": "981261723217bd3805ca4260c5deb0751804509a",
+      "sourceType": "github",
+      "skillPath": "skills/wiki-audit/SKILL.md",
+      "computedHash": "09bee941c7efbfb533dfdae64461c569f2da5e0d9a927fa9886d34f501e3ba74"
+    },
+    "wiki-ingest": {
+      "source": "kfchou/wiki-skills",
+      "commit": "981261723217bd3805ca4260c5deb0751804509a",
+      "sourceType": "github",
+      "skillPath": "skills/wiki-ingest/SKILL.md",
+      "computedHash": "8a29dd9f38bf1b3dfcf075dcbfd007a42c3b83c3dee6659a5ef2e8711352747a"
+    },
+    "wiki-init": {
+      "source": "kfchou/wiki-skills",
+      "commit": "981261723217bd3805ca4260c5deb0751804509a",
+      "sourceType": "github",
+      "skillPath": "skills/wiki-init/SKILL.md",
+      "computedHash": "1a408f50534ec7d068cd81a68a368e2cfd0af13bf3de09d271ddf8876cb49ff8"
+    },
+    "wiki-lint": {
+      "source": "kfchou/wiki-skills",
+      "commit": "981261723217bd3805ca4260c5deb0751804509a",
+      "sourceType": "github",
+      "skillPath": "skills/wiki-lint/SKILL.md",
+      "computedHash": "fd7907a97829b74713ac3c45e502ea71b47130f51c90234cfef85d7df83a4149"
+    },
+    "wiki-merge": {
+      "source": "kfchou/wiki-skills",
+      "commit": "981261723217bd3805ca4260c5deb0751804509a",
+      "sourceType": "github",
+      "skillPath": "skills/wiki-merge/SKILL.md",
+      "computedHash": "8665140c998810f8270b27fd39548ef1deb763208ab8601cc350d62d00003fc9"
+    },
+    "wiki-query": {
+      "source": "kfchou/wiki-skills",
+      "commit": "981261723217bd3805ca4260c5deb0751804509a",
+      "sourceType": "github",
+      "skillPath": "skills/wiki-query/SKILL.md",
+      "computedHash": "585e797323f7362253afc3b44b7fb271111b1e7eadb5f33b82968890ba6745be"
+    },
+    "wiki-update": {
+      "source": "kfchou/wiki-skills",
+      "commit": "981261723217bd3805ca4260c5deb0751804509a",
+      "sourceType": "github",
+      "skillPath": "skills/wiki-update/SKILL.md",
+      "computedHash": "8c25c2a30ba934ad0aa8d67aa3268583c3160d7e412214b3eaff5960f1402586"
+    }
+  }
+}
