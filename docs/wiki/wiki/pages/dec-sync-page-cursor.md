@@ -93,6 +93,6 @@ Read-статусы дельты не имеют вовсе — это тот ж
 [^7]: raw/backend-store-sync-2026-11-30.go §messagesChangedSince L32-35 — "Failures are" ... "wrongly discard its cache."
 [^8]: raw/backend-store-sync-2026-11-30.go §messagesChangedSince L53-56 — "a cursor carrying a non-zero offset" ... "comparison is over the instant."
 [^9]: raw/backend-store-migrations-2026-11-30.go §createIndexes L123-127 — "Sync delta queries scan messages and tombstones by chat_id" ... "idx_deleted_chats_user_time"
-[^10]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L67-68 — "Important: реакции/readBy в клиентском delta-sync"
+[^10]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L72-73 — "Important: реакции/readBy в клиентском delta-sync"
 [^11]: raw/backend-service-sync-2026-11-30.go §attachReactions L135-136 — "s.attachReactions(ctx, messages, userID)" и "s.attachReactions(ctx, threadMessages, userID)"
 [^12]: raw/backend-store-reactions-2026-11-30.go §ReactionsChangedSince L103-105 — "ReactionsChangedSince returns a page of live reactions on messages of the" и "for the federation catch-up"

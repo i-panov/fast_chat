@@ -3,7 +3,7 @@ title: Decision: bots are 1-1 only
 category: Decisions
 summary: Почему бот не может стать участником группы — у группового бота нет bot_chats, он не читает группу и только открывает доступ к файлам.
 tags: [decision, bots, groups, security]
-sources: [raw/backend-service-chat-2026-11-30.go, raw/session-state-2026-11-30.md]
+sources: [raw/backend-service-chat-2026-11-30.go, raw/session-state-2026-11-30b.md]
 created: 2026-11-30
 updated: 2026-11-30
 ---
@@ -50,7 +50,7 @@ bot-чатами: `bot_chats` связывает бота с конкретны�
 
 - `raw/backend-service-chat-2026-11-30.go` L508-536 — `AddChatMember`, проверки и `ErrBotGroupMember`.
 - `raw/backend-service-chat-2026-11-30.go` L525-531 — ветка удалённого участника без проверки типа.
-- `raw/session-state-2026-11-30.md` L234-235 — бот-чаты в UI.
+- `raw/session-state-2026-11-30b.md` L239-240 — бот-чаты в UI.
 
 ## Related Concepts
 

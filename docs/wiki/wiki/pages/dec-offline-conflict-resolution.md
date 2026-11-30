@@ -3,7 +3,7 @@ title: Decision: tombstones win over queued local operations
 category: Decisions
 summary: Почему удаление на сервере отменяет локальные операции в очереди, как чистятся tombstone'ы и какие случаи считаются «не failed».
 tags: [decision, offline, tombstones, conflict-resolution]
-sources: [raw/session-state-2026-11-30.md]
+sources: [raw/session-state-2026-11-30b.md]
 created: 2026-11-30
 updated: 2026-11-30
 ---
@@ -52,9 +52,9 @@ updated: 2026-11-30
 
 ## Evidence
 
-- `raw/session-state-2026-11-30.md` §Остаток L193-195 — conflict resolution.
-- `raw/session-state-2026-11-30.md` §Очередь от 2026-11-25 L273-278 — семантика tombstone для чатов.
-- `raw/session-state-2026-11-30.md` §Текущая сессия: исправление findings L67-68 — отложенный delta-sync для реакций/readBy.
+- `raw/session-state-2026-11-30b.md` §Остаток L198-200 — conflict resolution.
+- `raw/session-state-2026-11-30b.md` §Очередь от 2026-11-25 L278-283 — семантика tombstone для чатов.
+- `raw/session-state-2026-11-30b.md` §Текущая сессия: исправление findings L72-73 — отложенный delta-sync для реакций/readBy.
 
 ## Related Concepts
 
@@ -62,11 +62,11 @@ updated: 2026-11-30
 - [[mod-client-storage](pages/mod-client-storage.md)] — очередь, blobs и кэш, которые чистятся.
 - [[mod-frontend](pages/mod-frontend.md)] — клиентские репозитории, реализующие очистку.
 
-[^1]: raw/session-state-2026-11-30.md §Остаток L193-194 — "Conflict resolution: tombstone удаляет queued edit/reaction/pin и staged blobs"
-[^2]: raw/session-state-2026-11-30.md §Остаток L194 — "404 на edit убирает op/локальную строку/блобы"
-[^3]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L39-40 — "C3 tombstone в тредах"
-[^4]: raw/session-state-2026-11-30.md §Остаток L194-195 — "unauthorized больше не помечает операцию failed."
-[^5]: raw/session-state-2026-11-30.md §Очередь от 2026-11-25 L273-278 — "приватный чат скрывается только у текущего пользователя через `deleted_chats`; повторное открытие чата или новое сообщение снимает tombstone" ... "«Избранное» не удаляется."
-[^6]: raw/session-state-2026-11-30.md §Очередь от 2026-11-25 L294-296 — "исправлены повторное добавление в группу/пересоздание «Избранного» (старый tombstone скрывал чат навсегда)"
-[^7]: raw/session-state-2026-11-30.md §Очередь от 2026-11-25 L296-299 — "порядок tombstone/чатов в `Sync`, iOS-путь копирования изображения, очистка staged blob'ов и порядок revoke в tombstone-путях"
-[^8]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L67-68 — "Important: реакции/readBy в клиентском delta-sync"
+[^1]: raw/session-state-2026-11-30b.md §Остаток L198-199 — "Conflict resolution: tombstone удаляет queued edit/reaction/pin и staged blobs"
+[^2]: raw/session-state-2026-11-30b.md §Остаток L199 — "404 на edit убирает op/локальную строку/блобы"
+[^3]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L44-45 — "C3 tombstone в тредах"
+[^4]: raw/session-state-2026-11-30b.md §Остаток L199-200 — "unauthorized больше не помечает операцию failed."
+[^5]: raw/session-state-2026-11-30b.md §Очередь от 2026-11-25 L278-283 — "приватный чат скрывается только у текущего пользователя через `deleted_chats`; повторное открытие чата или новое сообщение снимает tombstone" ... "«Избранное» не удаляется."
+[^6]: raw/session-state-2026-11-30b.md §Очередь от 2026-11-25 L299-301 — "исправлены повторное добавление в группу/пересоздание «Избранного» (старый tombstone скрывал чат навсегда)"
+[^7]: raw/session-state-2026-11-30b.md §Очередь от 2026-11-25 L301-304 — "порядок tombstone/чатов в `Sync`, iOS-путь копирования изображения, очистка staged blob'ов и порядок revoke в tombstone-путях"
+[^8]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L72-73 — "Important: реакции/readBy в клиентском delta-sync"

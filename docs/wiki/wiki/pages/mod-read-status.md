@@ -3,7 +3,7 @@ title: Read and delivery statuses
 category: Modules
 summary: Статусы сообщений — delivered и read с приоритетом read, bulk-upsert пачками, отчёты для отправителя и проверка владения сообщением перед отметкой.
 tags: [module, read-status, receipts, store]
-sources: [raw/backend-store-read-statuses-2026-11-30.go, raw/session-state-2026-11-30.md]
+sources: [raw/backend-store-read-statuses-2026-11-30.go, raw/session-state-2026-11-30b.md]
 created: 2026-11-30
 updated: 2026-11-30
 ---
@@ -54,7 +54,7 @@ upsert'ом, поэтому переход `delivered → read` не созда�
 
 - `raw/backend-store-read-statuses-2026-11-30.go` L22-100 — upsert и приоритет.
 - `raw/backend-store-read-statuses-2026-11-30.go` L102-255 — отчёты для отправителя.
-- `raw/session-state-2026-11-30.md` §Текущая сессия: исправление findings L67-68 — отложенный delta-sync.
+- `raw/session-state-2026-11-30b.md` §Текущая сессия: исправление findings L72-73 — отложенный delta-sync.
 
 ## Related Concepts
 
@@ -69,4 +69,4 @@ upsert'ом, поэтому переход `delivered → read` не созда�
 [^5]: raw/backend-store-read-statuses-2026-11-30.go §GetMessageReadStatusesForSender L131-133 — "returns the list of user IDs who read" ... "Returns map[messageID][]userID."
 [^6]: raw/backend-store-read-statuses-2026-11-30.go §GetMessageDeliveryStatuses L186-191 — "For each message, returns the highest status achieved" ... "Returns map[messageID]status."
 [^7]: raw/backend-store-read-statuses-2026-11-30.go §GetMessagesByIDs L257-259 — "returns messages by their IDs filtered by chat ID." ... "before marking as read."
-[^8]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L67-68 — "Important: реакции/readBy в клиентском delta-sync"
+[^8]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L72-73 — "Important: реакции/readBy в клиентском delta-sync"

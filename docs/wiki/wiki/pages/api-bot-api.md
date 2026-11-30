@@ -3,7 +3,7 @@ title: Bot API
 category: APIs
 summary: Полный контракт Bot API — 19 операций, два вида креденшелов, payload sendMessage, таблица кодов ошибок и защита файлового эндпоинта.
 tags: [api, bot-api, long-poll, idempotency, e2ee, endpoints]
-sources: [raw/backend-transport-bots-2026-11-30.go, raw/session-state-2026-11-30.md]
+sources: [raw/backend-transport-bots-2026-11-30.go, raw/session-state-2026-11-30b.md]
 created: 2026-11-30
 updated: 2026-11-30
 ---
@@ -110,7 +110,7 @@ TypeScript — `keyVersion`; `botID` подгружается лениво, а s
 - `raw/backend-transport-bots-2026-11-30.go` §registerBots L27-525 — все 19 операций.
 - `raw/backend-transport-bots-2026-11-30.go` §botFromContext L527-546 — авторизация по токену бота.
 - `raw/backend-transport-bots-2026-11-30.go` §botError L548-597 — таблица кодов.
-- `raw/session-state-2026-11-30.md` §Текущая сессия: v3 E2EE L135-140 — SDK и идемпотентность.
+- `raw/session-state-2026-11-30b.md` §Текущая сессия: v3 E2EE L140-145 — SDK и идемпотентность.
 
 ## Related Concepts
 
@@ -129,4 +129,4 @@ TypeScript — `keyVersion`; `botID` подгружается лениво, а s
 [^7]: raw/backend-transport-bots-2026-11-30.go §botError [synthesis] L548-597 — switch по `service.Err…` и `store.Err…` переводит ошибки в 400/401/403/404/409, default — `errInternal`
 [^8]: raw/backend-transport-bots-2026-11-30.go §bot-download-file L162-168 — "msgFileNotFound" и "UserCanAccessFile"
 [^9]: raw/backend-transport-bots-2026-11-30.go §bot-download-file L191-193 — "nosniff" и "default-src 'none'; sandbox"
-[^10]: raw/session-state-2026-11-30.md §Текущая сессия: v3 E2EE L135-136 — "SDK: Python `identity_key`, TS `keyVersion`; `botID` подгружается лениво; signing-ключи TS/Python совместимы (32-байтовый seed)."
+[^10]: raw/session-state-2026-11-30b.md §Текущая сессия: v3 E2EE L140-141 — "SDK: Python `identity_key`, TS `keyVersion`; `botID` подгружается лениво; signing-ключи TS/Python совместимы (32-байтовый seed)."

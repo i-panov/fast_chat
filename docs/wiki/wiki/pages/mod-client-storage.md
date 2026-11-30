@@ -3,7 +3,7 @@ title: Client storage (IndexedDB)
 category: Modules
 summary: Локальное хранилище клиента — база на аккаунт, стор decryptedFiles с LRU, фоновый outbox через Service Worker и зеркало токена.
 tags: [module, indexeddb, cache, service-worker, outbox]
-sources: [raw/session-state-2026-11-30.md, raw/readme-2026-11-30.md]
+sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md]
 created: 2026-11-30
 updated: 2026-11-30
 ---
@@ -46,8 +46,8 @@ Sync и Periodic Sync. Токен зеркалится в IndexedDB (`background
 
 ## Appearances in Sources
 
-- `raw/session-state-2026-11-30.md` §Остаток L190-197 — background outbox, conflict resolution, decryptedFiles.
-- `raw/session-state-2026-11-30.md` §Текущая сессия: исправление findings L65-72 — техдолг.
+- `raw/session-state-2026-11-30b.md` §Остаток L195-202 — background outbox, conflict resolution, decryptedFiles.
+- `raw/session-state-2026-11-30b.md` §Текущая сессия: исправление findings L70-77 — техдолг.
 - `raw/readme-2026-11-30.md` §PWA L363-367 — база на аккаунт и outbox.
 
 ## Related Concepts
@@ -57,9 +57,9 @@ Sync и Periodic Sync. Токен зеркалится в IndexedDB (`background
 - [[mod-frontend](pages/mod-frontend.md)] — где живут хуки и репозитории, владеющие этим хранилищем.
 
 [^1]: raw/readme-2026-11-30.md §PWA L364 — "Сообщения, файлы и треды сохраняются в IndexedDB (одна база на аккаунт)."
-[^2]: raw/session-state-2026-11-30.md §Остаток L196-197 — "Persistent decrypted cache: стор `decryptedFiles` (DB_VERSION 4), LRU, ключ включает file key; `useDecryptedFileUrl` читает кэш до сети."
-[^3]: raw/session-state-2026-11-30.md §Остаток L190-192 — "Background outbox: SW выполняет очередь без окна по Background Sync и Periodic Sync, токен зеркалится в IndexedDB (`backgroundSession.ts`), при 401 креды удаляются, transient ошибка пробрасывается для ретрая браузера."
-[^4]: raw/session-state-2026-11-30.md §Остаток L256-258 — "`clearAllPendingFiles` ревокал этот URL сразу после отправки" ... "владение URL передаётся строке сообщения, репозитории освобождают его при замене/удалении"
-[^5]: raw/session-state-2026-11-30.md §Текущая сессия: v3 E2EE L128-130 — "расшифрованные вложения и текстовый кэш чистятся при блокировке"
-[^6]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L67-68 — "Important: реакции/readBy в клиентском delta-sync"
-[^7]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L69 — "общая IDB-транзакция «строка + blobs + enqueue»"
+[^2]: raw/session-state-2026-11-30b.md §Остаток L201-202 — "Persistent decrypted cache: стор `decryptedFiles` (DB_VERSION 4), LRU, ключ включает file key; `useDecryptedFileUrl` читает кэш до сети."
+[^3]: raw/session-state-2026-11-30b.md §Остаток L195-197 — "Background outbox: SW выполняет очередь без окна по Background Sync и Periodic Sync, токен зеркалится в IndexedDB (`backgroundSession.ts`), при 401 креды удаляются, transient ошибка пробрасывается для ретрая браузера."
+[^4]: raw/session-state-2026-11-30b.md §Остаток L261-263 — "`clearAllPendingFiles` ревокал этот URL сразу после отправки" ... "владение URL передаётся строке сообщения, репозитории освобождают его при замене/удалении"
+[^5]: raw/session-state-2026-11-30b.md §Текущая сессия: v3 E2EE L133-135 — "расшифрованные вложения и текстовый кэш чистятся при блокировке"
+[^6]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L72-73 — "Important: реакции/readBy в клиентском delta-sync"
+[^7]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L74 — "общая IDB-транзакция «строка + blobs + enqueue»"

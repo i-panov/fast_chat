@@ -3,7 +3,7 @@ title: Bots (root bot and external bots)
 category: Modules
 summary: Бот-платформа fast_chat — root-бот с миграцией имени, bot-чаты 1-1, presence по Bot API, E2EE-вложения и федеративные бот-чаты.
 tags: [module, bots, bot-api, root-bot, federation]
-sources: [raw/session-state-2026-11-30.md, raw/readme-2026-11-30.md, raw/backend-service-bots-2026-11-30.go]
+sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md, raw/backend-service-bots-2026-11-30.go]
 created: 2026-11-30
 updated: 2026-11-30
 ---
@@ -62,8 +62,8 @@ Bot-чаты — это чаты 1-1 с ботом: в шапке показыв
 
 ## Appearances in Sources
 
-- `raw/session-state-2026-11-30.md` §Сделано L167-169 — перечень этапов по ботам и коммиты.
-- `raw/session-state-2026-11-30.md` §Остаток L223-235 — root-бот, presence, bot-чаты.
+- `raw/session-state-2026-11-30b.md` §Сделано L172-174 — перечень этапов по ботам и коммиты.
+- `raw/session-state-2026-11-30b.md` §Остаток L228-240 — root-бот, presence, bot-чаты.
 - `raw/readme-2026-11-30.md` §Шифрование L142-144 — `keyId` конверта как id пользователя или бота.
 
 ## Related Concepts
@@ -77,14 +77,14 @@ Bot-чаты — это чаты 1-1 с ботом: в шапке показыв
 - [[flow-bot-message](pages/flow-bot-message.md)] — путь сообщения бота от update до доставки.
 - [[dec-bots-are-1-1-only](pages/dec-bots-are-1-1-only.md)] — почему бот не может стать участником группы.
 
-[^1]: raw/session-state-2026-11-30.md §Сделано L167-169 — "**Боты** — серверная и клиентская часть, bot-чаты 1-1, Bot API, кнопки, callbacks, federated bot chats, E2EE bot files, Python SDK."
-[^2]: raw/session-state-2026-11-30.md §Остаток L223-228 — "Root-бот: `root_bot` / «Root Bot», транзакционная миграция `fastchat_bot:domain`" ... "Коллизии имени отклоняются, имена `root_bot`/`fastchat_bot` зарезервированы, миграция выполняется один раз."
-[^3]: raw/session-state-2026-11-30.md §Остаток L229-230 — "Root-бот: английские ответы, inline-кнопки Create a bot / My bots / Help, локальная обработка callbacks без очереди, контекстный Cancel."
-[^4]: raw/session-state-2026-11-30.md §Остаток L231-233 — "Presence: внешние боты онлайн 5 минут после любого Bot API запроса, `getUpdates` ограничен 2 минутами, root всегда онлайн, offline-переход рассылается через SSE."
-[^5]: raw/session-state-2026-11-30.md §Остаток L234-235 — "Бот-чаты: в шапке `@username`, кнопка звонка скрыта; fallback на display name при пустом username."
-[^6]: raw/session-state-2026-11-30.md §Остаток L205-206 — "Бан ревокирует сессии/push/device keys, закрывает SSE и выключает ботов владельца; повторный вход запрещён."
-[^7]: raw/session-state-2026-11-30.md §Текущая сессия: v3 E2EE L124-125 — "боты не меняют identity повторным `enableE2EE`"
-[^8]: raw/session-state-2026-11-30.md §Сделано L167-169 — "federated bot chats, E2EE bot files"
+[^1]: raw/session-state-2026-11-30b.md §Сделано L172-174 — "**Боты** — серверная и клиентская часть, bot-чаты 1-1, Bot API, кнопки, callbacks, federated bot chats, E2EE bot files, Python SDK."
+[^2]: raw/session-state-2026-11-30b.md §Остаток L228-233 — "Root-бот: `root_bot` / «Root Bot», транзакционная миграция `fastchat_bot:domain`" ... "Коллизии имени отклоняются, имена `root_bot`/`fastchat_bot` зарезервированы, миграция выполняется один раз."
+[^3]: raw/session-state-2026-11-30b.md §Остаток L234-235 — "Root-бот: английские ответы, inline-кнопки Create a bot / My bots / Help, локальная обработка callbacks без очереди, контекстный Cancel."
+[^4]: raw/session-state-2026-11-30b.md §Остаток L236-238 — "Presence: внешние боты онлайн 5 минут после любого Bot API запроса, `getUpdates` ограничен 2 минутами, root всегда онлайн, offline-переход рассылается через SSE."
+[^5]: raw/session-state-2026-11-30b.md §Остаток L239-240 — "Бот-чаты: в шапке `@username`, кнопка звонка скрыта; fallback на display name при пустом username."
+[^6]: raw/session-state-2026-11-30b.md §Остаток L210-211 — "Бан ревокирует сессии/push/device keys, закрывает SSE и выключает ботов владельца; повторный вход запрещён."
+[^7]: raw/session-state-2026-11-30b.md §Текущая сессия: v3 E2EE L129-130 — "боты не меняют identity повторным `enableE2EE`"
+[^8]: raw/session-state-2026-11-30b.md §Сделано L172-174 — "federated bot chats, E2EE bot files"
 [^9]: raw/backend-service-bots-2026-11-30.go §ParseBotUsername L74-88 — "_bot" и "len(username) < 6"
 [^10]: raw/backend-service-bots-2026-11-30.go §newBotToken L95-102 — "return plain, hashBotToken(plain), plain[:12]"
 [^11]: raw/backend-service-bots-2026-11-30.go §GetBotByToken L178-182 — "// A banned owner must not regain Bot API access just because an admin" ... "if owner, ok := s.store.GetUserByID(ctx, bot.OwnerID); !ok || owner.Banned {"
