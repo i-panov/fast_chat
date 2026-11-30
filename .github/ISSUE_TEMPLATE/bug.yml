@@ -1,0 +1,71 @@
+name: Bug report
+description: Something does not work as expected
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Do not paste tokens, passwords, private messages or personal data.
+        For security problems use the private advisory link instead of a public issue.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and its impact.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Self-hosted binary + systemd
+        - Self-hosted binary + reverse proxy
+        - Docker (if you built an image yourself)
+        - Local development (make backend:run / frontend:run)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit or version
+      description: The output of `git rev-parse --short HEAD` or the version shown in `/api/config`.
+      placeholder: "e.g. 83d7036"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant server or browser logs, with secrets and personal data removed.
+      render: shell
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots
+      description: Drag images here if the interface is involved.
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checklist
+      options:
+        - label: I removed tokens, passwords, private messages and personal data from this report.
+          required: true
+        - label: I searched existing issues before opening this one.
+          required: true
