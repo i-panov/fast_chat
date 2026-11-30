@@ -60,6 +60,7 @@ Bot-чаты — это чаты 1-1 с ботом: в шапке показыв
 ## Related Concepts
 
 - [[api-bot-api](pages/api-bot-api.md)] — контракт, которым внешний бот пользуется.
+- [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — почему один поллер, клиентский `id` и «песочница» для файлов.
 - [[mod-admin](pages/mod-admin.md)] — бан владельца как способ выключить его ботов.
 - [[mod-e2ee](pages/mod-e2ee.md)] — шифрование сообщений и файлов ботов.
 

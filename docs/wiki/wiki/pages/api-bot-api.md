@@ -1,9 +1,9 @@
 ---
 title: Bot API
 category: APIs
-summary: Контракт Bot API — идемпотентность по клиентскому id, лимит long-poll, коды 403/409, block-check каналов и E2EE-отправка с federated-прокси.
-tags: [api, bot-api, long-poll, idempotency, e2ee]
-sources: [raw/session-state-2026-11-30.md, raw/readme-2026-11-30.md]
+summary: Полный контракт Bot API — 19 операций, два вида креденшелов, payload sendMessage, таблица кодов ошибок и защита файлового эндпоинта.
+tags: [api, bot-api, long-poll, idempotency, e2ee, endpoints]
+sources: [raw/backend-transport-bots-2026-11-30.go, raw/session-state-2026-11-30.md]
 created: 2026-11-30
 updated: 2026-11-30
 ---
@@ -12,58 +12,119 @@ updated: 2026-11-30
 
 ## Description
 
-Bot API — HTTP-контракт для внешних ботов: long-poll вместо webhook, токен как
-учётная запись, кнопки и callbacks, плюс отправка в E2EE-чаты.[^1] Он не описан в
-README; детали ниже собраны из журнала работ `docs/SESSION-STATE.md`.
+Bot API — HTTP-контракт для внешних ботов и для управления ими. Он зарегистрирован
+в одном обработчике `registerBots` и состоит из 19 операций Huma.[^1] В отличие от
+остального `/api/*`, у ботов нет отдельного префикса для управления: создание бота
+и открытие чата — обычные пользовательские эндпоинты, а собственно API бота живёт
+под `/api/bot-api/*`.[^2]
 
-## Idempotency
+## Credentials
 
-Зашифрованная отправка требует клиентский `id`: повтор с тем же `id` не создаёт
-второе сообщение. Если `id` уже занят чужим сообщением, ответ не выдаёт коллизию
-за успех — иначе бот считал бы отправку выполненной.[^2]
+Два разных креденшела:
 
-## Limits and errors
+- **Пользовательский Bearer** (`bearerScheme`) — создание, список и ротация токена
+  бота, открытие bot-чата и нажатие inline-кнопки.[^3]
+- **Токен бота** — для `/api/bot-api/*`. Он читается из того же заголовка
+  `Authorization: Bearer …`, ищется через `GetBotByToken`; отсутствие токена или
+  неверный токен дают 401.[^4]
 
-- `getUpdates` ограничен 2 минутами — бот не должен занимать соединение дольше,
-  иначе presence и таймауты врут.[^3]
-- Ответы 403/409 отделяют «нет прав» от «конфликт состояния» (например,
-  повторная попытка с занятым `id`).[^4]
-- Каналы ботов проверяются на блокировки (block-check), чтобы бот не мог обойти
-  блокировку пользователя.[^5]
-- Токен бота не попадает в историю чата.[^6]
+Каждый вызов Bot API отмечает активность бота (`TouchBotActivity`), поэтому presence
+не требует отдельного heartbeat.[^5]
 
-## Federated and E2EE
+## Management endpoints
 
-Федеративный прокси принимает пустую identity — это позволяет ботам работать
-между серверами, не выдавая себя за локального пользователя.[^7] E2EE-отправка
-использует ту же v3-схему конвертов, что и обычные сообщения, а ключи файлов едут
-внутри шифрованного сообщения, поэтому «E2EE bot files» работают и в
-федеративных бот-чатах.[^8]
+| Метод | Путь | Успех | Назначение |
+|---|---|---|---|
+| `POST` | `/api/bots` | 201 | Создать бота (`{username, displayName?}`), вернуть токен |
+| `GET` | `/api/bots` | 200 | Список ботов владельца |
+| `POST` | `/api/bots/{username}/token` | 200 | Ротировать токен бота |
+| `POST` | `/api/bot-chats` | 201 | Открыть чат 1-1 с ботом (`{username}`) |
+| `POST` | `/api/bot-chats/{chatId}/callbacks` | 200 | Нажать inline-кнопку (`{messageId, data}`) |
+
+## Bot API endpoints
+
+| Метод | Путь | Успех | Назначение |
+|---|---|---|---|
+| `GET` | `/api/bot-api/getMe` | 200 | Идентичность бота: `id`, `username`, `display_name`, `is_bot`, `encryption_mode` |
+| `POST` | `/api/bot-api/getUpdates` | 200 | Long-poll обновлений (`{offset, limit, timeout}`) |
+| `POST` | `/api/bot-api/sendMessage` | 201 | Отправить сообщение (текст/файлы/локация/шифротекст) |
+| `POST` | `/api/bot-api/editMessageText` | 200 | Править своё сообщение; файлы и локация запрещены |
+| `POST` | `/api/bot-api/deleteMessage` | 200 | Удалить своё сообщение |
+| `POST` | `/api/bot-api/sendChatAction` | 200 | Действие в чате (например, `typing`) |
+| `POST` | `/api/bot-api/getChat` | 200 | Данные bot-чата |
+| `POST` | `/api/bot-api/uploadFile` | 200 | Multipart-загрузка файла (лимит `filestage.MaxUploadSize`) |
+| `POST` | `/api/bot-api/sendFile` | 201 | Отправить ранее загруженный файл (`{chat_id, file_id, caption?}`) |
+| `POST` | `/api/bot-api/sendLocation` | 201 | Отправить координаты |
+| `GET` | `/api/bot-api/files/{fileId}` | 200 | Скачать вложение bot-чата потоком |
+| `PUT` | `/api/bot-api/encryption-key` | 200 | Включить E2EE и зарегистрировать `publicKey` + `identityPublicKey` |
+| `POST` | `/api/bot-api/getUserDeviceKeys` | 200 | Ключи устройств собеседника (`{userId}`) |
+| `POST` | `/api/bot-api/answerCallbackQuery` | 200 | Ответить на callback |
+
+## sendMessage payload
+
+```json
+{
+  "id": "<клиентский id, обязателен при encrypted: true>",
+  "chat_id": "…",
+  "text": "…",
+  "reply_markup": { "inline_keyboard": [[]] },
+  "files": [{ "id": "…" }],
+  "location": { "latitude": 0, "longitude": 0 },
+  "encrypted": true,
+  "encrypted_payload": "…"
+}
+```
+
+При `encrypted: true` клиентский `id` обязателен, а `reply_markup` и `location`
+живут внутри зашифрованного содержимого — plaintext-поля намеренно игнорируются.[^6]
+
+## Error mapping
+
+Ошибки сервиса переводятся в HTTP-коды одной функцией `botError`; всё
+неопознанное становится 500.[^7]
+
+| Код | Когда |
+|---|---|
+| 400 | невалидный username/display name, пустой или слишком длинный текст, плохие координаты, слишком много файлов, неверный inline-keyboard, неизвестный chat action, ошибка шифрованного payload, E2EE обязателен или запрещён |
+| 401 | нет токена бота или токен неверный |
+| 403 | бот неактивен, бот заблокирован пользователем, нет членства в чате (файл или ключи) |
+| 404 | чат/сообщение не найдено, у получателя нет E2EE-ключа |
+| 409 | ключи E2EE уже заданы, username занят или зарезервирован, превышена квота ботов, второй параллельный long-poll, callback уже отвечен, `message_id` уже использован |
+
+## File endpoint hardening
+
+`GET /api/bot-api/files/{fileId}` отдаёт файл потоком — локально или с сервера-источника
+для федеративных вложений — но только участнику чата (иначе 403) и только
+существующий файл (иначе 404).[^8] Ответ принудительно защищён: `nosniff`,
+`Content-Security-Policy: default-src 'none'; sandbox`, а `inline` выставляется
+лишь для безопасных MIME — иначе файл отдаётся как attachment.[^9]
 
 ## SDKs
 
 Официальные SDK — TypeScript и Python. В v3 у Python появился `identity_key`, у
 TypeScript — `keyVersion`; `botID` подгружается лениво, а signing-ключи обоих SDK
-совместимы (32-байтовый seed).[^9]
+совместимы (32-байтовый seed).[^10]
 
 ## Appearances in Sources
 
-- `raw/session-state-2026-11-30.md` §Текущая сессия: исправление findings L42-47 — ошибки, лимиты, block-check, токен.
-- `raw/session-state-2026-11-30.md` §Текущая сессия: v3 E2EE L135-140 — idempotency, federated proxy, SDK.
-- `raw/session-state-2026-11-30.md` §Остаток L229-235 — callbacks, presence, bot-чаты.
+- `raw/backend-transport-bots-2026-11-30.go` §registerBots L27-525 — все 19 операций.
+- `raw/backend-transport-bots-2026-11-30.go` §botFromContext L527-546 — авторизация по токену бота.
+- `raw/backend-transport-bots-2026-11-30.go` §botError L548-597 — таблица кодов.
+- `raw/session-state-2026-11-30.md` §Текущая сессия: v3 E2EE L135-140 — SDK и идемпотентность.
 
 ## Related Concepts
 
-- [[mod-bots](pages/mod-bots.md)] — сама бот-платформа: root-бот, presence, bot-чаты.
+- [[mod-bots](pages/mod-bots.md)] — бот-платформа: root-бот, presence, bot-чаты.
+- [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — почему эти инварианты устроены именно так.
 - [[mod-e2ee](pages/mod-e2ee.md)] — конверты и ключи, на которых держится E2EE-отправка.
-- [[api-federation-protocol](pages/api-federation-protocol.md)] — почему пустая identity в прокси допустима.
 
-[^1]: raw/session-state-2026-11-30.md §Сделано L167-169 — "Bot API, кнопки, callbacks, federated bot chats, E2EE bot files, Python SDK"
-[^2]: raw/session-state-2026-11-30.md §Текущая сессия: v3 E2EE L139-140 — "Bot API: зашифрованная отправка требует клиентский `id`, чужая коллизия id не выдаётся за успех"
-[^3]: raw/session-state-2026-11-30.md §Остаток L231-233 — "`getUpdates` ограничен 2 минутами"
-[^4]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L46-47 — "Bot API 403/409, лимит long-poll, block-check бот-каналов, токен вне истории чата."
-[^5]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L46-47 — "block-check бот-каналов"
-[^6]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L46-47 — "токен вне истории чата"
-[^7]: raw/session-state-2026-11-30.md §Текущая сессия: v3 E2EE L140 — "федеративный прокси принимает пустую identity."
-[^8]: raw/session-state-2026-11-30.md §Сделано L167-169 — "federated bot chats, E2EE bot files"
-[^9]: raw/session-state-2026-11-30.md §Текущая сессия: v3 E2EE L135-136 — "SDK: Python `identity_key`, TS `keyVersion`; `botID` подгружается лениво; signing-ключи TS/Python совместимы (32-байтовый seed)."
+[^1]: raw/backend-transport-bots-2026-11-30.go §registerBots [synthesis] L27-525 — в функции зарегистрированы 19 операций: создание/список/ротация бота, открытие bot-чата и 14 методов `/api/bot-api/*`
+[^2]: raw/backend-transport-bots-2026-11-30.go §registerBots L31 — "/api/bots"
+[^3]: raw/backend-transport-bots-2026-11-30.go §registerBots L33 — "Security:    []map[string][]string{{bearerScheme: {}}},"
+[^4]: raw/backend-transport-bots-2026-11-30.go §botFromContext L534-539 — "bot token required" и "invalid bot token"
+[^5]: raw/backend-transport-bots-2026-11-30.go §botFromContext L543 — "svc.TouchBotActivity(ctx, bot)"
+[^6]: raw/backend-transport-bots-2026-11-30.go §bot-send-message L331-340 — "encrypted message requires id"
+[^7]: raw/backend-transport-bots-2026-11-30.go §botError [synthesis] L548-597 — switch по `service.Err…` и `store.Err…` переводит ошибки в 400/401/403/404/409, default — `errInternal`
+[^8]: raw/backend-transport-bots-2026-11-30.go §bot-download-file L162-168 — "msgFileNotFound" и "UserCanAccessFile"
+[^9]: raw/backend-transport-bots-2026-11-30.go §bot-download-file L191-193 — "nosniff" и "default-src 'none'; sandbox"
+[^10]: raw/session-state-2026-11-30.md §Текущая сессия: v3 E2EE L135-136 — "SDK: Python `identity_key`, TS `keyVersion`; `botID` подгружается лениво; signing-ключи TS/Python совместимы (32-байтовый seed)."

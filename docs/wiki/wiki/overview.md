@@ -42,9 +42,8 @@ keys и закрытием SSE).
 
 ## Open Questions
 
-- Полного списка методов Bot API нет ни в README, ни в `SESSION-STATE` — только
-  инварианты (idempotency, лимиты, коды). Где контракт: `backend/transport/bots.go`
-  или отдельная спека?
+- Чем ограничены квоты ботов (`ErrBotQuotaExceeded`) и размер файла бота — в коде
+  это константы, в документации значений нет.
 - Дельта-синк описан для чатов, сообщений и тредов, но не для реакций, read-status
   и закреплений — они приходят только по SSE или тоже попадают в `sync`?
 - Федеративные звонки: union STUN/TURN применяется только у callee (ограничение
@@ -63,7 +62,8 @@ keys и закрытием SSE).
 - [[dec-account-master-key](pages/dec-account-master-key.md)] — решение «ключ на аккаунт» и его последствия.
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — путь от офлайн-отправки до сходимости.
 - [[mod-bots](pages/mod-bots.md)] — бот-платформа: root-бот, bot-чаты, presence.
-- [[api-bot-api](pages/api-bot-api.md)] — контракт Bot API: idempotency, лимиты, E2EE.
+- [[api-bot-api](pages/api-bot-api.md)] — контракт Bot API: 19 операций, payload, коды ошибок.
+- [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — один поллер, клиентский `id`, «песочница» для файлов.
 - [[mod-admin](pages/mod-admin.md)] — админка, audit log и семантика бана.
 - [[mod-client-storage](pages/mod-client-storage.md)] — IndexedDB, кэш расшифрованных файлов, фоновый outbox.
 - [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — почему tombstone сильнее очереди.
