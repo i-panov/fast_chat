@@ -12,6 +12,9 @@ Thumbs.db
 *.log
 .tanstack
 AGENTS.md
+# Track AGENTS.md in this repo: the negation below overrides core.excludesFile
+# (~/.gitignore), which ignores agent instruction files globally. Global rules are untouched.
+!AGENTS.md
 backend/keys/
 backend/data/
 backend/uploads/
