@@ -303,6 +303,14 @@ than overloading (`mod-backend` / `api-backend-admin`).
 - **Repo `docs/` is a source, not a wiki page:** `docs/SESSION-STATE.md`,
   `docs/REVIEW-BACKLOG.md` and `docs/reviews/` describe work history; wiki pages
   synthesize them and link back.
+- **Raw freshness:** every file in `raw/` is a dated snapshot of one source file;
+  `config/raw-sources.json` maps snapshot → source path. Run
+  `python3 bin/check-raw-freshness.py` after changing code: it compares bytes and
+  lists stale/missing/unlisted snapshots. The check is report-only (exit 0; add
+  `--strict` for an opt-in CI gate) — it is deliberately NOT part of the pre-commit
+  hook, because a stale citation must not block an unrelated commit. When a source
+  changes, snapshot it under a new date, update the citing pages and the manifest;
+  do not edit a snapshot in place (cited line numbers would shift silently).
 
 ## Conventions
 - raw/ is immutable — skills never modify it

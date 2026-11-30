@@ -21,6 +21,11 @@
 - `docs/wiki/bin/*.py` — только stdlib, запуск через `python3`;
   `docs/wiki/wiki/index.md` генерируется и в git не попадает
   (`python3 docs/wiki/bin/generate-index.py`).
+- `raw/` — датированные снапшоты источников, маппинг в
+  `docs/wiki/config/raw-sources.json`. После правки кода:
+  `python3 docs/wiki/bin/check-raw-freshness.py` покажет устаревшие снапшоты
+  (отчёт, не блокирует коммиты). Меняешь файл — новый снапшот с новой датой,
+  старый не редактируется.
 - Хук и два скрипта локально адаптированы под вложенный корень (`--relative`,
   `git show :./<path>`, без `uv`); детали — в `docs/wiki/SCHEMA.md`,
   раздел Pre-commit Gate. При повторном копировании из скилла эти правки
