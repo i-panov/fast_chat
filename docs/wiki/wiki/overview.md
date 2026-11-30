@@ -42,8 +42,8 @@ keys и закрытием SSE).
 
 ## Open Questions
 
-- Чем ограничены квоты ботов (`ErrBotQuotaExceeded`) и размер файла бота — в коде
-  это константы, в документации значений нет.
+- Боты ограничены только чатами 1-1 (`ErrBotGroupMember`): это продуктовое
+  решение или временное ограничение? В коде группы не поддержаны вообще.
 - Дельта-синк описан для чатов, сообщений и тредов, но не для реакций, read-status
   и закреплений — они приходят только по SSE или тоже попадают в `sync`?
 - Федеративные звонки: union STUN/TURN применяется только у callee (ограничение
@@ -64,6 +64,8 @@ keys и закрытием SSE).
 - [[mod-bots](pages/mod-bots.md)] — бот-платформа: root-бот, bot-чаты, presence.
 - [[api-bot-api](pages/api-bot-api.md)] — контракт Bot API: 19 операций, payload, коды ошибок.
 - [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — один поллер, клиентский `id`, «песочница» для файлов.
+- [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — бот как пользовательская строка, хеш токена, квота и резерв имён.
+- [[flow-bot-message](pages/flow-bot-message.md)] — путь сообщения бота: update → long-poll → отправка → SSE/push/федерация.
 - [[mod-admin](pages/mod-admin.md)] — админка, audit log и семантика бана.
 - [[mod-client-storage](pages/mod-client-storage.md)] — IndexedDB, кэш расшифрованных файлов, фоновый outbox.
 - [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — почему tombstone сильнее очереди.
