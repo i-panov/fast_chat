@@ -107,6 +107,8 @@ v3-клиент их не использует.[^22]
 
 ## Related Concepts
 
+- [[mod-e2ee-crypto](pages/mod-e2ee-crypto.md)] — примитивы: конверты, sender-binding, шифрование содержимого.
+- [[mod-e2ee-keystore](pages/mod-e2ee-keystore.md)] — хранение ключей, Web Locks, состояние бэкапа, PIN.
 - [[dec-account-master-key](pages/dec-account-master-key.md)] — решение и его последствия: почему ключ на аккаунт, а не на устройство.
 - [[mod-frontend](pages/mod-frontend.md)] — где этот слой исполняется.
 - [[mod-backend](pages/mod-backend.md)] — что именно сервер хранит и раздаёт (ключи, бэкап, версии).

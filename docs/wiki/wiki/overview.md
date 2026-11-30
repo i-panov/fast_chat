@@ -82,6 +82,8 @@ keys и закрытием SSE).
 - [[mod-read-status](pages/mod-read-status.md)] — delivered/read, приоритет read и отчёты отправителю.
 - [[mod-chat-domain](pages/mod-chat-domain.md)] — чаты: приватные, группы, членство, presence при блокировке, репликация.
 - [[dec-bots-are-1-1-only](pages/dec-bots-are-1-1-only.md)] — почему бот не может быть в группе и что осталось непроверенным.
+- [[mod-e2ee-crypto](pages/mod-e2ee-crypto.md)] — конверты, sender-binding, XChaCha20-контейнер сообщения.
+- [[mod-e2ee-keystore](pages/mod-e2ee-keystore.md)] — мета-ключи IDB, Web Locks, состояния бэкапа, локальный PIN.
 - [[mod-call-registry](pages/mod-call-registry.md)] — состояния, таймеры, кэпы сигналинга и тени федеративных звонков.
 - [[flow-call-setup](pages/flow-call-setup.md)] — путь звонка: ringing, accept, ICE/TURN, завершение, федеративная ветка.
 - [[mod-admin](pages/mod-admin.md)] — админка, audit log и семантика бана.
