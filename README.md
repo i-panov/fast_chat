@@ -79,7 +79,7 @@ The backend is one Go process with strict layers:
 
 The frontend is a React PWA. The E2EE layer lives in `frontend/src/e2ee`, the offline database and outbox in `frontend/src/db`, and calls in `frontend/src/calls`. Real-time updates arrive over SSE; WebRTC handles media.
 
-The Russian README contains a deeper architecture walkthrough and the federation protocol details: [README.ru.md](README.ru.md).
+Deeper architecture, federation and operations notes: [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md) (in Russian; an English translation is planned).
 
 ## Security
 
