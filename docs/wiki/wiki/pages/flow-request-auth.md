@@ -86,6 +86,7 @@ SSE-поток регистрируется **до** аутентификаци�
 
 - [[api-rest-conventions](pages/api-rest-conventions.md)] — формы ответов, пагинация и лимиты, которые видит клиент.
 - [[api-federation-protocol](pages/api-federation-protocol.md)] — подпись, которую проверяет федеративная ветка.
+- [[mod-sse-hub](pages/mod-sse-hub.md)] — реестр потоков, который стоит за SSE-веткой.
 - [[mod-admin](pages/mod-admin.md)] — модерация поверх этой схемы авторизации.
 
 [^1]: raw/backend-transport-transport-2026-11-30.go §rateLimitMiddleware L143-165 — "bot-api" и "sse-auth"

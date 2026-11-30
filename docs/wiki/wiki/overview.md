@@ -71,6 +71,7 @@ keys и закрытием SSE).
 - [[mod-store](pages/mod-store.md)] — SQLite: DSN-прагмы, миграции и починки, индексы, in-memory presence.
 - [[dec-sqlite-pragmas](pages/dec-sqlite-pragmas.md)] — WAL/immediate/NORMAL и пул из четырёх соединений с замерами.
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — keyset-страницы дельты, отдельные списки тредов и tombstone'ов.
+- [[mod-sse-hub](pages/mod-sse-hub.md)] — реестр SSE-потоков, индексы по пользователю/сессии, капы и эвикция.
 - [[mod-admin](pages/mod-admin.md)] — админка, audit log и семантика бана.
 - [[mod-client-storage](pages/mod-client-storage.md)] — IndexedDB, кэш расшифрованных файлов, фоновый outbox.
 - [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — почему tombstone сильнее очереди.
