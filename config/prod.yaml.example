@@ -1,5 +1,8 @@
 # Production configuration template for Fast Chat backend.
 #
+# Docker equivalent: config/docker.prod.yaml.example.
+# Full bare-metal install guide: deploy/baremetal/README.md.
+#
 # Copy this file to prod.yaml (or any name) and fill in the values:
 #   cp config/prod.yaml.example config/prod.yaml
 #

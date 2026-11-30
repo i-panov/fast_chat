@@ -1,3 +1,4 @@
 Caddyfile
 fastchat.service
 prod.yaml
+docker.prod.yaml

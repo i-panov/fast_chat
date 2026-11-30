@@ -1,0 +1,26 @@
+[Unit]
+Description=Fast Chat
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fastchat
+Group=fastchat
+WorkingDirectory=/opt/fastchat
+EnvironmentFile=-/etc/fastchat/fastchat.env
+ExecStart=/opt/fastchat/bin/fastchat --config=/etc/fastchat/prod.yaml
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65536
+
+# The binary serves the frontend from server.static_dir. State (SQLite,
+# uploads, federation and push keys) lives in /var/lib/fastchat.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/fastchat
+
+[Install]
+WantedBy=multi-user.target

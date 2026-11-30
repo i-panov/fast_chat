@@ -1,0 +1,57 @@
+# Default configuration baked into the container image.
+#
+# It starts the server, serves the bundled frontend and keeps all state under
+# /data. It is NOT a production configuration:
+#
+# - replace server.public_domain with the real public host before the first
+#   registration (it becomes the domain part of every user id);
+# - configure SMTP and allowed_emails so login codes can be delivered;
+# - or mount your own config over /etc/fastchat/config.yaml (recommended).
+#
+# See config/prod.yaml.example for all fields and their security notes.
+
+server:
+    host: 0.0.0.0
+    port: 8080
+    # Placeholder: override it with the real host:port or hostname.
+    public_domain: chat.example.com
+    static_dir: /app/dist
+    # The default Docker bridge network. Replace it with the proxy subnet if
+    # your reverse proxy is attached to a different network.
+    trusted_proxies:
+        - "172.16.0.0/12"
+
+database:
+    path: /data/fastchat.db
+
+uploads:
+    dir: /data/uploads
+
+cors:
+    # Same-origin deployment: the frontend is served by this binary.
+    origin: ""
+
+email:
+    debug_mode: false
+    allowed_emails: []
+    smtp:
+        host: ""
+        port: 587
+        username: ""
+        # Prefer FASTCHAT_SMTP_PASSWORD or FASTCHAT_SMTP_PASSWORD_FILE.
+        password: ""
+        from: ""
+
+federation:
+    scheme: https
+    timeout: 10
+    key_path: /data/federation
+    allow_private_addresses: false
+
+push:
+    key_path: /data/push
+    vapid_subject: "mailto:admin@example.com"
+
+auth:
+    token_expiry: 24h
+    token_expiry_warning: 5m

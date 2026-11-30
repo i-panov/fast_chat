@@ -5,6 +5,7 @@ Go + React + SQLite.
 
 [![CI](https://github.com/i-panov/fast_chat/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/i-panov/fast_chat/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Docker](https://github.com/i-panov/fast_chat/actions/workflows/docker.yml/badge.svg?branch=master)](https://github.com/i-panov/fast_chat/actions/workflows/docker.yml)
 
 **English** · [Русский](README.ru.md)
 
@@ -50,7 +51,36 @@ make frontend:run
 
 Open <http://localhost:5173>, enter an email and sign in. The development config has email debug mode enabled, so the verification code is shown in the UI instead of being sent.
 
-### Production build
+## Deployment
+
+Both paths run the same binary and the same configuration model. Pick one:
+
+| | Docker | Bare metal |
+| --- | --- | --- |
+| Runtime | container image + Compose | Go binary + systemd |
+| Config | `config/docker.prod.yaml` | `config/prod.yaml` |
+| State | `/data` volume | `/var/lib/fastchat` |
+| Host toolchain | Docker only | Go + Node for `make build` |
+| Upgrade | `docker compose pull` | rebuild the binary |
+| TLS | Caddy on the host (or a container) | Caddy on the host |
+| TURN (optional) | `deploy/coturn` | `deploy/coturn` or native coturn |
+
+### Docker
+
+```bash
+cp config/docker.prod.yaml.example config/docker.prod.yaml  # set server.public_domain, SMTP and allowed_emails
+cp .env.example .env                                        # fill in FASTCHAT_SMTP_PASSWORD
+mkdir -p data
+docker compose up -d --build
+```
+
+The container listens on `127.0.0.1:8080`, keeps state in `./data`, and reads the configuration from `./config/docker.prod.yaml`; the Docker example already points the database, uploads and keys at `/data`. It runs as UID 1000, so `./data` must be writable by that user (`chown 1000:1000 data` if needed). Put a TLS reverse proxy in front of it; the image's default config is `config/docker.yaml`, which is only a starting point. If you mount an existing `prod.yaml`, update `server.trusted_proxies` for the Docker network; the bundled `config/docker.yaml` trusts the default bridge (`172.16.0.0/12`). Back up `./data` with `sqlite3 .backup` (or stop the container) instead of copying a live WAL database. Published multi-arch images live at `ghcr.io/i-panov/fast_chat`.
+
+For calls behind a symmetric NAT, start the optional coturn from [`deploy/coturn`](deploy/coturn/README.md) and configure `ice.turn` with the same secret as `FASTCHAT_TURN_SECRET`.
+
+### Bare metal
+
+Full install guide: [`deploy/baremetal/README.md`](deploy/baremetal/README.md).
 
 ```bash
 make build
@@ -59,9 +89,9 @@ cp config/prod.yaml.example config/prod.yaml
 ./backend/bin/fastchat --config=config/prod.yaml
 ```
 
-`server.public_domain` is part of every user ID (`nick:domain`) and of the federation identity: changing it later requires a migration. Put the binary behind a TLS reverse proxy; `config/Caddyfile` and `config/fastchat.service` are working examples. The frontend is served by the binary from `frontend/dist`.
+`server.public_domain` is part of every user ID (`nick:domain`) and of the federation identity: changing it later requires a migration. Put the binary behind a TLS reverse proxy; `deploy/baremetal/Caddyfile` and `deploy/baremetal/fastchat.service` are working examples. The frontend is served by the binary from `frontend/dist`.
 
-Docker packaging is on the roadmap; today the deployment is the binary + systemd + Caddy.
+Both deployment paths are supported; Docker images are built by CI and published to `ghcr.io/i-panov/fast_chat` on every master push and tag.
 
 ## Architecture
 
@@ -115,7 +145,7 @@ Two servers can serve one conversation without either client trusting the other 
 
 Fast Chat is **pre-1.0**. The core is in production on a self-hosted instance, but APIs, storage details and the federation protocol may still change.
 
-Next: Docker images, public English documentation, release packaging, and a stable federation compatibility policy.
+Next: public English documentation, release packaging, and a stable federation compatibility policy.
 
 ## Contributing
 

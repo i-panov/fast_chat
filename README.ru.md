@@ -5,6 +5,7 @@ Go + React + SQLite.
 
 [![CI](https://github.com/i-panov/fast_chat/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/i-panov/fast_chat/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Docker](https://github.com/i-panov/fast_chat/actions/workflows/docker.yml/badge.svg?branch=master)](https://github.com/i-panov/fast_chat/actions/workflows/docker.yml)
 
 **Русский** · [English](README.md)
 
@@ -50,7 +51,36 @@ make frontend:run
 
 Откройте <http://localhost:5173>, введите email и войдите. В dev-конфиге включён debug-режим почты, поэтому код подтверждения показывается в интерфейсе, а не отправляется на почту.
 
-### Продакшн-сборка
+## Развёртывание
+
+Оба пути запускают один и тот же бинарник и используют одну модель конфигурации:
+
+| | Docker | Bare metal |
+| --- | --- | --- |
+| Runtime | образ + Compose | Go-бинарник + systemd |
+| Конфиг | `config/docker.prod.yaml` | `config/prod.yaml` |
+| Состояние | volume `/data` | `/var/lib/fastchat` |
+| Инструменты на хосте | только Docker | Go + Node для `make build` |
+| Обновление | `docker compose pull` | пересборка бинарника |
+| TLS | Caddy на хосте (или в контейнере) | Caddy на хосте |
+| TURN (опционально) | `deploy/coturn` | `deploy/coturn` или нативный coturn |
+
+### Docker
+
+```bash
+cp config/docker.prod.yaml.example config/docker.prod.yaml  # server.public_domain, SMTP, allowed_emails
+cp .env.example .env                                        # FASTCHAT_SMTP_PASSWORD
+mkdir -p data
+docker compose up -d --build
+```
+
+Контейнер слушает `127.0.0.1:8080`, хранит состояние в `./data` и читает конфиг из `./config/docker.prod.yaml`; Docker-пример уже указывает базу, uploads и ключи в `/data`. Он работает под UID 1000, поэтому `./data` должен быть доступен этому пользователю на запись (`chown 1000:1000 data` при необходимости). Перед ним нужен TLS-реверс-прокси; конфиг по умолчанию — `config/docker.yaml`, это только стартовая точка. Если переиспользуете существующий `prod.yaml`, обновите `server.trusted_proxies` под Docker-сеть; встроенный `config/docker.yaml` доверяет стандартному bridge (`172.16.0.0/12`). Бэкапьте `./data` через `sqlite3 .backup` (или останавливая контейнер), а не копированием живого WAL. Готовые multi-arch образы публикуются в `ghcr.io/i-panov/fast_chat`.
+
+Для звонков за симметричным NAT поднимите опциональный coturn из [`deploy/coturn`](deploy/coturn/README.md) и настройте `ice.turn` с тем же секретом, что и `FASTCHAT_TURN_SECRET`.
+
+### Bare metal
+
+Полная инструкция (на английском): [`deploy/baremetal/README.md`](deploy/baremetal/README.md).
 
 ```bash
 make build
@@ -59,9 +89,9 @@ cp config/prod.yaml.example config/prod.yaml
 ./backend/bin/fastchat --config=config/prod.yaml
 ```
 
-`server.public_domain` входит в идентификатор каждого пользователя (`nick:domain`) и в федеративную идентичность: его смена позже требует миграции. Ставьте бинарник за TLS-реверс-прокси; `config/Caddyfile` и `config/fastchat.service` — рабочие примеры. Фронтенд раздаёт сам бинарник из `frontend/dist`.
+`server.public_domain` входит в идентификатор каждого пользователя (`nick:domain`) и в федеративную идентичность: его смена позже требует миграции. Ставьте бинарник за TLS-реверс-прокси; `deploy/baremetal/Caddyfile` и `deploy/baremetal/fastchat.service` — рабочие примеры. Фронтенд раздаёт сам бинарник из `frontend/dist`.
 
-Docker-упаковка в планах; сейчас деплой — бинарник + systemd + Caddy.
+Оба пути поддерживаются; Docker-образы собираются в CI и публикуются в `ghcr.io/i-panov/fast_chat` на каждый push в master и тег.
 
 ## Архитектура
 
@@ -115,7 +145,7 @@ Bot API — небольшой HTTP API с long polling: `getMe`, `getUpdates`, 
 
 Fast Chat — **pre-1.0**. Ядро работает на self-hosted инстансе, но API, детали хранения и протокол федерации ещё могут меняться.
 
-Дальше: Docker-образы, публичная английская документация, релизная упаковка и стабильная политика совместимости федерации.
+Дальше: публичная английская документация, релизная упаковка и стабильная политика совместимости федерации.
 
 ## Участие
 

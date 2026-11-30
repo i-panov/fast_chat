@@ -180,6 +180,24 @@ build: build\:frontend build\:backend
 	@echo "Built: backend/bin/fastchat (single binary, no CGO)"
 	@echo "Run: cd backend && ./bin/fastchat --config=../config/prod.yaml"
 
+docker\:build:
+	docker build -t fastchat:local .
+
+docker\:up:
+	docker compose up -d --build
+
+docker\:pull:
+	docker compose pull
+
+docker\:down:
+	docker compose down
+
+docker\:logs:
+	docker compose logs -f
+
+docker\:coturn:
+	cd deploy/coturn && docker compose up -d
+
 dev:
 	@echo "Run in separate terminals:"
 	@echo "  make backend:run"

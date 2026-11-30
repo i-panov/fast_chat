@@ -1,0 +1,40 @@
+# VCS and agent/CI metadata
+.git
+.github
+.agents
+AGENTS.md
+skills-lock.json
+
+# Internal documentation and public screenshots are not part of the runtime image
+docs
+assets
+integrations
+deploy
+
+# Local build output and dependencies
+frontend/node_modules
+frontend/dist
+frontend/test-results
+frontend/playwright-report
+frontend/blob-report
+frontend/*.tsbuildinfo
+sdk/typescript/node_modules
+sdk/typescript/dist
+sdk/typescript/*.tsbuildinfo
+backend/bin
+backend/data
+backend/keys
+backend/uploads
+data
+
+# Secrets and local overrides
+.env
+config/prod.yaml
+config/docker.prod.yaml
+config/*.bak-*
+config/dev.yaml
+
+# Logs and editor noise
+*.log
+.DS_Store
+Thumbs.db

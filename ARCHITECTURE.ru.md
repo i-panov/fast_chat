@@ -524,6 +524,15 @@ make analyze:backend    # Semgrep (security + best-practice + gorm)
 make analyze:deep:backend  # Полный semgrep-скан (go)
 make codeql:backend     # CodeQL (SSRF/taint-анализ, требует CodeQL CLI)
 ```
+
+### Docker
+
+`Dockerfile` собирает образ в три стадии: Node 24 собирает фронтенд, Go 1.26 — бинарник, runtime — alpine с non-root UID 1000. Состояние живёт в `/data`, конфиг по умолчанию — `config/docker.yaml`. `docker-compose.yml` монтирует `config/docker.prod.yaml` и `./data`; шаблон конфига — `config/docker.prod.yaml.example`. CI (`.github/workflows/docker.yml`) собирает amd64/arm64 и публикует образы в `ghcr.io/i-panov/fast_chat`.
+
+### Bare metal
+
+Второй поддерживаемый путь — бинарник + systemd + Caddy: `deploy/baremetal/` (unit, Caddyfile и установка). Данные — `/var/lib/fastchat`, конфиг — `/etc/fastchat/prod.yaml`, секреты — `/etc/fastchat/fastchat.env`; TURN — `deploy/coturn` или нативный coturn. CI дополнительно собирает этот путь джобой `Build (bare metal)` (`make build`).
+
 ## Автоматизация
 
 - **Dependabot** (`.github/dependabot.yml`) — еженедельные обновления зависимостей (Go + npm).
