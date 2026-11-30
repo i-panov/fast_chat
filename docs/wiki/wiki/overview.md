@@ -1,7 +1,7 @@
 ---
 title: Overview
 tags: [overview, synthesis]
-sources: []
+sources: [raw/readme-2026-11-30.md]
 updated: 2026-11-30
 ---
 
@@ -11,13 +11,42 @@ updated: 2026-11-30
 
 ## Current Understanding
 
-*No sources ingested yet.* The wiki is initialized for codebase documentation with four
-categories — **Modules**, **APIs**, **Decisions**, **Flows** — and no pages.
+Fast Chat — федеративный мессенджер «как email»: идентичность пользователя включает
+домен (`nick:domain`), клиент всегда говорит со своим сервером, а серверы
+обмениваются подписанными запросами. Такой дизайн позволяет двум серверам
+обслуживать один чат, не отдавая клиенту чужой сервер.
+
+Бэкенд — один Go-процесс со слоями `transport` / `service` / `store`; HTTP-слой
+(Huma) не протекает в бизнес-логику, а реалтайм идёт через SSE-хаб. Федерация
+держится на durable-очереди в SQLite: исходящие операции ретраятся, порядок
+операций одного соседа сохраняется, а догоняющий `sync` закрывает пропуски во
+время недоступности.
+
+Шифрование — клиентское и опирается на один мастер-ключ аккаунта (X25519 +
+Ed25519). Сервер хранит конверты, публичные ключи и бэкап, но не может открыть ни
+сообщение, ни обёртку бэкапа. Цена решения — критическая важность бэкапа и
+жёсткий разрыв совместимости при переходе на v3.
+
+Клиент — PWA с офлайн-очередью: IndexedDB на аккаунт, outbox, дельта-синк с
+tombstone'ами и Web Push для полностью офлайн-устройств.
 
 ## Open Questions
 
-*Add questions here as they arise.*
+- Боты упоминаются только как участники чата (`keyId` в конверте) и как получатели
+  E2EE-payload; отдельного описания Bot API в README нет — какая модель доступа и
+  какой транспорт у ботов?
+- Дельта-синк описан для чатов, сообщений и тредов, но не для реакций, read-status
+  и закреплений — они приходят только по SSE или тоже попадают в `sync`?
+- Федеративные звонки: union STUN/TURN применяется только у callee (ограничение
+  MVP) — планируется ли выравнивание?
+- Чем именно ограничен размер группы после снятия лимита в 100 участников, кроме
+  квот, задаваемых отдельно?
 
 ## Key Entities / Concepts
 
-*Populated as pages are created.*
+- [[mod-backend](pages/mod-backend.md)] — Go-сервер: слои, SSE-хаб, федерация, push.
+- [[mod-frontend](pages/mod-frontend.md)] — React-PWA: IndexedDB, outbox, локализация, клиентские фичи.
+- [[mod-e2ee](pages/mod-e2ee.md)] — E2EE v3: мастер-ключ, конверты, AAD, бэкап, лок.
+- [[api-federation-protocol](pages/api-federation-protocol.md)] — сервер-серверный контракт: подписи, nonce, доставка, группы, звонки.
+- [[dec-account-master-key](pages/dec-account-master-key.md)] — решение «ключ на аккаунт» и его последствия.
+- [[flow-offline-sync](pages/flow-offline-sync.md)] — путь от офлайн-отправки до сходимости.
