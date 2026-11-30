@@ -50,8 +50,9 @@ keys и закрытием SSE).
   прикрепляются только к сообщениям, попавшим на страницу, read-статусы приходят
   лишь по SSE. Достаточно ли этого, или нужна отдельная дельта — иначе реакция на
   старое сообщение не доедет до следующей правки?
-- Федеративные звонки: union STUN/TURN применяется только у callee (ограничение
-  MVP) — планируется ли выравнивание?
+- Union STUN/TURN работает только у callee: caller создаёт
+  `RTCPeerConnection` до получения конфига собеседника. Готовы ли менять порядок
+  на клиенте, чтобы union был с обеих сторон?
 - Общего лимита участников группы в коде нет: только 1000 на запрос и 60 рун в
   названии. Нужен ли общий кап — каждый участник стоит lookup'а и проверки
   блокировки при каждом обогащении чата?
@@ -81,6 +82,8 @@ keys и закрытием SSE).
 - [[mod-read-status](pages/mod-read-status.md)] — delivered/read, приоритет read и отчёты отправителю.
 - [[mod-chat-domain](pages/mod-chat-domain.md)] — чаты: приватные, группы, членство, presence при блокировке, репликация.
 - [[dec-bots-are-1-1-only](pages/dec-bots-are-1-1-only.md)] — почему бот не может быть в группе и что осталось непроверенным.
+- [[mod-call-registry](pages/mod-call-registry.md)] — состояния, таймеры, кэпы сигналинга и тени федеративных звонков.
+- [[flow-call-setup](pages/flow-call-setup.md)] — путь звонка: ringing, accept, ICE/TURN, завершение, федеративная ветка.
 - [[mod-admin](pages/mod-admin.md)] — админка, audit log и семантика бана.
 - [[mod-client-storage](pages/mod-client-storage.md)] — IndexedDB, кэш расшифрованных файлов, фоновый outbox.
 - [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — почему tombstone сильнее очереди.

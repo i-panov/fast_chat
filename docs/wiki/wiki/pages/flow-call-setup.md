@@ -1,0 +1,104 @@
+---
+title: Flow: call setup (local and federated)
+category: Flows
+summary: Путь звонка — ringing через SSE и push, accept, обмен ICE, завершение одним событием; федеративный вариант с владельцем-сервером и тенью у callee.
+tags: [flow, calls, webrtc, federation, signaling]
+sources: [raw/service-calls_federated-2026-11-30.go, raw/calls-calls-2026-11-30.go, raw/readme-2026-11-30.md]
+created: 2026-11-30
+updated: 2026-11-30
+---
+
+# Flow: call setup (local and federated)
+
+## 1. Начало
+
+`StartCall` требует приватного чата и проверяет, что callee не сам вызывающий и не
+в блокировке. Конфиг ICE не раздаётся в публичном `/api/config`: он выдаётся
+только авторизованным.[^1]
+
+Исходящий федеративный звонок сначала регистрируется в локальном реестре, а затем
+уходит подписанным `POST /api/federated/calls/invite` с offer, `iceServers` и
+обратным адресом владельца.[^2] Если приглашение не доставлено, локально
+созданный звонок сразу завершается, чтобы вызывающий не остался «занят» звонком,
+о котором пир не знает.[^3]
+
+## 2. Ringing
+
+На стороне callee приходит `call_incoming`; офлайн-сессиям — push.[^4]
+Федеративный invite на сервере callee резервирует получателя в реестре теней и
+отправляет `call_incoming` с признаком `federated` и доменом владельца.[^5]
+Повторный invite того же звонка не ошибка: владелец ретраит до 200, поэтому
+уведомление переотправляется, но второй звонок не начинается.[^6]
+
+Invite принимается только от того сервера, который в нём назван: вызывающий
+обязан принадлежать домену отправителя, callee — быть локальным, оба — состоять в
+приватном чате. Иначе подписанный пир мог бы звонить пользователю третьего
+сервера или подделывать вызывающего.[^7]
+
+## 3. Accept
+
+`AcceptCall` переводит звонок в `active` только из `ringing` и только пока окно
+открыто; повторный accept уже активного звонка — no-op, а не 409, потому что
+ретрай ответа и вторая вкладка — нормальный сценарий.[^8] На федеративной
+стороне сервер callee растягивает тень на всё active-окно и отдаёт событие
+`call_accepted`; владелец в это время отправляет `call_accepted` своему
+вызывающему вместе с ICE-конфигом callee.[^9]
+
+## 4. ICE и TURN
+
+ICE-конфиги передаются в `invite` и `accept`. `localICE` отдаёт STUN и TURN
+своего сервера; для TURN с `secret` (TURN REST API) креденшелы выпускаются
+короткоживущими под конкретного пользователя, поэтому сам secret не покидает
+сервер; статические креды передаются как настроены.[^10] Отсутствующий конфиг
+остаётся отсутствующим и не превращается в явный `null`, иначе строгая проверка
+клиента отбросила бы входящий звонок.[^11]
+
+**Известное ограничение:** вызывающий создаёт `RTCPeerConnection` до получения
+конфига callee, поэтому union STUN/TURN применяется только у callee; у
+вызывающего остаётся конфиг своего сервера.[^12]
+
+## 5. Завершение
+
+Завершение идёт через реестр: `hangup`, `rejected`, `timeout` или `peer-left` — и
+ровно одно событие `call_ended` на обе стороны, кто бы ни завершил первым.[^13]
+Страница, которая уходит (закрыли вкладку, перезагрузили), отдаёт `peer-left`,
+чтобы вторая сторона не ждала таймаута; исчезнувший навсегда участник
+завершает звонок после `OfflineGrace`.[^14]
+
+## 6. Отличие федеративного звонка
+
+Владелец звонка — сервер вызывающего: его реестр хранит состояние, он
+отчитывается о конце. Сервер callee держит только тень и пересылает
+accept/ice/hangup владельцу; после отчёта владельца тень удаляется.[^15] Блокировки
+не федеративны, поэтому отказ callee по блокировке приходит владельцу как 403 —
+единственный сигнал, по которому тот понимает причину.[^16]
+
+## Appearances in Sources
+
+- `raw/service-calls_federated-2026-11-30.go` L17-118 — старт, invite, ICE.
+- `raw/service-calls_federated-2026-11-30.go` L161-260 — приём invite и accept.
+- `raw/calls-calls-2026-11-30.go` L34-60 — таймауты и кэпы.
+- `raw/readme-2026-11-30.md` §Звонки L398-430 — клиентское поведение и TURN.
+
+## Related Concepts
+
+- [[mod-call-registry](pages/mod-call-registry.md)] — состояние и таймеры, на которых держится поток.
+- [[api-federation-protocol](pages/api-federation-protocol.md)] — подпись вызовов `/api/federated/calls/*`.
+- [[mod-sse-hub](pages/mod-sse-hub.md)] — доставка сигналинга клиентам.
+
+[^1]: raw/readme-2026-11-30.md §Звонки L449-450 — "GET /api/ice" и "авторизованным, поэтому в публичном `/api/config` её нет."
+[^2]: raw/service-calls_federated-2026-11-30.go §startFederatedCall L18-25 — "the remote server only keeps an ephemeral" и "caller does not stay busy in a call the peer never heard about."
+[^3]: raw/service-calls_federated-2026-11-30.go §startFederatedCall L47-52 — "The invite failed: ending the attempted registration is the cleanup" ... "cannot change the answer of the operation."
+[^4]: raw/readme-2026-11-30.md §Звонки L419 — "Входящий звонок приходит по SSE всем онлайн-сессиям; офлайн-сессиям — push-уведомление."
+[^5]: raw/service-calls_federated-2026-11-30.go §federatedInviteEvent L128-141 — "federated" и "owner"
+[^6]: raw/service-calls_federated-2026-11-30.go §HandleFederatedInvite L190-202 — "An accepted call is no longer ringing: a retried invite must" ... "not ring the callee a second time."
+[^7]: raw/service-calls_federated-2026-11-30.go §HandleFederatedInvite L158-173 — "The invite must come from the server it claims to" и "ErrNotParticipant"
+[^8]: raw/service-calls_federated-2026-11-30.go §HandleFederatedAccept L227-231 — "A retried accept must be a no-op" и "permanent-error path for a call that succeeded."
+[^9]: raw/service-calls_federated-2026-11-30.go §HandleFederatedAccept L228-251 — "acceptedData := map[string]any{" ... "acceptedData[keyIceServers] = iceServers"
+[^10]: raw/service-calls_federated-2026-11-30.go §localICE L76-118 — "A relay with the secret of the TURN REST API gets short-lived" и "credentials minted for the given user"
+[^11]: raw/service-calls_federated-2026-11-30.go §federatedInviteEvent L136-142 — "A missing ICE config stays missing on the wire: an explicit null" и "drop the incoming call."
+[^12]: raw/readme-2026-11-30.md §Звонки L414-416 — "Ограничение MVP: caller создаёт соединение" ... "union применяется только у callee."
+[^13]: raw/calls-calls-2026-11-30.go §EndCall L301-308 — "a call ends with" ... "exactly one event"
+[^14]: raw/calls-calls-2026-11-30.go §Sweep L394-403 — "A participant that is gone for good cannot be on the line." ... "if _, err := m.EndCall(id, ReasonPeerLeft); err != nil {"
+[^15]: raw/calls-federated-2026-11-30.go §FederatedInbound L5-9 — "owner's ended report removes it."
+[^16]: raw/service-calls_federated-2026-11-30.go §startFederatedCall L59-67 — "The callee's server refused because the callee blocked the" ... "return nil, ErrUserBlocked"

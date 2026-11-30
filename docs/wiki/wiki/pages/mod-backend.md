@@ -80,6 +80,8 @@ fallback-хендлер.[^3] По отношению к другим серве�
 - [[mod-store](pages/mod-store.md)] — SQLite-слой: прагмы, миграции, индексы, presence.
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — как дельта режется на страницы.
 - [[mod-sse-hub](pages/mod-sse-hub.md)] — реестр SSE-соединений и политика капов.
+- [[mod-call-registry](pages/mod-call-registry.md)] — in-memory реестр звонков.
+- [[flow-call-setup](pages/flow-call-setup.md)] — как сигналинг проходит через сервер.
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — как сервер отдаёт дельту и tombstone'ы офлайн-клиенту.
 
 [^1]: raw/readme-2026-11-30.md §Стек L16 — "**Бэкенд:** Go 1.26, Huma v2 (HTTP-фреймворк поверх chi-адаптера), GORM + SQLite, SSE для реалтайма."
