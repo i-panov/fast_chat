@@ -1,0 +1,60 @@
+---
+title: Admin and bans
+category: Modules
+summary: Админка fast_chat — server.admins с подтверждением e-mail, audit log в транзакции, /api/admin/*, UI /admin и семантика бана.
+tags: [module, admin, ban, audit]
+sources: [raw/session-state-2026-11-30.md]
+created: 2026-11-30
+updated: 2026-11-30
+---
+
+# Admin and bans
+
+## Description
+
+Админка держится на трёх вещах: флаги `users.is_admin`/`users.banned`, список
+админов в конфиге (`server.admins` — e-mail, подтверждённый кодом) плюс переменная
+`FASTCHAT_ADMINS`, и audit log, который пишется в той же транзакции, что и само
+изменение.[^1] Наружу это выставлено эндпоинтами `/api/admin/*` и страницей
+`/admin`.[^2]
+
+Источник — журнал работ `docs/SESSION-STATE.md`: в README админка не описана.
+
+## Ban semantics
+
+Бан — не просто флаг: он ревокирует сессии, push-подписки и device keys, закрывает
+SSE-поток, выключает ботов владельца и запрещает повторный вход.[^3] То есть бан
+разрывает все каналы, через которые забаненный аккаунт мог бы продолжить получать
+или отправлять данные, а не только блокирует новый логин.
+
+## Audit log
+
+Audit log пишется в той же транзакции, что и изменение состояния. Это осознанно:
+иначе при откате транзакции в логе осталась бы запись о действии, которого не
+было, — журнал перестал бы быть доказательством.[^4]
+
+## Hardening notes
+
+Первый круг ревью нашёл Critical именно в бан-пути: `verify-code`, `sse-auth` и
+закрытие SSE/push, плюс bootstrap админа по username.[^5] Второй круг добавил
+проверки на `last-admin` (нельзя остаться без админов) и на аудит.[^6] Отдельно
+упомянут durable admin fan-out — рассылка админских событий переживает рестарт.[^7]
+
+## Appearances in Sources
+
+- `raw/session-state-2026-11-30.md` §Остаток L203-218 — админка, бан, findings ревью.
+- `raw/session-state-2026-11-30.md` §Текущая сессия: исправление findings L42-47 — durable admin fan-out.
+
+## Related Concepts
+
+- [[mod-bots](pages/mod-bots.md)] — бан выключает ботов владельца.
+- [[mod-backend](pages/mod-backend.md)] — где живут `/api/admin/*` и общие middleware.
+- [[mod-e2ee](pages/mod-e2ee.md)] — что именно отзывается вместе с устройством.
+
+[^1]: raw/session-state-2026-11-30.md §Остаток L203-205 — "Админка: `users.is_admin`/`users.banned`, `server.admins` (e-mail, проверенный кодом) + `FASTCHAT_ADMINS`, audit log в той же транзакции, endpoints `/api/admin/*`, UI `/admin`."
+[^2]: raw/session-state-2026-11-30.md §Остаток L205 — "endpoints `/api/admin/*`, UI `/admin`"
+[^3]: raw/session-state-2026-11-30.md §Остаток L205-206 — "Бан ревокирует сессии/push/device keys, закрывает SSE и выключает ботов владельца; повторный вход запрещён."
+[^4]: raw/session-state-2026-11-30.md §Остаток L204 — "audit log в той же транзакции"
+[^5]: raw/session-state-2026-11-30.md §Остаток L211-212 — "Первый — Critical по бану (verify-code, sse-auth, закрытие SSE/push) и bootstrap админа по username"
+[^6]: raw/session-state-2026-11-30.md §Остаток L214-215 — "Minor по pin/unpin, кэшу расшифрованных файлов, SW navigation, last-admin и аудиту."
+[^7]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L45 — "durable admin fan-out"

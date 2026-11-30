@@ -3,7 +3,7 @@ title: Flow: offline-first message sync
 category: Flows
 summary: Путь изменения от клиента без сети до консистентного состояния: outbox, SSE, дельта-синк с tombstone'ами, кэш файлов и push-догон.
 tags: [flow, offline, sync, outbox, indexeddb]
-sources: [raw/readme-2026-11-30.md]
+sources: [raw/readme-2026-11-30.md, raw/session-state-2026-11-30.md]
 created: 2026-11-30
 updated: 2026-11-30
 ---
@@ -60,6 +60,19 @@ updated: 2026-11-30
 Внутри федерации догон дополняется серверным `GET /api/federated/sync`, который
 забирает дельту у соседей.[^11]
 
+## 6. Фоновый outbox и разрешение конфликтов
+
+Очередь умеет проигрываться без открытого окна: Service Worker выполняет её по
+Background Sync и Periodic Sync, а токен зеркалится в IndexedDB, иначе SW не смог
+бы авторизовать запрос. На 401 креды удаляются, transient-ошибка пробрасывается
+дальше — ретрай планирует браузер.[^12]
+
+Удаление на сервере сильнее локальной очереди: tombstone снимает queued
+edit/reaction/pin и staged blobs, 404 на edit убирает операцию и локальную строку,
+а `unauthorized` не помечает операцию failed, потому что это временное
+состояние.[^13] Подробнее правила — на странице
+[[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)].
+
 ## Appearances in Sources
 
 - `raw/readme-2026-11-30.md` §PWA / Offline-first L359-383 — outbox, дельта-синк, tombstone'ы, вложения.
@@ -83,3 +96,5 @@ updated: 2026-11-30
 [^9]: raw/readme-2026-11-30.md §Сессии L115 — "Файловый кэш: до 200 записей и 200 МБ, LRU по последнему доступу; файлы крупнее 50 МБ не кэшируются автоматически, для видео есть «Сохранить офлайн»."
 [^10]: raw/readme-2026-11-30.md §WebPush L396 — "**Триггеры:** `new_message` и `thread_message_new`. Push отправляется только не-отправителю и только офлайн-сессиям получателя; онлайн-устройства получают событие по SSE."
 [^11]: raw/readme-2026-11-30.md §Федерация L69 — "сервер периодически забирает у соседей дельту (`GET /api/federated/sync`) и применяет её"
+[^12]: raw/session-state-2026-11-30.md §Остаток L190-192 — "Background outbox: SW выполняет очередь без окна по Background Sync и Periodic Sync, токен зеркалится в IndexedDB (`backgroundSession.ts`), при 401 креды удаляются, transient ошибка пробрасывается для ретрая браузера."
+[^13]: raw/session-state-2026-11-30.md §Остаток L193-195 — "Conflict resolution: tombstone удаляет queued edit/reaction/pin и staged blobs; 404 на edit убирает op/локальную строку/блобы; unauthorized больше не помечает операцию failed."
