@@ -103,20 +103,22 @@ Store считает соединения по пользователю и по 
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — как эти индексы используются дельтой.
 - [[mod-reactions](pages/mod-reactions.md)] — таблицы реакций и их tombstone'ы.
 - [[mod-read-status](pages/mod-read-status.md)] — таблица статусов и bulk-upsert.
+- [[flow-message-send](pages/flow-message-send.md)] — путь записи сообщения и его tombstone.
+- [[flow-message-send](pages/flow-message-send.md)] — путь записи сообщения и его tombstone.
 - [[mod-backend](pages/mod-backend.md)] — место `store` среди слоёв.
 
 [^1]: raw/backend-store-db-2026-11-30.go §Package L1 — "Package store provides data persistence using SQLite via GORM."
 [^2]: raw/backend-store-db-2026-11-30.go §maxOpenConns L24-27 — "maxOpenConns bounds the SQLite connection pool." ... "const maxOpenConns = 4"
-[^3]: raw/backend-store-db-2026-11-30.go §withPragmas L29-31 — "withPragmas puts the driver's per-connection settings into the DSN, which is" ... "the only place that reaches every connection the pool opens."
+[^3]: raw/backend-store-db-2026-11-30.go §withPragmas L29-30 — "withPragmas puts the driver's per-connection settings into the DSN, which is" ... "the only place that reaches every connection the pool opens."
 [^4]: raw/backend-store-db-2026-11-30.go §InitDB L103-108 — "GORM defaults to time.Now().Local() for fields it fills in itself" ... "NowFunc: func() time.Time { return time.Now().UTC() },"
 [^5]: raw/backend-store-db-2026-11-30.go §InitDB [synthesis] L118-146 — вызов `AutoMigrate` перечисляет 25 моделей схемы
 [^6]: raw/backend-store-db-2026-11-30.go §InitDB [synthesis] L114-182 — порядок шагов: имя колонки, AutoMigrate, индексы, чистка пользователей, `users.token`, `thread_id`, UTC, `updated_at`
 [^7]: raw/backend-store-migrations-2026-11-30.go §createIndexes [synthesis] L90-149 — список индексов и комментарии, зачем каждый нужен
-[^8]: raw/backend-store-migrations-2026-11-30.go §createIndexes L82-88 — "Files can share a hash" ... "drop it so the CREATE INDEX below rebuilds a plain index."
-[^9]: raw/backend-store-migrations-2026-11-30.go §backfillMessageThreadID L160-171 — "chat_id used to hold the thread id for thread messages" ... "thread_id = the old chat_id value"
-[^10]: raw/backend-store-migrations-2026-11-30.go §utcTimestampColumns L242-253 — "Timestamps are stored as text carrying a numeric UTC offset" ... "force a scan."
-[^11]: raw/backend-store-migrations-2026-11-30.go §repairFrozenUpdatedAt L225-240 — "repairFrozenUpdatedAt fixes messages poisoned by the" ... "WHERE unixepoch(updated_at) < unixepoch(created_at)"
-[^12]: raw/backend-store-store-2026-11-30.go §Store L17-20 — "sessionConns counts the open connections of each session." ... "other sessions of the same user."
+[^8]: raw/backend-store-migrations-2026-11-30.go §createIndexes L82-85 — "Files can share a hash" ... "drop it so the CREATE INDEX below rebuilds a plain index."
+[^9]: raw/backend-store-migrations-2026-11-30.go §backfillMessageThreadID L163-167 — "chat_id used to hold the thread id for thread messages" ... "thread_id = the old chat_id value"
+[^10]: raw/backend-store-migrations-2026-11-30.go §utcTimestampColumns L245-253 — "Timestamps are stored as text carrying a numeric UTC offset" ... "force a scan."
+[^11]: raw/backend-store-migrations-2026-11-30.go §repairFrozenUpdatedAt L225-239 — "repairFrozenUpdatedAt fixes messages poisoned by the" ... "WHERE unixepoch(updated_at) < unixepoch(created_at)"
+[^12]: raw/backend-store-store-2026-11-30.go §Store L17-19 — "sessionConns counts the open connections of each session." ... "other sessions of the same user."
 [^13]: raw/backend-store-store-2026-11-30.go §Store L24-26 — "offlineSince is when a user lost the last connection." ... "the call domain needs the time and not only"
-[^14]: raw/backend-store-store-2026-11-30.go §SetPresence L163-166 — "SetPresence marks a bot online or offline." ... "so the caller only broadcasts a"
-[^15]: raw/backend-store-store-2026-11-30.go §Store L30-35 — "refreshMu guards lastRotations" ... "mint two different tokens and kill each other."
+[^14]: raw/backend-store-store-2026-11-30.go §SetPresence L163-165 — "SetPresence marks a bot online or offline." ... "so the caller only broadcasts a"
+[^15]: raw/backend-store-store-2026-11-30.go §Store L30-32 — "refreshMu guards lastRotations" ... "mint two different tokens and kill each other."

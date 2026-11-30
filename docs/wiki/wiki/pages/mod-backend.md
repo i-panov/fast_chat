@@ -78,6 +78,8 @@ fallback-хендлер.[^3] По отношению к другим серве�
 - [[api-rest-conventions](pages/api-rest-conventions.md)] — форма ошибок, схемы безопасности, пагинация и лимиты `transport`.
 - [[flow-request-auth](pages/flow-request-auth.md)] — путь запроса через middleware до обработчика.
 - [[mod-store](pages/mod-store.md)] — SQLite-слой: прагмы, миграции, индексы, presence.
+- [[mod-build-deploy](pages/mod-build-deploy.md)] — как сервер собирается, тестируется и деплоится.
+- [[flow-message-send](pages/flow-message-send.md)] — путь сообщения через сервисный слой.
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — как дельта режется на страницы.
 - [[mod-sse-hub](pages/mod-sse-hub.md)] — реестр SSE-соединений и политика капов.
 - [[mod-call-registry](pages/mod-call-registry.md)] — in-memory реестр звонков.

@@ -79,24 +79,26 @@ unlock.[^17] Включение и выключение лока идут под
 ## Related Concepts
 
 - [[mod-e2ee-crypto](pages/mod-e2ee-crypto.md)] — примитивы, которыми оперирует это хранилище.
+- [[dec-account-master-key](pages/dec-account-master-key.md)] — почему бэкап и ротация устроены именно так.
+- [[dec-account-master-key](pages/dec-account-master-key.md)] — почему бэкап и ротация устроены именно так.
 - [[mod-e2ee](pages/mod-e2ee.md)] — E2EE v3 на уровне системы и модели угроз.
 - [[mod-client-storage](pages/mod-client-storage.md)] — остальные сторы IndexedDB и кэш расшифрованных файлов.
 
-[^1]: raw/frontend-e2ee-keys-2026-11-30.ts §imports L1-41 — "metaRepo" и "e2ee.privateKey"
-[^2]: raw/frontend-e2ee-localLock-2026-11-30.ts §imports L1-34 — "metaRepo" и "keys.ts"
+[^1]: raw/frontend-e2ee-keys-2026-11-30.ts §imports L10-31 — "metaRepo" и "e2ee.privateKey"
+[^2]: raw/frontend-e2ee-localLock-2026-11-30.ts §imports L1-32 — "metaRepo" и "keys.ts"
 [^3]: raw/frontend-e2ee-keys-2026-11-30.ts §meta constants L31-41 — "e2ee.privateKey" и "e2ee.passkeyLock"
-[^4]: raw/frontend-e2ee-keys-2026-11-30.ts §getAccountScope L457-461 — "export function getAccountScope(): string {" ... "return accountScope();"
-[^5]: raw/frontend-e2ee-keys-2026-11-30.ts §withKeyLock L415-426 — "function withKeyLock<T>(scope: string, callback: () => Promise<T>): Promise<T> {" ... "return withKeyLock(scope, callback);"
-[^6]: raw/frontend-e2ee-keys-2026-11-30.ts §warnWebLocksMissing L309-314 — "Web Locks API is unavailable: cross-tab key operations fall back to a weaker localStorage lease."
-[^7]: raw/frontend-e2ee-keys-2026-11-30.ts §assertLockEpoch L432-440 — "getLockEpoch lets async decryption detect a lock that closed before React" ... "throw new LocalLockRequiredError();"
-[^8]: raw/frontend-e2ee-keys-2026-11-30.ts §withIdentityLock L442-449 — "Identity generation may happen while the device-key lock is already held" ... "so it uses its own lock."
-[^9]: raw/frontend-e2ee-keys-2026-11-30.ts §BackupState L543-549 — "none" и "unknown"
-[^10]: raw/frontend-e2ee-keys-2026-11-30.ts §getServerBackupState L555-558 — "Distinguishes 404 (no backup) from other failures (unknown," ... "tell."
-[^11]: raw/frontend-e2ee-keys-2026-11-30.ts §getServerBackupState L567-570 — "legacy" и "container === null"
-[^12]: raw/frontend-e2ee-keys-2026-11-30.ts §getServerBackupState L574-580 — "A backup from before/after a rotation on another device is not a" ... "if (container.masterKeyVersion > localVersion) return LOCAL_STALE_STATE;"
-[^13]: raw/frontend-e2ee-keys-2026-11-30.ts §emitRecoveryNeeded L601-603 — "Emitted when the active account has no local keys but a backup exists on" ... "the server."
-[^14]: raw/frontend-e2ee-keys-2026-11-30.ts §confirmIdentityReplacement L639-643 — "second, explicit confirmation" и "confirmIdentityReplacement"
-[^15]: raw/frontend-e2ee-localLock-2026-11-30.ts §WEAK_PINS L41-55 — "A 6-digit PIN carries ~20 bits, so an obvious one is guessable even" ... "const WEAK_PINS = new Set(["
+[^4]: raw/frontend-e2ee-keys-2026-11-30.ts §getAccountScope L459-460 — "export function getAccountScope(): string {" ... "return accountScope();"
+[^5]: raw/frontend-e2ee-keys-2026-11-30.ts §withKeyLock L415-425 — "function withKeyLock<T>(scope: string, callback: () => Promise<T>): Promise<T> {" ... "return withKeyLock(scope, callback);"
+[^6]: raw/frontend-e2ee-keys-2026-11-30.ts §warnWebLocksMissing L313 — "Web Locks API is unavailable: cross-tab key operations fall back to a weaker localStorage lease."
+[^7]: raw/frontend-e2ee-keys-2026-11-30.ts §assertLockEpoch L432-439 — "getLockEpoch lets async decryption detect a lock that closed before React" ... "throw new LocalLockRequiredError();"
+[^8]: raw/frontend-e2ee-keys-2026-11-30.ts §withIdentityLock L442-443 — "Identity generation may happen while the device-key lock is already held" ... "so it uses its own lock."
+[^9]: raw/frontend-e2ee-keys-2026-11-30.ts §BackupState L167-544 — "none" и "unknown"
+[^10]: raw/frontend-e2ee-keys-2026-11-30.ts §getServerBackupState L556-558 — "Distinguishes 404 (no backup) from other failures (unknown," ... "tell."
+[^11]: raw/frontend-e2ee-keys-2026-11-30.ts §getServerBackupState L546-570 — "legacy" и "container === null"
+[^12]: raw/frontend-e2ee-keys-2026-11-30.ts §getServerBackupState L574-579 — "A backup from before/after a rotation on another device is not a" ... "if (container.masterKeyVersion > localVersion) return LOCAL_STALE_STATE;"
+[^13]: raw/frontend-e2ee-keys-2026-11-30.ts §emitRecoveryNeeded L601-602 — "Emitted when the active account has no local keys but a backup exists on" ... "the server."
+[^14]: raw/frontend-e2ee-keys-2026-11-30.ts §confirmIdentityReplacement L639 — "second, explicit confirmation" и "confirmIdentityReplacement"
+[^15]: raw/frontend-e2ee-localLock-2026-11-30.ts §WEAK_PINS L41-43 — "A 6-digit PIN carries ~20 bits, so an obvious one is guessable even" ... "const WEAK_PINS = new Set(["
 [^16]: raw/frontend-e2ee-localLock-2026-11-30.ts §throttle L77-82 — "Repeated wrong PINs are throttled in the local store." ... "THROTTLE_MAX_MS = 5 * 60_000;"
-[^17]: raw/frontend-e2ee-localLock-2026-11-30.ts §removePlaintextKeys L137-144 — "async function removePlaintextKeys(scope: string): Promise<void> {" ... "metaRepo.setNoNotifyFor(scope, IDENTITY_PRIVATE_KEY_META, null),"
+[^17]: raw/frontend-e2ee-localLock-2026-11-30.ts §removePlaintextKeys L137-142 — "async function removePlaintextKeys(scope: string): Promise<void> {" ... "metaRepo.setNoNotifyFor(scope, IDENTITY_PRIVATE_KEY_META, null),"
 [^18]: raw/frontend-e2ee-keys-2026-11-30.ts §withAccountKeyLock L419-425 — "Lock operations (PIN/passkey enable/disable/unlock) share this lock with" ... "return withKeyLock(scope, callback);"

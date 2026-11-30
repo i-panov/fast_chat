@@ -47,6 +47,7 @@ Audit log пишется в той же транзакции, что и изме
 
 ## Related Concepts
 
+- [[flow-request-auth](pages/flow-request-auth.md)] — как авторизуется вызов `/api/admin/*`.
 - [[mod-sse-hub](pages/mod-sse-hub.md)] — закрытие потоков при бане.
 - [[mod-bots](pages/mod-bots.md)] — бан выключает ботов владельца.
 - [[mod-backend](pages/mod-backend.md)] — где живут `/api/admin/*` и общие middleware.

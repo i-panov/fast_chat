@@ -45,8 +45,8 @@ Middleware включается только для операций, объяв
 ## 4. Федеративная ветка
 
 Операции со схемой `federationSignature` проходят отдельную проверку:
-обязательные заголовки (сервер, подпись, время, nonce), версия протокола
-(отсутствующая трактуется как v1 и отклоняется), допуск по времени ±300 секунд и
+обязательные заголовки подписи (сервер, подпись, время, nonce) и отдельный заголовок версии протокола
+(отсутствующий заголовок трактуется как v1 и отклоняется), допуск по времени ±300 секунд и
 подпись над методом, URI и телом. Тело читается с жёстким капом 1 МиБ до
 проверки подписи; превышение даёт 413, неверная подпись — 401. После успеха
 домен отправителя кладётся в контекст.[^6]
@@ -89,15 +89,15 @@ SSE-поток регистрируется **до** аутентификаци�
 - [[mod-sse-hub](pages/mod-sse-hub.md)] — реестр потоков, который стоит за SSE-веткой.
 - [[mod-admin](pages/mod-admin.md)] — модерация поверх этой схемы авторизации.
 
-[^1]: raw/backend-transport-transport-2026-11-30.go §rateLimitMiddleware L143-165 — "bot-api" и "sse-auth"
-[^2]: raw/backend-transport-transport-2026-11-30.go §New L88-95 — "api.UseMiddleware(AuthMiddleware(deps.Store))" ... "api.UseMiddleware(requestStashMiddleware(ipExtractor))"
-[^3]: raw/backend-transport-auth-2026-11-30.go §AuthMiddleware L458-471 — "Only protect operations that declare bearer security." ... "next(ctx)"
-[^4]: raw/backend-transport-auth-2026-11-30.go §AuthMiddleware L473-533 — "The scheme is part of the credential" ... "IsAdmin:   user.IsAdmin,"
-[^5]: raw/backend-transport-auth-2026-11-30.go §sessionFromContext L392-402 — "sessionFromContext" и "SessionID"
-[^6]: raw/backend-transport-transport-2026-11-30.go §verifyFederatedRequest L754-797 — "serverDomain" и "MaxBytesReader"
-[^7]: raw/backend-transport-errors-2026-11-30.go §mapServerError L142-150 — "unmapped service error" и "msgInternalError"
-[^8]: raw/backend-transport-errors-2026-11-30.go §init L45-50 — "huma.NewError = func(status int, message string, _ ...error) huma.StatusError {"
+[^1]: raw/backend-transport-transport-2026-11-30.go §rateLimitMiddleware L143-162 — "bot-api" и "sse-auth"
+[^2]: raw/backend-transport-transport-2026-11-30.go §New L89-95 — "api.UseMiddleware(AuthMiddleware(deps.Store))" ... "api.UseMiddleware(requestStashMiddleware(ipExtractor))"
+[^3]: raw/backend-transport-auth-2026-11-30.go §AuthMiddleware L458-468 — "Only protect operations that declare bearer security." ... "next(ctx)"
+[^4]: raw/backend-transport-auth-2026-11-30.go §AuthMiddleware L473-532 — "The scheme is part of the credential" ... "IsAdmin:   user.IsAdmin,"
+[^5]: raw/backend-transport-auth-2026-11-30.go §sessionFromContext L59-207 — "sessionFromContext" и "SessionID"
+[^6]: raw/backend-transport-transport-2026-11-30.go §verifyFederatedRequest L749-785 — "serverDomain" и "MaxBytesReader"
+[^7]: raw/backend-transport-errors-2026-11-30.go §mapServerError L22-147 — "unmapped service error" и "msgInternalError"
+[^8]: raw/backend-transport-errors-2026-11-30.go §init L47 — "huma.NewError = func(status int, message string, _ ...error) huma.StatusError {"
 [^9]: raw/backend-transport-transport-2026-11-30.go §runSSE L357-366 — "sseAuthDeadline bounds how long an unauthenticated SSE stream may stay" ... "const maxSSEConnections = 1024"
-[^10]: raw/backend-transport-auth-2026-11-30.go §registerSSEAuth L304-325 — "BindSession is atomic and reports whether this call created the" ... "svc.BroadcastUserStatus(ctx, user.ID, true)"
-[^11]: raw/backend-transport-transport-2026-11-30.go §checkSSEHeartbeat L601-611 — "The session is the source of truth: logout and per-device" ... "expired = true"
-[^12]: raw/backend-transport-auth-2026-11-30.go §adminFromContext L380-390 — "The role is" ... "if !ok || !u.IsAdmin {"
+[^10]: raw/backend-transport-auth-2026-11-30.go §registerSSEAuth L304-324 — "BindSession is atomic and reports whether this call created the" ... "svc.BroadcastUserStatus(ctx, user.ID, true)"
+[^11]: raw/backend-transport-transport-2026-11-30.go §checkSSEHeartbeat L589-603 — "The session is the source of truth: logout and per-device" ... "expired = true"
+[^12]: raw/backend-transport-auth-2026-11-30.go §adminFromContext L380-385 — "The role is" ... "if !ok || !u.IsAdmin {"
