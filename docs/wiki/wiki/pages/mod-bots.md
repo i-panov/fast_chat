@@ -74,6 +74,7 @@ Bot-чаты — это чаты 1-1 с ботом: в шапке показыв
 - [[mod-e2ee](pages/mod-e2ee.md)] — шифрование сообщений и файлов ботов.
 - [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — почему бот это пользовательская строка и как хранится токен.
 - [[flow-bot-message](pages/flow-bot-message.md)] — путь сообщения бота от update до доставки.
+- [[dec-bots-are-1-1-only](pages/dec-bots-are-1-1-only.md)] — почему бот не может стать участником группы.
 
 [^1]: raw/session-state-2026-11-30.md §Сделано L167-169 — "**Боты** — серверная и клиентская часть, bot-чаты 1-1, Bot API, кнопки, callbacks, federated bot chats, E2EE bot files, Python SDK."
 [^2]: raw/session-state-2026-11-30.md §Остаток L223-228 — "Root-бот: `root_bot` / «Root Bot», транзакционная миграция `fastchat_bot:domain`" ... "Коллизии имени отклоняются, имена `root_bot`/`fastchat_bot` зарезервированы, миграция выполняется один раз."
