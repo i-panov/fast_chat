@@ -1,0 +1,31 @@
+# Fast Chat in Docker.
+#
+# First run:
+#   cp config/docker.prod.yaml.example config/docker.prod.yaml  # edit domain, SMTP, allowed_emails
+#   cp .env.example .env                                         # fill in secrets
+#   mkdir -p data
+#   docker compose up -d --build
+#
+# Later runs can pull the published image instead of building:
+#   docker compose pull && docker compose up -d
+#
+# The app listens on 127.0.0.1:8080; put a TLS reverse proxy (Caddy, nginx)
+# in front of it. State lives in ./data; the config is mounted read-only.
+# Optional TURN for calls: see deploy/coturn/README.md.
+services:
+  fastchat:
+    image: ghcr.io/i-panov/fast_chat:latest
+    build:
+      context: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/data
+      - ./config/docker.prod.yaml:/etc/fastchat/config.yaml:ro
+    environment:
+      TZ: ${TZ:-Europe/Moscow}
+      FASTCHAT_SMTP_PASSWORD: ${FASTCHAT_SMTP_PASSWORD:-}
+      FASTCHAT_TURN_SECRET: ${FASTCHAT_TURN_SECRET:-}
+    user: "1000:1000"
+    restart: unless-stopped
+    stop_grace_period: 30s

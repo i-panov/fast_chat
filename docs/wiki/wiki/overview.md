@@ -87,7 +87,7 @@ keys и закрытием SSE).
 - [[mod-call-registry](pages/mod-call-registry.md)] — состояния, таймеры, кэпы сигналинга и тени федеративных звонков.
 - [[flow-call-setup](pages/flow-call-setup.md)] — путь звонка: ringing, accept, ICE/TURN, завершение, федеративная ветка.
 - [[mod-sdk](pages/mod-sdk.md)] — официальные TypeScript/Python SDK для авторов ботов.
-- [[mod-build-deploy](pages/mod-build-deploy.md)] — сборка, CI-матрица, e2e и production-конфиг.
+- [[mod-build-deploy](pages/mod-build-deploy.md)] — сборка, CI-матрица, e2e, Docker, bare metal и production-конфиг.
 - [[flow-message-send](pages/flow-message-send.md)] — отправка, правка и удаление сообщения с лимитами и окнами.
 - [[mod-admin](pages/mod-admin.md)] — админка, audit log и семантика бана.
 - [[mod-client-storage](pages/mod-client-storage.md)] — IndexedDB, кэш расшифрованных файлов, фоновый outbox.

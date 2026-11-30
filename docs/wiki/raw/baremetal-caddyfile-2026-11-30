@@ -1,0 +1,7 @@
+# Replace chat.example.com with the public host and keep the upstream port in
+# sync with server.port in /etc/fastchat/prod.yaml. Caddy obtains TLS
+# certificates automatically.
+chat.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8085
+}
