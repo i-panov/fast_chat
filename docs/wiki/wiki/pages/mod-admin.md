@@ -47,6 +47,7 @@ Audit log пишется в той же транзакции, что и изме
 
 ## Related Concepts
 
+- [[mod-sse-hub](pages/mod-sse-hub.md)] — закрытие потоков при бане.
 - [[mod-bots](pages/mod-bots.md)] — бан выключает ботов владельца.
 - [[mod-backend](pages/mod-backend.md)] — где живут `/api/admin/*` и общие middleware.
 - [[mod-e2ee](pages/mod-e2ee.md)] — что именно отзывается вместе с устройством.

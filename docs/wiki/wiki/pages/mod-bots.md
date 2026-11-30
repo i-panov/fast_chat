@@ -3,7 +3,7 @@ title: Bots (root bot and external bots)
 category: Modules
 summary: Бот-платформа fast_chat — root-бот с миграцией имени, bot-чаты 1-1, presence по Bot API, E2EE-вложения и федеративные бот-чаты.
 tags: [module, bots, bot-api, root-bot, federation]
-sources: [raw/session-state-2026-11-30.md, raw/readme-2026-11-30.md]
+sources: [raw/session-state-2026-11-30.md, raw/readme-2026-11-30.md, raw/backend-service-bots-2026-11-30.go]
 created: 2026-11-30
 updated: 2026-11-30
 ---

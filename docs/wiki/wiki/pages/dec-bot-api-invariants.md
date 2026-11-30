@@ -72,6 +72,7 @@ requires id».[^4] Коллизия занятого id не выдаётся з
 
 ## Related Concepts
 
+- [[flow-bot-message](pages/flow-bot-message.md)] — где эти инварианты реализованы в пути сообщения.
 - [[api-bot-api](pages/api-bot-api.md)] — контракт, в котором эти инварианты видны снаружи.
 - [[mod-bots](pages/mod-bots.md)] — presence и bot-чаты на уровне платформы.
 - [[mod-e2ee](pages/mod-e2ee.md)] — AAD-привязка, из-за которой id обязан быть клиентским.

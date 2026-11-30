@@ -101,6 +101,8 @@ refresh не вернёт его через `UpdateSessionExpiry` — иначе
 
 ## Related Concepts
 
+- [[api-rest-conventions](pages/api-rest-conventions.md)] — конвенции SSE, которые реализует хаб.
+- [[mod-admin](pages/mod-admin.md)] — бан как причина CloseUserSessions.
 - [[flow-request-auth](pages/flow-request-auth.md)] — как поток регистрируется до аутентификации и авторизуется отдельным запросом.
 - [[mod-store](pages/mod-store.md)] — счётчики соединений и presence на стороне store.
 - [[mod-backend](pages/mod-backend.md)] — место хаба среди слоёв.

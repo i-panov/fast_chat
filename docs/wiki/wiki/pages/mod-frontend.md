@@ -56,6 +56,7 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 
 ## Related Concepts
 
+- [[mod-client-storage](pages/mod-client-storage.md)] — состав локального хранилища и правила очистки.
 - [[mod-backend](pages/mod-backend.md)] — сервер, который отдаёт SPA и API.
 - [[mod-e2ee](pages/mod-e2ee.md)] — вся криптография выполняется в клиенте.
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — как клиент догоняет состояние после офлайна.

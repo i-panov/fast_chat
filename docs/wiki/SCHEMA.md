@@ -216,7 +216,12 @@ every commit — no LLM:
   2. `check-contradictions.py` and `lint-mechanical.py` pass `--relative` to
      `git diff --cached` and read staged blobs with `git show :./<path>`, so their
      `wiki/pages/` prefix check works when the wiki is not the git toplevel.
-  3. Nothing else in `bin/` is modified.
+  3. `lint-mechanical.py` exempts maintenance artifacts (`audit-*`, `lint-*`) from the
+     knowledge-page rules: a lint report carries no sources and nobody links to it, so
+     the non-empty `sources` and the orphan check would flag the report itself on the
+     run that produced it. The exemption is `is_maintenance()`; the files still take
+     part in the link graph, so `[[lint-<date>]]` links resolve if they are ever added.
+  4. Nothing else in `bin/` is modified.
 
 ## Operation Log & Commit Convention
 Operations: init, ingest, query, update, lint, audit, merge, split

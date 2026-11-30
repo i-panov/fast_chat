@@ -114,11 +114,13 @@ TypeScript — `keyVersion`; `botID` подгружается лениво, а s
 
 ## Related Concepts
 
+- [[flow-bot-message](pages/flow-bot-message.md)] — серверный путь этих операций: update → long-poll → отправка.
+- [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — как заводится бот и где хранится токен.
 - [[mod-bots](pages/mod-bots.md)] — бот-платформа: root-бот, presence, bot-чаты.
 - [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — почему эти инварианты устроены именно так.
 - [[mod-e2ee](pages/mod-e2ee.md)] — конверты и ключи, на которых держится E2EE-отправка.
 
-[^1]: raw/backend-transport-bots-2026-11-30.go §registerBots [synthesis] L27-525 — в функции зарегистрированы 19 операций: создание/список/ротация бота, открытие bot-чата и 14 методов `/api/bot-api/*`
+[^1]: raw/backend-transport-bots-2026-11-30.go §registerBots [synthesis] L27-525 — в функции зарегистрированы 19 операций: создание/список/ротация бота, открытие bot-чата, нажатие inline-кнопки и 14 методов `/api/bot-api/*`
 [^2]: raw/backend-transport-bots-2026-11-30.go §registerBots L31 — "/api/bots"
 [^3]: raw/backend-transport-bots-2026-11-30.go §registerBots L33 — "Security:    []map[string][]string{{bearerScheme: {}}},"
 [^4]: raw/backend-transport-bots-2026-11-30.go §botFromContext L534-539 — "bot token required" и "invalid bot token"

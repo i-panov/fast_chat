@@ -90,6 +90,7 @@ Chi-роутер помечает «настоящий промах» загол
 
 ## Related Concepts
 
+- [[mod-sse-hub](pages/mod-sse-hub.md)] — реестр потоков и капы, которые видны в этих правилах.
 - [[flow-request-auth](pages/flow-request-auth.md)] — что происходит с запросом до и после middleware.
 - [[api-federation-protocol](pages/api-federation-protocol.md)] — контракт, который проверяет федеративная схема.
 - [[mod-backend](pages/mod-backend.md)] — место транспорта среди слоёв.

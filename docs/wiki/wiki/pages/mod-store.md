@@ -52,7 +52,7 @@ read-status, push-подписки, федеративные операции и
 
 `AutoMigrate` создаёт только индексы первичных ключей, поэтому `createIndexes`
 добавляет составные индексы под горячие чтения: `messages(chat_id, created_at,
-id)` для пагинации, `messages(thread_id, createdAt, id)` для тредов,
+id)` для пагинации, `messages(thread_id, created_at, id)` для тредов,
 `chat_members(user_id)` и `(chat_id)` для списка чатов и его N+1-фикса,
 `files(hash)` для дедупликации, уникальный `threads(chat_id,
 parent_message_id)` — единственный способ сделать «один тред на сообщение»

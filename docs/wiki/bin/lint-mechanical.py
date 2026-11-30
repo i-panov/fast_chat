@@ -102,6 +102,15 @@ def is_page(path):
     return path.suffix == ".md" and not path.name.startswith("audit-")
 
 
+def is_maintenance(slug):
+    """Maintenance artifacts (audit reports, lint reports) are not knowledge pages.
+
+    They carry no sources and nobody links to them, so the knowledge-page rules
+    (non-empty `sources`, no orphans) do not apply; the files stay in the link graph.
+    """
+    return slug.startswith(("audit-", "lint-"))
+
+
 def load_pages():
     """Return {slug: {"fm": dict|None, "body": str, "links": [slug, ...]}} for real pages.
 
@@ -128,6 +137,8 @@ def missing_fields(fm):
 def check_missing_frontmatter(pages):
     out = []
     for slug, page in pages.items():
+        if is_maintenance(slug):
+            continue
         missing = missing_fields(page["fm"])
         if missing:
             out.append({"page": slug, "missing": missing})
@@ -145,7 +156,7 @@ def check_broken_links(pages):
 
 
 def check_orphans(pages):
-    inbound = {slug: 0 for slug in pages}
+    inbound = {slug: 0 for slug in pages if not is_maintenance(slug)}
     for slug, page in pages.items():
         for target in page["links"]:
             if target in inbound and target != slug:
@@ -264,7 +275,7 @@ def staged_page_paths():
     for path in out.splitlines():
         path = path.strip()
         if (path.startswith("wiki/pages/") and path.endswith(".md")
-                and not Path(path).name.startswith("audit-")):
+                and not Path(path).name.startswith(("audit-", "lint-"))):
             yield path
 
 

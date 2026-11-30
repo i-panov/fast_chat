@@ -81,6 +81,7 @@ edit/reaction/pin и staged blobs, 404 на edit убирает операцию
 
 ## Related Concepts
 
+- [[mod-client-storage](pages/mod-client-storage.md)] — IndexedDB, кэш расшифрованных файлов и фоновый outbox.
 - [[mod-frontend](pages/mod-frontend.md)] — где живут outbox и IndexedDB.
 - [[mod-backend](pages/mod-backend.md)] — кто отдаёт `/api/sync` и SSE.
 - [[api-federation-protocol](pages/api-federation-protocol.md)] — серверный catch-up между серверами.

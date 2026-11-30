@@ -89,6 +89,7 @@ Reply-markup ставится только при создании: повтор
 
 ## Related Concepts
 
+- [[mod-bots](pages/mod-bots.md)] — бот-платформа: root-бот и bot-чаты.
 - [[api-bot-api](pages/api-bot-api.md)] — контракт эндпоинтов, которые дёргают эти функции.
 - [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — один поллер, клиентский id, песочница файлов.
 - [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — как заводится бот и где лежит токен.
