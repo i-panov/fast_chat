@@ -389,6 +389,9 @@ test("reload of the federated callee does not ring it again", async ({
 		// into a new incoming one. The chat selection is not part of the
 		// URL, so it is reopened after the reload.
 		await callee.page.reload();
+		// The prompt is dismissed, not completed, so it comes back with the
+		// fresh document and covers the chat list again.
+		await dismissKeyPrompt(callee.page);
 
 		await callee.page
 			.getByRole("button", { name: `${alice.user.nick}` })
