@@ -8,6 +8,24 @@
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
 
+## Вики проекта (`docs/wiki`)
+
+Инициализирована 2026-11-30 скиллом `wiki-init` для документации кодовой базы:
+категории `Modules | APIs | Decisions | Flows`, `link_style: markdown`
+(`[[slug](pages/slug.md)]`). Страниц пока нет; точка входа — `docs/wiki/SCHEMA.md`,
+наполнение — скиллом `wiki-ingest` (сначала README и `docs/`).
+
+- `core.hooksPath` репозитория → `docs/wiki/bin/hooks`: pre-commit блокирует
+  страницу с `contradiction-check: failed`, битой ссылкой или коллизией слагов.
+  После свежего клона: `git config core.hooksPath docs/wiki/bin/hooks`.
+- `docs/wiki/bin/*.py` — только stdlib, запуск через `python3`;
+  `docs/wiki/wiki/index.md` генерируется и в git не попадает
+  (`python3 docs/wiki/bin/generate-index.py`).
+- Хук и два скрипта локально адаптированы под вложенный корень (`--relative`,
+  `git show :./<path>`, без `uv`); детали — в `docs/wiki/SCHEMA.md`,
+  раздел Pre-commit Gate. При повторном копировании из скилла эти правки
+  нужно вернуть.
+
 ## Текущая сессия: исправление findings ревью (не закоммичено)
 
 Цель: закрыть 7 Critical и ~130 Important из read-only ревью 23 модулей
