@@ -16,10 +16,10 @@ import {
 const ACCOUNT_KEY = "accounts";
 const TOKEN_KEY = "activeToken";
 
-const BACKEND_A = "http://localhost:8082";
-const BACKEND_B = "http://localhost:8083";
-const FRONTEND_A = "http://localhost:5175";
-const FRONTEND_B = "http://localhost:5176";
+const BACKEND_A = "http://127.0.0.1:8082";
+const BACKEND_B = "http://127.0.0.1:8083";
+const FRONTEND_A = "http://127.0.0.1:5175";
+const FRONTEND_B = "http://127.0.0.1:5176";
 
 const ALICE_EMAIL = "fedalice@e2e.local";
 const BOB_EMAIL = "fedbob@e2e.local";

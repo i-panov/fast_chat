@@ -10,10 +10,10 @@ import { defineConfig, devices } from "@playwright/test";
 // leak into the next one. The key directories are separate as well: two
 // servers that generate their key pair into the same directory race on the
 // first start.
-const OWNER_BACKEND = "http://localhost:8082";
-const OWNER_FRONTEND = "http://localhost:5175";
-const PROXY_BACKEND = "http://localhost:8083";
-const PROXY_FRONTEND = "http://localhost:5176";
+const OWNER_BACKEND = "http://127.0.0.1:8082";
+const OWNER_FRONTEND = "http://127.0.0.1:5175";
+const PROXY_BACKEND = "http://127.0.0.1:8083";
+const PROXY_FRONTEND = "http://127.0.0.1:5176";
 
 const OWNER_DATABASE = "/tmp/fastchat-fed-e2e-a.db";
 const PROXY_DATABASE = "/tmp/fastchat-fed-e2e-b.db";
@@ -64,7 +64,7 @@ export default defineConfig({
 			reuseExistingServer: process.env.CI === undefined,
 			env: {
 				...environment,
-				FASTCHAT_HOST: "localhost",
+				FASTCHAT_HOST: "127.0.0.1",
 				FASTCHAT_PORT: "8082",
 				FASTCHAT_DB_PATH: OWNER_DATABASE,
 				FASTCHAT_UPLOADS_DIR: OWNER_UPLOADS,
@@ -81,7 +81,7 @@ export default defineConfig({
 			reuseExistingServer: process.env.CI === undefined,
 			env: {
 				...environment,
-				FASTCHAT_HOST: "localhost",
+				FASTCHAT_HOST: "127.0.0.1",
 				FASTCHAT_PORT: "8083",
 				FASTCHAT_DB_PATH: PROXY_DATABASE,
 				FASTCHAT_UPLOADS_DIR: PROXY_UPLOADS,
