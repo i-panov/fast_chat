@@ -91,14 +91,14 @@ export default defineConfig({
 			},
 		},
 		{
-			command: "npx vite --port 5175 --strictPort",
+			command: "npx vite --host 127.0.0.1 --port 5175 --strictPort",
 			url: OWNER_FRONTEND,
 			timeout: 120_000,
 			reuseExistingServer: process.env.CI === undefined,
 			env: { ...environment, VITE_API_PROXY: OWNER_BACKEND },
 		},
 		{
-			command: "npx vite --port 5176 --strictPort",
+			command: "npx vite --host 127.0.0.1 --port 5176 --strictPort",
 			url: PROXY_FRONTEND,
 			timeout: 120_000,
 			reuseExistingServer: process.env.CI === undefined,
