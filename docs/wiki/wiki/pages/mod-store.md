@@ -101,6 +101,8 @@ Store считает соединения по пользователю и по 
 
 - [[dec-sqlite-pragmas](pages/dec-sqlite-pragmas.md)] — почему прагмы заданы именно так и с какими замерами.
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — как эти индексы используются дельтой.
+- [[mod-reactions](pages/mod-reactions.md)] — таблицы реакций и их tombstone'ы.
+- [[mod-read-status](pages/mod-read-status.md)] — таблица статусов и bulk-upsert.
 - [[mod-backend](pages/mod-backend.md)] — место `store` среди слоёв.
 
 [^1]: raw/backend-store-db-2026-11-30.go §Package L1 — "Package store provides data persistence using SQLite via GORM."

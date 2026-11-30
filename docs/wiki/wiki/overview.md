@@ -44,8 +44,10 @@ keys и закрытием SSE).
 
 - Боты ограничены только чатами 1-1 (`ErrBotGroupMember`): это продуктовое
   решение или временное ограничение? В коде группы не поддержаны вообще.
-- Дельта-синк описан для чатов, сообщений и тредов, но не для реакций, read-status
-  и закреплений — они приходят только по SSE или тоже попадают в `sync`?
+- Реакции и read-status не входят в клиентскую дельту отдельными списками: реакции
+  прикрепляются только к сообщениям, попавшим на страницу, read-статусы приходят
+  лишь по SSE. Достаточно ли этого, или нужна отдельная дельта — иначе реакция на
+  старое сообщение не доедет до следующей правки?
 - Федеративные звонки: union STUN/TURN применяется только у callee (ограничение
   MVP) — планируется ли выравнивание?
 - Чем ограничен размер группы после снятия лимита в 100 участников, кроме квот,
@@ -72,6 +74,8 @@ keys и закрытием SSE).
 - [[dec-sqlite-pragmas](pages/dec-sqlite-pragmas.md)] — WAL/immediate/NORMAL и пул из четырёх соединений с замерами.
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — keyset-страницы дельты, отдельные списки тредов и tombstone'ов.
 - [[mod-sse-hub](pages/mod-sse-hub.md)] — реестр SSE-потоков, индексы по пользователю/сессии, капы и эвикция.
+- [[mod-reactions](pages/mod-reactions.md)] — реакции: LWW по времени, tombstone'ы, дельта для федерации.
+- [[mod-read-status](pages/mod-read-status.md)] — delivered/read, приоритет read и отчёты отправителю.
 - [[mod-admin](pages/mod-admin.md)] — админка, audit log и семантика бана.
 - [[mod-client-storage](pages/mod-client-storage.md)] — IndexedDB, кэш расшифрованных файлов, фоновый outbox.
 - [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — почему tombstone сильнее очереди.
