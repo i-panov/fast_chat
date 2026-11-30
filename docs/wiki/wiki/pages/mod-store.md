@@ -1,0 +1,120 @@
+---
+title: Store (SQLite persistence)
+category: Modules
+summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, AutoMigrate, индексы, one-way миграции и in-memory presence.
+tags: [module, store, sqlite, gorm, migrations, presence]
+sources: [raw/backend-store-db-2026-11-30.go, raw/backend-store-migrations-2026-11-30.go, raw/backend-store-store-2026-11-30.go]
+created: 2026-11-30
+updated: 2026-11-30
+---
+
+# Store (SQLite persistence)
+
+## Description
+
+`store` — единственный слой, который знает про базу: SQLite через
+`github.com/glebarez/sqlite` (чистый Go) и GORM.[^1] Он же держит в памяти то,
+что не имеет смысла хранить в БД: presence по соединениям и короткий кэш
+ротаций токена.
+
+## Connection setup
+
+Пул намеренно маленький — 4 соединения, потому что драйвер чистый Go и каждое
+соединение тащит собственный кэш стейтментов.[^2] Прагмы задаются в DSN, а не
+отдельным `PRAGMA` после открытия: только DSN доходит до каждого соединения,
+которое откроет пул; подробности и замеры — на странице решения.[^3]
+
+Время принудительно UTC: `NowFunc` возвращает `time.Now().UTC()`, иначе GORM
+заполнит поля локальным временем, а курсор синхронизации сравнивается как
+текст.[^4]
+
+## Schema and migrations
+
+Схема создаётся `AutoMigrate` по 25 моделям — пользователи, сессии, чаты и
+участники, сообщения, реакции, закрепления, блокировки, устройства, треды,
+файлы и связи сообщение-файл, tombstone'ы (`deleted_messages`, `deleted_chats`),
+read-status, push-подписки, федеративные операции и курсоры, боты и их чаты,
+обновления и callback-запросы, состояние bot-father и audit log админов.[^5]
+
+Порядок в `InitDB` важен и зафиксирован явно:[^6]
+
+1. переименование legacy-колонки `users.nick` → `users.username` (до
+   `AutoMigrate`, пока `username` ещё нет);
+2. `AutoMigrate`;
+3. `createIndexes`;
+4. удаление пользователей без e-mail (наследие старой регистрации);
+5. one-way миграция `users.token` → `sessions` с удалением колонок;
+6. backfill `messages.thread_id` (когда-то id треда лежал в `chat_id`);
+7. нормализация всех timestamp-колонок к UTC;
+8. починка «замёрзших» `updated_at`.
+
+## Indexes
+
+`AutoMigrate` создаёт только индексы первичных ключей, поэтому `createIndexes`
+добавляет составные индексы под горячие чтения: `messages(chat_id, created_at,
+id)` для пагинации, `messages(thread_id, createdAt, id)` для тредов,
+`chat_members(user_id)` и `(chat_id)` для списка чатов и его N+1-фикса,
+`files(hash)` для дедупликации, уникальный `threads(chat_id,
+parent_message_id)` — единственный способ сделать «один тред на сообщение»
+безопасным при гонке, а также индексы под delta-синк и федеративный outbox.[^7]
+
+Индекс по хешу файла специально **не** уникальный: одинаковое содержимое можно
+загрузить под разными именами, а старый уникальный индекс удаляется перед
+пересозданием.[^8]
+
+## One-way repairs
+
+Три восстановления стоит помнить, потому что они молча влияют на синхронизацию:
+
+- **Бэкфилл `thread_id`.** Раньше `chat_id` хранил id треда, и такие строки
+  выпадали из всех чат-запросов; миграция переносит их в реальный чат и
+  проставляет `thread_id`, включая строки удалённых тредов.[^9]
+- **Нормализация в UTC.** Все timestamp-колонки, по которым идёт сравнение или
+  сортировка в SQL, переписываются к `+00:00`: без этого строка, записанная
+  западнее UTC, сравнивалась как текст и выпадала из дельты.[^10]
+- **Починка `updated_at`.** Модель когда-то несла `default:0`, из-за чего
+  федеративные вставки писали фиксированный инстант, и сообщения не попадали в
+  `updated_at >= since`; строки с `updated_at < created_at` переписываются.[^11]
+
+## In-memory state
+
+Store считает соединения по пользователю и по сессии: сессия онлайн, пока у неё
+есть хотя бы одно соединение, независимо от других сессий того же
+пользователя.[^12] Для звонков хранится не только флаг, но и время потери
+последнего соединения (`offlineSince`): короткий разрыв — это сетевой сбой, и
+звонок его переживает, а ушедший клиент звонка не держит.[^13]
+
+Боты не имеют SSE-соединения, поэтому их presence ставится напрямую
+(`SetPresence`) и возвращает, изменилось ли состояние — чтобы рассылать только
+переходы.[^14]
+
+Ещё один кэш — последняя ротация токена сессии: параллельные refresh одного
+устройства не должны выпустить два разных токена и убить друг друга.[^15]
+
+## Appearances in Sources
+
+- `raw/backend-store-db-2026-11-30.go` L24-192 — пул, прагмы, `InitDB`.
+- `raw/backend-store-migrations-2026-11-30.go` L74-419 — индексы и починки.
+- `raw/backend-store-store-2026-11-30.go` L12-219 — presence и кэш ротаций.
+
+## Related Concepts
+
+- [[dec-sqlite-pragmas](pages/dec-sqlite-pragmas.md)] — почему прагмы заданы именно так и с какими замерами.
+- [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — как эти индексы используются дельтой.
+- [[mod-backend](pages/mod-backend.md)] — место `store` среди слоёв.
+
+[^1]: raw/backend-store-db-2026-11-30.go §Package L1 — "Package store provides data persistence using SQLite via GORM."
+[^2]: raw/backend-store-db-2026-11-30.go §maxOpenConns L24-27 — "maxOpenConns bounds the SQLite connection pool." ... "const maxOpenConns = 4"
+[^3]: raw/backend-store-db-2026-11-30.go §withPragmas L29-31 — "withPragmas puts the driver's per-connection settings into the DSN, which is" ... "the only place that reaches every connection the pool opens."
+[^4]: raw/backend-store-db-2026-11-30.go §InitDB L103-108 — "GORM defaults to time.Now().Local() for fields it fills in itself" ... "NowFunc: func() time.Time { return time.Now().UTC() },"
+[^5]: raw/backend-store-db-2026-11-30.go §InitDB [synthesis] L118-146 — вызов `AutoMigrate` перечисляет 25 моделей схемы
+[^6]: raw/backend-store-db-2026-11-30.go §InitDB [synthesis] L114-182 — порядок шагов: имя колонки, AutoMigrate, индексы, чистка пользователей, `users.token`, `thread_id`, UTC, `updated_at`
+[^7]: raw/backend-store-migrations-2026-11-30.go §createIndexes [synthesis] L90-149 — список индексов и комментарии, зачем каждый нужен
+[^8]: raw/backend-store-migrations-2026-11-30.go §createIndexes L82-88 — "Files can share a hash" ... "drop it so the CREATE INDEX below rebuilds a plain index."
+[^9]: raw/backend-store-migrations-2026-11-30.go §backfillMessageThreadID L160-171 — "chat_id used to hold the thread id for thread messages" ... "thread_id = the old chat_id value"
+[^10]: raw/backend-store-migrations-2026-11-30.go §utcTimestampColumns L242-253 — "Timestamps are stored as text carrying a numeric UTC offset" ... "force a scan."
+[^11]: raw/backend-store-migrations-2026-11-30.go §repairFrozenUpdatedAt L225-240 — "repairFrozenUpdatedAt fixes messages poisoned by the" ... "WHERE unixepoch(updated_at) < unixepoch(created_at)"
+[^12]: raw/backend-store-store-2026-11-30.go §Store L17-20 — "sessionConns counts the open connections of each session." ... "other sessions of the same user."
+[^13]: raw/backend-store-store-2026-11-30.go §Store L24-26 — "offlineSince is when a user lost the last connection." ... "the call domain needs the time and not only"
+[^14]: raw/backend-store-store-2026-11-30.go §SetPresence L163-166 — "SetPresence marks a bot online or offline." ... "so the caller only broadcasts a"
+[^15]: raw/backend-store-store-2026-11-30.go §Store L30-35 — "refreshMu guards lastRotations" ... "mint two different tokens and kill each other."

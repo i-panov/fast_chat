@@ -1,0 +1,89 @@
+---
+title: Decision: keyset-paged sync deltas
+category: Decisions
+summary: Почему дельта синхронизации режется на страницы по (updated_at, id), треды и tombstone'ы идут отдельными списками, а ошибка страницы не превращается в пустой ответ.
+tags: [decision, sync, pagination, sqlite, offline]
+sources: [raw/backend-store-sync-2026-11-30.go, raw/readme-2026-11-30.md]
+created: 2026-11-30
+updated: 2026-11-30
+---
+
+# Decision: keyset-paged sync deltas
+
+**Status:** implemented.
+**Type:** reconstructed из `backend/store/sync.go`.
+
+## Context
+
+Клиент может вернуться после долгого офлайна, и «все изменения с момента X» —
+это потенциально неограниченный ответ. Отдавать его одним куском нельзя ни по
+памяти сервера, ни по памяти браузера; кроме того, клиент должен уметь
+остановиться и продолжить, не теряя и не дублируя строки.
+
+## Decision
+
+**Курсор — ключ строки, а не offset.** Каждый список сортируется по
+`(updated_at, id)` и режется `LIMIT`; клиент продолжает строго после
+`(nextSince, nextID)`. Так страница режется на возобновляемой границе, и строки
+с одинаковым timestamp не теряются и не повторяются.[^1]
+
+**Размер страницы — 500.** Клиент и федеративный catch-up крутят цикл по
+`NextSince`, пока хоть один список полон, поэтому большой бэклог приезжает
+ограниченными страницами. Накладка на границе курсора безвредна: применение
+дельты идемпотентно (upsert по id).[^2]
+
+**Треды — отдельный список.** Сообщения тредов намеренно исключены из дельты
+чата: клиент держит их в отдельном хранилище, а приложение дельты пишет всё
+полученное в чат-стор — иначе каждое сообщение треда дублировалось бы в ленту
+чата.[^3]
+
+**Tombstone'ы — отдельные списки.** Удалённые сообщения и удалённые чаты едут
+своими страницами со своими курсорами `(deleted_at, message_id)` и
+`(deleted_at, chat_id)`.[^4] Так офлайн-клиент узнаёт и об удалении сообщения, и
+о том, что группа, в которой он состоял, удалена.[^5]
+
+**Файлы едут вместе со страницей, и их ошибка валит страницу.** Доставить
+сообщения без вложений и сдвинуть курсор — значит спрятать файлы до следующего
+редактирования, поэтому ошибка получения файлов не глотается.[^6]
+
+**Ошибка запроса не превращается в пустую страницу.** Пустая страница для
+вызывающего неотличима от «история кончилась», и он мог бы выбросить свой
+кэш; поэтому ошибки возвращаются, а не логируются.[^7]
+
+**Курсор нормализуется в UTC перед сравнением.** Хранимые timestamp'ы — текст с
+смещением, и курсор с ненулевым смещением сравнивался бы по цифрам циферблата,
+а не по мгновению.[^8]
+
+## Consequences
+
+- Любой новый список дельты должен иметь индекс под свой курсор, иначе страница
+  превращается в скан.[^9]
+- Клиент обязан применять дельту идемпотентно: накладка на границе курсора —
+  штатное поведение, а не ошибка.
+- Добавление поля в пагинацию (например, реакции/readBy, которых пока нет)
+  требует решить, в какой список его положить: смешивание сломает либо чат-ленту,
+  либо тред-стор.[^10]
+
+## Evidence
+
+- `raw/backend-store-sync-2026-11-30.go` L10-35 — размер страницы, курсор, порядок.
+- `raw/backend-store-sync-2026-11-30.go` L97-132 — разделение чата и тредов.
+- `raw/backend-store-sync-2026-11-30.go` L134-213 — tombstone-страницы.
+- `raw/readme-2026-11-30.md` §PWA L369-378 — клиентский контракт дельты.
+
+## Related Concepts
+
+- [[mod-store](pages/mod-store.md)] — индексы и схема, на которых держатся страницы.
+- [[flow-offline-sync](pages/flow-offline-sync.md)] — как клиент применяет эти страницы.
+- [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — что клиент делает с tombstone'ами.
+
+[^1]: raw/backend-store-sync-2026-11-30.go §messagesChangedSince L26-35 — "Rows are ordered by the cursor (updated_at, id) so LIMIT cuts at a" ... "never sees a row twice nor skips one"
+[^2]: raw/backend-store-sync-2026-11-30.go §DefaultSyncPageLimit L10-15 — "DefaultSyncPageLimit bounds one sync-delta page per list." ... "idempotent (upsert by id), so the"
+[^3]: raw/backend-store-sync-2026-11-30.go §MessagesChangedSince L97-105 — "Thread messages are deliberately excluded" ... "would duplicate a thread"
+[^4]: raw/backend-store-sync-2026-11-30.go §DeletedMessagesSince L134-143 — "DeletedMessagesSince returns a page of tombstones for messages removed" ... "(deleted_at, message_id)."
+[^5]: raw/backend-store-sync-2026-11-30.go §DeletedChatsSince L176-186 — "tombstones for chats (visible to a" ... "was removed."
+[^6]: raw/backend-store-sync-2026-11-30.go §messagesChangedSince L76-82 — "GetMessageFilesBatch fans out in bounded chunks." ... "hide the attachments until the next edit."
+[^7]: raw/backend-store-sync-2026-11-30.go §messagesChangedSince L32-35 — "Failures are" ... "wrongly discard its cache."
+[^8]: raw/backend-store-sync-2026-11-30.go §messagesChangedSince L53-56 — "a cursor carrying a non-zero offset" ... "comparison is over the instant."
+[^9]: raw/backend-store-migrations-2026-11-30.go §createIndexes L123-127 — "Sync delta queries scan messages and tombstones by chat_id" ... "idx_deleted_chats_user_time"
+[^10]: raw/session-state-2026-11-30.md §Текущая сессия: исправление findings L67-68 — "Important: реакции/readBy в клиентском delta-sync"
