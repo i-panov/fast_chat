@@ -194,7 +194,7 @@ jobs:
         working-directory: sdk/typescript
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
 
       - name: Lint Python modules
         run: make python:lint
