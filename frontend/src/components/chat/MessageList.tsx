@@ -298,11 +298,9 @@ const MessageEntry = memo(function MessageEntry(props: {
 	const linkThreadId = messageToThread?.[msg.id];
 	return (
 		<div
+			className="message-row"
 			style={{
-				display: "flex",
-				flexDirection: "column",
 				alignItems: isOwn ? "flex-end" : "flex-start",
-				padding: "0 12px 20px",
 			}}
 		>
 			<MessageBubble
