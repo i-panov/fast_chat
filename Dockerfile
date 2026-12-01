@@ -2,7 +2,7 @@
 
 # The frontend build type-checks e2e/bots.e2e.ts, which imports the TypeScript
 # SDK sources, so the SDK's own node_modules must exist in the builder too.
-FROM node:24-bookworm-slim AS web
+FROM node:25-bookworm-slim AS web
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./frontend/
 COPY sdk/typescript/package.json sdk/typescript/package-lock.json ./sdk/typescript/
