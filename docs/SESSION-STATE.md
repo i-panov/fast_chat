@@ -30,7 +30,10 @@ Python-модулей.
 - **TypeScript SDK**: `biome.json` + `biome lint`, `npm audit --omit=dev` в CI.
 - **Инфраструктура**: job `static` — actionlint (с shellcheck), shellcheck по
   `scripts/*.sh`, hadolint по `Dockerfile`; Dockerfile переведён на `WORKDIR`.
-- **Dependabot**: добавлены `uv` (sdk/python), `docker`, `github-actions`.
+- **Dependabot**: добавлены `uv` (sdk/python), `docker`, `github-actions`;
+  политика — monthly, minor/patch группой, major вручную (security-обновления
+  отдельно и сразу). Текущие мажорные PR (#24/#25/#27/#28/#29/#30/#31/#34)
+  закрыты, чтобы не копился шум.
 - Проверки: `make lint` — 0; backend `go test` без `-race` — все пакеты ok;
   frontend 1004 теста; Python 18; SDK TS 14; `go build`; Docker build и
   `-version`; actionlint, shellcheck, hadolint; wiki lint — зелёные.

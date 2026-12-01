@@ -3,7 +3,7 @@ title: Build, CI and deployment
 category: Modules
 summary: Модель сборки и эксплуатации — Makefile с порт-производными путями, CI-матрица по таймзонам, статический анализ (CodeQL, ruff, biome, actionlint), e2e, Docker, bare metal и федеративный стенд.
 tags: [module, build, ci, deployment, docker, baremetal, ops]
-sources: [raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md]
+sources: [raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md]
 created: 2026-11-30
 updated: 2026-12-01
 ---
@@ -76,8 +76,11 @@ wiki-скрипты.[^26] К стандартному code-scanning suite доб
 только в локальных `make codeql`.[^27]
 
 Dependabot ведёт Go-модули, npm фронтенда и TypeScript SDK, `uv.lock` Python
-SDK, базовые образы Docker и версии GitHub Actions; алерты и PR приходят
-еженедельно по понедельникам.[^28]
+SDK, базовые образы Docker и версии GitHub Actions. Version updates идут **раз в
+месяц**: minor/patch группируются в один PR на экосистему, major-обновления
+игнорируются до осознанного ручного апгрейда (для Node major — отдельно, потому
+что 24 — runtime деплоя). Security-обновления живут отдельно и приходят сразу;
+`ignore` на них не влияет.[^28]
 
 ## Production config
 
@@ -156,7 +159,7 @@ amd64+arm64 на master/теги, публикуя образы в `ghcr.io/i-pa
 [^25]: raw/Makefile-2026-12-01.mk L154-160,L233-248 — `lint` включает SDK и Python, отдельные `python:lint`, `python:typecheck`, `backend:vuln`.
 [^26]: raw/codeql-2026-12-01.yml L29-39 — матрица `go`, `javascript-typescript`, `python` с per-language `queries`.
 [^27]: raw/codeql-2026-12-01.yml L52-60 — `init@v4` и дополнительный `queries` для alert suppression.
-[^28]: raw/dependabot-2026-12-01.yml L20-32,L71-93 — экосистемы `uv`, `docker`, `github-actions`.
+[^28]: raw/dependabot-2026-12-01b.yml L4-9,L14-155 — политика monthly/grouped/ignore-major, экосистемы `gomod`, `uv`, `npm`, `docker`, `github-actions`.
 [^29]: raw/dockerfile-2026-12-01 L7-17 — `WORKDIR /src/frontend` и `/src/sdk/typescript` вместо `cd` внутри `RUN`.
 [^19]: raw/baremetal-service-2026-11-30 [synthesis] L1-26 — unit: `fastchat`, `/opt/fastchat`, `/etc/fastchat/prod.yaml`, `EnvironmentFile`, hardening.
 [^20]: raw/baremetal-caddyfile-2026-11-30 L1-7 — `chat.example.com { reverse_proxy 127.0.0.1:8085 }`.

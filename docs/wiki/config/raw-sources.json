@@ -51,5 +51,7 @@
   "go-mod-2026-12-01.mod": "backend/go.mod",
   "sdk-python-client-2026-12-01.py": "sdk/python/fastchat_bot/client.py",
   "session-state-2026-12-01.md": "docs/SESSION-STATE.md",
-  "readme-2026-12-01.md": "README.md"
+  "readme-2026-12-01.md": "README.md",
+  "dependabot-2026-12-01b.yml": ".github/dependabot.yml",
+  "session-state-2026-12-01b.md": "docs/SESSION-STATE.md"
 }
