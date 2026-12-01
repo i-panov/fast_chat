@@ -82,6 +82,7 @@ Bot API, но строки `users`, `chats` и `messages` остаются: ис
 - [[mod-bots](pages/mod-bots.md)] — платформа целиком: presence, bot-чаты, root-бот.
 - [[api-bot-api](pages/api-bot-api.md)] — как токен используется в запросах.
 - [[flow-bot-message](pages/flow-bot-message.md)] — что происходит после аутентификации.
+- [[dec-user-id-scheme](pages/dec-user-id-scheme.md)] — почему id — `username:domain` и когда переходим на UUID.
 
 [^1]: raw/backend-service-bots-2026-11-30.go §CreateBot L150-157 — "bot := &model.Bot{" ... "if err := s.store.CreateBotAccount(ctx, user, bot); err != nil {"
 [^2]: raw/backend-service-bots-2026-11-30.go §CreateBot L141-148 — "s.ServerDomain()" и "IsBot"
