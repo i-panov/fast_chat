@@ -6,10 +6,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"fast_chat/model"
+	"fast_chat/ratelimit"
 )
 
 // A bot the user blocked must get 403, not 500: the SDK treats 500 as
@@ -170,4 +172,209 @@ func TestBotApiSecondLongPollIsConflict(t *testing.T) {
 		t.Fatal("the released poll slot is not reusable")
 	}
 	releaseBotPoll(created.User.ID)
+}
+
+// A bot names itself through the Bot API; a user token is not a bot token, and
+// another bot can only rename itself.
+func TestBotApiSetDisplayName(t *testing.T) {
+	ts := newDomainTestServer(t)
+	ctx := context.Background()
+
+	owner := createTestUser(t, ts.Store)
+	created, err := ts.Svc.CreateBot(ctx, owner.ID, "names_bot", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := ts.Svc.CreateBot(ctx, owner.ID, "other_bot", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The owner only hears about the name through a shared chat.
+	if _, err := ts.Svc.OpenBotChat(ctx, owner.ID, "names_bot"); err != nil {
+		t.Fatal(err)
+	}
+	conn := subscribeUserEvents(t, ts.Hub, owner.ID)
+
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bot-api/setDisplayName",
+		created.Token, `{"name":"  Weather  "}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("setDisplayName = %d: %s", rec.Code, rec.Body.String())
+	}
+	if resp := decodeBody(t, rec); resp["ok"] != true || len(resp) != 1 {
+		t.Fatalf("body = %v, want exactly {\"ok\":true}", resp)
+	}
+
+	user, ok := ts.Store.GetUserByID(ctx, created.User.ID)
+	if !ok || user.DisplayName != "Weather" || user.Username != "names_bot" {
+		t.Fatalf("bot user = %+v", user)
+	}
+
+	payload, ok := expectEvent(t, conn, "user_updated").(model.PublicUser)
+	if !ok || payload.ID != created.User.ID || payload.DisplayName != "Weather" {
+		t.Fatalf("user_updated payload = %+v", payload)
+	}
+
+	// Another bot's token renames that bot only.
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bot-api/setDisplayName",
+		other.Token, `{"name":"Other"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second bot setDisplayName = %d: %s", rec.Code, rec.Body.String())
+	}
+	if user, _ := ts.Store.GetUserByID(ctx, created.User.ID); user.DisplayName != "Weather" {
+		t.Fatalf("names_bot display name = %q, changed by another bot", user.DisplayName)
+	}
+
+	// A human token is not accepted by the Bot API.
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bot-api/setDisplayName",
+		owner.Token, `{"name":"Hacked"}`))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("user token = %d, want 401: %s", rec.Code, rec.Body.String())
+	}
+
+	// Validation: empty and overlong names are rejected.
+	for _, body := range []string{`{"name":"   "}`, `{"name":"` + strings.Repeat("x", 65) + `"}`} {
+		rec = httptest.NewRecorder()
+		ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bot-api/setDisplayName",
+			created.Token, body))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %q = %d, want 400: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// The rename survives a reload: it is the same users row.
+	me := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(me, bearerReq(t, http.MethodGet, "/api/bot-api/getMe", created.Token, ""))
+	if me.Code != http.StatusOK {
+		t.Fatalf("getMe = %d: %s", me.Code, me.Body.String())
+	}
+	if resp := decodeBody(t, me); resp["result"].(map[string]any)["display_name"] != "Weather" {
+		t.Fatalf("getMe = %v", resp)
+	}
+}
+
+// Deleting a bot is owner-only, hides it everywhere and keeps the history.
+func TestDeleteBotEndpoint(t *testing.T) {
+	ts := newDomainTestServer(t)
+	ctx := context.Background()
+
+	owner := createTestUser(t, ts.Store)
+	other, err := ts.Store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := ts.Svc.CreateBot(ctx, owner.ID, "drop_bot", "Drop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := ts.Svc.OpenBotChat(ctx, owner.ID, "drop_bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := ts.Svc.SendBotMessage(ctx, created.User.ID, view.ID, "keep me", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A foreign account cannot delete the bot.
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodDelete, "/api/bots/drop_bot", other.Token, ""))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("foreign delete = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+	list := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(list, bearerReq(t, http.MethodGet, "/api/bots", other.Token, ""))
+	if strings.Contains(list.Body.String(), "drop_bot") {
+		t.Fatalf("a foreign account sees the bot: %s", list.Body.String())
+	}
+
+	rot := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rot, bearerReq(t, http.MethodPost, "/api/bots/drop_bot/token", other.Token, ""))
+	if rot.Code != http.StatusForbidden {
+		t.Fatalf("foreign rotate = %d, want 403: %s", rot.Code, rot.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodDelete, "/api/bots/drop_bot", owner.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete = %d: %s", rec.Code, rec.Body.String())
+	}
+	if resp := decodeBody(t, rec); resp["status"] != "deleted" {
+		t.Fatalf("delete body = %v", resp)
+	}
+
+	list = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(list, bearerReq(t, http.MethodGet, "/api/bots", owner.Token, ""))
+	if strings.Contains(list.Body.String(), "drop_bot") {
+		t.Fatalf("the deleted bot is still listed: %s", list.Body.String())
+	}
+
+	// The Bot API refuses the retired token.
+	api := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(api, bearerReq(t, http.MethodGet, "/api/bot-api/getMe", created.Token, ""))
+	if api.Code != http.StatusUnauthorized {
+		t.Fatalf("deleted bot getMe = %d, want 401: %s", api.Code, api.Body.String())
+	}
+
+	// The chat and its history are intact.
+	if chat, ok := ts.Store.GetChat(ctx, view.ID); !ok || len(chat.Members) != 2 {
+		t.Fatalf("chat after delete = %+v ok=%v", chat, ok)
+	}
+	if stored, err := ts.Store.GetMessage(ctx, view.ID, msg.ID); err != nil || stored.Text != "keep me" {
+		t.Fatalf("message after delete = %+v err=%v", stored, err)
+	}
+
+	// Repeating the delete is a 403, not a success.
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodDelete, "/api/bots/drop_bot", owner.Token, ""))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("second delete = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The owner-facing bot mutations share one IP limiter; reading the list does
+// not consume it.
+func TestBotManagementIsRateLimited(t *testing.T) {
+	rl := &RateLimiters{
+		Extractor: ratelimit.NewClientIPExtractor(nil),
+		BotManage: ratelimit.New(1, time.Minute, 100),
+	}
+	t.Cleanup(func() { rl.BotManage.Close() })
+	transport := newTransportTestServerWithRL(t, rl)
+
+	for i := range 2 {
+		rec := httptest.NewRecorder()
+		transport.Handler().ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bots", "", `{"username":"x_bot"}`))
+
+		if i == 0 && rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("the first create was throttled: %s", rec.Body.String())
+		}
+		if i == 1 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("second create = %d, want 429: %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	// Every mutation route is counted, not just creation.
+	rec := httptest.NewRecorder()
+	transport.Handler().ServeHTTP(rec, bearerReq(t, http.MethodDelete, "/api/bots/x_bot", "", ""))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("delete = %d, want 429: %s", rec.Code, rec.Body.String())
+	}
+
+	// Token rotation shares the same bucket.
+	rec = httptest.NewRecorder()
+	transport.Handler().ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bots/x_bot/token", "", ""))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("rotate = %d, want 429: %s", rec.Code, rec.Body.String())
+	}
+
+	// The read stays available; the Bot API has its own limiter.
+	rec = httptest.NewRecorder()
+	transport.Handler().ServeHTTP(rec, bearerReq(t, http.MethodGet, "/api/bots", "", ""))
+	if rec.Code == http.StatusTooManyRequests {
+		t.Fatalf("listing was throttled: %s", rec.Body.String())
+	}
 }

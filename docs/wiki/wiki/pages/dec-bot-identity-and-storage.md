@@ -5,7 +5,7 @@ summary: Почему бот — это пользовательская стр�
 tags: [decision, bots, security, identity, tokens]
 sources: [raw/backend-service-bots-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Decision: bot identity and token storage
@@ -32,10 +32,22 @@ updated: 2026-11-30
 префикс; plaintext возвращается один раз при создании.[^3] Аутентификация ищет
 бота по хешу токена.[^4]
 
-**Имя бота необратимо.** Оно обязано заканчиваться на `_bot`, быть от 6 до
-32 символов, без `__` и без завершающего `_`.[^5] Имена root-бота и его legacy
-алиаса зарезервированы.[^6] Поскольку id включает имя, переименование равносильно
-смене идентичности, поэтому операция не предусмотрена.
+**Username необратим, display name — нет.** Username обязан заканчиваться на
+`_bot`, быть от 6 до 32 символов, без `__` и без завершающего `_`.[^5] Имена
+root-бота и его legacy алиаса зарезервированы.[^6] Поскольку id включает имя,
+смена username равносильна смене идентичности, поэтому она не предусмотрена.
+Отображаемое имя (1..64 руны) отделено от username: владелец меняет его в профиле,
+а бот — методом `setDisplayName` при подключении.[^11]
+
+**Токен один, ротация отзывает старый.** `RotateBotToken` перезаписывает хеш:
+прежний токен сразу перестаёт работать, нового «второго» токена не существует.
+Это и есть отзыв скомпрометированного токена.
+
+**Удаление — soft delete.** `Bot.DeletedAt` скрывает бота из списка, поиска и
+Bot API, но строки `users`, `chats` и `messages` остаются: история в чате
+сохраняется, а username удалённого бота не переиспользуется.[^11] Чат удалённого
+бота остаётся доступным только для чтения: отправка сообщений и нажатия кнопок
+получают 403, удаление пишется в audit, а квота считает удалённых.[^12]
 
 **Квота — 20 ботов на владельца.**[^7] Ограничение проверяется до создания, вместе
 с занятостью имени.[^8]
@@ -70,6 +82,7 @@ updated: 2026-11-30
 - [[mod-bots](pages/mod-bots.md)] — платформа целиком: presence, bot-чаты, root-бот.
 - [[api-bot-api](pages/api-bot-api.md)] — как токен используется в запросах.
 - [[flow-bot-message](pages/flow-bot-message.md)] — что происходит после аутентификации.
+- [[dec-user-id-scheme](pages/dec-user-id-scheme.md)] — почему id — `username:domain` и когда переходим на UUID.
 
 [^1]: raw/backend-service-bots-2026-11-30.go §CreateBot L150-157 — "bot := &model.Bot{" ... "if err := s.store.CreateBotAccount(ctx, user, bot); err != nil {"
 [^2]: raw/backend-service-bots-2026-11-30.go §CreateBot L141-148 — "s.ServerDomain()" и "IsBot"
@@ -81,3 +94,5 @@ updated: 2026-11-30
 [^8]: raw/backend-service-bots-2026-11-30.go §CreateBot L128-133 — "CountBotsByOwner" и "MaxBotsPerOwner"
 [^9]: raw/backend-service-bots-2026-11-30.go §CreateBot L155-164 — "One transaction: a failure between the two inserts must not leave a" ... "return nil, err"
 [^10]: raw/backend-service-bots-2026-11-30.go §GetBotByToken L178-182 — "// A banned owner must not regain Bot API access just because an admin" ... "if owner, ok := s.store.GetUserByID(ctx, bot.OwnerID); !ok || owner.Banned {"
+[^11]: raw/bots-profile-2026-12-01.md §Bot profile and display name L11-24 — "`setDisplayName` … 1..64 runes … the username is never changed"; "soft-deleted bot … invisible to `GetBot`…"; §One-time token L26-32 — "replaces the message text"
+[^12]: raw/bots-profile-2026-12-01b.md §Soft-deleted bot L11-22 — "read-only … `CountBotsByOwner` counts soft-deleted rows … `bot.deleted` audit entry"

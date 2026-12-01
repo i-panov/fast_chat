@@ -103,7 +103,7 @@ func New(deps *Deps) *Transport {
 	transport := &Transport{mux: mux}
 	transport.registerSSE(api, deps.Hub, deps.Store, deps.Svc, cfg)
 	RegisterAuth(api, deps.Svc, deps.Store, deps.Hub, apiCfg)
-	RegisterUsers(api, deps.Store, deps.FedClient, cfg, apiCfg)
+	RegisterUsers(api, deps.Store, deps.Svc, deps.FedClient, cfg, apiCfg)
 	RegisterICE(api, cfg)
 	RegisterCalls(api, deps.Svc)
 	RegisterPush(api, deps.Store, deps.PushPublicKey)
@@ -126,6 +126,14 @@ type RateLimiters struct {
 	Register   *ratelimit.RateLimiter
 	SSEAuth    *ratelimit.RateLimiter
 	BotAPI     *ratelimit.RateLimiter
+	// BotManage limits the owner-facing bot mutations (create, token
+	// rotation, delete). Creation is the expensive one: it writes two rows
+	// and occupies a globally unique username.
+	BotManage *ratelimit.RateLimiter
+	// Profile limits the self-service profile writes. A rename fans an SSE
+	// event out to every member of every shared chat, so a cheap request can
+	// cost every co-member's client a cache rewrite.
+	Profile *ratelimit.RateLimiter
 }
 
 // rateLimitMiddleware applies route-specific rate limits before the request
@@ -164,6 +172,14 @@ func rateLimitMiddleware(rl *RateLimiters) func(http.Handler) http.Handler {
 				}
 			}
 
+			if limiter == nil && isBotManagementMutation(r) {
+				limiter = rl.BotManage
+			}
+
+			if limiter == nil && isProfileMutation(r) {
+				limiter = rl.Profile
+			}
+
 			if limiter != nil {
 				ip := rl.Extractor.ClientIP(r)
 				if !limiter.Allow(ip) {
@@ -176,6 +192,31 @@ func rateLimitMiddleware(rl *RateLimiters) func(http.Handler) http.Handler {
 		})
 	}
 }
+
+// isBotManagementMutation reports the owner-facing bot writes: create,
+// rotate the token and delete. Reading the list is cheap and stays unlimited.
+func isBotManagementMutation(r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, pathBots) {
+		return false
+	}
+	if r.URL.Path != pathBots && !strings.HasPrefix(r.URL.Path, pathBots+"/") {
+		// The prefix test alone would also catch lookalikes such as
+		// "/api/botsettings", which are not bot routes at all: require the
+		// collection itself or a child path.
+		return false
+	}
+
+	return r.Method == http.MethodPost || r.Method == http.MethodDelete
+}
+
+// isProfileMutation reports the caller's own profile writes. The endpoint
+// takes only the caller's row, but a rename is fanned out to every co-member.
+func isProfileMutation(r *http.Request) bool {
+	return r.Method == http.MethodPatch && r.URL.Path == pathProfile
+}
+
+// pathProfile is the caller's own profile (PATCH /api/users/me).
+const pathProfile = "/api/users/me"
 
 // Handler returns the underlying chi mux for mounting.
 func (t *Transport) Handler() http.Handler {

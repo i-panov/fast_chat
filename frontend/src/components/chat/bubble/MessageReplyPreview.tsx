@@ -29,6 +29,32 @@ interface Props {
 	onReplyClick?: (messageId: string) => void;
 }
 
+// resolveAuthorName maps the nick stored on a message (the author's username
+// for humans, the display name for bots) to the current display name, so a
+// renamed member reads the same everywhere the message is quoted.
+export function resolveAuthorName(
+	nick: string | undefined,
+	authorNames: Record<string, string> | undefined,
+): string | undefined {
+	if (nick === undefined || authorNames === undefined) return nick;
+
+	return authorNames[nick] ?? nick;
+}
+
+// resolveReplyTo applies resolveAuthorName to the quoted author of a message.
+export function resolveReplyTo(
+	replyTo: ReplyToInfo | undefined,
+	authorNames: Record<string, string> | undefined,
+): ReplyToInfo | undefined {
+	if (replyTo === undefined) return replyTo;
+
+	return {
+		...replyTo,
+		fromNick:
+			resolveAuthorName(replyTo.fromNick, authorNames) ?? replyTo.fromNick,
+	};
+}
+
 export function MessageReplyPreview({
 	replyTo,
 	photoBlobUrl,
@@ -51,7 +77,9 @@ export function MessageReplyPreview({
 			onClick={() => onReplyClick?.(replyTo.messageId)}
 		>
 			<Text size="xs" c="blue" truncate="end">
-				@{replyTo.fromNick}
+				{/* The name is a display name resolved by MessageList, not a
+				    handle: an "@" would read as a username. */}
+				{replyTo.fromNick}
 			</Text>
 			{replyTo.text.length > 0 ? (
 				<Text
