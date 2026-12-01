@@ -12,7 +12,7 @@ interface Account {
 }
 
 async function account(request: APIRequestContext): Promise<Account> {
-	const suffix = `${Date.now().toString(36)}${Math.random().toString(16).slice(2, 5)}`;
+	const suffix = `${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
 	const email = `bot-${suffix}@e2e.local`;
 	const sent = await request.post("/api/auth/send-code", { data: { email } });
 	const { debugCode } = (await sent.json()) as { debugCode: string };
@@ -152,7 +152,7 @@ test("bot API and TypeScript SDK exchange a message and a callback", async ({
 test("E2EE bot sends encrypted file and location", async ({ request }) => {
 	const user = await account(request);
 	const auth = { Authorization: `Bearer ${user.token}` };
-	const suffix = `${Date.now().toString(36)}${Math.random().toString(16).slice(2, 5)}`;
+	const suffix = `${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
 	const created = await request.post("/api/bots", {
 		headers: auth,
 		data: { username: `e2ee_${suffix}_bot`, displayName: "E2EE Bot" },

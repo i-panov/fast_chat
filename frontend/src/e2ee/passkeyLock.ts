@@ -39,8 +39,13 @@ import {
 } from "./keys.ts";
 
 const PUBLIC_KEY_CREDENTIAL = "public-key";
-const BASE64_PADDING_RE = /=+$/;
 const ACCOUNT_CHANGED = "account changed";
+
+function stripBase64Padding(value: string): string {
+	let end = value.length;
+	while (end > 0 && value.charCodeAt(end - 1) === 61) end -= 1;
+	return value.slice(0, end);
+}
 
 // PRF failures are typed so the UI can say what the provider actually did
 // instead of falling back to "could not change the local protection".
@@ -72,10 +77,9 @@ interface PasskeyRecord {
 function toBase64Url(bytes: Uint8Array): string {
 	let binary = "";
 	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary)
-		.replace(/\+/g, "-")
-		.replace(/\//g, "_")
-		.replace(BASE64_PADDING_RE, "");
+	return stripBase64Padding(
+		btoa(binary).replace(/\+/g, "-").replace(/\//g, "_"),
+	);
 }
 
 function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {

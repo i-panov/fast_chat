@@ -1,8 +1,14 @@
 import sodium from "libsodium-wrappers";
 
-const BASE64_PADDING = /=+$/;
-
 import type { FileKey } from "./file-crypto.ts";
+
+function stripBase64Padding(value: string): string {
+	// Linear instead of /=+$/: the regex is flagged for polynomial
+	// backtracking on attacker-controlled base64 with many trailing '='.
+	let end = value.length;
+	while (end > 0 && value.charCodeAt(end - 1) === 61) end -= 1;
+	return value.slice(0, end);
+}
 
 export interface Envelope {
 	keyId: string;
@@ -117,10 +123,9 @@ export async function generateKeyPair(): Promise<KeyPair> {
 // Server-stored keys use padded standard base64, while libsodium emits
 // URL-safe unpadded values. Accept both instead of relying on one variant.
 export function decodeBase64(value: string): Uint8Array {
-	const normalized = value
-		.replace(/-/g, "+")
-		.replace(/_/g, "/")
-		.replace(BASE64_PADDING, "");
+	const normalized = stripBase64Padding(
+		value.replace(/-/g, "+").replace(/_/g, "/"),
+	);
 	const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
 	const binary = atob(padded);
 	return Uint8Array.from(binary, (char) => char.charCodeAt(0));
