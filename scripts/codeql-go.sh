@@ -26,7 +26,8 @@ if ((${#SUITE[@]} == 0)); then
 	echo "!! [codeql] go query suite not found under ${PACKS}" >&2
 	exit 1
 fi
-SUITE="${SUITE[0]}"
+SUITE_PATH="${SUITE[0]}"
+SUPPRESSION_QUERY="${SUPPRESSIONS[0]:-}"
 
 if [[ "${1:-}" != "analyze" ]]; then
 	echo ">> [codeql] creating Go database (backend/, go build ./...)"
@@ -38,14 +39,23 @@ if [[ "${1:-}" != "analyze" ]]; then
 		--search-path="${PACKS}"
 fi
 
-echo ">> [codeql] running ${SUITE}"
+echo ">> [codeql] running ${SUITE_PATH}"
 # The alert-suppression query is not part of the code-scanning suite; run it
 # alongside so inline `// codeql[<query-id>]` suppressions are honored.
-"${CODEQL}" database analyze "${DB}" \
-	--format=sarif-latest \
-	--output="${SARIF}" \
-	--search-path="${PACKS}" \
-	--threads=0 \
-	"${SUITE}" "${SUPPRESSIONS[0]}"
+if [[ -n "${SUPPRESSION_QUERY}" ]]; then
+	"${CODEQL}" database analyze "${DB}" \
+		--format=sarif-latest \
+		--output="${SARIF}" \
+		--search-path="${PACKS}" \
+		--threads=0 \
+		"${SUITE_PATH}" "${SUPPRESSION_QUERY}"
+else
+	"${CODEQL}" database analyze "${DB}" \
+		--format=sarif-latest \
+		--output="${SARIF}" \
+		--search-path="${PACKS}" \
+		--threads=0 \
+		"${SUITE_PATH}"
+fi
 
 echo ">> done: ${SARIF}"

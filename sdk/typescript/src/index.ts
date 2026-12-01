@@ -752,7 +752,7 @@ export class BotClient {
 						this.offset = Math.max(this.offset, update.updateId + 1);
 						this.onOffset?.(this.offset);
 					}
-				} catch (error) {
+				} catch {
 					if (!this.running || this.controller.signal.aborted) return;
 					await sleep(backoff, this.controller.signal);
 					backoff = Math.min(backoff * 2, 30_000);

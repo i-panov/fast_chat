@@ -28,6 +28,14 @@ class ClientTests(unittest.TestCase):
         self.client = BotClient("token", "http://fastchat.test")
         self.client._mode = "server"
 
+    def test_rejects_non_http_base_url(self) -> None:
+        # urllib would happily read a file: URL; the base URL is caller
+        # supplied, so only absolute http(s) endpoints are accepted.
+        with self.assertRaises(ValueError):
+            BotClient("token", "file:///etc/passwd")
+        with self.assertRaises(ValueError):
+            BotClient("token", "fastchat.test")
+
     def test_get_me(self) -> None:
         payload = {
             "ok": True,
@@ -70,9 +78,8 @@ class ClientTests(unittest.TestCase):
         )
         with patch(
             "fastchat_bot.client.urllib.request.urlopen", side_effect=error
-        ):
-            with self.assertRaises(BotAPIError) as raised:
-                self.client.set_display_name("")
+        ), self.assertRaises(BotAPIError) as raised:
+            self.client.set_display_name("")
         self.assertEqual(raised.exception.status, 400)
 
     def test_get_updates_maps_message_and_callback(self) -> None:
@@ -170,9 +177,8 @@ class ClientTests(unittest.TestCase):
         )
         with patch(
             "fastchat_bot.client.urllib.request.urlopen", side_effect=error
-        ):
-            with self.assertRaises(BotAPIError) as raised:
-                self.client.get_me()
+        ), self.assertRaises(BotAPIError) as raised:
+            self.client.get_me()
         self.assertEqual(raised.exception.status, 401)
 
 

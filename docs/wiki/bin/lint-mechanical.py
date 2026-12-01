@@ -172,7 +172,7 @@ def check_slug_collisions(pages):
             continue  # only bare slugs are ambiguous
         qualified = sorted(s for s in pages if s != slug and s.split("-")[0] == slug)
         if qualified:
-            out.append({"token": slug, "pages": [slug] + qualified})
+            out.append({"token": slug, "pages": [slug, *qualified]})
     return out
 
 
@@ -291,7 +291,7 @@ def collision_for(slug, known):
     others = known - {slug}
     if "-" not in slug:  # bare slug vs qualified slugs sharing it
         partners = sorted(s for s in others if s.split("-")[0] == slug)
-        return [slug] + partners if partners else None
+        return [slug, *partners] if partners else None
     base = slug.split("-")[0]  # qualified slug vs an existing bare base
     return sorted([base, slug]) if base in others else None
 

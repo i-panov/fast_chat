@@ -3,9 +3,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from fastchat_bot import BotClient, DeviceKey, generate_key_pair
-from fastchat_bot.crypto import generate_signing_key_pair
-from fastchat_bot.crypto import encrypt_content
+from fastchat_bot import BotAPIError, BotClient, DeviceKey, generate_key_pair
+from fastchat_bot.crypto import encrypt_content, generate_signing_key_pair
 
 
 class EncryptedClientTests(unittest.TestCase):
@@ -130,7 +129,7 @@ class EncryptedClientTests(unittest.TestCase):
 
         with patch.object(client, "_request", side_effect=fake_request):
             client.answer_callback_query("q1", "done")
-            with self.assertRaises(Exception):
+            with self.assertRaises(BotAPIError):
                 client.send_file("c1", "f1")
 
         self.assertTrue(sent[0]["encrypted"])
@@ -139,7 +138,7 @@ class EncryptedClientTests(unittest.TestCase):
 
     def test_edit_rejects_attachments(self) -> None:
         client = BotClient("token", encryption_key=generate_key_pair())
-        with self.assertRaises(Exception):
+        with self.assertRaises(BotAPIError):
             client.edit_message_text("c1", "m1", "x", files=["f1"])
 
     def test_send_encrypted_file_attaches_file(self) -> None:

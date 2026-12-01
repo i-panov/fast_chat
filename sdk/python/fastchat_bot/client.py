@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -17,7 +18,6 @@ from .crypto import (
     FileKey,
     decrypt_callback_data,
     decrypt_content,
-    encrypt_callback_data,
     encrypt_content,
     encrypt_file_bytes,
     encrypt_reply_markup,
@@ -34,7 +34,6 @@ from .types import (
     BotUpdate,
     BotUser,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +91,9 @@ class BotClient:
             raise ValueError("bot token is required")
         self.token = token
         self.base_url = base_url.rstrip("/")
+        parsed_base = urllib.parse.urlparse(self.base_url)
+        if parsed_base.scheme not in {"http", "https"} or not parsed_base.netloc:
+            raise ValueError("base_url must be an absolute http(s) URL")
         self.timeout = timeout
         self.encryption_key = encryption_key
         self.identity_key = identity_key
@@ -548,7 +550,7 @@ class BotClient:
             try:
                 updates = self.get_updates(offset=offset, timeout=25)
                 backoff = 1.0
-            except Exception:
+            except Exception:  # noqa: BLE001 - any transport error must keep the poller alive
                 if stop is not None and stop():
                     return
                 time.sleep(backoff)
@@ -604,12 +606,10 @@ class BotClient:
                         )
                         location = content.get("location")
                         if isinstance(location, dict):
-                            try:
+                            with contextlib.suppress(KeyError, TypeError, ValueError):
                                 message.location = BotLocation(
                                     float(location["lat"]), float(location["lng"])
                                 )
-                            except (KeyError, TypeError, ValueError):
-                                pass
                         if isinstance(content.get("fileKeys"), dict):
                             message.file_keys = {
                                 str(key): FileKey(
@@ -634,7 +634,7 @@ class BotClient:
                                     file.mime_type = str(meta.get("mimeType", file.mime_type))
                                     file.original_name = str(meta.get("name", file.original_name))
                                     file.size = int(meta.get("size", file.size))
-                    except Exception:
+                    except Exception:  # noqa: BLE001 - a bad envelope must not kill the update batch
                         message.undecryptable = True
                         message.text = "[encrypted message]"
 
@@ -659,7 +659,7 @@ class BotClient:
                     callback.data = decrypt_callback_data(
                         callback.data, self.encryption_key
                     )
-                except Exception:
+                except Exception:  # noqa: BLE001 - an undecryptable callback is reported to the caller
                     callback.undecryptable = True
             elif callback.data.startswith("fcbenc:"):
                 callback.undecryptable = True
@@ -689,14 +689,16 @@ class BotClient:
         elif content_type is not None:
             headers["Content-Type"] = content_type
 
-        req = urllib.request.Request(
+        # __init__ rejects anything but absolute http(s) base URLs, so a
+        # file:/custom scheme cannot reach urlopen here.
+        req = urllib.request.Request(  # noqa: S310
             self.base_url + path,
             data=data,
             headers=headers,
             method=method,
         )
         try:
-            with urllib.request.urlopen(
+            with urllib.request.urlopen(  # noqa: S310
                 req, timeout=timeout or self.timeout
             ) as response:
                 payload = (

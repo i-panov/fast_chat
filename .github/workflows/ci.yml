@@ -24,7 +24,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.10"
+          go-version: "1.26.11"
           cache: true
           cache-dependency-path: backend/go.sum
 
@@ -38,6 +38,13 @@ jobs:
       - name: Lint
         if: matrix.tz == 'UTC'
         run: make backend:lint
+        working-directory: .
+
+      # Go's standard library is part of the product too: this is what caught
+      # the net/http fix that landed in Go 1.26.11.
+      - name: Vulnerability check
+        if: matrix.tz == 'UTC'
+        run: make backend:vuln
         working-directory: .
 
       - name: Test
@@ -109,7 +116,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.10"
+          go-version: "1.26.11"
           cache: true
           cache-dependency-path: backend/go.sum
 
@@ -168,16 +175,64 @@ jobs:
           # The SDK's @types/node tracks the current runtime; engines require 26.
           node-version: "26"
 
+      - name: Install TypeScript SDK dependencies
+        run: npm ci
+        working-directory: sdk/typescript
+
+      - name: Lint TypeScript SDK
+        run: npm run lint
+        working-directory: sdk/typescript
+
+      # The SDK is published to npm: an advisory in its runtime dependency is
+      # an advisory for every bot that installs it.
+      - name: Audit TypeScript SDK dependencies
+        run: npm audit --omit=dev
+        working-directory: sdk/typescript
+
       - name: Test TypeScript SDK
-        run: npm ci && npm test
+        run: npm test
         working-directory: sdk/typescript
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v6
 
+      - name: Lint Python modules
+        run: make python:lint
+
+      - name: Type-check Python SDK
+        run: make python:typecheck
+
       - name: Test Python SDK
         run: uv sync --frozen && uv run python -m unittest discover -s tests -v
         working-directory: sdk/python
+
+  # Checks that do not belong to a language runtime: the workflow files, the
+  # shell helpers and the container build. They are cheap and catch the class
+  # of mistakes that neither Go nor Node tooling looks at.
+  static:
+    name: Static analysis (infra)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.11"
+
+      # actionlint also runs shellcheck over every `run:` block once the
+      # binary is on PATH, so the two checks reinforce each other.
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Lint workflows
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+
+      - name: Lint shell scripts
+        run: shellcheck scripts/*.sh
+
+      - name: Lint Dockerfile
+        run: docker run --rm -i hadolint/hadolint:v2.12.0 < Dockerfile
 
   build:
     name: Build (bare metal)
@@ -188,7 +243,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.10"
+          go-version: "1.26.11"
           cache: true
           cache-dependency-path: backend/go.sum
 

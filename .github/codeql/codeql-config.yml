@@ -7,4 +7,8 @@ paths-ignore:
   - docs/wiki/raw
   - assets
   - frontend/dist
+  - frontend/coverage
   - sdk/typescript/dist
+  - "**/__pycache__"
+  - "**/.venv"
+  - "**/node_modules"

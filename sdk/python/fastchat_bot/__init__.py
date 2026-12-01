@@ -27,6 +27,7 @@ from .types import (
 
 __all__ = [
     "BotAPIError",
+    "BotCallbackQuery",
     "BotChat",
     "BotClient",
     "BotFile",
@@ -34,12 +35,11 @@ __all__ = [
     "BotMessage",
     "BotUpdate",
     "BotUser",
-    "BotCallbackQuery",
     "DeviceKey",
     "EncryptionKeyPair",
     "FileKey",
-    "generate_file_key",
-    "encrypt_file_bytes",
     "decrypt_file_bytes",
+    "encrypt_file_bytes",
+    "generate_file_key",
     "generate_key_pair",
 ]

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Deep static analysis of the TypeScript/React frontend with CodeQL.
+# Deep static analysis of every JavaScript/TypeScript module with CodeQL:
+# the React frontend, the TypeScript SDK and the DeepSeek Harness integration.
 # Emits SARIF to .codeql/sarif/. The JS/TS extractor needs no build.
 #
 # Usage: scripts/codeql-js.sh          # recreate DB, analyze
@@ -19,29 +20,42 @@ echo ">> [codeql] ensuring javascript query pack"
 
 shopt -s nullglob
 SUITE=("${PACKS}"/javascript-queries/*/codeql-suites/javascript-code-scanning.qls)
+SUPPRESSIONS=("${PACKS}"/javascript-queries/*/AlertSuppression.ql)
 shopt -u nullglob
 if ((${#SUITE[@]} == 0)); then
 	echo "!! [codeql] javascript query suite not found under ${PACKS}" >&2
 	exit 1
 fi
-SUITE="${SUITE[0]}"
+SUITE_PATH="${SUITE[0]}"
 
 if [[ "${1:-}" != "analyze" ]]; then
-	echo ">> [codeql] creating JS/TS database (frontend/src)"
+	echo ">> [codeql] creating JS/TS database (all JS/TS modules)"
 	rm -rf "${DB}"
 	"${CODEQL}" database create "${DB}" \
 		--language=javascript \
-		--source-root="${ROOT}/frontend/src" \
+		--source-root="${ROOT}" \
+		--codescanning-config="${ROOT}/.github/codeql/codeql-config.yml" \
 		--build-mode=none \
 		--search-path="${PACKS}"
 fi
 
-echo ">> [codeql] running ${SUITE}"
-"${CODEQL}" database analyze "${DB}" \
-	--format=sarif-latest \
-	--output="${SARIF}" \
-	--search-path="${PACKS}" \
-	--threads=0 \
-	"${SUITE}"
+echo ">> [codeql] running ${SUITE_PATH}"
+# The alert-suppression query is not part of the code-scanning suite; run it
+# alongside so inline `// codeql[<query-id>]` suppressions are honored.
+if (( ${#SUPPRESSIONS[@]} > 0 )); then
+	"${CODEQL}" database analyze "${DB}" \
+		--format=sarif-latest \
+		--output="${SARIF}" \
+		--search-path="${PACKS}" \
+		--threads=0 \
+		"${SUITE_PATH}" "${SUPPRESSIONS[0]}"
+else
+	"${CODEQL}" database analyze "${DB}" \
+		--format=sarif-latest \
+		--output="${SARIF}" \
+		--search-path="${PACKS}" \
+		--threads=0 \
+		"${SUITE_PATH}"
+fi
 
 echo ">> done: ${SARIF}"

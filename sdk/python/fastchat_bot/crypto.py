@@ -17,10 +17,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from nacl.bindings import (
-    crypto_aead_xchacha20poly1305_ietf_KEYBYTES,
-    crypto_aead_xchacha20poly1305_ietf_NPUBBYTES,
     crypto_aead_xchacha20poly1305_ietf_decrypt,
     crypto_aead_xchacha20poly1305_ietf_encrypt,
+    crypto_aead_xchacha20poly1305_ietf_KEYBYTES,
+    crypto_aead_xchacha20poly1305_ietf_NPUBBYTES,
     crypto_box_easy,
     crypto_box_keypair,
     crypto_box_open_easy,
@@ -172,7 +172,7 @@ def decrypt_content(
                 message_key,
             )
             return json.loads(plaintext.decode())
-        except Exception:
+        except Exception:  # noqa: BLE001, S112 - an envelope that is not ours is simply skipped
             continue
     raise ValueError("no matching bot envelope")
 

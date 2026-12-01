@@ -6,13 +6,17 @@ FROM node:24-bookworm-slim AS web
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./frontend/
 COPY sdk/typescript/package.json sdk/typescript/package-lock.json ./sdk/typescript/
-RUN cd frontend && npm ci \
- && cd ../sdk/typescript && npm ci
+WORKDIR /src/frontend
+RUN npm ci
+WORKDIR /src/sdk/typescript
+RUN npm ci
+WORKDIR /src
 COPY frontend ./frontend
 COPY sdk/typescript ./sdk/typescript
-RUN cd frontend && npm run build
+WORKDIR /src/frontend
+RUN npm run build
 
-FROM golang:1.26.10-bookworm AS api
+FROM golang:1.26.11-bookworm AS api
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
@@ -24,6 +28,9 @@ RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
     -o /out/fastchat .
 
 FROM alpine:3.22
+# Pinning Alpine package versions breaks the build on every repository update;
+# the base image digest is what we pin instead.
+# hadolint ignore=DL3018
 RUN apk add --no-cache ca-certificates tzdata wget \
  && adduser -D -u 1000 -h /app fastchat \
  && mkdir -p /data \

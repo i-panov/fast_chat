@@ -8,6 +8,7 @@ Hermes MessageEvent objects.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import datetime
 import hashlib
@@ -48,14 +49,14 @@ from gateway.config import Platform, PlatformConfig
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 
-try:  # Hermes >= 0.7 exposes scoped profile secrets.
+try:  # pragma: no cover - Hermes >= 0.7 exposes scoped profile secrets.
     from gateway.platforms._shared import extra_or_secret as _extra_or_secret
-except Exception:  # pragma: no cover - older Hermes
+except Exception:  # noqa: BLE001 - the import is optional on older Hermes
     _extra_or_secret = None
 
-try:
+try:  # pragma: no cover - the module only exists inside a Hermes install.
     from hermes_constants import get_hermes_home as _get_hermes_home
-except Exception:  # pragma: no cover
+except Exception:  # noqa: BLE001 - the import is optional outside Hermes
     _get_hermes_home = None
 
 logger = logging.getLogger(__name__)
@@ -140,8 +141,8 @@ def _env_or_extra(
             scoped = _extra_or_secret(extra, key, env)
             if scoped:
                 return str(scoped)
-        except Exception:
-            pass
+        except Exception:  # noqa: BLE001 - a missing scoped secret must not break auth
+            logger.debug("scoped secret lookup failed", exc_info=True)
     return (
         str(extra.get(key, "") or "")
         or str(typed or "")
@@ -238,10 +239,11 @@ class FastChatAdapter(BasePlatformAdapter):
         if self._poll_task is None:
             return
         self._poll_task.cancel()
-        try:
+        # CancelledError derives from BaseException on modern Python, so it
+        # needs to be listed explicitly; any other exception is equally
+        # expected while the poller is shutting down.
+        with contextlib.suppress(asyncio.CancelledError, Exception):
             await self._poll_task
-        except (asyncio.CancelledError, Exception):  # noqa: BLE001
-            pass
         self._poll_task = None
 
     async def disconnect(self) -> None:
@@ -250,10 +252,8 @@ class FastChatAdapter(BasePlatformAdapter):
         _forget_chat_credentials(self._bot_id)
         self._client = None
         for path in self._temp_files:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(path)
-            except OSError:
-                pass
         self._temp_files.clear()
         self._mark_disconnected()
 
@@ -336,7 +336,7 @@ class FastChatAdapter(BasePlatformAdapter):
                 return SendResult(success=False, error="image URL is not publicly routable")
 
             def _fetch() -> bytes:
-                with _NO_REDIRECT_OPENER.open(image_url, timeout=30) as response:  # noqa: S310
+                with _NO_REDIRECT_OPENER.open(image_url, timeout=30) as response:
                     data = response.read(50 * 1024 * 1024 + 1)
                     if len(data) > 50 * 1024 * 1024:
                         raise ValueError("image is too large")

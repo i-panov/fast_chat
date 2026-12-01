@@ -17,6 +17,20 @@ updates:
       prefix: "chore(deps)"
       include: "scope"
 
+  # Python SDK (uv.lock is the source of truth)
+  - package-ecosystem: "uv"
+    directory: "/sdk/python"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "python"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+
   # npm (TypeScript SDK)
   - package-ecosystem: "npm"
     directory: "/sdk/typescript"
@@ -53,3 +67,31 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@mantine/*"
         update-types: ["version-update:semver-major"]
+
+  # Base images in the Dockerfile (node, golang, alpine).
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "docker"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"
+
+  # The actions pinned in .github/workflows.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "ci"
+    commit-message:
+      prefix: "chore(deps)"
+      include: "scope"

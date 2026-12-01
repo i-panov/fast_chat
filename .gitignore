@@ -1,6 +1,9 @@
 node_modules/
 dist/
 dev-dist/
+__pycache__/
+*.py[cod]
+.venv/
 *.tsbuildinfo
 *.exe
 *.exe~

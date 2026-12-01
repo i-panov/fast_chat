@@ -59,6 +59,14 @@ TEST_TZ ?= America/New_York
 backend\:test:
 	cd backend && TZ=$(TEST_TZ) go test -race -count=1 ./...
 
+# The Go standard library is part of the shipped binary, so a stdlib advisory
+# matters as much as a module advisory. Pinned so a new tool release cannot
+# silently change the result; update it together with the Go toolchain.
+GOVULNCHECK_VERSION ?= v1.10.0
+
+backend\:vuln:
+	cd backend && go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
 frontend\:test:
 	cd frontend && npx vitest run
 
@@ -132,7 +140,7 @@ analyze\:deep\:frontend:
 		frontend/src/
 
 # Глубокий анализ CodeQL (periodic): создаёт базы в .codeql/, SARIF в .codeql/sarif/.
-codeql: codeql\:backend codeql\:frontend
+codeql: codeql\:backend codeql\:frontend codeql\:python
 
 codeql\:backend:
 	scripts/codeql-go.sh
@@ -140,9 +148,15 @@ codeql\:backend:
 codeql\:frontend:
 	scripts/codeql-js.sh
 
+codeql\:python:
+	scripts/codeql-python.sh
+
 lint:
 	make backend:lint
 	make frontend:lint
+	make sdk:lint
+	make python:lint
+	make python:typecheck
 
 dead-code:
 	make frontend:lint:deadcode
@@ -208,9 +222,27 @@ dev:
 	@echo "  make frontend:run FRONTEND_PORT=5174 API_PROXY=http://localhost:8081"
 
 UV ?= $(shell command -v uv 2>/dev/null || echo /home/ilya/.local/bin/uv)
+UVX ?= uvx
+
+# Pinned analyzers. Bump with the tooling, not per run, so CI and a local
+# `make lint` agree on what "clean" means.
+RUFF_VERSION ?= 0.14.6
+MYPY_VERSION ?= 1.18.2
+PYTHON_DIRS ?= sdk/python integrations/hermes-fastchat docs/wiki/bin
+
+python\:lint:
+	$(UVX) ruff@$(RUFF_VERSION) check $(PYTHON_DIRS)
+
+# The Hermes plugin is excluded from mypy: it imports gateway.* / hermes_*
+# modules that only exist inside a real Hermes install. Ruff still parses it.
+python\:typecheck:
+	$(UVX) mypy@$(MYPY_VERSION) --ignore-missing-imports --check-untyped-defs sdk/python/fastchat_bot
+
+sdk\:lint:
+	cd sdk/typescript && npm run lint
 
 sdk\:test:
 	cd sdk/typescript && npm_config_cache=/tmp/fastchat-npm-cache npm install && npm_config_cache=/tmp/fastchat-npm-cache npm test
 	cd sdk/python && UV_CACHE_DIR=/tmp/fastchat-uv-cache $(UV) sync --frozen && UV_CACHE_DIR=/tmp/fastchat-uv-cache $(UV) run python -m unittest discover -s tests -v
 
-.PHONY: sdk\:test
+.PHONY: sdk\:test sdk\:lint python\:lint python\:typecheck

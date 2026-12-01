@@ -1,0 +1,41 @@
+# Shared Ruff configuration for the Python modules that are not part of the
+# Go/TypeScript builds: the Python SDK, the Hermes plugin and the wiki tooling.
+#
+# `S` is the Bandit rule set (security), `BLE` keeps the existing broad
+# `except Exception` sites honest, and the rest are the usual bugbear /
+# pyflakes / import-order checks. Formatting is intentionally not enforced
+# here: the files predate the formatter and a wholesale reformat would bury
+# real findings in diff noise.
+
+target-version = "py310"
+line-length = 100
+
+[lint]
+select = [
+  "E4",  # syntax/import errors
+  "E7",  # statements that are likely bugs
+  "E9",  # runtime/syntax errors
+  "F",   # pyflakes
+  "W",   # pycodestyle warnings
+  "I",   # import sorting
+  "B",   # flake8-bugbear
+  "BLE", # flake8-blind-except
+  "S",   # flake8-bandit (security)
+  "C4",  # comprehensions
+  "SIM", # simplify
+  "RUF", # Ruff-specific
+]
+ignore = [
+  # Long lines are handled by the formatter, not by the linter; keeping E501
+  # here would force line wrapping in the docs/wiki scripts for no benefit.
+  "E501",
+]
+
+[lint.per-file-ignores]
+# The wiki scripts invoke `git` with a fixed argument list. There is no
+# untrusted command construction, and resolving the executable through PATH is
+# intentional (git lives in different places on developer machines).
+"docs/wiki/bin/*.py" = ["S603", "S607"]
+# The Hermes adapter must extend sys.path with the checkout-relative SDK before
+# importing fastchat_bot, so its imports are deliberately below module setup.
+"integrations/hermes-fastchat/adapter.py" = ["E402"]

@@ -264,7 +264,7 @@ export async function encryptCallbackData(
 		new TextEncoder().encode(data),
 		decodeBase64(botPublicKey),
 	);
-	return "fcbenc:" + sodium.to_base64(sealed);
+	return `fcbenc:${sodium.to_base64(sealed)}`;
 }
 
 export async function decryptCallbackData(
