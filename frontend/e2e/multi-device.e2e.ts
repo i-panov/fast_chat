@@ -135,7 +135,7 @@ async function openChat(
 }
 
 test("two devices keep independent sessions", async ({ browser, request }) => {
-	const suffix = `${Date.now().toString(36)}${Math.random().toString(16).slice(2, 6)}`;
+	const suffix = `${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
 	const email = `multi-${suffix}@e2e.local`;
 	const nick = `m${suffix}`.slice(0, 20);
 

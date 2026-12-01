@@ -62,11 +62,19 @@ export interface ReplyButton {
 
 export type ReplyMarkup = ReplyButton[][];
 
+function stripBase64Padding(value: string): string {
+	// A loop instead of /=+$/: the regex engine can be made to backtrack on
+	// attacker-controlled strings with many trailing '=' (CodeQL
+	// js/polynomial-redos); this is strictly linear.
+	let end = value.length;
+	while (end > 0 && value.charCodeAt(end - 1) === 61) end -= 1;
+	return value.slice(0, end);
+}
+
 function decodeBase64(value: string): Uint8Array {
-	const normalized = value
-		.replace(/-/g, "+")
-		.replace(/_/g, "/")
-		.replace(/=+$/, "");
+	const normalized = stripBase64Padding(
+		value.replace(/-/g, "+").replace(/_/g, "/"),
+	);
 	const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
 	const binary = atob(padded);
 	return Uint8Array.from(binary, (char) => char.charCodeAt(0));
