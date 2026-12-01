@@ -27,7 +27,7 @@ RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" \
     -o /out/fastchat .
 
-FROM alpine:3.22
+FROM alpine:3.24
 # Pinning Alpine package versions breaks the build on every repository update;
 # the base image digest is what we pin instead.
 # hadolint ignore=DL3018
