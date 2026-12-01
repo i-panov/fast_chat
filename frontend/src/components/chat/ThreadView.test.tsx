@@ -201,6 +201,34 @@ describe("ThreadView", () => {
 		expect(ml.threadId).toBe("th1");
 	});
 
+	it("passes the chat member display names to the list", () => {
+		renderView(
+			state({
+				activeChat: {
+					id: "c1",
+					type: "group",
+					name: "g",
+					ownerId: "alice:test",
+					members: [
+						{ id: "alice:test", nick: "alice" },
+						{ id: "bob:test", nick: "bob", displayName: "Bob B." },
+					],
+					createdAt: "2026-01-01T00:00:00Z",
+				},
+			}),
+		);
+
+		const ml = mlPropsHolder.current as unknown as {
+			authorNames?: Record<string, string>;
+			showAuthorForGroup?: boolean;
+		};
+		expect(ml.showAuthorForGroup).toBe(true);
+		expect(ml.authorNames).toEqual({
+			"alice:test": "alice",
+			"bob:test": "Bob B.",
+		});
+	});
+
 	it("forwards the input bar submit", () => {
 		const handleSendThreadMessage = vi.fn(async (_e: unknown) => {});
 		renderView(state({ handleSendThreadMessage }));

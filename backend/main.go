@@ -386,6 +386,8 @@ func newTransport(
 			Register:   rl.register,
 			SSEAuth:    rl.sseAuth,
 			BotAPI:     rl.botAPI,
+			BotManage:  rl.botManage,
+			Profile:    rl.profile,
 		},
 	})
 
@@ -775,6 +777,8 @@ type limiters struct {
 	register   *ratelimit.RateLimiter
 	sseAuth    *ratelimit.RateLimiter
 	botAPI     *ratelimit.RateLimiter
+	botManage  *ratelimit.RateLimiter
+	profile    *ratelimit.RateLimiter
 }
 
 func newLimiters(cfg *config.Config) *limiters {
@@ -785,6 +789,12 @@ func newLimiters(cfg *config.Config) *limiters {
 		register:   ratelimit.New(cfg.RateLimits.Register.Limit, cfg.RateLimits.Register.Window, 10000),
 		sseAuth:    ratelimit.New(60, time.Minute, 10000),
 		botAPI:     ratelimit.New(120, time.Minute, 10000),
+		// Creating a bot occupies a globally unique username, so the owner
+		// mutations share the same tight budget as the auth endpoints.
+		botManage: ratelimit.New(10, time.Minute, 10000),
+		// A rename costs every co-member a cached-chat rewrite, so the
+		// profile sits on the same tight budget as the bot mutations.
+		profile: ratelimit.New(10, time.Minute, 10000),
 	}
 }
 
@@ -796,7 +806,7 @@ func (l *limiters) closeAll() {
 		return
 	}
 
-	for _, rl := range []*ratelimit.RateLimiter{l.general, l.sendCode, l.verifyCode, l.register, l.sseAuth, l.botAPI} {
+	for _, rl := range []*ratelimit.RateLimiter{l.general, l.sendCode, l.verifyCode, l.register, l.sseAuth, l.botAPI, l.botManage, l.profile} {
 		if rl != nil {
 			rl.Close()
 		}

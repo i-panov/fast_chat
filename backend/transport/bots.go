@@ -23,12 +23,16 @@ import (
 	"fast_chat/store"
 )
 
+// pathBots is the bot management collection route; the per-bot routes extend
+// it with a username segment.
+const pathBots = "/api/bots"
+
 //nolint:funlen,gocognit,gocyclo,cyclop,dupl,maintidx // one function registers the small Bot API surface.
 func registerBots(api huma.API, st *store.Store, svc *service.Service, fed *federation.Client, cfg *config.Config) {
 	huma.Register(api, huma.Operation{
 		OperationID: "create-bot",
 		Method:      http.MethodPost,
-		Path:        "/api/bots",
+		Path:        pathBots,
 		Summary:     "Create a bot for the authenticated user",
 		Security:    []map[string][]string{{bearerScheme: {}}},
 	}, func(ctx context.Context, input *botCreateInput) (*botCreateOutput, error) {
@@ -55,7 +59,7 @@ func registerBots(api huma.API, st *store.Store, svc *service.Service, fed *fede
 	huma.Register(api, huma.Operation{
 		OperationID: "list-bots",
 		Method:      http.MethodGet,
-		Path:        "/api/bots",
+		Path:        pathBots,
 		Summary:     "List bots owned by the authenticated user",
 		Security:    []map[string][]string{{bearerScheme: {}}},
 	}, func(ctx context.Context, _ *struct{}) (*botListOutput, error) {
@@ -94,6 +98,43 @@ func registerBots(api huma.API, st *store.Store, svc *service.Service, fed *fede
 		out.Body.OK = true
 		out.Body.Token = token
 		return &out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "delete-bot",
+		Method:      http.MethodDelete,
+		Path:        "/api/bots/{username}",
+		Summary:     "Delete a bot owned by the authenticated user",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *botDeleteInput) (*statusOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+		if err := svc.DeleteOwnedBot(ctx, user.ID, input.Username); err != nil {
+			return nil, botError(err)
+		}
+
+		return &statusOutput{Body: struct {
+			Status string `example:"ok" json:"status"`
+		}{Status: "deleted"}}, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "bot-set-display-name",
+		Method:      http.MethodPost,
+		Path:        "/api/bot-api/setDisplayName",
+		Summary:     "Set the bot display name",
+	}, func(ctx context.Context, input *botDisplayNameInput) (*botDisplayNameOutput, error) {
+		bot, _, err := botFromContext(ctx, svc)
+		if err != nil {
+			return nil, err
+		}
+		if err := svc.SetBotDisplayName(ctx, bot.UserID, input.Body.Name); err != nil {
+			return nil, botError(err)
+		}
+
+		return newBotDisplayNameOutput(), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -576,7 +617,9 @@ func botError(err error) error {
 	case errors.Is(err, service.ErrBotMarkupInvalid):
 		return &statusError{ErrorMessage: "invalid inline keyboard", code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrBotDisplayNameInvalid):
-		return &statusError{ErrorMessage: "bot display name is too long", code: http.StatusBadRequest}
+		return &statusError{ErrorMessage: service.ErrDisplayNameInvalid.Error(), code: http.StatusBadRequest}
+	case errors.Is(err, service.ErrBotIdentityRequired):
+		return &statusError{ErrorMessage: "bot identity required", code: http.StatusForbidden}
 	case errors.Is(err, service.ErrBotAnswerTooLong):
 		return &statusError{ErrorMessage: "callback answer is too long", code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrBotActionInvalid):
@@ -814,6 +857,35 @@ func (o *botListOutput) GetStatus() int { return o.Status }
 
 type botTokenInput struct {
 	Username string `path:"username"`
+}
+
+type botDeleteInput struct {
+	Username string `path:"username"`
+}
+
+type botDisplayNameInput struct {
+	Body struct {
+		Name string `json:"name"`
+	}
+}
+
+// botDisplayNameOutput answers exactly {"ok":true}: the Bot API shape of a
+// command with no result payload.
+type botDisplayNameOutput struct {
+	Status int
+	Body   struct {
+		OK bool `json:"ok"`
+	}
+}
+
+func (o *botDisplayNameOutput) GetStatus() int { return o.Status }
+
+func newBotDisplayNameOutput() *botDisplayNameOutput {
+	var out botDisplayNameOutput
+	out.Status = http.StatusOK
+	out.Body.OK = true
+
+	return &out
 }
 
 type botTokenOutput struct {

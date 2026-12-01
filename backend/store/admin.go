@@ -180,10 +180,12 @@ func (s *Store) AdminListChats(ctx context.Context, query string, limit, offset 
 	return chats, total, nil
 }
 
-// AdminListBots returns every bot with its owning account.
+// AdminListBots returns every bot with its owning account. Soft-deleted bots
+// stay out of the list: their profile row exists only so the chat history
+// keeps its author.
 func (s *Store) AdminListBots(ctx context.Context) ([]model.Bot, error) {
 	var bots []model.Bot
-	if err := s.db.WithContext(ctx).Order("created_at DESC").Find(&bots).Error; err != nil {
+	if err := aliveBots(s.db.WithContext(ctx)).Order("created_at DESC").Find(&bots).Error; err != nil {
 		return nil, err
 	}
 

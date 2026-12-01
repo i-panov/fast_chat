@@ -520,11 +520,10 @@ export const MessageBubble = memo(function MessageBubble({
 				fromNick={fromNick}
 			/>
 			<div
+				className="bubble-wrap"
 				style={{
 					position: "relative",
 					display: "flex",
-					maxWidth: "min(70%, 640px)",
-					minWidth: 0,
 				}}
 			>
 				<Paper

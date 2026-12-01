@@ -1,11 +1,11 @@
 ---
 title: Bot API
 category: APIs
-summary: Полный контракт Bot API — 19 операций, два вида креденшелов, payload sendMessage, таблица кодов ошибок и защита файлового эндпоинта.
+summary: Полный контракт Bot API — 21 операция, два вида креденшелов, payload sendMessage, таблица кодов ошибок и защита файлового эндпоинта.
 tags: [api, bot-api, long-poll, idempotency, e2ee, endpoints]
 sources: [raw/backend-transport-bots-2026-11-30.go, raw/session-state-2026-11-30b.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Bot API
@@ -13,7 +13,7 @@ updated: 2026-11-30
 ## Description
 
 Bot API — HTTP-контракт для внешних ботов и для управления ими. Он зарегистрирован
-в одном обработчике `registerBots` и состоит из 19 операций Huma.[^1] В отличие от
+в одном обработчике `registerBots` и состоит из 21 операции Huma.[^1] В отличие от
 остального `/api/*`, у ботов нет отдельного префикса для управления: создание бота
 и открытие чата — обычные пользовательские эндпоинты, а собственно API бота живёт
 под `/api/bot-api/*`.[^2]
@@ -37,15 +37,22 @@ Bot API — HTTP-контракт для внешних ботов и для у�
 |---|---|---|---|
 | `POST` | `/api/bots` | 201 | Создать бота (`{username, displayName?}`), вернуть токен |
 | `GET` | `/api/bots` | 200 | Список ботов владельца |
-| `POST` | `/api/bots/{username}/token` | 200 | Ротировать токен бота |
+| `POST` | `/api/bots/{username}/token` | 200 | Ротировать токен бота (старый сразу перестаёт работать) |
+| `DELETE` | `/api/bots/{username}` | 200 | Soft delete: профиль скрывается, чаты и история остаются |
 | `POST` | `/api/bot-chats` | 201 | Открыть чат 1-1 с ботом (`{username}`) |
 | `POST` | `/api/bot-chats/{chatId}/callbacks` | 200 | Нажать inline-кнопку (`{messageId, data}`) |
+
+Management-мутации (`POST /api/bots`, `POST /api/bots/{username}/token`,
+`DELETE /api/bots/{username}`) ограничены 10 запросами в минуту на IP. В интерфейсе
+отдельного раздела управления ботами нет: владелец работает с ними в чате
+root-бота, а REST остаётся для CLI и интеграций.[^11]
 
 ## Bot API endpoints
 
 | Метод | Путь | Успех | Назначение |
 |---|---|---|---|
 | `GET` | `/api/bot-api/getMe` | 200 | Идентичность бота: `id`, `username`, `display_name`, `is_bot`, `encryption_mode` |
+| `POST` | `/api/bot-api/setDisplayName` | 200 | Бот задаёт своё отображаемое имя (`{name}`, 1..64 руны); username не меняется |
 | `POST` | `/api/bot-api/getUpdates` | 200 | Long-poll обновлений (`{offset, limit, timeout}`) |
 | `POST` | `/api/bot-api/sendMessage` | 201 | Отправить сообщение (текст/файлы/локация/шифротекст) |
 | `POST` | `/api/bot-api/editMessageText` | 200 | Править своё сообщение; файлы и локация запрещены |
@@ -130,3 +137,4 @@ TypeScript — `keyVersion`; `botID` подгружается лениво, а s
 [^8]: raw/backend-transport-bots-2026-11-30.go §bot-download-file L162-168 — "msgFileNotFound" и "UserCanAccessFile"
 [^9]: raw/backend-transport-bots-2026-11-30.go §bot-download-file L191-193 — "nosniff" и "default-src 'none'; sandbox"
 [^10]: raw/session-state-2026-11-30b.md §Текущая сессия: v3 E2EE L140-141 — "SDK: Python `identity_key`, TS `keyVersion`; `botID` подгружается лениво; signing-ключи TS/Python совместимы (32-байтовый seed)."
+[^11]: raw/bots-profile-2026-12-01.md §Bot profile and display name L11-24 — "`POST /api/bot-api/setDisplayName` `{name}` → `{"ok": true}`… the username is never changed"; §One-time token L26-32 — "replaces the message text with `rootTokenExpiredText`"; management-мутации ограничены 10/мин (код `transport/transport.go`, `isBotManagementMutation`)

@@ -159,6 +159,9 @@ class FastChatAdapter(BasePlatformAdapter):
         self._base_url = _env_or_extra(
             config, "FASTCHAT_BOT_BASE_URL", "base_url", DEFAULT_BASE_URL
         ).rstrip("/")
+        self._display_name = _env_or_extra(
+            config, "FASTCHAT_BOT_DISPLAY_NAME", "display_name"
+        ).strip()
         self._client: Optional[BotClient] = None
         self._poll_task: Optional[asyncio.Task] = None
         self._stop = asyncio.Event()
@@ -197,6 +200,8 @@ class FastChatAdapter(BasePlatformAdapter):
             )
             return False
 
+        await self._apply_display_name(client, me.display_name)
+
         self._offset = self._load_offset()
         # Token rotation must not leave credentials of the old bot in the
         # process-wide tool registry.
@@ -213,6 +218,21 @@ class FastChatAdapter(BasePlatformAdapter):
         self._mark_connected()
         logger.info("Fast Chat connected to %s", self._base_url)
         return True
+
+    async def _apply_display_name(self, client: BotClient, current: str) -> None:
+        """Rename the bot to the configured display name, best effort.
+
+        A failed rename must not break the connection: the bot still works
+        under its previous name, and the next connect retries the update.
+        """
+        if not self._display_name or self._display_name == current:
+            return
+        try:
+            await asyncio.to_thread(client.set_display_name, self._display_name)
+        except Exception as exc:  # noqa: BLE001 - rename must not block the bot
+            logger.warning("Fast Chat display name update failed: %s", exc)
+            return
+        logger.info("Fast Chat display name set to %s", self._display_name)
 
     async def _stop_poll_task(self) -> None:
         if self._poll_task is None:

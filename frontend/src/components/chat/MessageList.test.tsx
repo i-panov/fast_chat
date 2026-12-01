@@ -195,3 +195,48 @@ describe("MessageList encryption indicator", () => {
 		expect(bubble?.querySelector("svg")).not.toBeNull();
 	});
 });
+
+describe("MessageList group author labels", () => {
+	function renderGroup(
+		messages: Message[],
+		authorNames: Record<string, string>,
+	) {
+		return renderMessageList(
+			<MessageList
+				messages={messages}
+				userId="alice:test"
+				chatId="chat-1"
+				token="test-token"
+				onDelete={() => {}}
+				onStartEdit={() => {}}
+				editTTL={300}
+				deleteTTL={300}
+				showAuthorForGroup
+				authorNames={authorNames}
+			/>,
+		);
+	}
+
+	function messageFromBob(): Message {
+		return {
+			...msg("m1", "2026-08-26T14:45:09.973Z", "hello"),
+			fromId: "bob:test",
+			fromNick: "bob",
+		};
+	}
+
+	it("labels the author with the display name of the member", () => {
+		renderGroup([messageFromBob()], { "bob:test": "Bob B." });
+
+		// The label is a display name, not a handle: no "@" prefix.
+		expect(document.body.textContent).toContain("Bob B.");
+		expect(document.body.textContent).not.toContain("@Bob B.");
+	});
+
+	it("falls back to the message nick for an unknown author", () => {
+		renderGroup([messageFromBob()], {});
+
+		expect(document.body.textContent).toContain("bob");
+		expect(document.body.textContent).not.toContain("@bob");
+	});
+});

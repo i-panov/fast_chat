@@ -145,6 +145,21 @@ func (s *Store) UpdateUserAvatar(ctx context.Context, userID, fileID string) (*m
 	return &user, nil
 }
 
+// UpdateUserDisplayName changes the display name of an account or bot. The
+// username (and therefore every id derived from it) stays untouched.
+func (s *Store) UpdateUserDisplayName(ctx context.Context, userID, name string) error {
+	res := s.db.WithContext(ctx).Model(&model.User{}).
+		Where("id = ?", userID).
+		Update("display_name", name)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrUserNotFound
+	}
+	return nil
+}
+
 // GetUsersByAvatarFileID returns the users who use fileID as their avatar.
 func (s *Store) GetUsersByAvatarFileID(ctx context.Context, fileID string) ([]string, error) {
 	if fileID == "" {
@@ -344,9 +359,12 @@ func (s *Store) SearchUsers(ctx context.Context, query, excludeID string) []mode
 	var users []model.User
 	// A bounded result set: the search box has no pagination, and an
 	// unbounded LIKE scan over every account is both a privacy leak and a
-	// cheap way to load the server.
+	// cheap way to load the server. Bots their owner deleted are excluded:
+	// they keep their users row (the history needs it) but must not be
+	// discoverable anymore.
 	if err := s.db.WithContext(ctx).
 		Where(`(LOWER(username) LIKE ? ESCAPE '\' OR LOWER(display_name) LIKE ? ESCAPE '\') AND id != ?`, "%"+pattern+"%", "%"+pattern+"%", excludeID).
+		Where("id NOT IN (SELECT user_id FROM bots WHERE deleted_at IS NOT NULL)").
 		Limit(maxLocalSearchResults).
 		Find(&users).Error; err != nil {
 		slog.Warn("SearchUsers failed", "err", err)
