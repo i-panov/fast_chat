@@ -8,6 +8,41 @@
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
 
+## Текущая сессия: статический анализ всех модулей
+
+Цель: статический анализ не только backend/frontend, но и SDK, плагинов и
+Python-модулей.
+
+Сделано (локально, не закоммичено):
+
+- **CodeQL**: в матрицу добавлен `python` (sdk/python, integrations/hermes-fastchat,
+  docs/wiki/bin); для Go/JS/Python вендорены `AlertSuppression.ql`, чтобы inline
+  `codeql[...]` работал на GitHub; action обновлён до `v4`. Локальные скрипты:
+  JS теперь сканирует все JS/TS-модули, добавлен `scripts/codeql-python.sh`,
+  `make codeql` покрывает три языка.
+- **Go**: `govulncheck` нашёл GO-2026-6859 в stdlib Go 1.26.10 → toolchain,
+  `go.mod`, CI, CodeQL и Dockerfile подняты до **1.26.11**; `make backend:vuln`
+  добавлен в CI. Сейчас — `No vulnerabilities found`.
+- **Python**: `ruff.toml` (F/B/BLE/S/SIM/RUF), `make python:lint`; `mypy` для
+  sdk/python; исправлены находки (включая проверку `base_url` на http(s),
+  `contextlib.suppress`, `# noqa` с обоснованием). Hermes-плагин исключён из
+  mypy (внешние `gateway.*`), но проходит ruff.
+- **TypeScript SDK**: `biome.json` + `biome lint`, `npm audit --omit=dev` в CI.
+- **Инфраструктура**: job `static` — actionlint (с shellcheck), shellcheck по
+  `scripts/*.sh`, hadolint по `Dockerfile`; Dockerfile переведён на `WORKDIR`.
+- **Dependabot**: добавлены `uv` (sdk/python), `docker`, `github-actions`.
+- Проверки: `make lint` — 0; backend `go test` без `-race` — все пакеты ok;
+  frontend 1004 теста; Python 18; SDK TS 14; `go build`; Docker build и
+  `-version`; actionlint, shellcheck, hadolint; wiki lint — зелёные.
+- Локальные ограничения: `go test -race` падает на этой arm64-машине
+  (`ThreadSanitizer: unsupported VMA range`), а e2e не стартует, потому что
+  порты 8081/8082/8083 заняты чужими сервисами (llama.cpp, synapse-admin,
+  element-web). В CI оба набора идут на ubuntu x86_64.
+- Вики: `mod-build-deploy`, `mod-sdk`; новые raw-снапшоты `*-2026-12-01`.
+
+Осталось: коммит/пуш (нужно явное разрешение), затем прогнать CodeQL/CI на
+GitHub и проверить, что Python-алертов нет.
+
 ## Вики проекта (`docs/wiki`)
 
 Инициализирована 2026-11-30 скиллом `wiki-init` для документации кодовой базы:

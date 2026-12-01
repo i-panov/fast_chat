@@ -3,9 +3,9 @@ title: Bot SDKs (TypeScript, Python)
 category: Modules
 summary: Официальные SDK для Bot API — одинаковый метод-сет, long polling, v3-ключи и ограничение «сначала входящее сообщение» для E2EE.
 tags: [module, sdk, typescript, python, bots]
-sources: [raw/sdk-typescript-readme-2026-11-30.md, raw/sdk-python-readme-2026-11-30.md]
+sources: [raw/sdk-typescript-readme-2026-11-30.md, raw/sdk-python-readme-2026-11-30.md, raw/sdk-python-client-2026-12-01.py, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/ci-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/Makefile-2026-12-01.mk]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Bot SDKs (TypeScript, Python)
@@ -25,6 +25,9 @@ SDK поддерживают только long polling — webhook'ов нет.[
 запускается `start()`/`stop()` и сам держит цикл опроса, вызывая `onMessage` и
 `onCallbackQuery`; Python-клиент делает то же через `run(on_message=…,
 on_callback=…)`.[^4]
+
+Python-клиент принимает только абсолютный `http(s)` `base_url`: схема и наличие
+хоста проверяются в конструкторе, иначе `urllib` мог бы открыть `file:`-URL.[^10]
 
 ## E2EE и ключи
 
@@ -53,11 +56,27 @@ on_callback=…)`.[^4]
 файлы; `sendEncryptedFile` остался совместимой обёрткой, а `sendFile`/
 `sendLocation` идут тем же mode-aware путём.[^9]
 
+## Static checks
+
+TypeScript SDK проходит `biome lint` (конфиг рядом с пакетом), `npm audit
+--omit=dev` на runtime-зависимости и CodeQL по JS/TS; сборка `tsc` остаётся
+обязательной, потому что `node --test` запускается уже по `dist/`.[^11]
+
+Python-модули проверяются `ruff` с наборами `F`, `B`, `BLE`, `S` (Bandit),
+`SIM`, `RUF`; Python SDK дополнительно проходит `mypy` в режиме
+`--ignore-missing-imports --check-untyped-defs`.[^12] Hermes-плагин из mypy
+исключён: он импортирует `gateway.*` и `hermes_*`, которых нет вне установки
+Hermes, но ruff его разбирает и проверяет на security-правила.
+
 ## Appearances in Sources
 
 - `raw/sdk-typescript-readme-2026-11-30.md` L11-38 — пример и метод-сет.
 - `raw/sdk-typescript-readme-2026-11-30.md` L40-81 — v3, breaking changes, файлы.
 - `raw/sdk-python-readme-2026-11-30.md` L17-61 — методы, E2EE, breaking changes.
+- `raw/sdk-python-client-2026-12-01.py` L81-97 — конструктор `BotClient` и проверка `base_url`.
+- `raw/sdk-typescript-package-2026-12-01.json` L21-31 — скрипт `lint` и `@biomejs/biome`.
+- `raw/ruff-2026-12-01.toml` L1-41 — наборы правил и per-file ignores.
+- `raw/ci-2026-12-01.yml` L179-207 — lint/audit SDK в CI.
 
 ## Related Concepts
 
@@ -74,3 +93,6 @@ on_callback=…)`.[^4]
 [^7]: raw/sdk-typescript-readme-2026-11-30.md L57-60 — "A legacy E2EE bot (no identity) cannot be upgraded by calling `enableE2EE()`" ... "the server accepts it at the same version."
 [^8]: raw/sdk-typescript-readme-2026-11-30.md L69 — "`sendEncryptedFile` uploads ciphertext with the plaintext hash" ... "decrypt it with `decryptFileBytes`"
 [^9]: raw/sdk-typescript-readme-2026-11-30.md L73-85 — "`send()` chooses plaintext or E2EE from the bot mode." ... "delegate to the same mode-aware path."
+[^10]: raw/sdk-python-client-2026-12-01.py L91-97 — "parsed_base.scheme not in {"http", "https"} or not parsed_base.netloc" ... "base_url must be an absolute http(s) URL".
+[^11]: raw/sdk-typescript-package-2026-12-01.json L21-31 — `"lint": "biome lint"` и devDependency `@biomejs/biome`; raw/ci-2026-12-01.yml L182-193 — lint/audit/test.
+[^12]: raw/ruff-2026-12-01.toml L17-33 — `select` включает `B`, `BLE`, `S`, `SIM`, `RUF`; raw/Makefile-2026-12-01.mk L233-239 — `ruff` и `mypy`.

@@ -1,11 +1,11 @@
 ---
 title: Build, CI and deployment
 category: Modules
-summary: Модель сборки и эксплуатации — Makefile с порт-производными путями, CI-матрица по таймзонам, e2e, Docker, bare metal и федеративный стенд.
+summary: Модель сборки и эксплуатации — Makefile с порт-производными путями, CI-матрица по таймзонам, статический анализ (CodeQL, ruff, biome, actionlint), e2e, Docker, bare metal и федеративный стенд.
 tags: [module, build, ci, deployment, docker, baremetal, ops]
-sources: [raw/Makefile-2026-11-30b.mk, raw/ci-2026-11-30b.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/ci-docker-2026-11-30.yml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md]
+sources: [raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Build, CI and deployment
@@ -38,23 +38,46 @@ updated: 2026-11-30
 
 ## CI
 
-Шесть независимых наборов:
+Семь независимых наборов:
 
-- **backend** — матрица `UTC`, `America/New_York`, `Asia/Tokyo`, Go 1.26.10; линт
-  ставится из исходников и запускается только в UTC-ветке.[^7]
+- **backend** — матрица `UTC`, `America/New_York`, `Asia/Tokyo`, Go 1.26.11; линт
+  ставится из исходников и запускается только в UTC-ветке, там же
+  `govulncheck` по модулям и стандартной библиотеке.[^7][^22]
 - **frontend** — Node 24 (совпадает с деплоем; на Node 22 ломается jsdom
   Blob/Response interop), `tsc --noEmit`, biome+eslint, vitest, аудит
   production-зависимостей и knip.[^8]
 - **e2e** — Playwright сам поднимает бэкенд и dev-сервер, проверяет звонки в двух
   настоящих браузерах, затем федеративный стенд с двумя бэкендами и двумя
   dev-серверами; артефакты падения хранятся 7 дней.[^9]
-- **sdk** — TypeScript на Node 26 и Python через `uv sync --frozen`.[^10]
+- **sdk** — TypeScript на Node 26: biome, `npm audit --omit=dev` и тесты; Python
+  через `uv sync --frozen`, плюс lint/type-check (`ruff`, `mypy`).[^10][^23]
+- **static** — actionlint (вместе с shellcheck по `run:`-блокам), shellcheck по
+  `scripts/*.sh` и hadolint по `Dockerfile`; отдельного рантайма не требуют.[^24]
 - **docker** — PR собирает amd64, master и теги — amd64+arm64, публикация в `ghcr.io/i-panov/fast_chat`.[^13]
-- **build** — Go 1.26.10 + Node 24, `make build` и проверка `backend/bin/fastchat -version`; артефакты bare-metal-пути.[^18]
+- **build** — Go 1.26.11 + Node 24, `make build` и проверка `backend/bin/fastchat -version`; артефакты bare-metal-пути.[^18]
+
+`make lint` — единая локальная точка входа: backend, frontend, TypeScript SDK,
+`ruff` по Python-модулям и `mypy` по Python SDK; `make backend:vuln` добавлен
+отдельно, потому что требует загрузки toolchain и базы уязвимостей.[^25]
 
 В CI намеренно ставятся и зависимости SDK: e2e-спеки импортируют
 `sdk/typescript/src` напрямую, поэтому без его `node_modules` dev-сервер не
 поднимется.[^11]
+
+## Code scanning
+
+CodeQL идёт отдельным workflow `.github/workflows/codeql.yml` на push, PR и
+еженедельно. Матрица покрывает три языка: Go (ручная сборка), JavaScript/
+TypeScript (без сборки) и Python (без сборки), поэтому в анализ попадают
+frontend, TypeScript SDK, DeepSeek Harness bridge, Python SDK, Hermes-плагин и
+wiki-скрипты.[^26] К стандартному code-scanning suite добавлены вендоренные
+`AlertSuppression.ql` для каждого языка, чтобы inline-комментарии
+`// codeql[...]` / `# codeql[...]` гасили ложные срабатывания и на GitHub, а не
+только в локальных `make codeql`.[^27]
+
+Dependabot ведёт Go-модули, npm фронтенда и TypeScript SDK, `uv.lock` Python
+SDK, базовые образы Docker и версии GitHub Actions; алерты и PR приходят
+еженедельно по понедельникам.[^28]
 
 ## Production config
 
@@ -66,9 +89,11 @@ updated: 2026-11-30
 
 ## Docker
 
-`Dockerfile` собирает образ в три стадии: Node 24 собирает фронтенд, Go 1.26.10 —
+`Dockerfile` собирает образ в три стадии: Node 24 собирает фронтенд, Go 1.26.11 —
 статический бинарник, runtime — alpine с non-root UID 1000; состояние живёт в
-`/data`, встроенный конфиг — `config/docker.yaml`.[^14][^16]
+`/data`, встроенный конфиг — `config/docker.yaml`.[^14][^16] Стадии используют
+`WORKDIR` вместо `cd` в `RUN`, чтобы Docker-слои и hadolint одинаково понимали
+сборку.[^29]
 
 `docker-compose.yml` монтирует `config/docker.prod.yaml` (шаблон —
 `config/docker.prod.yaml.example`) и `./data`, слушает `127.0.0.1:8080`, передаёт
@@ -124,7 +149,15 @@ amd64+arm64 на master/теги, публикуя образы в `ghcr.io/i-pa
 [^15]: raw/docker-compose-2026-11-30b.yml [synthesis] L1-31 — порт `127.0.0.1:8080`, volume `./data`, mount конфига, env-секреты.
 [^16]: raw/docker-yaml-2026-11-30.yaml [synthesis] L1-57 — baked-конфиг: `/app/dist`, `/data`, `trusted_proxies`, ключи федерации и push.
 [^17]: raw/docker-prod-yaml-example-2026-11-30b.yaml [synthesis] L1-71 — `/data`-пути, `public_domain`, `ice`, SMTP и `trusted_proxies`.
-[^18]: raw/ci-2026-11-30b.yml [synthesis] L182-214 — job `Build (bare metal)`: Go 1.26.10, Node 24, `make build`, проверка бинарника.
+[^18]: raw/ci-2026-12-01.yml [synthesis] L240-268 — job `Build (bare metal)`: Go 1.26.11, Node 24, `make build`, проверка бинарника.
+[^22]: raw/ci-2026-12-01.yml L43-50 — "Vulnerability check" / `make backend:vuln` в UTC-ветке.
+[^23]: raw/ci-2026-12-01.yml L179-207 — lint/audit TypeScript SDK и `make python:lint` / `make python:typecheck`.
+[^24]: raw/ci-2026-12-01.yml L210-235 — job `Static analysis (infra)`: actionlint, shellcheck, hadolint.
+[^25]: raw/Makefile-2026-12-01.mk L154-160,L233-248 — `lint` включает SDK и Python, отдельные `python:lint`, `python:typecheck`, `backend:vuln`.
+[^26]: raw/codeql-2026-12-01.yml L29-39 — матрица `go`, `javascript-typescript`, `python` с per-language `queries`.
+[^27]: raw/codeql-2026-12-01.yml L52-60 — `init@v4` и дополнительный `queries` для alert suppression.
+[^28]: raw/dependabot-2026-12-01.yml L20-32,L71-93 — экосистемы `uv`, `docker`, `github-actions`.
+[^29]: raw/dockerfile-2026-12-01 L7-17 — `WORKDIR /src/frontend` и `/src/sdk/typescript` вместо `cd` внутри `RUN`.
 [^19]: raw/baremetal-service-2026-11-30 [synthesis] L1-26 — unit: `fastchat`, `/opt/fastchat`, `/etc/fastchat/prod.yaml`, `EnvironmentFile`, hardening.
 [^20]: raw/baremetal-caddyfile-2026-11-30 L1-7 — `chat.example.com { reverse_proxy 127.0.0.1:8085 }`.
 [^21]: raw/baremetal-readme-2026-11-30.md [synthesis] L1-191 — установка, конфиг, systemd/Caddy, бэкапы и переезд на Docker.

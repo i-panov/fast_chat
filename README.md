@@ -153,8 +153,8 @@ Next: public English documentation, release packaging, and a stable federation c
 Contributions are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
-make lint          # golangci-lint + biome + eslint
-make test          # Go tests + Vitest
+make lint          # Go + frontend + TypeScript SDK + Python (ruff, mypy)
+make test          # Go + Vitest + both SDKs
 make frontend:e2e  # Playwright: calls in two real browsers
 ```
 

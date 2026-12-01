@@ -153,8 +153,8 @@ Fast Chat — **pre-1.0**. Ядро работает на self-hosted инста
 Вклад приветствуется. Начните с [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
-make lint          # golangci-lint + biome + eslint
-make test          # Go-тесты + Vitest
+make lint          # Go + frontend + TypeScript SDK + Python (ruff, mypy)
+make test          # Go-тесты + Vitest + оба SDK
 make frontend:e2e  # Playwright: звонки в двух настоящих браузерах
 ```
 

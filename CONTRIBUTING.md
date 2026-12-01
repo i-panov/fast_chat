@@ -28,15 +28,18 @@ Open <http://localhost:5173> and sign in with any email. In the development conf
 Run the checks for the area you changed; before opening a pull request, ideally run all of them:
 
 ```bash
-make lint                   # golangci-lint (backend), biome + eslint (frontend)
-make test                   # Go tests + Vitest
+make lint                   # Go, frontend, TypeScript SDK, ruff + mypy (Python)
+make test                   # Go + Vitest + both SDKs
+make backend:vuln           # govulncheck: Go modules and standard library
 make frontend:e2e           # Playwright: calls in two real browsers
 make frontend:e2e:federated # Playwright: two servers and the federated stand
 ```
 
 The backend suite is time-zone sensitive by design. `make backend:test TEST_TZ=Asia/Tokyo` runs it in another zone.
 
-The TypeScript and Python SDKs have their own test commands; see `sdk/typescript` and `sdk/python`.
+The TypeScript and Python SDKs have their own test commands; `make sdk:test`
+runs both, and `make sdk:lint` plus `make python:lint` cover their static checks.
+See `sdk/typescript` and `sdk/python`.
 
 ## Code style
 

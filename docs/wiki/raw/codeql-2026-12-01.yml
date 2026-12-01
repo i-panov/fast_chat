@@ -1,0 +1,71 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  schedule:
+    # Weekly deep scan on the default branch.
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: manual
+            queries: ./.github/codeql/go-alert-suppression.ql
+          - language: javascript-typescript
+            build-mode: none
+            queries: ./.github/codeql/js-alert-suppression.ql
+          - language: python
+            build-mode: none
+            queries: ./.github/codeql/python-alert-suppression.ql
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        if: matrix.language == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.11"
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix['build-mode'] }}
+          config-file: ./.github/codeql/codeql-config.yml
+          # The default code-scanning suite does not include AlertSuppression;
+          # add the vendored query so inline codeql[...] suppressions work on
+          # GitHub too, as they already do in the local scripts.
+          queries: ${{ matrix.queries }}
+
+      # The local scripts/codeql-go.sh uses the same command; CodeQL needs the
+      # build to observe the Go compiler invocations for the extractor.
+      - name: Build Go
+        if: matrix.language == 'go'
+        run: cd backend && go build ./...
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
