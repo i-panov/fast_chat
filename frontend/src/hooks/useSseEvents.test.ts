@@ -16,6 +16,13 @@ vi.mock("../sync/syncEngine.ts", () => ({
 	scheduleSync: vi.fn(),
 }));
 
+// A rename of the active account has to reach the stored account too; the
+// rest of the auth context is not touched by the event handler.
+const updateAccountUser = vi.fn();
+vi.mock("../useAuth.tsx", () => ({
+	useAuth: () => ({ updateAccountUser }),
+}));
+
 // The local-lock state is the only part of the key module the notification
 // path consults; everything else stays real.
 vi.mock("../e2ee/keys.ts", async (importOriginal) => {
@@ -282,6 +289,72 @@ describe("useSseEvents", () => {
 			const members = (await chatsRepo.getById("c1"))?.members ?? [];
 			expect(members.find((m) => m.id === "bob:test")?.online).toBe(true);
 		});
+	});
+
+	it("updates member display names on user_updated", async () => {
+		await chatsRepo.upsert(chat());
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("user_updated", {
+			id: "bob:test",
+			username: "bob",
+			nick: "bob",
+			displayName: "Bob B.",
+		});
+
+		await waitFor(async () => {
+			const members = (await chatsRepo.getById("c1"))?.members ?? [];
+			const bob = members.find((m) => m.id === "bob:test");
+			expect(bob?.displayName).toBe("Bob B.");
+			expect(bob?.nick).toBe("Bob B.");
+		});
+	});
+
+	it("falls back to the nick when user_updated has no display name", async () => {
+		await chatsRepo.upsert(chat());
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("user_updated", { id: "bob:test", nick: "bobby" });
+
+		await waitFor(async () => {
+			const members = (await chatsRepo.getById("c1"))?.members ?? [];
+			expect(members.find((m) => m.id === "bob:test")?.nick).toBe("bobby");
+		});
+	});
+
+	it("applies the own rename to the stored account", async () => {
+		await chatsRepo.upsert(chat());
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("user_updated", {
+			id: "alice:test",
+			username: "alice",
+			nick: "Alice A.",
+			displayName: "Alice A.",
+		});
+
+		expect(updateAccountUser).toHaveBeenCalledWith({
+			id: "alice:test",
+			nick: "Alice A.",
+		});
+	});
+
+	it("leaves the stored account alone when another member renames", async () => {
+		await chatsRepo.upsert(chat());
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("user_updated", {
+			id: "bob:test",
+			username: "bob",
+			nick: "Bob B.",
+			displayName: "Bob B.",
+		});
+
+		expect(updateAccountUser).not.toHaveBeenCalled();
 	});
 
 	it("routes the call events to the call manager", async () => {

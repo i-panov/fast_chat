@@ -48,15 +48,23 @@ func (s *Store) CreateBot(ctx context.Context, bot *model.Bot, initialChat *mode
 }
 
 const (
-	fieldIsActive = "is_active"
+	fieldIsActive  = "is_active"
+	fieldDeletedAt = "deleted_at"
 	// fieldDisabledByBan marks the bots a ban switched off, so an unban
 	// restores exactly those and not the ones the owner turned off earlier.
 	fieldDisabledByBan = "disabled_by_ban"
 )
 
+// aliveBots narrows a bots query to bots their owner has not deleted. Every
+// lookup that answers "does this bot exist" goes through it: a soft-deleted
+// bot keeps its row (and its chats) but must be invisible everywhere else.
+func aliveBots(db *gorm.DB) *gorm.DB {
+	return db.Where(fieldDeletedAt + " IS NULL")
+}
+
 func (s *Store) GetBot(ctx context.Context, userID string) (*model.Bot, bool) {
 	var bot model.Bot
-	if err := s.db.WithContext(ctx).First(&bot, "user_id = ?", userID).Error; err != nil {
+	if err := aliveBots(s.db.WithContext(ctx)).First(&bot, "user_id = ?", userID).Error; err != nil {
 		return nil, false
 	}
 	return &bot, true
@@ -64,7 +72,7 @@ func (s *Store) GetBot(ctx context.Context, userID string) (*model.Bot, bool) {
 
 func (s *Store) GetBotByTokenHash(ctx context.Context, tokenHash string) (*model.Bot, bool) {
 	var bot model.Bot
-	if err := s.db.WithContext(ctx).
+	if err := aliveBots(s.db.WithContext(ctx)).
 		Where("token_hash = ? AND is_active = ?", tokenHash, true).
 		First(&bot).Error; err != nil {
 		return nil, false
@@ -72,10 +80,15 @@ func (s *Store) GetBotByTokenHash(ctx context.Context, tokenHash string) (*model
 	return &bot, true
 }
 
-// CountBotsByOwner reports how many bot identities an account owns.
+// CountBotsByOwner reports how many bot identities an account has ever owned.
+// Soft-deleted bots keep their slot: deleting a bot frees its chats and its
+// list entry, not the quota. Otherwise "create 20, delete 20" would be an
+// unbounded way to burn globally unique usernames, since every retired name
+// stays reserved for the history.
 func (s *Store) CountBotsByOwner(ctx context.Context, ownerID string) int64 {
 	var count int64
-	if err := s.db.WithContext(ctx).Model(&model.Bot{}).Where("owner_id = ?", ownerID).Count(&count).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&model.Bot{}).
+		Where("owner_id = ?", ownerID).Count(&count).Error; err != nil {
 		slog.Warn("CountBotsByOwner failed", "err", err)
 	}
 	return count
@@ -83,11 +96,43 @@ func (s *Store) CountBotsByOwner(ctx context.Context, ownerID string) int64 {
 
 func (s *Store) ListBotsByOwner(ctx context.Context, ownerID string) ([]model.Bot, error) {
 	var bots []model.Bot
-	err := s.db.WithContext(ctx).
+	err := aliveBots(s.db.WithContext(ctx)).
 		Where("owner_id = ?", ownerID).
 		Order("created_at ASC").
 		Find(&bots).Error
 	return bots, err
+}
+
+// SoftDeleteBot retires a bot without touching its chats, messages or the
+// users row: the bot keeps rendering as the author of its history, but it
+// disappears from listings, search and the Bot API. Only the pending Bot API
+// state (updates and callback queries) is dropped, because nothing will ever
+// poll it again. A non-nil audit entry is written in the same transaction, so
+// an owner deletion is as traceable as an admin one.
+func (s *Store) SoftDeleteBot(ctx context.Context, botUserID string, audit *model.AdminAuditLog) error {
+	now := time.Now().UTC()
+
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := aliveBots(tx.Model(&model.Bot{})).
+			Where("user_id = ?", botUserID).
+			Updates(map[string]any{
+				fieldDeletedAt: now, fieldIsActive: false, fieldUpdatedAt: now,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrBotNotFound
+		}
+		if err := tx.Where("bot_id = ?", botUserID).Delete(&model.BotUpdate{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("bot_id = ?", botUserID).Delete(&model.BotCallbackQuery{}).Error; err != nil {
+			return err
+		}
+
+		return insertAuditTx(tx, audit)
+	})
 }
 
 func (s *Store) UpdateBotToken(ctx context.Context, userID, tokenHash, prefix string) error {
@@ -108,8 +153,8 @@ func (s *Store) UpdateBotToken(ctx context.Context, userID, tokenHash, prefix st
 func (s *Store) SetBotActive(ctx context.Context, userID string, active bool, audit *model.AdminAuditLog) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// An explicit state change supersedes the ban marker. Without clearing
-		// it, an unban later restores a bot that an admin (or the owner) had
-		// just switched off on purpose.
+		// it, an unban later restores a bot that an admin had just switched off
+		// on purpose.
 		if err := tx.Model(&model.Bot{}).
 			Where("user_id = ?", userID).
 			Updates(map[string]any{

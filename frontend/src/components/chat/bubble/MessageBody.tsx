@@ -170,8 +170,15 @@ export function MessageBody({
 	}
 
 	return (
-		<Group gap={6} wrap="nowrap" align="end">
-			<div style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+		<div style={{ minWidth: 0, maxWidth: "100%" }}>
+			<div
+				style={{
+					whiteSpace: "pre-wrap",
+					wordBreak: "break-word",
+					minWidth: 0,
+					maxWidth: "100%",
+				}}
+			>
 				{undecryptable === true ? (
 					<div
 						style={{
@@ -239,15 +246,8 @@ export function MessageBody({
 									children: unknown;
 								}>;
 								const className = codeEl.props.className ?? "";
-								const lang = className.replace("language-", "");
 								const codeText = extractCodeText(codeEl.props.children);
-								return (
-									<CodeBlock
-										className={className}
-										code={codeText}
-										lang={lang}
-									/>
-								);
+								return <CodeBlock className={className} code={codeText} />;
 							},
 						}}
 					>
@@ -255,18 +255,25 @@ export function MessageBody({
 					</Markdown>
 				)}
 			</div>
-			<Text
-				size="xs"
-				c="gray.5"
+			<div
 				style={{
-					flexShrink: 0,
 					display: "flex",
-					alignItems: "center",
-					gap: 4,
+					justifyContent: "flex-end",
+					marginTop: 2,
 				}}
 			>
-				{meta}
-			</Text>
-		</Group>
+				<Text
+					size="xs"
+					c="gray.5"
+					style={{
+						display: "flex",
+						alignItems: "center",
+						gap: 4,
+					}}
+				>
+					{meta}
+				</Text>
+			</div>
+		</div>
 	);
 }

@@ -490,6 +490,49 @@ func (s *Service) GetThreadMessages(ctx context.Context, threadID, userID string
 	return messages, nextCursor, nil
 }
 
+// botChatEncryptionMode resolves the encryption mode of a chat with a bot. A
+// soft-deleted local bot is gone: the chat keeps the history, but accepting a
+// message would write into a queue nobody polls. A remote bot chat has no
+// local bot row by design and keeps the cached mode, and an admin-disabled bot
+// stays writable because its queue is consumed again after re-enabling.
+func (s *Service) botChatEncryptionMode(ctx context.Context, chat *model.Chat) (string, error) {
+	if chat.BotID == "" {
+		return "", nil
+	}
+	if bot, ok := s.store.GetBot(ctx, chat.BotID); ok {
+		return bot.EncryptionMode, nil
+	}
+	if chat.RemoteServer == "" {
+		return "", ErrBotNotActive
+	}
+
+	return chat.BotEncryptionMode, nil
+}
+
+// validateBotMessageMode enforces the bot's encryption mode on an outgoing
+// message. An empty mode means the chat is not a bot chat.
+func validateBotMessageMode(mode string, encrypted, hasLocation bool) error {
+	switch mode {
+	case "":
+		return nil
+	case EncryptionModeE2EE:
+		if !encrypted {
+			return ErrBotEncryptionRequired
+		}
+		if hasLocation {
+			return ErrBotMarkupInvalid
+		}
+
+		return nil
+	default:
+		if encrypted {
+			return ErrBotEncryptionForbidden
+		}
+
+		return nil
+	}
+}
+
 // SendMessage persists a message in a chat. The chat is authoritative: a
 // thread id only selects the container, so the chat a message is written under
 // is always chat.ID.
@@ -526,21 +569,12 @@ func (s *Service) SendMessageWithResult(
 	if err := s.ValidateSendInput(input); err != nil {
 		return nil, false, err
 	}
-	if chat.BotID != "" {
-		mode := chat.BotEncryptionMode
-		if bot, ok := s.store.GetBot(ctx, chat.BotID); ok {
-			mode = bot.EncryptionMode
-		}
-		if mode == EncryptionModeE2EE {
-			if !input.Encrypted {
-				return nil, false, ErrBotEncryptionRequired
-			}
-			if input.Location != nil {
-				return nil, false, ErrBotMarkupInvalid
-			}
-		} else if input.Encrypted {
-			return nil, false, ErrBotEncryptionForbidden
-		}
+	botMode, err := s.botChatEncryptionMode(ctx, chat)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := validateBotMessageMode(botMode, input.Encrypted, input.Location != nil); err != nil {
+		return nil, false, err
 	}
 	if err := s.ensureNotBlocked(ctx, chat, fromID); err != nil {
 		return nil, false, err
@@ -550,14 +584,8 @@ func (s *Service) SendMessageWithResult(
 	// file ids for uploads it just made and content hashes for files it
 	// already owns; anything else is dropped rather than attached.
 	fileIDs := s.ResolveMessageFiles(ctx, fromID, input.FileIDs, input.FileHashes)
-	if chat.BotID != "" {
-		mode := chat.BotEncryptionMode
-		if bot, ok := s.store.GetBot(ctx, chat.BotID); ok {
-			mode = bot.EncryptionMode
-		}
-		if mode == EncryptionModeE2EE && !s.filesEncrypted(ctx, fileIDs) {
-			return nil, false, ErrBotEncryptionRequired
-		}
+	if chat.BotID != "" && botMode == EncryptionModeE2EE && !s.filesEncrypted(ctx, fileIDs) {
+		return nil, false, ErrBotEncryptionRequired
 	}
 
 	if len(fileIDs) > MaxMessageFiles {

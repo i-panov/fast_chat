@@ -35,10 +35,34 @@ body {
 	}
 }
 
+/* The bubble width is set on the wrapper: the Paper itself is 100% of it. */
+.bubble-wrap {
+	width: fit-content;
+	max-width: min(75%, 720px);
+	min-width: 0;
+}
+
+.message-row {
+	display: flex;
+	flex-direction: column;
+	padding: 0 12px 20px;
+}
+
+@media (max-width: 600px) {
+	.bubble-wrap {
+		max-width: 85%;
+	}
+
+	.message-row {
+		padding: 0 8px 16px;
+	}
+}
+
 .bubble-own,
 .bubble-other {
-	max-width: 70%;
 	padding: 8px 12px;
+	overflow-wrap: anywhere;
+	word-break: break-word;
 }
 
 .bubble-own {

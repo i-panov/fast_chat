@@ -101,12 +101,29 @@ func TestRootBotCreatesBot(t *testing.T) {
 		}
 	}
 	send("/newbot")
-	send("Погода")
 	send("weather_bot")
 
 	bots, err := s.store.ListBotsByOwner(ctx, owner.ID)
 	if err != nil || len(bots) != 1 {
 		t.Fatalf("bots = %+v err=%v", bots, err)
+	}
+
+	// The display name is not asked for anymore: the bot starts with its
+	// username and renames itself through setDisplayName.
+	created, ok := s.store.GetUserByID(ctx, bots[0].UserID)
+	if !ok || created.DisplayName != "weather_bot" {
+		t.Fatalf("created user = %+v", created)
+	}
+
+	messages, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := messages[len(messages)-1]
+	if !strings.Contains(last.Text, "Bot created: @weather_bot") ||
+		!strings.Contains(last.Text, "setDisplayName") {
+
+		t.Fatalf("creation message = %q", last.Text)
 	}
 }
 
@@ -450,7 +467,7 @@ func TestCreateBotRejectsOverlongDisplayName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = s.CreateBot(ctx, owner.ID, "long_bot", strings.Repeat("n", maxBotDisplayNameRunes+1))
+	_, err = s.CreateBot(ctx, owner.ID, "long_bot", strings.Repeat("n", MaxDisplayNameRunes+1))
 	if !errors.Is(err, ErrBotDisplayNameInvalid) {
 		t.Fatalf("error = %v, want ErrBotDisplayNameInvalid", err)
 	}
@@ -472,7 +489,7 @@ func TestRotateBotTokenWorksForADisabledBot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.SetBotEnabled(ctx, owner.ID, "rotate_bot", false); err != nil {
+	if err := s.store.SetBotActive(ctx, created.User.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -575,11 +592,33 @@ func TestAnswerBotCallbackRejectsOverlongText(t *testing.T) {
 	}
 }
 
+// messageEventFields reads the id and text of a message carried by an SSE
+// event. The service sends the row as a value in some paths and as a pointer
+// in others.
+func messageEventFields(data any) (string, string) {
+	switch msg := data.(type) {
+	case *model.Message:
+		if msg == nil {
+			return "", ""
+		}
+
+		return msg.ID, msg.Text
+	case model.Message:
+		return msg.ID, msg.Text
+	default:
+		return "", ""
+	}
+}
+
 // A one-time token must not stay in the chat history: the bot profile keeps
-// only its hash.
+// only its hash, and the chat keeps an editable placeholder instead of the
+// token. The check is by message id and by the event actually emitted, so it
+// cannot pass on a freshly appended message.
 func TestRootBotSecretMessageExpires(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
+	recorder := &eventRecorder{}
+	s.events = recorder
 
 	// The expiry runs in a goroutine. A ":memory:" database gives every pool
 	// connection its own schema, so the test pins the pool to one connection
@@ -612,21 +651,147 @@ func TestRootBotSecretMessageExpires(t *testing.T) {
 
 	s.rootReplySecret(ctx, created.User.ID, view.ID, "Token (shown once): abc")
 
+	// The message is known by id from the message event that created it, not
+	// by "the newest message in the chat": the rewrite must not spawn a new
+	// row.
+	var messageID string
+	for _, event := range recorder.all() {
+		if event.Event.Event != eventNewMessage {
+			continue
+		}
+		if id, text := messageEventFields(event.Event.Data); strings.Contains(text, "abc") {
+			messageID = id
+		}
+	}
+	if messageID == "" {
+		t.Fatal("the token message was never announced")
+	}
+
 	deadline := time.Now().Add(2 * time.Second)
-	for {
-		messages, _, _, err := s.store.GetMessagesPaginatedE(ctx, view.ID, 10, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if len(messages) == 0 {
-			return
-		}
-
+	for !secretRewritten(ctx, t, s, view.ID, messageID, recorder) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the token message is still stored (%d messages)", len(messages))
+			t.Fatalf("the token message was not rewritten and announced (id %s)", messageID)
 		}
 
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// secretRewritten reports whether the token row was replaced by the
+// placeholder, edited in place, and announced as message_updated. The row is
+// updated before the event is sent, so a caller must poll: the first pass may
+// already see the new text without the event.
+func secretRewritten(
+	ctx context.Context,
+	t *testing.T,
+	s *Service,
+	chatID, messageID string,
+	recorder *eventRecorder,
+) bool {
+
+	t.Helper()
+
+	stored, err := s.store.GetMessage(ctx, chatID, messageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Text != rootTokenExpiredText {
+		return false
+	}
+	if stored.ReplyMarkup == nil {
+		t.Fatal("the placeholder has no menu")
+	}
+
+	messages, _, _, err := s.store.GetMessagesPaginatedE(ctx, chatID, 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) != 1 {
+		t.Fatalf("chat has %d messages, want the token message edited in place", len(messages))
+	}
+
+	// The rewrite is a normal edit: clients get message_updated for that id,
+	// not a message_deleted for a message that still exists.
+	updated := false
+	for _, event := range recorder.all() {
+		switch event.Event.Event {
+		case eventMessageDeleted:
+			t.Fatalf("the token message was deleted: %+v", event)
+		case eventMessageUpdated:
+			if id, text := messageEventFields(event.Event.Data); id == messageID && text == rootTokenExpiredText {
+				updated = true
+			}
+		}
+	}
+
+	return updated
+}
+
+// A chat whose bot was deleted keeps its history but must not accept new
+// messages or button presses: both would write into a queue nobody polls.
+func TestDeletedBotChatRejectsMessagesAndCallbacks(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+
+	owner, _ := newAdminUser(t, s, "alice")
+	created, err := s.CreateBot(ctx, owner.ID, "gone_chat_bot", "Gone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.OpenBotChat(ctx, owner.ID, "gone_chat_bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, ok := s.store.GetChat(ctx, view.ID)
+	if !ok {
+		t.Fatal("chat missing")
+	}
+
+	markup := &model.InlineKeyboardMarkup{InlineKeyboard: [][]model.InlineKeyboardButton{
+		{{Text: "Yes", CallbackData: "yes"}},
+	}}
+	msg, err := s.SendBotMessage(ctx, created.User.ID, view.ID, "press", markup)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// While the bot is alive, the message and the button work.
+	if _, err := s.SendMessage(ctx, chat, "", owner.ID, "alice", &SendMessageInput{Text: "hello"}); err != nil {
+		t.Fatalf("a live bot chat rejected a message: %v", err)
+	}
+	if _, err := s.CreateBotCallback(ctx, owner.ID, view.ID, msg.ID, "yes"); err != nil {
+		t.Fatalf("a live bot rejected a callback: %v", err)
+	}
+
+	if err := s.DeleteOwnedBot(ctx, owner.ID, "gone_chat_bot"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.SendMessage(ctx, chat, "", owner.ID, "alice", &SendMessageInput{Text: "hello again"}); !errors.Is(err, ErrBotNotActive) {
+		t.Fatalf("message to a deleted bot err = %v, want ErrBotNotActive", err)
+	}
+	if _, err := s.CreateBotCallback(ctx, owner.ID, view.ID, msg.ID, "yes"); !errors.Is(err, ErrBotNotActive) {
+		t.Fatalf("callback on a deleted bot err = %v, want ErrBotNotActive", err)
+	}
+
+	// An admin-disabled bot (row present, IsActive=false) stays writable: its
+	// queue is consumed again after re-enabling.
+	disabled, err := s.CreateBot(ctx, owner.ID, "paused_bot", "Paused")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused, err := s.OpenBotChat(ctx, owner.ID, "paused_bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetBotActive(ctx, disabled.User.ID, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	pausedChat, ok := s.store.GetChat(ctx, paused.ID)
+	if !ok {
+		t.Fatal("paused chat missing")
+	}
+	if _, err := s.SendMessage(ctx, pausedChat, "", owner.ID, "alice", &SendMessageInput{Text: "queued"}); err != nil {
+		t.Fatalf("a disabled (not deleted) bot rejected a message: %v", err)
 	}
 }
