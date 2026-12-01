@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Chat } from "../types/api.ts";
 import { chatsRepo } from "./chatsRepo.ts";
 import { setActiveAccountKey } from "./init.ts";
+import { subscribeToChanges } from "./notify.ts";
 import { outboxRepo } from "./outboxRepo.ts";
 
 function chat(id: string, type: Chat["type"], createdAt: string): Chat {
@@ -73,6 +74,55 @@ describe("chatsRepo", () => {
 
 		await chatsRepo.updateMemberStatus("ghost:test", true);
 		expect((await chatsRepo.getById("g1"))?.members).toHaveLength(2);
+	});
+
+	it("updates member display names in every chat", async () => {
+		const bob = { id: "bob:test", nick: "bob", displayName: "Bob" };
+		await chatsRepo.upsertMany([
+			{
+				...chat("g1", "group", "2026-01-02T00:00:00Z"),
+				members: [{ id: "alice:test", nick: "alice" }, bob],
+			},
+			{
+				...chat("g2", "group", "2026-01-03T00:00:00Z"),
+				members: [{ id: "alice:test", nick: "alice" }, bob],
+			},
+		]);
+
+		await chatsRepo.updateMemberProfile("bob:test", "Bobby");
+
+		for (const id of ["g1", "g2"]) {
+			const member = (await chatsRepo.getById(id))?.members.find(
+				(m) => m.id === "bob:test",
+			);
+			expect(member?.nick).toBe("Bobby");
+			expect(member?.displayName).toBe("Bobby");
+		}
+
+		await chatsRepo.updateMemberProfile("ghost:test", "Ghost");
+		expect((await chatsRepo.getById("g1"))?.members).toHaveLength(2);
+	});
+
+	it("does not wake the UI when the name is unchanged", async () => {
+		const bob = { id: "bob:test", nick: "Bob", displayName: "Bob" };
+		await chatsRepo.upsert({
+			...chat("g1", "group", "2026-01-02T00:00:00Z"),
+			members: [{ id: "alice:test", nick: "alice" }, bob],
+		});
+		let changes = 0;
+		const unsubscribe = subscribeToChanges(() => {
+			changes += 1;
+		});
+
+		// A retried or duplicated rename event must not rewrite the chat.
+		await chatsRepo.updateMemberProfile("bob:test", "Bob");
+		expect(changes).toBe(0);
+
+		// One notification for the whole fan-out, no matter how many chats
+		// carry the member.
+		await chatsRepo.updateMemberProfile("bob:test", "Bobby");
+		expect(changes).toBe(1);
+		unsubscribe();
 	});
 });
 

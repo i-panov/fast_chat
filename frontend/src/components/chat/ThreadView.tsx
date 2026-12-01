@@ -3,6 +3,8 @@ import { ArrowLeft } from "lucide-react";
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatContext } from "../../context/ChatContext.tsx";
+import { useAuthorNames } from "./bubble/MessageAuthor.tsx";
+import { resolveAuthorName } from "./bubble/MessageReplyPreview.tsx";
 import { InputBar } from "./InputBar.tsx";
 import { MessageList } from "./MessageList.tsx";
 
@@ -74,6 +76,10 @@ export function ThreadView() {
 		[handleRetryThreadMessage, activeThread],
 	);
 
+	// Memoized by content: the chat list rebuilds the members array on every
+	// notification, and a new map would re-render every memoized entry.
+	const authorNames = useAuthorNames(activeChat?.members);
+
 	if (activeThread === null) return null;
 
 	return (
@@ -130,6 +136,7 @@ export function ThreadView() {
 				isInThread
 				threadId={activeThreadId ?? undefined}
 				showAuthorForGroup={activeChat?.type === "group"}
+				authorNames={authorNames}
 				onRetry={handleRetry}
 				onCancelSend={handleCancel}
 			/>
@@ -141,7 +148,7 @@ export function ThreadView() {
 				}}
 				editing={editingMessage !== null}
 				onCancelEdit={handleCancelEdit}
-				replyToNick={replyToMessage?.fromNick}
+				replyToNick={resolveAuthorName(replyToMessage?.fromNick, authorNames)}
 				replyToText={replyToMessage?.text}
 				replyToFiles={replyToMessage?.files}
 				onCancelReply={cancelReply}

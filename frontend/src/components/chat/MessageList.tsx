@@ -7,6 +7,7 @@ import { getCurrentLocale } from "../../i18n.ts";
 import type { FileInfo, Message, Thread } from "../../types/api.ts";
 import { formatDateLabel, formatTime } from "../../utils/chat.ts";
 import { collectVisibleUnreadIds } from "../../utils/messageRead.ts";
+import { resolveReplyTo } from "./bubble/MessageReplyPreview.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 
 function DateSeparator({ dateStr }: { dateStr: string }) {
@@ -102,6 +103,10 @@ interface Props {
 	scrollToMessageId?: string | null;
 	scrollToMessageNonce?: number;
 	showAuthorForGroup?: boolean;
+	// authorNames maps a member id to the display name shown above the
+	// bubble in groups; fromNick stays the fallback for messages whose
+	// author is not in the member list.
+	authorNames?: Record<string, string>;
 	isOffline?: boolean;
 }
 
@@ -262,6 +267,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 	threadId?: string;
 	onRetry?: Props["onRetry"];
 	onCancelSend?: Props["onCancelSend"];
+	authorNames?: Record<string, string>;
 }) {
 	const {
 		entry,
@@ -285,6 +291,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 		threadId,
 		onRetry,
 		onCancelSend,
+		authorNames,
 	} = props;
 	if (entry.type === "separator") {
 		return (
@@ -296,6 +303,9 @@ const MessageEntry = memo(function MessageEntry(props: {
 	const msg = entry.msg;
 	const isOwn = msg.fromId === userId;
 	const linkThreadId = messageToThread?.[msg.id];
+	// A reply preview carries the nick of the parent (the username for
+	// humans): resolve it through the same map so a rename stays consistent.
+	const replyTo = resolveReplyTo(msg.replyTo, authorNames);
 	return (
 		<div
 			className="message-row"
@@ -306,13 +316,13 @@ const MessageEntry = memo(function MessageEntry(props: {
 			<MessageBubble
 				text={msg.text}
 				isOwn={isOwn}
-				fromNick={msg.fromNick}
+				fromNick={authorNames?.[msg.fromId] ?? msg.fromNick}
 				fromId={msg.fromId}
 				time={formatTime(msg.createdAt, locale)}
 				chatId={msg.chatId}
 				msgId={msg.id}
 				editedAt={msg.editedAt}
-				replyTo={msg.replyTo}
+				replyTo={replyTo}
 				files={msg.files}
 				location={msg.location}
 				reactions={msg.reactions}
@@ -379,6 +389,7 @@ export function MessageList({
 	scrollToMessageId,
 	scrollToMessageNonce,
 	showAuthorForGroup,
+	authorNames,
 	isOffline,
 }: Props) {
 	const locale = getCurrentLocale();
@@ -479,6 +490,7 @@ export function MessageList({
 				threadId={threadId}
 				onRetry={onRetry}
 				onCancelSend={onCancelSend}
+				authorNames={authorNames}
 			/>
 		),
 		[
@@ -502,6 +514,7 @@ export function MessageList({
 			threadId,
 			onRetry,
 			onCancelSend,
+			authorNames,
 		],
 	);
 
