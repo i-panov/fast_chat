@@ -70,6 +70,7 @@ const CANCEL_BUTTON = /^Cancel$|accounts\.cancel/;
 const CLEAR_DATA_BUTTON = /Clear app data|Clear cache|accounts\.clearData/;
 const BACKUP_BUTTON = /Key backup|backup\.open/;
 const ADD_ACCOUNT_BUTTON = /Add Account|accounts\.add/;
+const BOTS_BUTTON = /^(Bots|Боты|bots\.open)$/;
 
 function buttonByText(pattern: RegExp): HTMLButtonElement {
 	const btn = [...document.querySelectorAll("button")].find((b) =>
@@ -122,6 +123,15 @@ describe("account switcher", () => {
 		renderSwitcher({});
 
 		expect(await screen.findByRole("combobox")).toBeTruthy();
+	});
+
+	it("no longer offers the bots section", () => {
+		renderSwitcher({});
+
+		const labels = [...document.querySelectorAll("button")].map((b) =>
+			(b.textContent ?? "").trim(),
+		);
+		expect(labels.some((label) => BOTS_BUTTON.test(label))).toBe(false);
 	});
 
 	it("confirms logout", async () => {

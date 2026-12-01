@@ -30,6 +30,8 @@ import { ActiveCallOverlay } from "../components/chat/ActiveCallOverlay.tsx";
 import { AppHeader } from "../components/chat/AppHeader.tsx";
 import { AudioPlayerBar } from "../components/chat/AudioPlayerBar.tsx";
 import { BackupSetupGate } from "../components/chat/BackupSetupGate.tsx";
+import { useAuthorNames } from "../components/chat/bubble/MessageAuthor.tsx";
+import { resolveAuthorName } from "../components/chat/bubble/MessageReplyPreview.tsx";
 import { CallButton } from "../components/chat/CallButton.tsx";
 import { ChatList } from "../components/chat/ChatList.tsx";
 import { CreateGroupModal } from "../components/chat/CreateGroupModal.tsx";
@@ -357,9 +359,11 @@ function ChatSidebar({
 function ChatInputBar({
 	s,
 	withTyping,
+	authorNames,
 }: {
 	s: ChatPageState;
 	withTyping?: boolean;
+	authorNames?: Record<string, string>;
 }) {
 	return (
 		<InputBar
@@ -370,7 +374,7 @@ function ChatInputBar({
 			}}
 			editing={s.editingMessage !== null}
 			onCancelEdit={s.handleCancelEdit}
-			replyToNick={s.replyToMessage?.fromNick}
+			replyToNick={resolveAuthorName(s.replyToMessage?.fromNick, authorNames)}
 			replyToText={s.replyToMessage?.text}
 			replyToFiles={s.replyToMessage?.files}
 			onCancelReply={s.cancelReply}
@@ -450,6 +454,11 @@ function ActiveChatView({
 }) {
 	const { t } = useTranslation();
 	const showAuthorForGroup = s.activeChat?.type === "group";
+	// Display names come from the chat members, so a renamed member is
+	// labelled with the current profile name instead of the nick captured
+	// in the message when it was sent. The map is memoized by its content:
+	// the chat list hands out a new members array on every notification.
+	const authorNames = useAuthorNames(s.activeChat?.members);
 	const [pinsOpen, setPinsOpen] = useState(false);
 	const [pins, setPins] = useState<Message[]>([]);
 	const [pinsLoading, setPinsLoading] = useState(false);
@@ -687,6 +696,7 @@ function ActiveChatView({
 					}}
 					pinnedIds={pinnedIds}
 					showAuthorForGroup={showAuthorForGroup}
+					authorNames={authorNames}
 					isOffline={!s.isOnline}
 				/>
 			</MessageSelectionProvider>
@@ -752,11 +762,12 @@ function ActiveChatView({
 				loading={pinsLoading}
 				messages={pins}
 				canUnpin={canPin}
+				authorNames={authorNames}
 				onUnpin={(messageId) => {
 					void togglePin(s.activeChatId ?? "", messageId);
 				}}
 			/>
-			<ChatInputBar s={s} withTyping />
+			<ChatInputBar s={s} withTyping authorNames={authorNames} />
 		</>
 	);
 }
@@ -1007,6 +1018,7 @@ export function ChatPage() {
 					open={messageSearchOpen}
 					onClose={() => setMessageSearchOpen(false)}
 					userId={s.user.id}
+					chats={s.chats}
 					onSelect={(chatId, messageId) => {
 						openChat(chatId);
 						scrollNonceRef.current += 1;

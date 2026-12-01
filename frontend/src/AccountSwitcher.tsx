@@ -13,7 +13,6 @@ import { useTranslation } from "react-i18next";
 import { getConfig } from "./api.ts";
 import { BackupSettingsModal } from "./components/chat/BackupSettingsModal.tsx";
 import { BlockedUsersModal } from "./components/chat/BlockedUsersModal.tsx";
-import { BotsModal } from "./components/chat/BotsModal.tsx";
 import { ProfileModal } from "./components/chat/ProfileModal.tsx";
 import { SessionsModal } from "./components/chat/SessionsModal.tsx";
 import { LanguageSelect } from "./components/LanguageSelect.tsx";
@@ -189,7 +188,6 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 	const [backupOpen, setBackupOpen] = useState(false);
 	const [backupExists, setBackupExists] = useState(false);
 	const [sessionsOpen, setSessionsOpen] = useState(false);
-	const [botsOpen, setBotsOpen] = useState(false);
 	const [profileOpen, setProfileOpen] = useState(false);
 	const [blocksOpen, setBlocksOpen] = useState(false);
 	const [keyPair, setKeyPair] = useState<KeyPair | null>(null);
@@ -326,14 +324,6 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 				>
 					{t("sessions.open")}
 				</Button>
-				<Button
-					variant="outline"
-					style={{ width: "100%", marginBottom: "8px" }}
-					onClick={() => setBotsOpen(true)}
-					disabled={activeAccount === null}
-				>
-					{t("bots.open")}
-				</Button>
 				{activeAccount?.user.isAdmin === true && (
 					<Button
 						variant="filled"
@@ -452,13 +442,6 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 					onClose={() => setSessionsOpen(false)}
 					token={activeAccount.token}
 					onLogoutAll={logoutAll}
-				/>
-			)}
-			{activeAccount !== null && (
-				<BotsModal
-					open={botsOpen}
-					onClose={() => setBotsOpen(false)}
-					token={activeAccount.token}
 				/>
 			)}
 			{activeAccount !== null && (

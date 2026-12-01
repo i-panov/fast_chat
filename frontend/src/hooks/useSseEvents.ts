@@ -22,6 +22,7 @@ import type {
 	Thread,
 	TypingPayload,
 } from "../types/api.ts";
+import { useAuth } from "../useAuth.tsx";
 import { useSse } from "../useSse.ts";
 
 interface UseSseEventsParams {
@@ -225,6 +226,40 @@ async function showBotCallbackAnswer(
 	});
 }
 
+// userEvent applies the profile and presence updates of a member. Both
+// events carry the user id under different keys and must reach every chat
+// the member belongs to; returning false leaves the event to the rest of
+// the handler. A rename of the active account also has to reach the stored
+// account (the switcher reads it), otherwise a change made on another
+// device stays invisible until a reload.
+async function applyUserEvent(
+	event: string,
+	data: unknown,
+	selfId: string | undefined,
+	updateAccountUser: (user: { id: string; nick: string }) => void,
+): Promise<boolean> {
+	if (event === "user_status_changed") {
+		const { userId, online } = data as { userId: string; online: boolean };
+		await chatsRepo.updateMemberStatus(userId, online);
+		return true;
+	}
+	if (event === "user_updated") {
+		const { id, displayName, nick } = data as {
+			id: string;
+			displayName?: string;
+			nick?: string;
+		};
+		const name = displayName ?? nick;
+		if (name === undefined) return true;
+		await chatsRepo.updateMemberProfile(id, name);
+		// Only the own account row exists locally: updating it for another
+		// member would re-render every account consumer for nothing.
+		if (id === selfId) updateAccountUser({ id, nick: name });
+		return true;
+	}
+	return false;
+}
+
 export function useSseEvents({
 	token,
 	userId,
@@ -236,6 +271,9 @@ export function useSseEvents({
 }: UseSseEventsParams) {
 	const tokenRef = useRef(token);
 	const userIdRef = useRef(userId);
+	// The own account row lives in the auth context; a rename made on another
+	// device updates both the chats and that row.
+	const { updateAccountUser } = useAuth();
 	// The first "connected" belongs to the connection the login already
 	// scheduled a sync for; every later one follows a silent EventSource
 	// reconnect that delivered nothing, so the gap has to be caught up.
@@ -370,14 +408,10 @@ export function useSseEvents({
 				await upsertThreadMessage(message, threadId);
 				return;
 			}
-			if (event === "user_status_changed") {
-				const { userId, online } = data as {
-					userId: string;
-					online: boolean;
-				};
-				await chatsRepo.updateMemberStatus(userId, online);
+			if (
+				await applyUserEvent(event, data, userIdRef.current, updateAccountUser)
+			)
 				return;
-			}
 			if (event === "typing") {
 				const payload = data as TypingPayload;
 				addTypingUser(payload);
@@ -400,7 +434,14 @@ export function useSseEvents({
 				return;
 			}
 		},
-		[addTypingUser, clearTyping, onTokenExpiring, onTokenExpired, callManager],
+		[
+			addTypingUser,
+			clearTyping,
+			onTokenExpiring,
+			onTokenExpired,
+			callManager,
+			updateAccountUser,
+		],
 	);
 
 	useSse(token, handler);

@@ -107,6 +107,9 @@ class BotClient:
         self._mode = me.encryption_mode
         return me
 
+    def set_display_name(self, name: str) -> None:
+        self._request("POST", "/api/bot-api/setDisplayName", {"name": name})
+
     def enable_e2ee(self) -> E2EEKeys:
         # Reuse the pair from a failed attempt: a lost PUT response must not
         # make the bot generate a new identity (the server would answer 409).

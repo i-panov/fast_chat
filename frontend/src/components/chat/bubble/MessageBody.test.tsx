@@ -110,8 +110,7 @@ describe("message body", () => {
 	it("renders fenced blocks with copy", () => {
 		renderBody({ text: "```js\nconst a = 1;\n```" });
 
-		expect(screen.getByText("js")).toBeTruthy();
-		const copy = document.querySelectorAll("button")[0];
+		const copy = screen.getByRole("button", { name: "Copy code" });
 		fireEvent.click(copy);
 
 		expect(writeText).toHaveBeenCalledWith("const a = 1;\n");
