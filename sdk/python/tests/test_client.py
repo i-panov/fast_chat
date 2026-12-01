@@ -47,6 +47,34 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(me.username, "weather_bot")
         self.assertEqual(me.display_name, "Weather")
 
+    def test_set_display_name(self) -> None:
+        with patch(
+            "fastchat_bot.client.urllib.request.urlopen",
+            return_value=_Response(json.dumps({"ok": True}).encode()),
+        ) as urlopen:
+            self.client.set_display_name("Weather Bot")
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(
+            request.full_url, "http://fastchat.test/api/bot-api/setDisplayName"
+        )
+        self.assertEqual(json.loads(request.data), {"name": "Weather Bot"})
+
+    def test_set_display_name_rejects_invalid_name(self) -> None:
+        error = urllib.error.HTTPError(
+            "http://fastchat.test/api/bot-api/setDisplayName",
+            400,
+            "Bad Request",
+            {},
+            io.BytesIO(b'{"error":"display name must be 1-64 characters"}'),
+        )
+        with patch(
+            "fastchat_bot.client.urllib.request.urlopen", side_effect=error
+        ):
+            with self.assertRaises(BotAPIError) as raised:
+                self.client.set_display_name("")
+        self.assertEqual(raised.exception.status, 400)
+
     def test_get_updates_maps_message_and_callback(self) -> None:
         payload = {
             "ok": True,

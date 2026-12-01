@@ -238,6 +238,10 @@ export class BotClient {
 		return user;
 	}
 
+	async setDisplayName(name: string): Promise<void> {
+		await this.request("POST", "/api/bot-api/setDisplayName", { name });
+	}
+
 	async getUpdates(options?: {
 		offset?: number;
 		limit?: number;
