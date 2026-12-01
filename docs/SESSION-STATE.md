@@ -3,7 +3,7 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-01 (ширина пузыря сообщений и перенос текста на мобильных).
+- Обновлено: 2026-12-01 (боты: root-меню, soft delete, display name; профиль и SSE).
 - База: `master` @ `e3893cf` (композер, тексты, локализация).
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
@@ -61,6 +61,42 @@
 - Вики: `mod-frontend` + `raw/frontend-message-bubble-2026-12-01.md`.
 
 Осталось: `[manual]` проверка на реальном Android.
+
+## Текущая сессия: боты и профиль
+
+Цель: убрать дублирующий UI ботов, сделать root-бота единственным интерфейсом
+управления, добавить display name и soft delete.
+
+Сделано:
+
+- Раздел «Боты» в меню аккаунта удалён (`BotsModal`, API-обёртки `createBot`/
+  `listBots`/`rotateBotToken`, ключи `bots.*`). Management API `/api/bots`
+  остаётся (create/list/rotate/delete) с лимитом 10/мин и тестом ownership.
+- Root-бот: `/mybots` — список кнопками; карточка бота — `New token`, `Delete bot`,
+  `Back`; карточки редактируются на месте. Owner-facing enable/disable убран
+  (`SetBotEnabled`, `/revoke`, `/disable`, `/enable`); админский `SetBotActive`
+  и бан владельца остались.
+- Токен: новый отзывает старый; сообщение с токеном через минуту не удаляется,
+  а заменяется заглушкой «The copy window has expired…» (`message_updated`).
+- Создание бота: без вопроса о display name (`/newbot` спрашивает только
+  username); бот задаёт имя сам через `POST /api/bot-api/setDisplayName`.
+- SDK: `set_display_name` (Python) / `setDisplayName` (TS) + тесты; Hermes-плагин
+  получил `FASTCHAT_BOT_DISPLAY_NAME` и best-effort переименование при коннекте.
+- Профиль: `PATCH /api/users/me` (1..64 руны) + SSE `user_updated`; клиент
+  обновляет участников чатов, подпись автора в группах — display name из
+  участников (fallback `fromNick`), в 1-1 подписи нет.
+- Soft delete: `Bot.DeletedAt`; удалённый бот скрыт из списка/поиска/Bot API,
+  чаты и история остаются; `DELETE /api/bots/{username}` и `/delete`.
+- После независимого ревью (0 Critical / 6 Important / 11 Minor): чат удалённого
+  бота стал read-only (отправка и callbacks → 403), квота считает tombstones,
+  удаление пишется в audit `bot.deleted`; display name выводится без `@`,
+  control/bidi-символы отклоняются; no-op переименования без SSE и лимитер
+  10/мин на `PATCH /api/users/me`; `online` в `user_updated` — фактический;
+  заглушка токена больше не обещает физическое стирание. M10 (raw freshness)
+  отложен: скрипт report-only и не подключён к CI/хукам.
+
+Проверки: backend `go test -race ./...` — все пакеты ok, lint 0; frontend
+`tsc` 0, **1004 теста**, lint 0 errors; SDK Python 17, TS 14; e2e — 13/13.
 
 ## Текущая сессия: исправление findings ревью (не закоммичено)
 
