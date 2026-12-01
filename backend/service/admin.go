@@ -417,7 +417,8 @@ func (s *Service) AdminListBots(ctx context.Context, actorID string) ([]AdminBot
 }
 
 // AdminSetBotActive enables or disables a bot. A disabled bot rejects every
-// Bot API call until an admin or the owner enables it again.
+// Bot API call until an admin enables it again; the owner cannot switch a bot
+// off, only delete it.
 func (s *Service) AdminSetBotActive(ctx context.Context, actorID, botUserID string, active bool) error {
 	if err := s.requireAdmin(ctx, actorID); err != nil {
 		return err
