@@ -6,6 +6,7 @@ Go + React + SQLite.
 [![CI](https://github.com/i-panov/fast_chat/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/i-panov/fast_chat/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Docker](https://github.com/i-panov/fast_chat/actions/workflows/docker.yml/badge.svg?branch=master)](https://github.com/i-panov/fast_chat/actions/workflows/docker.yml)
+[![CodeQL](https://github.com/i-panov/fast_chat/actions/workflows/codeql.yml/badge.svg?branch=master)](https://github.com/i-panov/fast_chat/actions/workflows/codeql.yml)
 
 **Русский** · [English](README.md)
 
