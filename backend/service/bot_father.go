@@ -3,11 +3,11 @@ package service
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
 	"fast_chat/model"
-	"fast_chat/sse"
 	"fast_chat/store"
 )
 
@@ -23,9 +23,35 @@ const (
 	rootCallbackHelp   = "root:help"
 	rootCallbackCancel = "root:cancel"
 
+	// Short callbacks carried by the bot list and the bot cards. The menu
+	// buttons sent before the cards existed still carry the "root:" forms,
+	// so both spellings are accepted.
+	rootCallbackBotsList    = "mybots"
+	rootBotPrefix           = "bot:"
+	rootTokenAskPrefix      = "token_ask:"
+	rootTokenConfirmPrefix  = "token_confirm:"
+	rootDeleteAskPrefix     = "delete_ask:"
+	rootDeleteConfirmPrefix = "delete_confirm:"
+
+	// maxRootBotListRows keeps the bot list inside the eight-row inline
+	// keyboard limit shared with the Bot API; the rest is served by the
+	// /token and /delete commands.
+	maxRootBotListRows = 7
+
 	botStatusActive   = "active"
 	botStatusDisabled = "disabled"
+
+	// rootBackButton is the label shared by every back button of the cards.
+	rootBackButton = "Back"
 )
+
+// rootTokenExpiredText replaces a one-time token where it was sent. Editing
+// the message (instead of deleting it) keeps a visible trace of what happened
+// to the token. It does not claim the old row was physically erased: SQLite
+// may keep the bytes in free pages and in any backup taken meanwhile.
+//
+//nolint:gosec // not a credential: the placeholder that replaces a token.
+const rootTokenExpiredText = "The token was removed from this message for privacy — use /token to issue a new one."
 
 func (s *Service) masterBotUserID() string {
 	return MasterBotUsername + ":" + s.ServerDomain()
@@ -156,18 +182,14 @@ func (s *Service) HandleRootBotCommand(ctx context.Context, chat *model.Chat, ms
 	}
 	if strings.HasPrefix(lower, "/start") {
 		// A new dialog: an abandoned /newbot flow must not turn the next
-		// arbitrary message into a display name.
+		// arbitrary message into a username.
 		s.clearRootState(ctx, msg.FromID)
-		s.rootReply(ctx, bot.UserID, chat.ID,
-			"Hi! I'm Root Bot. I can create bots for you and show the ones you already have.",
-			rootMenu())
+		s.rootReply(ctx, bot.UserID, chat.ID, rootGreeting(), rootMenu())
 
 		return
 	}
 	if strings.HasPrefix(lower, "/help") {
-		s.rootReply(ctx, bot.UserID, chat.ID,
-			"Hi! I'm Root Bot. I can create bots for you and show the ones you already have.",
-			rootMenu())
+		s.rootReply(ctx, bot.UserID, chat.ID, rootGreeting(), rootMenu())
 
 		return
 	}
@@ -178,53 +200,69 @@ func (s *Service) HandleRootBotCommand(ctx context.Context, chat *model.Chat, ms
 
 		return
 	}
-	switch state.Step {
-	case "newbot_display_name":
-		if err := s.store.SetBotFatherState(ctx, &model.BotFatherState{
-			UserID: msg.FromID, Step: "newbot_username", Payload: text,
-		}); err != nil {
-			log().Warn("root bot state failed", "err", err)
-		}
-		s.rootReply(ctx, bot.UserID, chat.ID,
-			"Now the username. It must end with _bot, for example weather_bot.",
-			rootCancelMenu())
-	case "newbot_username":
-		created, err := s.CreateBot(ctx, msg.FromID, text, state.Payload)
-		if err != nil {
-			// Never paste a raw database error into the chat: map the known
-			// rejections to the action the user can take.
-			s.rootReply(ctx, bot.UserID, chat.ID, botCreateErrorMessage(err), rootCancelMenu())
-
-			return
-		}
+	// The only stateful step is the username: the display name is set by the
+	// bot itself through the Bot API, so creation is a single message.
+	if state.Step != "newbot_username" {
+		// A state left behind by an older flow would otherwise swallow the
+		// message without a reply.
 		s.clearRootState(ctx, msg.FromID)
-		s.rootReplySecret(ctx, bot.UserID, chat.ID,
-			"Bot created: @"+created.Username+"\nToken (shown once, deleted in a minute):\n"+created.Token)
+		s.rootReply(ctx, bot.UserID, chat.ID,
+			"Unknown command. Use the buttons below.", rootMenu())
+
+		return
 	}
+
+	created, err := s.CreateBot(ctx, msg.FromID, text, "")
+	if err != nil {
+		// Never paste a raw database error into the chat: map the known
+		// rejections to the action the user can take.
+		s.rootReply(ctx, bot.UserID, chat.ID, botCreateErrorMessage(err), rootCancelMenu())
+
+		return
+	}
+	s.clearRootState(ctx, msg.FromID)
+	s.rootReplySecret(ctx, bot.UserID, chat.ID,
+		"Bot created: @"+created.Username+
+			". Set its display name from your bot with `setDisplayName`.\n"+
+			"Token (shown once, removed from this message in a minute):\n"+created.Token)
+}
+
+func rootGreeting() string {
+	return "Hi! I'm Root Bot. I can create bots for you and show the ones you already have."
 }
 
 // HandleRootBotCallback runs the inline button of the built-in bot in-process:
 // the root bot has no external long-polling client that could receive the
-// callback update.
-func (s *Service) HandleRootBotCallback(ctx context.Context, chatID, userID, data string) error {
+// callback update. messageID is the message the button belongs to: the
+// dialog edits it in place instead of appending a message per tap.
+func (s *Service) HandleRootBotCallback(ctx context.Context, chatID, userID, messageID, data string) error {
 	bot, _, err := s.EnsureMasterBot(ctx)
 	if err != nil {
 		return err
 	}
 
-	switch data {
-	case rootCallbackNewBot:
+	switch {
+	case data == rootCallbackNewBot:
 		s.startRootNewBot(ctx, bot.UserID, chatID, userID)
-	case rootCallbackMyBots:
-		s.rootReply(ctx, bot.UserID, chatID, s.rootBotsText(ctx, userID), rootMenu())
-	case rootCallbackHelp:
-		s.rootReply(ctx, bot.UserID, chatID,
-			"Hi! I'm Root Bot. I can create bots for you and show the ones you already have.",
-			rootMenu())
-	case rootCallbackCancel:
+	case data == rootCallbackMyBots || data == rootCallbackBotsList:
+		text, markup := s.rootBotsView(ctx, userID)
+		s.rootShow(ctx, bot.UserID, chatID, messageID, text, markup)
+	case data == rootCallbackHelp:
+		s.rootShow(ctx, bot.UserID, chatID, messageID, rootGreeting(), rootMenu())
+	case data == rootCallbackCancel:
 		s.cancelRootFlow(ctx, bot.UserID, chatID, userID)
+	case strings.HasPrefix(data, rootBotPrefix):
+		s.rootBotCardReply(ctx, bot.UserID, chatID, messageID, userID, strings.TrimPrefix(data, rootBotPrefix))
+	case strings.HasPrefix(data, rootTokenAskPrefix):
+		s.rootTokenAsk(ctx, bot.UserID, chatID, messageID, userID, strings.TrimPrefix(data, rootTokenAskPrefix))
+	case strings.HasPrefix(data, rootTokenConfirmPrefix):
+		s.rootTokenConfirm(ctx, bot.UserID, chatID, messageID, userID, strings.TrimPrefix(data, rootTokenConfirmPrefix))
+	case strings.HasPrefix(data, rootDeleteAskPrefix):
+		s.rootDeleteAsk(ctx, bot.UserID, chatID, messageID, userID, strings.TrimPrefix(data, rootDeleteAskPrefix))
+	case strings.HasPrefix(data, rootDeleteConfirmPrefix):
+		s.rootDeleteConfirm(ctx, bot.UserID, chatID, messageID, userID, strings.TrimPrefix(data, rootDeleteConfirmPrefix))
 	default:
-		s.rootReply(ctx, bot.UserID, chatID,
+		s.rootShow(ctx, bot.UserID, chatID, messageID,
 			"Unknown action. Use the buttons below.", rootMenu())
 	}
 
@@ -233,12 +271,12 @@ func (s *Service) HandleRootBotCallback(ctx context.Context, chatID, userID, dat
 
 func (s *Service) startRootNewBot(ctx context.Context, botID, chatID, userID string) {
 	if err := s.store.SetBotFatherState(ctx, &model.BotFatherState{
-		UserID: userID, Step: "newbot_display_name",
+		UserID: userID, Step: "newbot_username",
 	}); err != nil {
 		log().Warn("root bot state failed", "err", err)
 	}
 	s.rootReply(ctx, botID, chatID,
-		"What should the bot be called? Send the display name.", rootCancelMenu())
+		"Which username? It must end with _bot, for example weather_bot.", rootCancelMenu())
 }
 
 func (s *Service) cancelRootFlow(ctx context.Context, botID, chatID, userID string) {
@@ -258,34 +296,198 @@ func (s *Service) clearRootState(ctx context.Context, userID string) {
 	}
 }
 
-func (s *Service) rootBotsText(ctx context.Context, userID string) string {
+// rootBotsView renders the owned bots as one button per bot. The text names
+// the bots too, so the message stays useful when the keyboard is clipped by
+// the row limit.
+func (s *Service) rootBotsView(ctx context.Context, userID string) (string, *model.InlineKeyboardMarkup) {
 	bots, err := s.store.ListBotsByOwner(ctx, userID)
 	if err != nil {
-		return "Could not load your bots."
+		return "Could not load your bots.", rootMenu()
 	}
 	if len(bots) == 0 {
-		return "You have no bots yet. Use Create a bot."
+		return "You have no bots yet. Use Create a bot.", rootMenu()
 	}
 
+	rows := make([][]model.InlineKeyboardButton, 0, len(bots)+1)
 	var builder strings.Builder
-	builder.WriteString("Your bots:\n")
+	builder.WriteString("Your bots:")
+
 	for idx := range bots {
 		user, ok := s.store.GetUserByID(ctx, bots[idx].UserID)
 		if !ok {
 			continue
 		}
+
 		status := botStatusActive
 		if !bots[idx].IsActive {
 			status = botStatusDisabled
 		}
-		builder.WriteString("@")
+
+		builder.WriteString("\n@")
 		builder.WriteString(user.Username)
 		builder.WriteString(" — ")
 		builder.WriteString(status)
-		builder.WriteString("\n")
+
+		if len(rows) < maxRootBotListRows {
+			rows = append(rows, []model.InlineKeyboardButton{{
+				Text:         "@" + user.Username + " · " + status,
+				CallbackData: rootBotPrefix + user.Username,
+			}})
+		}
 	}
 
-	return strings.TrimSpace(builder.String())
+	if len(rows) == 0 {
+		return "You have no bots yet. Use Create a bot.", rootMenu()
+	}
+	if len(bots) > len(rows) {
+		builder.WriteString("\nShowing ")
+		builder.WriteString(strconv.Itoa(len(rows)))
+		builder.WriteString(" of ")
+		builder.WriteString(strconv.Itoa(len(bots)))
+		builder.WriteString("; use /token or /delete with a username.")
+	}
+
+	rows = append(rows, []model.InlineKeyboardButton{{Text: "Create a bot", CallbackData: rootCallbackNewBot}})
+
+	return builder.String(), &model.InlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+// ownedBot resolves a username the caller owns. It is the single ownership
+// check behind every card action, so a crafted callback cannot reach somebody
+// else's bot.
+func (s *Service) ownedBot(ctx context.Context, ownerID, username string) (*model.Bot, *model.User, bool) {
+	username, ok := ParseBotUsername(username)
+	if !ok {
+		return nil, nil, false
+	}
+
+	bot, ok := s.store.GetBot(ctx, username+":"+s.ServerDomain())
+	if !ok || bot.OwnerID != ownerID {
+		return nil, nil, false
+	}
+
+	user, ok := s.store.GetUserByID(ctx, bot.UserID)
+	if !ok {
+		return nil, nil, false
+	}
+
+	return bot, user, true
+}
+
+// rootBotCard renders the screen of one bot: state, display name and the
+// management actions.
+func (s *Service) rootBotCard(ctx context.Context, ownerID, username string) (string, *model.InlineKeyboardMarkup, bool) {
+	bot, user, ok := s.ownedBot(ctx, ownerID, username)
+	if !ok {
+		return "", nil, false
+	}
+
+	status := botStatusActive
+	if !bot.IsActive {
+		status = botStatusDisabled
+	}
+
+	text := "@" + user.Username + " — " + status + "\nDisplay name: " + user.DisplayName
+	markup := &model.InlineKeyboardMarkup{InlineKeyboard: [][]model.InlineKeyboardButton{
+		{{Text: "New token", CallbackData: rootTokenAskPrefix + user.Username}},
+		{{Text: "Delete bot", CallbackData: rootDeleteAskPrefix + user.Username}},
+		{{Text: rootBackButton, CallbackData: rootCallbackBotsList}},
+	}}
+
+	return text, markup, true
+}
+
+func (s *Service) rootBotCardReply(ctx context.Context, botID, chatID, messageID, userID, username string) {
+	text, markup, ok := s.rootBotCard(ctx, userID, username)
+	if !ok {
+		s.rootShow(ctx, botID, chatID, messageID, "Bot not found. Use My bots.", rootMenu())
+
+		return
+	}
+
+	s.rootShow(ctx, botID, chatID, messageID, text, markup)
+}
+
+func (s *Service) rootTokenAsk(ctx context.Context, botID, chatID, messageID, userID, username string) {
+	_, user, ok := s.ownedBot(ctx, userID, username)
+	if !ok {
+		s.rootShow(ctx, botID, chatID, messageID, "Bot not found. Use My bots.", rootMenu())
+
+		return
+	}
+
+	text := "Revoke the current token and issue a new one? The old token stops working immediately."
+	markup := &model.InlineKeyboardMarkup{InlineKeyboard: [][]model.InlineKeyboardButton{
+		{{Text: "Revoke and issue", CallbackData: rootTokenConfirmPrefix + user.Username}},
+		{{Text: rootBackButton, CallbackData: rootBotPrefix + user.Username}},
+	}}
+
+	s.rootShow(ctx, botID, chatID, messageID, text, markup)
+}
+
+func (s *Service) rootTokenConfirm(ctx context.Context, botID, chatID, messageID, userID, username string) {
+	username, ok := ParseBotUsername(username)
+	if !ok {
+		s.rootShow(ctx, botID, chatID, messageID, "Bot not found. Use My bots.", rootMenu())
+
+		return
+	}
+
+	token, err := s.RotateBotToken(ctx, userID, username)
+	if err != nil {
+		s.rootShow(ctx, botID, chatID, messageID,
+			"Could not issue a token. Check that the bot exists and belongs to you.", rootMenu())
+
+		return
+	}
+
+	// The confirmation screen has served its purpose: put the card back and
+	// send the token as a separate, expiring message.
+	if text, markup, found := s.rootBotCard(ctx, userID, username); found {
+		s.rootShow(ctx, botID, chatID, messageID, text, markup)
+	}
+	s.rootReplySecret(ctx, botID, chatID, rootTokenIssuedText(username, token))
+}
+
+func (s *Service) rootDeleteAsk(ctx context.Context, botID, chatID, messageID, userID, username string) {
+	_, user, ok := s.ownedBot(ctx, userID, username)
+	if !ok {
+		s.rootShow(ctx, botID, chatID, messageID, "Bot not found. Use My bots.", rootMenu())
+
+		return
+	}
+
+	text := "Delete @" + user.Username + "? Chats and message history stay."
+	markup := &model.InlineKeyboardMarkup{InlineKeyboard: [][]model.InlineKeyboardButton{
+		{{Text: "Delete bot", CallbackData: rootDeleteConfirmPrefix + user.Username}},
+		{{Text: rootBackButton, CallbackData: rootBotPrefix + user.Username}},
+	}}
+
+	s.rootShow(ctx, botID, chatID, messageID, text, markup)
+}
+
+func (s *Service) rootDeleteConfirm(ctx context.Context, botID, chatID, messageID, userID, username string) {
+	username, ok := ParseBotUsername(username)
+	if !ok {
+		s.rootShow(ctx, botID, chatID, messageID, "Bot not found. Use My bots.", rootMenu())
+
+		return
+	}
+
+	if err := s.DeleteOwnedBot(ctx, userID, username); err != nil {
+		s.rootShow(ctx, botID, chatID, messageID,
+			"Could not delete the bot. Check that it exists and belongs to you.", rootMenu())
+
+		return
+	}
+
+	s.rootShow(ctx, botID, chatID, messageID,
+		"Bot @"+username+" deleted. Its chats and history are kept.", rootMenu())
+}
+
+func rootTokenIssuedText(username, token string) string {
+	return "New token for @" + username + " (shown once, removed from this message in a minute). " +
+		"The previous token has been revoked — restart your bot with this one:\n" + token
 }
 
 // botCreateErrorMessage turns a CreateBot rejection into a sentence the user
@@ -301,7 +503,7 @@ func botCreateErrorMessage(err error) string {
 	case errors.Is(err, ErrBotQuotaExceeded):
 		return "You have reached the bot limit. Delete or reuse an existing bot."
 	case errors.Is(err, ErrBotDisplayNameInvalid):
-		return "That display name is too long."
+		return "That display name is not valid. Use 1-64 characters without control characters."
 	case errors.Is(err, ErrUserNotFound):
 		return "Your account could not be found."
 	default:
@@ -319,13 +521,34 @@ func (s *Service) rootReply(ctx context.Context, botID, chatID, text string, mar
 	}
 }
 
+// rootShow renders a root-bot screen in place of the message the button was
+// pressed on. A message that cannot be edited (deleted, federated chat, an
+// old callback) falls back to a new reply.
+func (s *Service) rootShow(ctx context.Context, botID, chatID, messageID, text string, markup *model.InlineKeyboardMarkup) {
+	if messageID != "" {
+		_, err := s.EditBotMessage(ctx, botID, chatID, messageID, text, markup, false, "")
+		if err == nil {
+			return
+		}
+		// A deleted message or a federated chat is expected: the fallback
+		// reply is the right answer. Anything else (a DB error, an oversized
+		// text) means the screen quietly degraded to a second message, and
+		// that must be visible.
+		if !errors.Is(err, ErrMessageNotFound) && !errors.Is(err, ErrBotAttachmentRemote) {
+			log().Warn("failed to render root bot screen in place",
+				"chat", chatID, "message", messageID, "err", err)
+		}
+	}
+	s.rootReply(ctx, botID, chatID, text, markup)
+}
+
 // oneTimeTokenTTL controls how long a one-time bot token stays in the chat
 // history. It is a variable so tests do not have to wait a minute.
 var oneTimeTokenTTL = time.Minute
 
-// rootReplySecret sends a one-time secret (a bot token) and deletes the
-// message after oneTimeTokenTTL. The bot profile stores only the token hash;
-// a plaintext token in the chat history would otherwise leak through every
+// rootReplySecret sends a one-time secret (a bot token) and overwrites the
+// message after oneTimeTokenTTL. The bot profile stores only the token hash; a
+// plaintext token in the chat history would otherwise leak through every
 // backup, every database dump and every synced device.
 func (s *Service) rootReplySecret(ctx context.Context, botID, chatID, text string) {
 	msg, err := s.SendBotMessage(ctx, botID, chatID, text, rootMenu())
@@ -336,13 +559,16 @@ func (s *Service) rootReplySecret(ctx context.Context, botID, chatID, text strin
 	}
 
 	// The timer outlives the request, so the request cancellation must not
-	// abort the deletion; the background work keeps its own deadline. The TTL
+	// abort the rewrite; the background work keeps its own deadline. The TTL
 	// is captured here, not read inside the goroutine: a test that shortens it
 	// must not race with a timer of an earlier message.
-	go s.expireRootSecret(context.WithoutCancel(ctx), chatID, msg.ID, oneTimeTokenTTL)
+	go s.expireRootSecret(context.WithoutCancel(ctx), botID, chatID, msg.ID, oneTimeTokenTTL)
 }
 
-func (s *Service) expireRootSecret(ctx context.Context, chatID, messageID string, ttl time.Duration) {
+// expireRootSecret replaces the token message with a placeholder. Deleting it
+// would leave clients with a dangling message and no explanation; the edit
+// also propagates as a regular message_updated event.
+func (s *Service) expireRootSecret(ctx context.Context, botID, chatID, messageID string, ttl time.Duration) {
 	timer := time.NewTimer(ttl)
 	defer timer.Stop()
 
@@ -351,19 +577,9 @@ func (s *Service) expireRootSecret(ctx context.Context, chatID, messageID string
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	if err := s.store.DeleteRawMessage(ctx, chatID, messageID); err != nil {
-		if !errors.Is(err, store.ErrMessageNotFound) {
+	if _, err := s.EditBotMessage(ctx, botID, chatID, messageID, rootTokenExpiredText, rootMenu(), false, ""); err != nil {
+		if !errors.Is(err, ErrMessageNotFound) && !errors.Is(err, store.ErrMessageNotFound) {
 			log().Warn("failed to expire a one-time bot token message", "chatID", chatID, "err", err)
-		}
-
-		return
-	}
-
-	if chat, ok := s.store.GetChat(ctx, chatID); ok {
-		for _, memberID := range chat.Members {
-			s.sendEvent(memberID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{
-				keyChatID: chatID, keyMessageID: messageID,
-			}})
 		}
 	}
 }

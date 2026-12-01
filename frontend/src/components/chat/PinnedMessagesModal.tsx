@@ -19,6 +19,10 @@ interface Props {
 	messages: Message[];
 	canUnpin: boolean;
 	onUnpin: (messageId: string) => void;
+	// authorNames maps a member id to the display name, so a pinned message
+	// is labelled exactly like the same author in the message list and the
+	// threads. fromNick stays the fallback for unknown authors.
+	authorNames?: Record<string, string>;
 }
 
 function preview(message: Message, encryptedLabel: string): string {
@@ -36,6 +40,7 @@ export function PinnedMessagesModal({
 	messages,
 	canUnpin,
 	onUnpin,
+	authorNames,
 }: Props) {
 	const { t } = useTranslation();
 
@@ -73,7 +78,8 @@ export function PinnedMessagesModal({
 								>
 									<div style={{ minWidth: 0 }}>
 										<Text size="xs" c="dimmed">
-											@{message.fromNick} · {formatDateTime(message.createdAt)}
+											{authorNames?.[message.fromId] ?? message.fromNick} ·{" "}
+											{formatDateTime(message.createdAt)}
 										</Text>
 										<Text size="sm" truncate="end">
 											{preview(message, t("pins.encrypted"))}

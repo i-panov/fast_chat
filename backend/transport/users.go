@@ -22,14 +22,53 @@ import (
 
 // RegisterUsers adds the config, user-search, public-key, and key-backup
 // operations. All routes except /api/config require a Bearer token.
-func RegisterUsers(api huma.API, st *store.Store, fed *federation.Client, cfg *config.Config, apiCfg *APIConfig) {
+func RegisterUsers(api huma.API, st *store.Store, svc *service.Service, fed *federation.Client, cfg *config.Config, apiCfg *APIConfig) {
 	registerClientConfig(api, cfg, apiCfg)
+	registerUserProfile(api, svc)
 	registerUserSearch(api, st, fed, cfg)
 	registerUserKeys(api, st, fed, cfg)
 	registerKeyBackup(api, st)
 	registerUserAvatar(api, st)
 	registerUserBlocks(api, st)
 	registerUserDevices(api, st)
+}
+
+// registerUserProfile exposes the caller's own profile fields. The username is
+// deliberately immutable: it is part of every id and every federation route,
+// so renaming it would break conversations that were already shared.
+func registerUserProfile(api huma.API, svc *service.Service) {
+	huma.Register(api, huma.Operation{
+		OperationID: "update-me",
+		Method:      http.MethodPatch,
+		Path:        pathProfile,
+		Summary:     "Update the caller's profile",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *updateMeInput) (*updateMeOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+
+		updated, err := svc.UpdateDisplayName(ctx, user.ID, input.Body.DisplayName)
+		if err != nil {
+			if errors.Is(err, service.ErrDisplayNameInvalid) {
+				return nil, &statusError{
+					ErrorMessage: service.ErrDisplayNameInvalid.Error(),
+					code:         http.StatusBadRequest,
+				}
+			}
+			if errors.Is(err, service.ErrUserNotFound) {
+				return nil, &statusError{ErrorMessage: msgUserNotFound, code: http.StatusNotFound}
+			}
+
+			return nil, errInternal
+		}
+
+		var out updateMeOutput
+		out.Body.User = updated
+
+		return &out, nil
+	})
 }
 
 // registerClientConfig registers a subset of the operations.
@@ -540,6 +579,18 @@ type userAvatarInput struct {
 }
 
 type userAvatarOutput struct {
+	Body struct {
+		User model.PublicUser `json:"user"`
+	}
+}
+
+type updateMeInput struct {
+	Body struct {
+		DisplayName string `json:"displayName"`
+	}
+}
+
+type updateMeOutput struct {
 	Body struct {
 		User model.PublicUser `json:"user"`
 	}

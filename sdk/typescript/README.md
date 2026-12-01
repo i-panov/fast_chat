@@ -20,6 +20,7 @@ await bot.start();
 ## API
 
 - `getMe()`
+- `setDisplayName(name)` — rename the bot (1–64 characters)
 - `getUpdates({ offset, limit, timeout })`
 - `sendMessage(chatId, text, { replyMarkup })`
 - `editMessageText(chatId, messageId, text, { replyMarkup })`

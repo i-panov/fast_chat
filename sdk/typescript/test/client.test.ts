@@ -61,6 +61,44 @@ test("sendMessage uses the Bot API envelope and snake_case body", async () => {
 	});
 });
 
+test("setDisplayName posts the new name", async () => {
+	let path: string | undefined;
+	let method: string | undefined;
+	let body: unknown;
+	const client = new BotClient({
+		mode: "server",
+		token: "t",
+		baseUrl: "https://chat.test",
+		fetch: async (url, init) => {
+			path = new URL(String(url)).pathname;
+			method = init?.method;
+			body = JSON.parse(String(init?.body));
+			return jsonResponse({ ok: true });
+		},
+	});
+	await client.setDisplayName("Weather Bot");
+	assert.equal(path, "/api/bot-api/setDisplayName");
+	assert.equal(method, "POST");
+	assert.deepEqual(body, { name: "Weather Bot" });
+});
+
+test("setDisplayName surfaces API errors", async () => {
+	const client = new BotClient({
+		mode: "server",
+		token: "t",
+		fetch: async () =>
+			jsonResponse(
+				{ ok: false, error_code: 400, description: "invalid display name" },
+				400,
+			),
+	});
+	await assert.rejects(client.setDisplayName(""), (error: unknown) => {
+		assert.ok(error instanceof BotApiError);
+		assert.equal((error as BotApiError).status, 400);
+		return true;
+	});
+});
+
 test("getUpdates maps message and callback query", async () => {
 	const client = new BotClient({
 		mode: "server",

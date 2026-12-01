@@ -39,6 +39,16 @@ func newTransportTestServer(t *testing.T) *Transport {
 func newTransportTestServerWithHub(t *testing.T, rl *RateLimiters) (*Transport, *sse.Hub) {
 	t.Helper()
 
+	transport, hub, _ := newTransportFixture(t, rl)
+
+	return transport, hub
+}
+
+// newTransportFixture builds the transport with its hub and store. Tests that
+// seed rows directly (users, rate-limit buckets) need the store too.
+func newTransportFixture(t *testing.T, rl *RateLimiters) (*Transport, *sse.Hub, *store.Store) {
+	t.Helper()
+
 	hub := sse.NewHub(service.TypingThrottleInterval * 5)
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
@@ -65,7 +75,7 @@ func newTransportTestServerWithHub(t *testing.T, rl *RateLimiters) (*Transport, 
 	st := store.New(db)
 	svc := service.New(st, cfg, hub, nil)
 
-	return New(&Deps{Hub: hub, Store: st, Svc: svc, Cfg: cfg, RateLimiters: rl}), hub
+	return New(&Deps{Hub: hub, Store: st, Svc: svc, Cfg: cfg, RateLimiters: rl}), hub, st
 }
 
 // newTransportTestServerWithRL builds a transport wired with the given rate
@@ -136,6 +146,32 @@ func TestTransportSSEStreamStaysOpen(t *testing.T) {
 	body := rec.Body.String()
 	if !strings.Contains(body, "event: connected") {
 		t.Fatalf("expected connected event before stream close, got: %q", body)
+	}
+}
+
+// Only the owner-facing bot writes are throttled: the collection and its
+// children, not lookalike prefixes and not the Bot API.
+func TestIsBotManagementMutation(t *testing.T) {
+	cases := []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodPost, "/api/bots", true},
+		{http.MethodDelete, "/api/bots", true},
+		{http.MethodPost, "/api/bots/x_bot/token", true},
+		{http.MethodDelete, "/api/bots/x_bot", true},
+		{http.MethodGet, "/api/bots", false},
+		{http.MethodGet, "/api/bots/x_bot/token", false},
+		{http.MethodPost, "/api/bot-api/sendMessage", false},
+		{http.MethodPost, "/api/botsettings", false},
+		{http.MethodPatch, "/api/bots/x_bot", false},
+	}
+
+	for _, tc := range cases {
+		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, http.NoBody)
+		if got := isBotManagementMutation(req); got != tc.want {
+			t.Errorf("isBotManagementMutation(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
 	}
 }
 
