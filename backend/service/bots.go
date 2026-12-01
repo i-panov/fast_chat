@@ -52,14 +52,14 @@ var (
 	ErrBotAttachmentRemote    = errors.New("inline keyboards and locations are not supported for federated bot chats")
 	ErrBotGroupMember         = errors.New("bots can only be used in 1-1 chats")
 	ErrBotKeysAlreadySet      = errors.New("bot already has E2EE keys")
-	ErrBotDisplayNameInvalid  = errors.New("bot display name is too long")
-	ErrBotAnswerTooLong       = errors.New("callback answer is too long")
+	// ErrBotDisplayNameInvalid is the same rule as the profile name: one
+	// sentence for both endpoints, and errors.Is matches either name.
+	ErrBotDisplayNameInvalid = ErrDisplayNameInvalid
+	ErrBotIdentityRequired   = errors.New("a bot can only be used through the Bot API")
+	ErrBotAnswerTooLong      = errors.New("callback answer is too long")
 )
 
 const (
-	// maxBotDisplayNameRunes mirrors the human display-name limit: the name is
-	// copied into every chat list and message the bot appears in.
-	maxBotDisplayNameRunes = 64
 	// maxBotCallbackAnswerRunes mirrors the Telegram limit for the text of a
 	// callback answer. The text is pushed to the user over SSE.
 	maxBotCallbackAnswerRunes = 200
@@ -135,7 +135,8 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	if displayName == "" {
 		displayName = username
 	}
-	if utf8.RuneCountInString(displayName) > maxBotDisplayNameRunes {
+	displayName, err := normalizeDisplayName(displayName)
+	if err != nil {
 		return nil, ErrBotDisplayNameInvalid
 	}
 	userID := username + ":" + s.ServerDomain()
@@ -647,13 +648,19 @@ func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, message
 		if err := s.store.CreateBotCallbackQuery(ctx, query); err != nil {
 			return nil, err
 		}
-		if err := s.HandleRootBotCallback(ctx, chatID, userID, data); err != nil {
+		if err := s.HandleRootBotCallback(ctx, chatID, userID, messageID, data); err != nil {
 			return nil, err
 		}
 
 		return query, nil
 	}
 	user, _ := s.store.GetUserByID(ctx, userID)
+	// A deleted bot is gone and a disabled one polls nothing: queueing the
+	// press would make the button "work" while nothing ever answers it.
+	bot, ok := s.store.GetBot(ctx, bc.BotID)
+	if !ok || !bot.IsActive {
+		return nil, ErrBotNotActive
+	}
 	if err := s.store.CreateBotCallbackQuery(ctx, query); err != nil {
 		return nil, err
 	}
@@ -741,16 +748,75 @@ func (s *Service) RotateBotToken(ctx context.Context, ownerID, username string) 
 	return token, nil
 }
 
-func (s *Service) SetBotEnabled(ctx context.Context, ownerID, username string, enabled bool) error {
+// SetBotDisplayName lets a running bot name itself. Only bots may call it:
+// the display name of a human account is changed through the profile
+// endpoint.
+func (s *Service) SetBotDisplayName(ctx context.Context, botUserID, name string) error {
+	user, ok := s.store.GetUserByID(ctx, botUserID)
+	if !ok {
+		return ErrUserNotFound
+	}
+	if !user.IsBot {
+		return ErrBotIdentityRequired
+	}
+	if _, ok := s.store.GetBot(ctx, botUserID); !ok {
+		return ErrBotNotActive
+	}
+
+	name, err := normalizeDisplayName(name)
+	if err != nil {
+		return ErrBotDisplayNameInvalid
+	}
+	// A bot reconnects and re-sends its name on every start. Writing the same
+	// value again would broadcast a pointless rename to every chat.
+	if user.DisplayName == name {
+		return nil
+	}
+
+	if err := s.store.UpdateUserDisplayName(ctx, botUserID, name); err != nil {
+		if errors.Is(err, store.ErrUserNotFound) {
+			return ErrUserNotFound
+		}
+
+		return err
+	}
+
+	user.DisplayName = name
+	// The bot's chats are the only places the name is rendered, and every
+	// other chat it could ever join is impossible by design (bots are 1-1).
+	s.publishUserUpdate(ctx, user)
+
+	return nil
+}
+
+// DeleteOwnedBot soft-deletes a bot owned by the caller. Chats and history
+// survive: other participants keep reading them, and the bot user row stays
+// as their author. The root bot can never be deleted.
+func (s *Service) DeleteOwnedBot(ctx context.Context, ownerID, username string) error {
 	username, ok := ParseBotUsername(username)
 	if !ok {
 		return ErrBotUsernameInvalid
 	}
+
 	bot, ok := s.store.GetBot(ctx, username+":"+s.ServerDomain())
-	if !ok || bot.OwnerID != ownerID {
+	if !ok || bot.IsMaster || bot.OwnerID != ownerID {
 		return ErrBotNotActive
 	}
-	return s.store.SetBotActive(ctx, bot.UserID, enabled, nil)
+
+	// Deleting a bot frees its chats but not its quota slot or its username,
+	// so moderation must be able to see who retired what: the audit row is
+	// written in the same transaction as the soft delete.
+	audit := auditEntry(ctx, ownerID, "bot.deleted", "bot", bot.UserID, "")
+
+	if err := s.store.SoftDeleteBot(ctx, bot.UserID, audit); err != nil {
+		if errors.Is(err, store.ErrBotNotFound) {
+			return ErrBotNotActive
+		}
+
+		return err
+	}
+
+	return nil
 }
 
 //nolint:gocyclo,cyclop // mode, markup, reply markup and federation share one edit path.

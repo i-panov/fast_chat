@@ -118,6 +118,35 @@ test("bot API and TypeScript SDK exchange a message and a callback", async ({
 	if (callback === undefined) throw new Error("SDK did not receive callback");
 	expect(callback.data).toBe("yes");
 	await bot.answerCallbackQuery(callback.id, "ok");
+
+	// The bot renames itself through the Bot API: getMe must echo the new
+	// display name, and the owner sees the rename in the managed list.
+	await bot.setDisplayName("E2E Bot Renamed");
+	expect((await bot.getMe()).displayName).toBe("E2E Bot Renamed");
+
+	// The owner deletes the bot: it disappears from the list, while the chat
+	// and its history stay readable ("Chats and message history stay").
+	const removed = await request.delete(`/api/bots/${creation.bot.username}`, {
+		headers: auth,
+	});
+	expect(removed.ok()).toBeTruthy();
+
+	const listed = await request.get("/api/bots", { headers: auth });
+	const { result: bots } = (await listed.json()) as {
+		result: Array<{ username: string }>;
+	};
+	expect(
+		bots.some((managed) => managed.username === creation.bot.username),
+	).toBe(false);
+
+	const history = await request.get(`/api/chats/${chat.chat.id}/messages`, {
+		headers: auth,
+	});
+	expect(history.ok()).toBeTruthy();
+	const { messages: historyMessages } = (await history.json()) as {
+		messages: Array<{ text: string }>;
+	};
+	expect(historyMessages.some((message) => message.text === "ping")).toBe(true);
 });
 
 test("E2EE bot sends encrypted file and location", async ({ request }) => {
@@ -285,8 +314,6 @@ test("root bot answers with buttons and handles its callback", async ({
 		messages: Array<{ text: string }>;
 	};
 	expect(
-		updated.some((message) =>
-			message.text.includes("What should the bot be called"),
-		),
+		updated.some((message) => message.text.includes("Which username")),
 	).toBe(true);
 });

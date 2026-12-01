@@ -146,4 +146,40 @@ export const chatsRepo = {
 		await tx.done;
 		notify();
 	},
+
+	async updateMemberProfile(
+		userId: string,
+		displayName: string,
+	): Promise<void> {
+		const db = await getDB();
+		const tx = db.transaction("chats", "readwrite");
+		// Only chats carrying the member are rewritten, and a rename that
+		// repeats the stored name (a retried event, several devices, a no-op
+		// PATCH) writes nothing: the fan-out is what makes a rename touch
+		// every device of a large group.
+		let changed = false;
+		for (
+			let cursor = await tx.store.openCursor();
+			cursor !== null;
+			cursor = await cursor.continue()
+		) {
+			const chat = cursor.value;
+			const memberIndex = chat.members.findIndex((m) => m.id === userId);
+			if (memberIndex === -1) continue;
+			const member = chat.members[memberIndex];
+			if (member.nick === displayName && member.displayName === displayName) {
+				continue;
+			}
+			const members = [...chat.members];
+			members[memberIndex] = { ...member, nick: displayName, displayName };
+			await cursor.update({
+				...chat,
+				members,
+				_updatedAt: new Date().toISOString(),
+			});
+			changed = true;
+		}
+		await tx.done;
+		if (changed) notify();
+	},
 };

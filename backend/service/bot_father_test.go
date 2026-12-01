@@ -316,13 +316,14 @@ func TestRootBotMenuButtonsAndCancel(t *testing.T) {
 	}
 
 	// Press "Create a bot": the root bot handles the callback in-process and
-	// switches to the display-name step.
+	// asks for the username straight away (the display name is set by the bot
+	// itself once it has a token).
 	callbackMsg := menu
 	if _, err := s.CreateBotCallback(ctx, owner.ID, chat.ID, callbackMsg.ID, rootCallbackNewBot); err != nil {
 		t.Fatal(err)
 	}
 	state, ok := s.store.GetBotFatherState(ctx, owner.ID)
-	if !ok || state.Step != "newbot_display_name" {
+	if !ok || state.Step != "newbot_username" {
 		t.Fatalf("state = %+v ok=%v", state, ok)
 	}
 	if updates, err := s.store.GetBotUpdates(ctx, bot.UserID, 0, 10); err != nil {
@@ -377,5 +378,279 @@ func TestRootBotMenuButtonsAndCancel(t *testing.T) {
 	last = messages[len(messages)-1]
 	if last.FromID != bot.UserID || !strings.Contains(last.Text, "Nothing to cancel") {
 		t.Fatalf("last reply = %+v", last)
+	}
+}
+
+// rootChatMessage loads the newest message of the root bot chat.
+func rootChatMessage(t *testing.T, s *Service, chatID string) *model.Message {
+	t.Helper()
+
+	messages, _, _, err := s.store.GetMessagesPaginatedE(context.Background(), chatID, 20, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(messages) == 0 {
+		t.Fatal("the chat has no messages")
+	}
+
+	return &messages[len(messages)-1]
+}
+
+// chatMessage loads one message of a chat by id.
+func chatMessage(t *testing.T, s *Service, chatID, messageID string) *model.Message {
+	t.Helper()
+
+	msg, err := s.store.GetMessage(context.Background(), chatID, messageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return &msg
+}
+
+// buttonData returns the callback data of the button whose text starts with
+// prefix.
+func buttonData(t *testing.T, markup *model.InlineKeyboardMarkup, prefix string) string {
+	t.Helper()
+
+	for _, row := range markup.InlineKeyboard {
+		for _, button := range row {
+			if strings.HasPrefix(button.Text, prefix) {
+				return button.CallbackData
+			}
+		}
+	}
+	t.Fatalf("no button with text prefix %q in %+v", prefix, markup)
+
+	return ""
+}
+
+// /mybots answers with one button per bot, the card edits the list message in
+// place, and the token/delete confirmations walk the whole management flow.
+//
+//nolint:gocyclo // one scenario walks the dialog the way a user does.
+func TestRootBotBotsListCardAndManagementCallbacks(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	owner, _ := newAdminUser(t, s, "alice")
+
+	bot, _, err := s.EnsureMasterBot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.OpenBotChat(ctx, owner.ID, MasterBotUsername)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, ok := s.store.GetChat(ctx, view.ID)
+	if !ok {
+		t.Fatal("root chat missing")
+	}
+
+	created, err := s.CreateBot(ctx, owner.ID, "menu_bot", "Menu")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.HandleRootBotCommand(ctx, chat, &model.Message{FromID: owner.ID, Text: "/mybots"})
+	list := rootChatMessage(t, s, chat.ID)
+	if !strings.Contains(list.Text, "@menu_bot") {
+		t.Fatalf("list text = %q", list.Text)
+	}
+	if list.ReplyMarkup == nil {
+		t.Fatal("the list has no inline keyboard")
+	}
+	if data := buttonData(t, list.ReplyMarkup, "@menu_bot"); data != "bot:menu_bot" {
+		t.Fatalf("bot button data = %q", data)
+	}
+	if !strings.Contains(list.ReplyMarkup.InlineKeyboard[0][0].Text, "· active") {
+		t.Fatalf("bot button text = %q", list.ReplyMarkup.InlineKeyboard[0][0].Text)
+	}
+
+	messagesBefore, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The card replaces the list message instead of appending a new one.
+	if _, err := s.CreateBotCallback(ctx, owner.ID, chat.ID, list.ID, "bot:menu_bot"); err != nil {
+		t.Fatal(err)
+	}
+	card := rootChatMessage(t, s, chat.ID)
+	if card.ID != list.ID {
+		t.Fatalf("the card was sent as a new message (%s != %s)", card.ID, list.ID)
+	}
+	if !strings.Contains(card.Text, "@menu_bot — active") || !strings.Contains(card.Text, "Menu") {
+		t.Fatalf("card text = %q", card.Text)
+	}
+	if data := buttonData(t, card.ReplyMarkup, "New token"); data != "token_ask:menu_bot" {
+		t.Fatalf("token button = %q", data)
+	}
+	if data := buttonData(t, card.ReplyMarkup, "Delete bot"); data != "delete_ask:menu_bot" {
+		t.Fatalf("delete button = %q", data)
+	}
+	if data := buttonData(t, card.ReplyMarkup, "Back"); data != "mybots" {
+		t.Fatalf("back button = %q", data)
+	}
+
+	// Token confirmation: no rotation before the second tap.
+	if _, err := s.CreateBotCallback(ctx, owner.ID, chat.ID, card.ID, "token_ask:menu_bot"); err != nil {
+		t.Fatal(err)
+	}
+	ask := rootChatMessage(t, s, chat.ID)
+	if !strings.Contains(ask.Text, "Revoke the current token and issue a new one?") {
+		t.Fatalf("token ask = %q", ask.Text)
+	}
+	if data := buttonData(t, ask.ReplyMarkup, "Revoke"); data != "token_confirm:menu_bot" {
+		t.Fatalf("confirm button = %q", data)
+	}
+
+	if _, err := s.CreateBotCallback(ctx, owner.ID, chat.ID, ask.ID, "token_confirm:menu_bot"); err != nil {
+		t.Fatal(err)
+	}
+	secret := rootChatMessage(t, s, chat.ID)
+	if !strings.Contains(secret.Text, "New token for @menu_bot") ||
+		!strings.Contains(secret.Text, "previous token has been revoked") {
+
+		t.Fatalf("token message = %q", secret.Text)
+	}
+	token := secret.Text[strings.LastIndex(secret.Text, "\n")+1:]
+	if !strings.HasPrefix(token, "fcb_") {
+		t.Fatalf("token = %q", token)
+	}
+	if _, _, ok := s.GetBotByToken(ctx, created.Token); ok {
+		t.Fatal("the previous token still resolves")
+	}
+	if _, _, ok := s.GetBotByToken(ctx, token); !ok {
+		t.Fatal("the new token does not resolve")
+	}
+
+	// Deleting from the card asks first, keeps the chat, then retires the bot.
+	// The card message is edited in place, so it is read by id, not as the
+	// newest message of the chat.
+	if _, err := s.CreateBotCallback(ctx, owner.ID, chat.ID, card.ID, "delete_ask:menu_bot"); err != nil {
+		t.Fatal(err)
+	}
+	ask = chatMessage(t, s, chat.ID, card.ID)
+	if !strings.Contains(ask.Text, "Delete @menu_bot? Chats and message history stay.") {
+		t.Fatalf("delete ask = %q", ask.Text)
+	}
+	if _, err := s.CreateBotCallback(ctx, owner.ID, chat.ID, ask.ID, "delete_confirm:menu_bot"); err != nil {
+		t.Fatal(err)
+	}
+	done := chatMessage(t, s, chat.ID, card.ID)
+	if !strings.Contains(done.Text, "Bot @menu_bot deleted. Its chats and history are kept.") {
+		t.Fatalf("delete reply = %q", done.Text)
+	}
+	if _, ok := s.store.GetBot(ctx, created.User.ID); ok {
+		t.Fatal("the bot still resolves after delete_confirm")
+	}
+
+	after, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) > len(messagesBefore)+3 {
+		t.Fatalf("the dialog grew by %d messages, want edits instead", len(after)-len(messagesBefore))
+	}
+
+	// The bot itself is untouched: the root bot cannot be removed.
+	if _, ok := s.store.GetBot(ctx, bot.UserID); !ok {
+		t.Fatal("the root bot disappeared")
+	}
+}
+
+// The owner-facing enable/disable commands are gone: a bot is only switched
+// off by an administrator (or by deleting it).
+func TestRootBotOwnerCannotDisableBots(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	owner, _ := newAdminUser(t, s, "alice")
+
+	if _, _, err := s.EnsureMasterBot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.OpenBotChat(ctx, owner.ID, MasterBotUsername)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, ok := s.store.GetChat(ctx, view.ID)
+	if !ok {
+		t.Fatal("root chat missing")
+	}
+
+	created, err := s.CreateBot(ctx, owner.ID, "stay_bot", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, command := range []string{"/revoke stay_bot", "/disable stay_bot", "/enable stay_bot"} {
+		s.HandleRootBotCommand(ctx, chat, &model.Message{FromID: owner.ID, Text: command})
+		reply := rootChatMessage(t, s, chat.ID)
+		if !strings.Contains(reply.Text, "Unknown command") {
+			t.Fatalf("%s reply = %q", command, reply.Text)
+		}
+	}
+
+	bot, ok := s.store.GetBot(ctx, created.User.ID)
+	if !ok || !bot.IsActive {
+		t.Fatalf("bot state = %+v ok=%v", bot, ok)
+	}
+
+	// /delete is the supported way out.
+	s.HandleRootBotCommand(ctx, chat, &model.Message{FromID: owner.ID, Text: "/delete stay_bot"})
+	reply := rootChatMessage(t, s, chat.ID)
+	if !strings.Contains(reply.Text, "Bot @stay_bot deleted") {
+		t.Fatalf("delete reply = %q", reply.Text)
+	}
+	if _, ok := s.store.GetBot(ctx, created.User.ID); ok {
+		t.Fatal("the bot is still listed")
+	}
+}
+
+// A button press whose message was already deleted must fall back to a new
+// reply: rootShow cannot edit a missing row and must not panic or stay silent.
+func TestRootBotFallsBackToANewMessageWhenTheCardIsGone(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	owner, _ := newAdminUser(t, s, "alice")
+
+	if _, _, err := s.EnsureMasterBot(ctx); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.OpenBotChat(ctx, owner.ID, MasterBotUsername)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, ok := s.store.GetChat(ctx, view.ID)
+	if !ok {
+		t.Fatal("root chat missing")
+	}
+
+	s.HandleRootBotCommand(ctx, chat, &model.Message{FromID: owner.ID, Text: "/mybots"})
+	list := rootChatMessage(t, s, chat.ID)
+	before, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.store.DeleteRawMessage(ctx, chat.ID, list.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.HandleRootBotCallback(ctx, chat.ID, owner.ID, list.ID, rootCallbackBotsList); err != nil {
+		t.Fatal(err)
+	}
+
+	after, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("messages = %d, want the deleted card replaced in place (%d)", len(after), len(before))
+	}
+	reply := rootChatMessage(t, s, chat.ID)
+	if !strings.Contains(reply.Text, "no bots yet") {
+		t.Fatalf("fallback reply = %q", reply.Text)
 	}
 }

@@ -340,9 +340,13 @@ type Bot struct {
 	IsMaster       bool   `gorm:"not null;default:false"    json:"isMaster"`
 	// DisabledByBan marks a bot that was active until its owner was banned,
 	// so unban can restore exactly those bots.
-	DisabledByBan bool      `gorm:"not null;default:false" json:"-"`
-	CreatedAt     time.Time `gorm:"not null"               json:"createdAt"`
-	UpdatedAt     time.Time `gorm:"not null"               json:"updatedAt"`
+	DisabledByBan bool `gorm:"not null;default:false" json:"-"`
+	// DeletedAt marks a bot removed by its owner. The row stays so the bot's
+	// chats and message history keep a valid author, but the bot disappears
+	// from listings, search and the Bot API.
+	DeletedAt *time.Time `gorm:"index"    json:"-"`
+	CreatedAt time.Time  `gorm:"not null" json:"createdAt"`
+	UpdatedAt time.Time  `gorm:"not null" json:"updatedAt"`
 }
 
 type BotChat struct {

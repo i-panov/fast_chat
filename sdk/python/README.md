@@ -17,6 +17,7 @@ for update in bot.get_updates():
 ## Methods
 
 - `get_me()`
+- `set_display_name(name)` — rename the bot (1–64 characters)
 - `get_updates(offset=0, limit=100, timeout=25)`
 - `send_message(chat_id, text, reply_markup=...)`
 - `edit_message_text(chat_id, message_id, text, reply_markup=...)`

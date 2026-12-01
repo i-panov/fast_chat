@@ -49,7 +49,14 @@ In Fast Chat, open `@root_bot` and send `/newbot`, or use
 ```bash
 export FASTCHAT_BOT_TOKEN="fcb_..."
 export FASTCHAT_BOT_BASE_URL="https://chat.example.com"
+export FASTCHAT_BOT_DISPLAY_NAME="Hermes"
 ```
+
+`FASTCHAT_BOT_DISPLAY_NAME` is optional. When set, the adapter renames the bot
+on connect if the configured name differs from `getMe().display_name`. Renaming
+is a configuration change, not a runtime command: edit the value, then restart
+the gateway. A failed rename is logged as a warning and does not prevent the
+bot from connecting.
 
 Or in `~/.hermes/config.yaml`:
 
@@ -61,6 +68,7 @@ gateway:
       extra:
         token: "fcb_..."
         base_url: "https://chat.example.com"
+        display_name: "Hermes"
 ```
 
 Optional access control:
@@ -84,6 +92,7 @@ hermes gateway
 - text messages in both directions;
 - typing indicators (`send_chat_action`);
 - chat lookup;
+- optional rename on connect from `FASTCHAT_BOT_DISPLAY_NAME`;
 - incoming files are downloaded to temporary local paths and exposed to Hermes
   as `media_urls` / `media_types`; image/video/audio/document message types are
   preserved;

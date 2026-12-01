@@ -20,6 +20,7 @@ import (
 	"fast_chat/federation"
 	"fast_chat/internal/filestage"
 	"fast_chat/service"
+	"fast_chat/sse"
 	"fast_chat/store"
 )
 
@@ -27,6 +28,7 @@ import (
 type domainTestServer struct {
 	Handler   http.Handler
 	Store     *store.Store
+	Hub       *sse.Hub
 	Cfg       *config.Config
 	Fed       *federation.Manager
 	Transport *Transport
@@ -63,7 +65,7 @@ func newDomainTestServer(t *testing.T) *domainTestServer {
 		Commit:        "test-commit",
 	})
 
-	return &domainTestServer{Handler: transport.Handler(), Store: st, Cfg: cfg, Fed: fm, Transport: transport, Svc: svc}
+	return &domainTestServer{Handler: transport.Handler(), Store: st, Hub: hub, Cfg: cfg, Fed: fm, Transport: transport, Svc: svc}
 }
 
 // bearerReq builds an authenticated JSON request.
