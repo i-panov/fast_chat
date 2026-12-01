@@ -156,9 +156,9 @@ describe("message bubble", () => {
 	it("renders the author, text and message id", () => {
 		renderBubble(bubbleProps({ isOwn: false, showAuthorNick: true }));
 
-		expect(document.body.textContent).toContain("@alice");
+		expect(document.body.textContent).toContain("alice");
+		expect(document.body.textContent).not.toContain("@alice");
 		expect(screen.getByText("hello")).toBeTruthy();
-		expect(document.body.textContent).toContain("@alice");
 		expect(document.querySelector('[data-message-id="m1"]')).toBeTruthy();
 	});
 

@@ -31,6 +31,8 @@ func newFedTestService(t *testing.T) *Service {
 		&model.DeletedChat{}, &model.PushSubscription{}, &model.FederationOp{}, &model.FederationCursor{},
 		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
 		&model.AdminAuditLog{},
+		// SearchUsers excludes soft-deleted bots with a subquery on bots.
+		&model.Bot{},
 	); err != nil {
 		t.Fatal(err)
 	}

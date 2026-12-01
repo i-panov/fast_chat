@@ -1,11 +1,11 @@
 ---
 title: Bots (root bot and external bots)
 category: Modules
-summary: Бот-платформа fast_chat — root-бот с миграцией имени, bot-чаты 1-1, presence по Bot API, E2EE-вложения и федеративные бот-чаты.
+summary: Бот-платформа fast_chat — root-бот как единственный интерфейс управления, soft delete, смена display name, bot-чаты 1-1, presence по Bot API и федеративные бот-чаты.
 tags: [module, bots, bot-api, root-bot, federation]
 sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md, raw/backend-service-bots-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Bots (root bot and external bots)
@@ -30,6 +30,19 @@ Root-бот живёт под именем `root_bot` / «Root Bot» и заво
 
 Root-бот отвечает по-английски, показывает inline-кнопки Create a bot / My bots /
 Help, обрабатывает callbacks локально, без очереди, и имеет контекстный Cancel.[^3]
+
+## Management through the root bot
+
+Отдельного раздела «Боты» в интерфейсе нет: владелец управляет ботами в чате
+root-бота. `/mybots` и кнопка «My bots» показывают список кнопками, карточка бота
+даёт «New token» и «Delete bot»; карточки редактируются на месте. Новый токен
+отзывает старый, а сообщение с токеном через минуту не удаляется, а заменяется
+заглушкой — токен стирается, след остаётся. `setDisplayName` позволяет боту
+задавать отображаемое имя при подключении; username неизменяем. Удаление —
+soft delete: профиль и токен скрываются из списка, поиска и Bot API, а чаты и
+история остаются.[^12] Удалённый бот оставляет чат доступным только для чтения:
+отправка и нажатия кнопок получают 403, квота не освобождается, а удаление
+пишется в audit.[^13]
 
 ## Presence
 
@@ -88,3 +101,5 @@ Bot-чаты — это чаты 1-1 с ботом: в шапке показыв
 [^9]: raw/backend-service-bots-2026-11-30.go §ParseBotUsername L74-88 — "_bot" и "len(username) < 6"
 [^10]: raw/backend-service-bots-2026-11-30.go §newBotToken L95-102 — "return plain, hashBotToken(plain), plain[:12]"
 [^11]: raw/backend-service-bots-2026-11-30.go §GetBotByToken L178-182 — "// A banned owner must not regain Bot API access just because an admin" ... "if owner, ok := s.store.GetUserByID(ctx, bot.OwnerID); !ok || owner.Banned {"
+[^12]: raw/bots-profile-2026-12-01.md §Root bot menu L34-42 — "`/mybots` … one inline button per bot … `New token` … `Delete bot` … Owner-facing enable/disable was removed"; §One-time token L26-32 — "replaces the message text with `rootTokenExpiredText`"; §Bot profile and display name L11-24 — "soft-deleted bot … invisible … username is never changed"
+[^13]: raw/bots-profile-2026-12-01b.md §Soft-deleted bot L11-22 — "the chat keeps the history but is read-only … `CountBotsByOwner` counts soft-deleted rows too … writes a `bot.deleted` audit entry"

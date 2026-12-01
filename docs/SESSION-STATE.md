@@ -3,7 +3,7 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-11-27 (исправление всех findings read-only ревью: 23 модуля).
+- Обновлено: 2026-12-01 (боты: root-меню, soft delete, display name; профиль и SSE).
 - База: `master` @ `e3893cf` (композер, тексты, локализация).
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
@@ -30,6 +30,73 @@
   `git show :./<path>`, без `uv`); детали — в `docs/wiki/SCHEMA.md`,
   раздел Pre-commit Gate. При повторном копировании из скилла эти правки
   нужно вернуть.
+
+## Текущая сессия: отображение сообщений на мобильных
+
+Цель: убрать обрезку текста в пузырях на Android Chrome и расширить пузырь.
+
+Причина обрезки: `CodeBlock` рендерил `<pre>` без ограничения ширины; `<pre>` не
+переносится и растягивал flex-item в `MessageBody` (`min-width: auto`), а `Paper`
+с `overflow: hidden` резал весь текст — включая абзацы выше код-блока.
+
+Сделано:
+
+- `MessageBody`: flex-item и `Group` получили `minWidth: 0`, `maxWidth: 100%`,
+  `flex: 1 1 auto`.
+- `CodeBlock`: обёртка — `maxWidth: 100%`, `minWidth: 0`; `<pre>` — `maxWidth: 100%`,
+  `overflowX: auto` (длинная строка скроллится внутри блока).
+- `styles.css`: `overflow-wrap: anywhere` / `word-break: break-word` для пузырей;
+  ширина 85% на мобильных (`max-width: 600px`) и 75% на десктопе (лимит 720 px),
+  отступы строки 8 px на мобильных.
+- `.bubble-wrap` — `width: fit-content`: пузырь сжимается по содержимому
+  (короткое «Ок» — 80 px), а не занимает всю доступную ширину; текстовая
+  колонка не растягивается, поэтому время не резервирует пустую полосу справа.
+- Время/статус вынесены из flex-строки текста: текст занимает всю ширину
+  пузыря, мета идёт отдельной строкой внизу справа.
+- `CodeBlock`: кнопка копирования перенесена внутрь блока (правый верхний угол
+  поверх кода, копирует весь блок), у прокручиваемого блока справа появляется
+  градиент-подсказка; горизонтальный свайп остаётся.
+- Замеры: мобильный 390 px — `clientWidth = scrollWidth = 318`; десктоп — `720/720`.
+- Проверки: `tsc` — 0, frontend lint — 0 errors, 987 тестов, e2e 12/12.
+- Вики: `mod-frontend` + `raw/frontend-message-bubble-2026-12-01.md`.
+
+Осталось: `[manual]` проверка на реальном Android.
+
+## Текущая сессия: боты и профиль
+
+Цель: убрать дублирующий UI ботов, сделать root-бота единственным интерфейсом
+управления, добавить display name и soft delete.
+
+Сделано:
+
+- Раздел «Боты» в меню аккаунта удалён (`BotsModal`, API-обёртки `createBot`/
+  `listBots`/`rotateBotToken`, ключи `bots.*`). Management API `/api/bots`
+  остаётся (create/list/rotate/delete) с лимитом 10/мин и тестом ownership.
+- Root-бот: `/mybots` — список кнопками; карточка бота — `New token`, `Delete bot`,
+  `Back`; карточки редактируются на месте. Owner-facing enable/disable убран
+  (`SetBotEnabled`, `/revoke`, `/disable`, `/enable`); админский `SetBotActive`
+  и бан владельца остались.
+- Токен: новый отзывает старый; сообщение с токеном через минуту не удаляется,
+  а заменяется заглушкой «The copy window has expired…» (`message_updated`).
+- Создание бота: без вопроса о display name (`/newbot` спрашивает только
+  username); бот задаёт имя сам через `POST /api/bot-api/setDisplayName`.
+- SDK: `set_display_name` (Python) / `setDisplayName` (TS) + тесты; Hermes-плагин
+  получил `FASTCHAT_BOT_DISPLAY_NAME` и best-effort переименование при коннекте.
+- Профиль: `PATCH /api/users/me` (1..64 руны) + SSE `user_updated`; клиент
+  обновляет участников чатов, подпись автора в группах — display name из
+  участников (fallback `fromNick`), в 1-1 подписи нет.
+- Soft delete: `Bot.DeletedAt`; удалённый бот скрыт из списка/поиска/Bot API,
+  чаты и история остаются; `DELETE /api/bots/{username}` и `/delete`.
+- После независимого ревью (0 Critical / 6 Important / 11 Minor): чат удалённого
+  бота стал read-only (отправка и callbacks → 403), квота считает tombstones,
+  удаление пишется в audit `bot.deleted`; display name выводится без `@`,
+  control/bidi-символы отклоняются; no-op переименования без SSE и лимитер
+  10/мин на `PATCH /api/users/me`; `online` в `user_updated` — фактический;
+  заглушка токена больше не обещает физическое стирание. M10 (raw freshness)
+  отложен: скрипт report-only и не подключён к CI/хукам.
+
+Проверки: backend `go test -race ./...` — все пакеты ok, lint 0; frontend
+`tsc` 0, **1004 теста**, lint 0 errors; SDK Python 17, TS 14; e2e — 13/13.
 
 ## Текущая сессия: исправление findings ревью (не закоммичено)
 

@@ -68,6 +68,51 @@ func TestBotStoreLifecycle(t *testing.T) {
 	}
 }
 
+// A soft-deleted bot disappears from the admin list and from search, but keeps
+// its quota slot. The history needs the users row, moderation needs the audit
+// entry, not the profile.
+func TestSoftDeletedBotIsHiddenFromAdminAndSearch(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	owner := createTestUser(t, s, "alice")
+	botUser := createTestUser(t, s, "hidden_bot")
+	botUser.IsBot = true
+	if err := s.DB().Model(&model.User{}).Where("id = ?", botUser.ID).Update("is_bot", true).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	bot := &model.Bot{
+		UserID: botUser.ID, OwnerID: owner.ID,
+		TokenHash: "hash-hidden", TokenPrefix: "fcb_h",
+		EncryptionMode: "server", IsActive: true, CreatedAt: time.Now().UTC(),
+	}
+	if err := s.CreateBot(ctx, bot, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if bots, err := s.AdminListBots(ctx); err != nil || len(bots) != 1 {
+		t.Fatalf("admin list before delete = %+v err=%v", bots, err)
+	}
+	if found := s.SearchUsers(ctx, "hidden_bot", owner.ID); len(found) != 1 {
+		t.Fatalf("search before delete = %+v", found)
+	}
+
+	if err := s.SoftDeleteBot(ctx, botUser.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if bots, err := s.AdminListBots(ctx); err != nil || len(bots) != 0 {
+		t.Fatalf("admin list after delete = %+v err=%v", bots, err)
+	}
+	if found := s.SearchUsers(ctx, "hidden_bot", owner.ID); len(found) != 0 {
+		t.Fatalf("a deleted bot is searchable: %+v", found)
+	}
+	if got := s.CountBotsByOwner(ctx, owner.ID); got != 1 {
+		t.Fatalf("quota count after delete = %d, want the slot kept", got)
+	}
+}
+
 // An explicit state change supersedes the ban marker. Otherwise an unban
 // later resurrects a bot that an admin had just switched off.
 func TestSetBotActiveClearsTheBanMarker(t *testing.T) {

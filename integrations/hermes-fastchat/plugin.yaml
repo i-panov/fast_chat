@@ -16,6 +16,9 @@ optional_env:
   - name: FASTCHAT_BOT_BASE_URL
     description: "Fast Chat server URL"
     password: false
+  - name: FASTCHAT_BOT_DISPLAY_NAME
+    description: "Display name the bot reports on connect"
+    password: false
 capabilities: []
 provides_hooks: []
 provides_tools:

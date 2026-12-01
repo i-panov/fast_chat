@@ -387,3 +387,85 @@ test("the login card stays reachable on a short screen", async ({
 		await context.close();
 	}
 });
+
+test("a long code line scrolls inside the message instead of clipping it", async ({
+	browser,
+	request,
+}) => {
+	const suffix = Date.now().toString(36);
+	const alice = await register(
+		request,
+		`clip-a-${suffix}@e2e.local`,
+		`ca${suffix}`.slice(0, 20),
+	);
+	const bob = await register(
+		request,
+		`clip-b-${suffix}@e2e.local`,
+		`cb${suffix}`.slice(0, 20),
+	);
+
+	const chatResponse = await request.post("/api/chats", {
+		headers: { Authorization: `Bearer ${alice.token}` },
+		data: { type: "private", withUserId: bob.user.id },
+	});
+	expect(chatResponse.ok()).toBeTruthy();
+	const { chat } = (await chatResponse.json()) as { chat: { id: string } };
+
+	const longLine =
+		"Сахар — ПЕРВЫЙ ингредиент, патока — второй по сладости, хром 10 мкг на подушечку, очень длинная строка без переносов";
+	const messageText = [
+		"Не покупай. Это не жиросжигатель, это конфета с пиаром.",
+		"",
+		"Разбор по составу прямо с упаковки:",
+		"",
+		"```",
+		longLine,
+		"```",
+		"",
+		"Хром — единственное, что тут теоретически работает.",
+	].join("\n");
+	const sent = await request.post(`/api/chats/${chat.id}/messages`, {
+		headers: { Authorization: `Bearer ${alice.token}` },
+		data: { id: `clip-${suffix}`, text: messageText },
+	});
+	expect(sent.ok()).toBeTruthy();
+
+	const { page, close } = await openAs(browser, alice);
+
+	try {
+		const createKey = page.getByRole("button", { name: "Create new key" });
+		await expect(createKey).toBeVisible({ timeout: 15_000 });
+		await createKey.click();
+		await completeBackupGate(page);
+
+		const row = page.getByText(`${bob.user.nick}`, { exact: false }).first();
+		await expect(row).toBeVisible({ timeout: 15_000 });
+		await row.click();
+
+		const bubble = page.locator(`[data-message-id="clip-${suffix}"]`);
+		await expect(bubble).toBeVisible({ timeout: 20_000 });
+
+		// The <pre> used to widen the whole flex container, so the Paper's
+		// overflow clipped every line — including the paragraphs above the
+		// code block. The message itself must fit; only the code scrolls.
+		const bubbleSize = await bubble.evaluate((element) => ({
+			client: element.clientWidth,
+			scroll: element.scrollWidth,
+		}));
+		expect(bubbleSize.scroll).toBeLessThanOrEqual(bubbleSize.client + 1);
+
+		const pre = bubble.locator("pre");
+		await expect(pre).toBeVisible();
+		const preSize = await pre.evaluate((element) => ({
+			client: element.clientWidth,
+			scroll: element.scrollWidth,
+		}));
+		expect(preSize.scroll).toBeGreaterThan(preSize.client);
+
+		await expect(
+			bubble.getByRole("button", { name: "Copy code" }),
+		).toBeVisible();
+	} finally {
+		await close();
+	}
+});
