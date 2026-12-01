@@ -5,7 +5,7 @@ summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очер
 tags: [module, frontend, react, pwa, indexeddb]
 sources: [raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-01
 ---
 
 # Frontend (React SPA)
@@ -33,6 +33,11 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
   выход на всех устройствах.[^7]
 - **Медиа и сообщения:** реакции (эмодзи с агрегатом), голосовые до 5 минут через
   `MediaRecorder`, закреплённые сообщения в шапке чата.[^8]
+- **Отображение сообщений:** пузырь сжимается по содержимому и занимает до 85%
+  ширины на мобильных и до 75% (лимит 720 px) на десктопе; длинные слова
+  переносятся, текст занимает всю ширину, время/статус идут отдельной строкой
+  внизу справа. Код-блок прокручивается горизонтально внутри пузыря (справа —
+  градиент-подсказка), кнопка копирования находится внутри блока.[^15]
 - **Приватность:** блокировка пользователя скрывает его из поиска и запрещает
   новые личные чаты, сообщения и звонки; список блокировок — в меню аккаунта.[^9]
 - **Пересылка:** текст и вложения расшифровываются на клиенте и заново шифруются
@@ -74,3 +79,5 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 [^11]: raw/readme-2026-11-30.md §Сессии L115 — "Файловый кэш: до 200 записей и 200 МБ, LRU по последнему доступу"
 [^12]: raw/readme-2026-11-30.md §PWA L365-367 — "Отправка через outbox", "Можно отменить отправку (cancel-send)", "Авто-повтор неудачных отправок при реконнекте."
 [^13]: raw/readme-2026-11-30.md §Сборка и линт [synthesis] L505-514 — блок команд перечисляет цели `make build`/`lint`/`test`/`frontend:e2e`/`frontend:e2e:federated`/`coverage`/`dead-code`/`frontend:size`
+[^14]: raw/frontend-message-bubble-2026-12-01.md §Bubble layout L9-27 — "max-width: min(75%, 720px)" и `@media (max-width: 600px) { max-width: 85% }`; §Why code blocks used to clip the whole message L29-45 — "<pre> does not wrap… stretched the flex item… the Paper's overflow: hidden clipped every line"
+[^15]: raw/frontend-message-bubble-2026-12-01b.md §Bubble width L11-25 — "width: fit-content… max-width: min(75%, 720px)… 85%"; §Time and status L27-33 — "the meta on its own line below, aligned right"; §Code blocks L35-45 — "the copy button sits inside the block in the top-right corner… a right-edge gradient appears while the block can still be scrolled"
