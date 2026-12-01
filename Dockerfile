@@ -16,7 +16,7 @@ COPY sdk/typescript ./sdk/typescript
 WORKDIR /src/frontend
 RUN npm run build
 
-FROM golang:1.26.11-bookworm AS api
+FROM golang:1.27.4-bookworm AS api
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
