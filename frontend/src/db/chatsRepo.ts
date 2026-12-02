@@ -1,5 +1,5 @@
 import type { Chat } from "../types/api.ts";
-import { compareByCreatedAt } from "../utils/ordering.ts";
+import { compareChats } from "../utils/chat.ts";
 import { getDB } from "./init.ts";
 import { releaseLocalFileUrls } from "./localFileUrls.ts";
 import { notify } from "./notify.ts";
@@ -18,11 +18,7 @@ export const chatsRepo = {
 		const db = await getDB();
 		const all = await db.getAll("chats");
 
-		return all.sort((a, b) => {
-			if (a.type === "self" && b.type !== "self") return -1;
-			if (b.type === "self" && a.type !== "self") return 1;
-			return compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id);
-		});
+		return all.sort(compareChats);
 	},
 
 	async getById(id: string): Promise<StoredChat | undefined> {
@@ -43,6 +39,20 @@ export const chatsRepo = {
 		const stamped = chats.map(stamp);
 		await Promise.all(stamped.map((c) => tx.store.put(c)));
 		await tx.done;
+		notify();
+	},
+
+	// setPinnedAt touches only the pin so a concurrent sync that refreshed
+	// the preview and the unread badge is not reverted by an optimistic pin.
+	async setPinnedAt(id: string, pinnedAt: string | null): Promise<void> {
+		const db = await getDB();
+		const existing = await db.get("chats", id);
+		if (existing === undefined) return;
+		await db.put("chats", {
+			...existing,
+			pinnedAt,
+			_updatedAt: new Date().toISOString(),
+		});
 		notify();
 	},
 

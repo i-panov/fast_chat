@@ -273,6 +273,18 @@ export function deleteChat(token: string, chatId: string) {
 	});
 }
 
+export function pinChat(token: string, chatId: string) {
+	return request<{ status: "pinned" }>(`/api/chats/${chatId}/pin`, token, {
+		method: "PUT",
+	});
+}
+
+export function unpinChat(token: string, chatId: string) {
+	return request<{ status: "unpinned" }>(`/api/chats/${chatId}/pin`, token, {
+		method: "DELETE",
+	});
+}
+
 export function addChatMember(token: string, chatId: string, userId: string) {
 	return request<{ chat: Chat }>(`/api/chats/${chatId}/members`, token, {
 		method: "POST",

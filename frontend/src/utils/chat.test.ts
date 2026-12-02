@@ -9,6 +9,7 @@ vi.mock("../i18n.ts", () => ({
 				"date.yesterday": "Yesterday",
 				"chat.unknownUser": "Unknown",
 				"chat.groupFallback": "Group",
+				"chat.yesterday": "Yesterday",
 			};
 			return map[key] ?? key;
 		},
@@ -23,6 +24,8 @@ const {
 	chatFromPath,
 	privateChatRef,
 	formatCoords,
+	formatChatTime,
+	compareChats,
 	openStreetMapURL,
 } = await import("./chat.ts");
 
@@ -214,5 +217,120 @@ describe("chat paths", () => {
 		const self: Chat = { ...privateChat, id: "s:1", type: "self" };
 		expect(chatFromPath("/group/g%3A1", [group], "alice")).toBe(group);
 		expect(chatFromPath("/favorite", [self], "alice")).toBe(self);
+	});
+});
+
+describe("formatChatTime", () => {
+	const now = new Date(2026, 11, 2, 15, 30);
+	const iso = (
+		year: number,
+		month: number,
+		day: number,
+		hours = 12,
+		minutes = 0,
+	) => new Date(year, month, day, hours, minutes).toISOString();
+
+	it("shows the clock time for today", () => {
+		expect(formatChatTime(iso(2026, 11, 2, 9, 5), "ru", now)).toBe("09:05");
+	});
+
+	it("shows yesterday as a word", () => {
+		expect(formatChatTime(iso(2026, 11, 1, 23, 59), "ru", now)).toBe(
+			"Yesterday",
+		);
+	});
+
+	it("shows a short weekday within the last six days", () => {
+		const expected = new Intl.DateTimeFormat("ru", {
+			weekday: "short",
+		}).format(new Date(2026, 10, 28));
+		expect(formatChatTime(iso(2026, 10, 28), "ru", now)).toBe(expected);
+	});
+
+	it("still shows a weekday on the sixth day", () => {
+		const expected = new Intl.DateTimeFormat("en", {
+			weekday: "short",
+		}).format(new Date(2026, 10, 26));
+		expect(formatChatTime(iso(2026, 10, 26), "en", now)).toBe(expected);
+	});
+
+	it("shows dd.MM for an older date of this year", () => {
+		expect(formatChatTime(iso(2026, 10, 25), "ru", now)).toBe("25.11");
+	});
+
+	it("adds the year for a date of another year", () => {
+		expect(formatChatTime(iso(2025, 11, 30), "ru", now)).toBe("30.12.2025");
+	});
+
+	it("keeps an unparsable value as is", () => {
+		expect(formatChatTime("not-a-date", "ru", now)).toBe("not-a-date");
+	});
+});
+
+describe("compareChats", () => {
+	const base: Chat = {
+		id: "chat",
+		type: "private",
+		name: "",
+		ownerId: "alice:test",
+		members: [],
+		createdAt: "2026-01-01T00:00:00Z",
+	};
+
+	it("puts the most recently pinned chat first", () => {
+		const older = { ...base, id: "older", pinnedAt: "2026-02-01T00:00:00Z" };
+		const newer = { ...base, id: "newer", pinnedAt: "2026-02-02T00:00:00Z" };
+		expect([older, newer].sort(compareChats).map((c) => c.id)).toEqual([
+			"newer",
+			"older",
+		]);
+	});
+
+	it("sorts unpinned chats by the last message", () => {
+		const older = {
+			...base,
+			id: "older",
+			lastMessage: {
+				id: "m1",
+				fromId: "bob",
+				createdAt: "2026-01-02T00:00:00Z",
+				encrypted: false,
+				kind: "text" as const,
+			},
+		};
+		const newer = {
+			...base,
+			id: "newer",
+			lastMessage: {
+				id: "m2",
+				fromId: "bob",
+				createdAt: "2026-01-03T00:00:00Z",
+				encrypted: false,
+				kind: "text" as const,
+			},
+		};
+		expect([older, newer].sort(compareChats).map((c) => c.id)).toEqual([
+			"newer",
+			"older",
+		]);
+	});
+
+	it("puts a pinned chat above a chat with a newer message", () => {
+		const pinned = { ...base, id: "pinned", pinnedAt: "2026-02-01T00:00:00Z" };
+		const active = {
+			...base,
+			id: "active",
+			lastMessage: {
+				id: "m1",
+				fromId: "bob",
+				createdAt: "2026-03-01T00:00:00Z",
+				encrypted: false,
+				kind: "text" as const,
+			},
+		};
+		expect([active, pinned].sort(compareChats).map((c) => c.id)).toEqual([
+			"pinned",
+			"active",
+		]);
 	});
 });

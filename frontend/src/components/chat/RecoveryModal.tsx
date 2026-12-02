@@ -6,6 +6,7 @@ import {
 	Stack,
 	Text,
 } from "@mantine/core";
+import { useMediaQuery } from "@mantine/hooks";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { E2EBackupError } from "../../e2ee/backup.ts";
@@ -34,6 +35,9 @@ interface Props {
 // eslint-disable-next-line max-lines-per-function -- recovery, passkey and the destructive "start fresh" path share one decision surface.
 export function RecoveryModal({ activeToken }: Props) {
 	const { t } = useTranslation();
+	// Three buttons do not fit one row on a phone: their labels do not wrap,
+	// so the row used to clip "Later"/"Start fresh"/"Recover".
+	const isMobile = useMediaQuery("(max-width: 48em)") === true;
 	const [open, setOpen] = useState(false);
 	const [token, setToken] = useState<string | null>(null);
 	const [password, setPassword] = useState("");
@@ -181,6 +185,7 @@ export function RecoveryModal({ activeToken }: Props) {
 			onClose={() => {}}
 			title={t("backup.recoveryTitle")}
 			size="sm"
+			fullScreen={isMobile}
 			closeOnEscape={false}
 			withCloseButton={false}
 			closeOnClickOutside={false}
@@ -231,11 +236,17 @@ export function RecoveryModal({ activeToken }: Props) {
 				)}
 
 				<div
-					style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}
+					style={{
+						display: "flex",
+						flexDirection: isMobile ? "column-reverse" : "row",
+						justifyContent: "flex-end",
+						gap: "8px",
+					}}
 				>
 					<Button
 						variant="subtle"
 						disabled={loading}
+						fullWidth={isMobile}
 						onClick={() => setOpen(false)}
 					>
 						{t("backup.recoveryLater")}
@@ -244,6 +255,7 @@ export function RecoveryModal({ activeToken }: Props) {
 						variant="default"
 						loading={working === "decline"}
 						disabled={loading}
+						fullWidth={isMobile}
 						onClick={() => {
 							void handleDecline();
 						}}
@@ -253,6 +265,7 @@ export function RecoveryModal({ activeToken }: Props) {
 					<Button
 						loading={working === "recover"}
 						disabled={password === "" || loading}
+						fullWidth={isMobile}
 						onClick={() => {
 							void handleRecover();
 						}}

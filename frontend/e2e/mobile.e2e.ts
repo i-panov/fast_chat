@@ -115,6 +115,19 @@ const TWO_SELECTED_RE = /2 selected/;
 const COMPOSER_PLACEHOLDER_RE = /Type a message|Напишите/;
 const SEND_BUTTON_RE = /^(Send|Отправить)$/;
 
+// A phone row is tall enough to tap comfortably.
+async function expectTallRow(page: Page, nick: string): Promise<void> {
+	const row = page.getByRole("button", { name: new RegExp(nick) }).first();
+	const rowBox = await row.boundingBox();
+	expect(rowBox?.height ?? 0).toBeGreaterThan(70);
+}
+
+async function rowTop(page: Page, nick: string): Promise<number> {
+	const row = page.getByRole("button", { name: new RegExp(nick) }).first();
+	const box = await row.boundingBox();
+	return box?.y ?? Number.POSITIVE_INFINITY;
+}
+
 test("a phone shows the list and the chat one at a time", async ({
 	browser,
 	request,
@@ -161,6 +174,8 @@ test("a phone shows the list and the chat one at a time", async ({
 		// an empty chat pane.
 		const row = page.getByText(`${bob.user.nick}`, { exact: false }).first();
 		await expect(row).toBeVisible({ timeout: 15_000 });
+		await expectTallRow(page, bob.user.nick);
+
 		const search = page.getByPlaceholder(SEARCH_PLACEHOLDER_RE);
 		await expect(search).toBeVisible();
 
@@ -465,6 +480,114 @@ test("a long code line scrolls inside the message instead of clipping it", async
 		await expect(
 			bubble.getByRole("button", { name: "Copy code" }),
 		).toBeVisible();
+	} finally {
+		await close();
+	}
+});
+
+test("pins a chat to the top and unpins it back", async ({
+	browser,
+	request,
+}) => {
+	const suffix = Date.now().toString(36);
+	const alice = await register(
+		request,
+		`pin-a-${suffix}@e2e.local`,
+		`pa${suffix}`.slice(0, 20),
+	);
+	const bob = await register(
+		request,
+		`pin-b-${suffix}@e2e.local`,
+		`pb${suffix}`.slice(0, 20),
+	);
+	const carol = await register(
+		request,
+		`pin-c-${suffix}@e2e.local`,
+		`pc${suffix}`.slice(0, 20),
+	);
+
+	const bobChatResponse = await request.post("/api/chats", {
+		headers: { Authorization: `Bearer ${alice.token}` },
+		data: { type: "private", withUserId: bob.user.id },
+	});
+	expect(bobChatResponse.ok()).toBeTruthy();
+	const bobChat = (await bobChatResponse.json()) as { chat: { id: string } };
+	await request.post(`/api/chats/${bobChat.chat.id}/messages`, {
+		headers: { Authorization: `Bearer ${alice.token}` },
+		data: { id: `pin-${suffix}-bob`, text: "Older chat" },
+	});
+
+	// The second chat must be the newest one before pinning: give the server
+	// clocks a moment so the sort is unambiguous.
+	await new Promise((resolve) => setTimeout(resolve, 1100));
+	const carolChatResponse = await request.post("/api/chats", {
+		headers: { Authorization: `Bearer ${alice.token}` },
+		data: { type: "private", withUserId: carol.user.id },
+	});
+	expect(carolChatResponse.ok()).toBeTruthy();
+	const carolChat = (await carolChatResponse.json()) as {
+		chat: { id: string };
+	};
+	await request.post(`/api/chats/${carolChat.chat.id}/messages`, {
+		headers: { Authorization: `Bearer ${alice.token}` },
+		data: { id: `pin-${suffix}-carol`, text: "Newer chat" },
+	});
+
+	const { page, close } = await openAs(browser, alice);
+
+	try {
+		const createKey = page.getByRole("button", { name: "Create new key" });
+		await expect(createKey).toBeVisible({ timeout: 15_000 });
+		await createKey.click();
+		await completeBackupGate(page);
+
+		const bobRow = page
+			.getByRole("button", { name: new RegExp(bob.user.nick) })
+			.first();
+		const carolRow = page
+			.getByRole("button", { name: new RegExp(carol.user.nick) })
+			.first();
+		await expect(bobRow).toBeVisible({ timeout: 15_000 });
+		await expect(carolRow).toBeVisible({ timeout: 15_000 });
+		await expect
+			.poll(
+				async () =>
+					(await rowTop(page, bob.user.nick)) <
+					(await rowTop(page, carol.user.nick)),
+			)
+			.toBe(false);
+
+		const pinned = await request.put(`/api/chats/${bobChat.chat.id}/pin`, {
+			headers: { Authorization: `Bearer ${alice.token}` },
+		});
+		expect(pinned.ok()).toBeTruthy();
+		await page.reload();
+
+		await expect(bobRow).toBeVisible({ timeout: 15_000 });
+		await expect
+			.poll(
+				async () =>
+					(await rowTop(page, bob.user.nick)) <
+					(await rowTop(page, carol.user.nick)),
+			)
+			.toBe(true);
+		await expect(bobRow.getByTestId("chat-pin-icon")).toBeVisible();
+
+		const unpinned = await request.delete(`/api/chats/${bobChat.chat.id}/pin`, {
+			headers: { Authorization: `Bearer ${alice.token}` },
+		});
+		expect(unpinned.ok()).toBeTruthy();
+		await page.reload();
+
+		await expect(bobRow).toBeVisible({ timeout: 15_000 });
+		await expect
+			.poll(
+				async () =>
+					(await rowTop(page, bob.user.nick)) <
+					(await rowTop(page, carol.user.nick)),
+			)
+			.toBe(false);
+		await expect(bobRow.getByTestId("chat-pin-icon")).toHaveCount(0);
 	} finally {
 		await close();
 	}

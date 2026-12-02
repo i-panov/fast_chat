@@ -109,6 +109,77 @@ export function formatTime(isoStr: string, locale?: string): string {
 	});
 }
 
+function pad2(value: number): string {
+	return String(value).padStart(2, "0");
+}
+
+function startOfDay(date: Date): number {
+	return new Date(
+		date.getFullYear(),
+		date.getMonth(),
+		date.getDate(),
+	).getTime();
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// formatChatTime is the compact timestamp of a chat row. Today is the clock
+// time, yesterday is a word, the last week is a weekday and older dates are
+// numeric. The year appears only when it differs from the current one.
+export function formatChatTime(
+	isoStr: string,
+	locale?: string,
+	now: Date = new Date(),
+): string {
+	const date = new Date(isoStr);
+	if (Number.isNaN(date.getTime())) return isoStr;
+
+	const loc = locale ?? getCurrentLocale();
+	const dayDiff = Math.round((startOfDay(now) - startOfDay(date)) / DAY_MS);
+
+	if (dayDiff <= 0) {
+		return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+	}
+	if (dayDiff === 1) {
+		return i18n.t("chat.yesterday");
+	}
+	if (dayDiff <= 6) {
+		return new Intl.DateTimeFormat(loc, { weekday: "short" }).format(date);
+	}
+
+	const day = `${pad2(date.getDate())}.${pad2(date.getMonth() + 1)}`;
+	return date.getFullYear() === now.getFullYear()
+		? day
+		: `${day}.${date.getFullYear()}`;
+}
+
+function timeOf(value: string | undefined): number {
+	if (value === undefined) return 0;
+	const parsed = Date.parse(value);
+	return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+// compareChats orders the list the way a messenger does: pinned chats first
+// (the most recently pinned on top), then by the last activity of the chat.
+// The self chat gets no special place: it is pinned or sorted like any other.
+export function compareChats(a: Chat, b: Chat): number {
+	const aPinnedAt = timeOf(a.pinnedAt ?? undefined);
+	const bPinnedAt = timeOf(b.pinnedAt ?? undefined);
+	const aPinned = aPinnedAt > 0;
+	const bPinned = bPinnedAt > 0;
+
+	if (aPinned !== bPinned) return aPinned ? -1 : 1;
+	if (aPinned && bPinned && aPinnedAt !== bPinnedAt) {
+		return bPinnedAt - aPinnedAt;
+	}
+
+	const aActivity = timeOf(a.lastMessage?.createdAt ?? a.createdAt);
+	const bActivity = timeOf(b.lastMessage?.createdAt ?? b.createdAt);
+	if (aActivity !== bActivity) return bActivity - aActivity;
+
+	return a.id.localeCompare(b.id);
+}
+
 // formatDateTime is for timestamps that show both parts (sessions, admin
 // audit). It follows the interface language, not the OS locale.
 export function formatDateTime(isoStr: string, locale?: string): string {

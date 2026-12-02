@@ -16,25 +16,70 @@ function chat(id: string, type: Chat["type"], createdAt: string): Chat {
 	};
 }
 
+function lastMessage(createdAt: string): Chat["lastMessage"] {
+	return {
+		id: `m-${createdAt}`,
+		fromId: "bob:test",
+		createdAt,
+		encrypted: false,
+		kind: "text",
+		text: "hi",
+	};
+}
+
 beforeEach(() => {
 	setActiveAccountKey("alice:test");
 });
 
 describe("chatsRepo", () => {
-	it("sorts self chats first, then by date", async () => {
+	it("sorts pinned chats first, then by the last activity", async () => {
 		await chatsRepo.upsertMany([
-			chat("g2", "group", "2026-01-03T00:00:00Z"),
-			chat("g1", "group", "2026-01-02T00:00:00Z"),
-			chat("self", "self", "2026-01-01T00:00:00Z"),
+			{
+				...chat("g2", "group", "2026-01-03T00:00:00Z"),
+				lastMessage: lastMessage("2026-01-05T00:00:00Z"),
+			},
+			{
+				...chat("g1", "group", "2026-01-02T00:00:00Z"),
+				lastMessage: lastMessage("2026-01-10T00:00:00Z"),
+			},
+			{
+				...chat("self", "self", "2026-01-01T00:00:00Z"),
+				lastMessage: lastMessage("2026-01-12T00:00:00Z"),
+			},
+			{
+				...chat("old", "group", "2026-01-01T00:00:00Z"),
+				lastMessage: lastMessage("2026-01-02T00:00:00Z"),
+				pinnedAt: "2026-02-01T00:00:00Z",
+			},
 		]);
 
 		expect((await chatsRepo.getAll()).map((c) => c.id)).toEqual([
+			"old",
 			"self",
 			"g1",
 			"g2",
 		]);
 		expect((await chatsRepo.getById("g1"))?.name).toBe("g1");
 		expect(await chatsRepo.getById("missing")).toBeUndefined();
+	});
+
+	it("stores the preview, the unread count and the pin", async () => {
+		const message = lastMessage("2026-01-05T00:00:00Z");
+		await chatsRepo.upsert({
+			...chat("g1", "group", "2026-01-02T00:00:00Z"),
+			lastMessage: message,
+			unreadCount: 3,
+			pinnedAt: "2026-01-06T00:00:00Z",
+		});
+
+		const stored = await chatsRepo.getById("g1");
+		expect(stored?.lastMessage).toEqual(message);
+		expect(stored?.unreadCount).toBe(3);
+		expect(stored?.pinnedAt).toBe("2026-01-06T00:00:00Z");
+
+		await chatsRepo.setPinnedAt("g1", null);
+		expect((await chatsRepo.getById("g1"))?.pinnedAt).toBeNull();
+		expect((await chatsRepo.getById("g1"))?.lastMessage).toEqual(message);
 	});
 
 	it("ignores empty batches", async () => {

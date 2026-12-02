@@ -29,6 +29,27 @@ export interface MemberInfo {
 	avatarUrl?: string;
 }
 
+export type ChatLastMessageKind =
+	| "text"
+	| "photo"
+	| "video"
+	| "audio"
+	| "file"
+	| "location"
+	| "unknown";
+
+// ChatLastMessage is the preview the server puts on a chat row. The text is
+// absent for E2EE chats: the client resolves it from the local decrypted
+// history by id.
+export interface ChatLastMessage {
+	id: string;
+	fromId: string;
+	createdAt: string;
+	encrypted: boolean;
+	kind: ChatLastMessageKind;
+	text?: string;
+}
+
 export interface Chat {
 	id: string;
 	type: "private" | "group" | "self";
@@ -41,6 +62,9 @@ export interface Chat {
 	isBotChat?: boolean;
 	botEncryptionMode?: "server" | "e2ee";
 	createdAt: string;
+	lastMessage?: ChatLastMessage;
+	unreadCount?: number;
+	pinnedAt?: string | null;
 }
 
 export interface ReactionSummary {

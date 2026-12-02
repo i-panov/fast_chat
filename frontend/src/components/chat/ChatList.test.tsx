@@ -1,9 +1,11 @@
 import { MantineProvider } from "@mantine/core";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type ReactElement, useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, pinChat, unpinChat } from "../../api.ts";
 import { chatsRepo } from "../../db/chatsRepo.ts";
 import { resetAllDBs, setActiveAccountKey } from "../../db/init.ts";
+import { messagesRepo } from "../../db/messagesRepo.ts";
 import { useChatList } from "../../hooks/useChatList.ts";
 import type { Chat } from "../../types/api.ts";
 import { ChatList } from "./ChatList.tsx";
@@ -12,22 +14,39 @@ function renderChatList(ui: ReactElement) {
 	return render(<MantineProvider>{ui}</MantineProvider>);
 }
 
+vi.mock("../../api.ts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../api.ts")>();
+	return { ...actual, pinChat: vi.fn(), unpinChat: vi.fn() };
+});
+
+const STRINGS: Record<string, string> = {
+	"chat.favorites": "Избранное",
+	"chat.noChats": "Нет чатов",
+	"chat.you": "Вы",
+	"chat.pin": "Закрепить",
+	"chat.unpin": "Открепить",
+	"chat.pinned": "Закреплён",
+	"chat.pinLimitReached": "Не более 5 чатов",
+	"chat.pinFailed": "Не удалось закрепить",
+	"chat.encryptedMessage": "Зашифрованное сообщение",
+	"chat.unknownMessage": "Сообщение",
+	"chat.photo": "Фото",
+	"chat.video": "Видео",
+	"chat.audio": "Аудио",
+	"chat.file": "Файл",
+	"chat.location": "Местоположение",
+	"chat.unread": "Непрочитанные сообщения",
+};
+
 vi.mock("react-i18next", () => ({
 	useTranslation: () => ({
-		t: (key: string) =>
-			(({ "chat.noChats": "Нет чатов" }) as Record<string, string>)[key] ?? key,
+		t: (key: string) => STRINGS[key] ?? key,
 	}),
 }));
 
 vi.mock("../../i18n.ts", () => ({
 	default: {
-		t: (key: string) =>
-			(
-				({
-					"chat.favorites": "Избранное",
-					"chat.noChats": "Нет чатов",
-				}) as Record<string, string>
-			)[key] ?? key,
+		t: (key: string) => STRINGS[key] ?? key,
 	},
 	getCurrentLocale: () => "ru",
 }));
@@ -56,8 +75,8 @@ function selfChat(userId: string, nick: string): Chat {
 
 function privateChat(
 	id: string,
-	a: { id: string; nick: string },
-	b: { id: string; nick: string },
+	a: { id: string; nick: string; online?: boolean },
+	b: { id: string; nick: string; online?: boolean },
 ): Chat {
 	return {
 		id,
@@ -228,5 +247,255 @@ describe("ChatList: identity and state", () => {
 
 		expect(screen.getByText("bob · srv1")).toBeTruthy();
 		expect(screen.getByText("bob · srv2")).toBeTruthy();
+	});
+});
+
+function todayAt(hours: number, minutes: number): string {
+	const now = new Date();
+	return new Date(
+		now.getFullYear(),
+		now.getMonth(),
+		now.getDate(),
+		hours,
+		minutes,
+	).toISOString();
+}
+
+type LastMessage = NonNullable<Chat["lastMessage"]>;
+
+function lastMessage(overrides: Partial<LastMessage> = {}): LastMessage {
+	return {
+		id: "m1",
+		fromId: "bob:test",
+		createdAt: todayAt(10, 0),
+		encrypted: false,
+		kind: "text",
+		...overrides,
+	};
+}
+
+function aliceBob(extra: Partial<Chat> = {}): Chat {
+	return {
+		...privateChat(
+			"alice-bob",
+			{ id: "alice:test", nick: "alice" },
+			{ id: "bob:test", nick: "bob" },
+		),
+		...extra,
+	};
+}
+
+function renderChat(chat: Chat) {
+	return renderChatList(
+		<ChatList
+			chats={[chat]}
+			activeChatId={null}
+			userId="alice:test"
+			onSelectChat={() => {}}
+		/>,
+	);
+}
+
+describe("ChatList: Telegram-like row", () => {
+	it("shows the last message, its time and the unread badge", () => {
+		renderChat(
+			aliceBob({
+				lastMessage: lastMessage({
+					text: "Привет",
+					createdAt: todayAt(9, 5),
+				}),
+				unreadCount: 3,
+			}),
+		);
+
+		expect(screen.getByText("Привет")).toBeInTheDocument();
+		expect(screen.getByText("09:05")).toBeInTheDocument();
+		expect(screen.getByText("3")).toBeInTheDocument();
+	});
+
+	it("prefixes a group message with its author", () => {
+		renderChat(
+			aliceBob({
+				type: "group",
+				name: "Team",
+				lastMessage: lastMessage({ text: "Привет" }),
+			}),
+		);
+
+		expect(screen.getByText("bob: Привет")).toBeInTheDocument();
+	});
+
+	it("prefixes my own message with the local word", () => {
+		renderChat(
+			aliceBob({
+				lastMessage: lastMessage({ fromId: "alice:test", text: "Привет" }),
+			}),
+		);
+
+		expect(screen.getByText("Вы: Привет")).toBeInTheDocument();
+	});
+
+	it("renders media as a localized label", () => {
+		renderChat(aliceBob({ lastMessage: lastMessage({ kind: "photo" }) }));
+
+		expect(screen.getByText("Фото")).toBeInTheDocument();
+	});
+
+	it("falls back to the encrypted placeholder without a local copy", () => {
+		renderChat(
+			aliceBob({
+				lastMessage: lastMessage({
+					id: "missing-message",
+					encrypted: true,
+				}),
+			}),
+		);
+
+		expect(screen.getByText("Зашифрованное сообщение")).toBeInTheDocument();
+	});
+
+	it("resolves the decrypted text from the local history", async () => {
+		setActiveAccountKey("alice:test");
+		const createdAt = todayAt(10, 0);
+		await messagesRepo.upsert({
+			id: "m1",
+			chatId: "alice-bob",
+			fromId: "bob:test",
+			fromNick: "bob",
+			text: "локальный секрет",
+			createdAt,
+		});
+		renderChat(
+			aliceBob({
+				lastMessage: lastMessage({ createdAt, encrypted: true }),
+			}),
+		);
+
+		expect(await screen.findByText("локальный секрет")).toBeInTheDocument();
+	});
+
+	it("hides the badge at zero and caps it at 99+", () => {
+		renderChat(aliceBob({ unreadCount: 0 }));
+		expect(screen.queryByLabelText("Непрочитанные сообщения")).toBeNull();
+
+		renderChat(aliceBob({ unreadCount: 120 }));
+		expect(screen.getByText("99+")).toBeInTheDocument();
+	});
+
+	it("shows a pin icon on a pinned chat", () => {
+		renderChat(aliceBob({ pinnedAt: "2026-01-01T00:00:00Z" }));
+
+		expect(screen.getByTestId("chat-pin-icon")).toBeInTheDocument();
+	});
+
+	it("puts the online dot on a private avatar only", () => {
+		const onlineMember = { id: "bob:test", nick: "bob", online: true };
+		renderChatList(
+			<ChatList
+				chats={[
+					{
+						...aliceBob(),
+						members: [{ id: "alice:test", nick: "alice" }, onlineMember],
+					},
+					{
+						...aliceBob({
+							id: "group-1",
+							type: "group",
+							name: "Team",
+							members: [{ id: "alice:test", nick: "alice" }, onlineMember],
+						}),
+					},
+				]}
+				activeChatId={null}
+				userId="alice:test"
+				onSelectChat={() => {}}
+			/>,
+		);
+
+		expect(screen.getAllByLabelText("online")).toHaveLength(1);
+	});
+
+	it("orders pinned chats first and then by the last activity", () => {
+		const older = aliceBob({
+			id: "older",
+			lastMessage: lastMessage({ createdAt: "2026-01-01T00:00:00Z" }),
+		});
+		const newer = aliceBob({
+			id: "newer",
+			lastMessage: lastMessage({ createdAt: "2026-02-01T00:00:00Z" }),
+		});
+		const pinned = aliceBob({
+			id: "pinned",
+			pinnedAt: "2026-03-01T00:00:00Z",
+		});
+		const { container } = renderChatList(
+			<ChatList
+				chats={[older, newer, pinned]}
+				activeChatId={null}
+				userId="alice:test"
+				onSelectChat={() => {}}
+			/>,
+		);
+
+		const ids = Array.from(
+			container.querySelectorAll("[data-chat-id]"),
+			(element) => element.getAttribute("data-chat-id"),
+		);
+		expect(ids).toEqual(["pinned", "newer", "older"]);
+	});
+});
+
+describe("ChatList: pinning", () => {
+	it("pins a chat from the context menu", async () => {
+		setActiveAccountKey("alice:test");
+		const chat = aliceBob();
+		await chatsRepo.upsert(chat);
+		vi.mocked(pinChat).mockResolvedValue({ status: "pinned" });
+
+		renderChat(chat);
+		fireEvent.contextMenu(screen.getByText("bob"));
+		fireEvent.click(await screen.findByText("Закрепить"));
+
+		await waitFor(() => {
+			expect(pinChat).toHaveBeenCalledWith("test-token", "alice-bob");
+		});
+		expect((await chatsRepo.getById("alice-bob"))?.pinnedAt).not.toBeNull();
+	});
+
+	it("unpins a pinned chat from the context menu", async () => {
+		setActiveAccountKey("alice:test");
+		const chat = aliceBob({ pinnedAt: "2026-01-01T00:00:00Z" });
+		await chatsRepo.upsert(chat);
+		vi.mocked(unpinChat).mockResolvedValue({ status: "unpinned" });
+
+		renderChat(chat);
+		fireEvent.contextMenu(screen.getByText("bob"));
+		fireEvent.click(await screen.findByText("Открепить"));
+
+		await waitFor(() => {
+			expect(unpinChat).toHaveBeenCalledWith("test-token", "alice-bob");
+		});
+		expect((await chatsRepo.getById("alice-bob"))?.pinnedAt).toBeNull();
+	});
+
+	it("rolls back and reports the pin limit", async () => {
+		setActiveAccountKey("alice:test");
+		const chat = aliceBob();
+		await chatsRepo.upsert(chat);
+		vi.mocked(pinChat).mockRejectedValue(
+			new ApiError(409, "http 409: pin limit"),
+		);
+		const listener = vi.fn();
+		window.addEventListener("app:notification", listener);
+
+		renderChat(chat);
+		fireEvent.contextMenu(screen.getByText("bob"));
+		fireEvent.click(await screen.findByText("Закрепить"));
+
+		await waitFor(() => {
+			expect(listener).toHaveBeenCalled();
+		});
+		expect((await chatsRepo.getById("alice-bob"))?.pinnedAt).toBeNull();
+		window.removeEventListener("app:notification", listener);
 	});
 });
