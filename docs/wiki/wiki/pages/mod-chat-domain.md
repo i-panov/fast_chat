@@ -77,14 +77,20 @@ server-ботом.[^9]
 
 К `ChatView` добавлены три поля для списка: `lastMessage` (id, автор, время, тип;
 текст — только для plaintext), `unreadCount` и `pinnedAt`.[^24]
-`chat_members.last_read_at` двигается при mark-read, поэтому unread — это
-сообщения после отметки от других авторов; миграция заполняет существующие
-отметки, чтобы архив не стал непрочитанным. Последние сообщения и счётчики
-читаются батчем (`ROW_NUMBER` и join), а не запросом на чат.
+`chat_members.last_read_at` двигается при mark-read **на время последнего
+прочитанного сообщения** (не на `now`); пустой набор id отметку не двигает.
+Миграция заполняет существующие отметки, чтобы архив не стал непрочитанным;
+`ReplaceChatMembers` ставит отметку и участникам из catch-up. Последние
+сообщения и счётчики читаются батчем (`ROW_NUMBER` и join), а не запросом на
+чат; превью обрезается до 120 рун и чистится от control/bidi, `kind` выбирается
+по приоритету `photo > video > audio > file`.
 
 Закрепление чатов — per-user (`pinned_chats`, лимит 5), `PUT`/`DELETE`
-`/api/chats/{id}/pin`. «Избранное» больше не форсируется сверху: порядок
-клиентский — закреплённые по дате закрепления, затем по последнему сообщению.
+`/api/chats/{id}/pin`. Лимит проверяется в одной транзакции (`PinChatLimited`),
+скрытый чат закрепить нельзя, а скрытие и снятие пина идут одной транзакцией.
+«Избранное» больше не форсируется сверху: порядок клиентский — закреплённые по
+дате закрепления, затем по последнему сообщению. `EnrichChat` больше не
+принимает viewer: broadcast-путь и `ChatViewFor` разделены.[^25]
 
 ## Удаление и «Избранное»
 
@@ -136,3 +142,4 @@ private и link-local адреса отклоняются, если не вкл�
 [^22]: raw/backend-service-chat-2026-11-30.go §DeleteChatForUser L485-491 — "if chat.Type == chatTypeGroup {" ... "return ErrDeleteSelfChat"
 [^23]: raw/backend-service-chat-2026-11-30.go §IsValidRemoteDomainFor L724-764 — "rejects loopback, private and link-local targets" ... "return allowPrivate"
 [^24]: raw/backend-chat-list-2026-12-02.md §Read marker L9-16 — "`chat_members.last_read_at`… `backfillChatLastReadAt`"; §View fields L18-32 — "`lastMessage`… `unreadCount`… `pinnedAt`"; §Pins L34-44 — "`pinned_chats`… `MaxPinnedChats = 5`… `PUT/DELETE /api/chats/{id}/pin`"
+[^25]: raw/chat-list-review-fixes-2026-12-02.md §Read marker and unread L8-24 — "ReplaceChatMembers sets last_read_at… newest read message timestamp… setUnread… mergeServerChat"; §Pins L26-32 — "`PinChatLimited`… one write transaction… hidden"; §Preview payload L34-38 — "truncates `text` to 120 runes"; §Service API L40-44 — "`ChatViewFor`"
