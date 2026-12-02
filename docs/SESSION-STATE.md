@@ -166,6 +166,38 @@ Matrix/Element и Discord без рекламных «процентов пар�
 Проверки: backend `go test ./...` — ok; frontend 1043 теста — ok; `tsc` — 0;
 `make lint` — 0; `make backend:vuln` — no vulnerabilities. Осталось: коммит/пуш.
 
+## Текущая сессия: E2EE для Hermes-бота
+
+Цель: убрать server-mode plaintext из Hermes-плагина.
+
+Сделано (не закоммичено):
+
+- `BotClient.enable_e2ee` принимает заранее сгенерированные ключи; адаптер
+  генерирует их сам, сохраняет приватные половины в `fastchat/keys/` внутри
+  Hermes home (`~/.hermes` по умолчанию, 0600/0700) **до** запроса к серверу,
+  затем вызывает `enable_e2ee`. Запись идёт через fsync + hard link, поэтому
+  второй процесс не перезаписывает уже активированную identity.
+- `FASTCHAT_BOT_E2EE` (env/extra, default `true`): server-mode бот мигрирует в
+  E2EE на первом коннекте; `false` оставляет plaintext, в том числе при YAML
+  boolean `false`. E2EE обратно не откатывается.
+- Если бот уже E2EE, а ключа нет — фатал `e2ee_key_missing` без генерации новой
+  identity; конфликт ключей (409) — фатал `e2ee_key_conflict`. Это теряет
+  историю конкретного чата, но не память Hermes: можно создать нового бота и
+  продолжить в новом чате.
+- Входящие зашифрованные сообщения больше не дропаются по флагу `encrypted`:
+  SDK их уже расшифровал; файлы расшифровываются через `file_keys` (hash или
+  id) перед передачей Hermes. Исходящие файлы/изображения идут через
+  `client.send`, который сам шифрует в E2EE-режиме.
+- `fastchat_send_location` теперь переиспользует E2EE-ключи и recipient id;
+  раньше он строил plaintext-клиент и падал на E2EE-боте.
+- README плагина, `plugin.yaml` и `pyproject.toml` (0.2.0) обновлены; SDK
+  README описывает persist-before-PUT.
+
+Проверки: SDK Python 21 тест, Hermes adapter 7 тестов (`make hermes:test`),
+ruff/mypy; key-store и encrypted-dispatch теперь автоматические. Задеплоено:
+`hermes-gateway` перезапущен, `hermes_bot` в `e2ee`, ключи созданы. Осталось:
+коммит/пуш.
+
 ## Вики проекта (`docs/wiki`)
 
 Инициализирована 2026-11-30 скиллом `wiki-init` для документации кодовой базы:

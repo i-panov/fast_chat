@@ -50,6 +50,7 @@ In Fast Chat, open `@root_bot` and send `/newbot`, or use
 export FASTCHAT_BOT_TOKEN="fcb_..."
 export FASTCHAT_BOT_BASE_URL="https://chat.example.com"
 export FASTCHAT_BOT_DISPLAY_NAME="Hermes"
+export FASTCHAT_BOT_E2EE=true
 ```
 
 `FASTCHAT_BOT_DISPLAY_NAME` is optional. When set, the adapter renames the bot
@@ -57,6 +58,12 @@ on connect if the configured name differs from `getMe().display_name`. Renaming
 is a configuration change, not a runtime command: edit the value, then restart
 the gateway. A failed rename is logged as a warning and does not prevent the
 bot from connecting.
+
+`FASTCHAT_BOT_E2EE` is `true` by default. On the first connect to a
+server-mode bot the adapter generates a key pair, stores the private half under
+`~/.hermes/fastchat/keys/` (mode 0600, directory 0700), and enables E2EE for the
+bot. Set it to `false` to keep the old plaintext server mode; an E2EE bot is
+never downgraded automatically.
 
 Or in `~/.hermes/config.yaml`:
 
@@ -69,6 +76,7 @@ gateway:
         token: "fcb_..."
         base_url: "https://chat.example.com"
         display_name: "Hermes"
+        e2ee: true
 ```
 
 Optional access control:
@@ -79,6 +87,36 @@ export FASTCHAT_ALLOWED_USERS="alice:example.com,bob:example.com"
 ```
 
 The user ID is the Fast Chat ID, e.g. `alice:chat.example.com`.
+
+## E2EE and key backup
+
+E2EE is enabled by default. The bot's private keys live in
+`fastchat/keys/<digest>.json` under the resolved Hermes home (`~/.hermes` by
+default; `HERMES_HOME` and profile-specific homes are respected). The file is
+created with mode 0600 and the directory with 0700. Back it up if you want to
+keep this bot chat's
+encrypted history: the Fast Chat server refuses a fresh identity for a bot that
+is already E2EE, so a lost file stops this particular chat with
+`e2ee_key_missing`. It does **not** erase Hermes's memory or the agent's context:
+Hermes can continue in a new Fast Chat bot and a new chat. The old chat remains
+unreadable.
+
+Enabling E2EE is a one-way change for the bot: messages sent after the switch
+are encrypted, while the old plaintext history stays plaintext. The server
+stores ciphertext, but Hermes runs on your machine and decrypts the message
+before handing it to the model. E2EE protects storage, backups and transport,
+not the operator of the bot.
+
+**Upgrade note:** with the default `true`, every existing server-mode bot is
+migrated on the next connect. This is irreversible; set
+`FASTCHAT_BOT_E2EE=false` before the first start if the same bot token is also
+used by an older client or integration that does not support E2EE.
+
+An E2EE bot can reply only after it has received a message from that chat; the
+SDK needs the recipient device key. Hermes normally answers an incoming message,
+so this matches the gateway flow, but a proactive send to a chat that never
+wrote first will fail. The same applies after every gateway restart until a new
+incoming message repopulates the in-memory chat-user map.
 
 Start the gateway:
 
@@ -95,7 +133,8 @@ hermes gateway
 - optional rename on connect from `FASTCHAT_BOT_DISPLAY_NAME`;
 - incoming files are downloaded to temporary local paths and exposed to Hermes
   as `media_urls` / `media_types`; image/video/audio/document message types are
-  preserved;
+  preserved; encrypted attachments are decrypted with the per-file key from the
+  E2EE message before they reach Hermes;
 - incoming locations are passed as `MessageType.LOCATION` with the coordinates
   in the text;
 - outgoing files, images, voice and video are uploaded through the Fast Chat
@@ -112,9 +151,14 @@ block the gateway event loop during long polling or file upload.
 
 ## Limitations
 
-- The Python SDK supports E2EE, but this Hermes adapter does not configure a
-  saved bot key yet. An E2EE bot is rejected at connect instead of passing
-  ciphertext to the model.
+- E2EE private keys are stored only on this machine. Losing
+  `~/.hermes/fastchat/keys/` loses this bot chat's encrypted history, because
+  the server refuses a new identity for the same bot; Hermes memory is separate,
+  so the agent can continue in a new bot chat. Back the directory up if the old
+  chat matters.
+- E2EE replies require a prior incoming message from the chat, because the SDK
+  needs the recipient's device key. Proactive sends to a chat that never wrote
+  first fail.
 - Outgoing locations are available through the `fastchat_send_location` tool
   rather than the generic `send_message` tool.
 - Incoming files are kept in temporary files for the adapter lifetime; they are

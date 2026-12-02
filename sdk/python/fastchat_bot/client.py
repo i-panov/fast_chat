@@ -112,7 +112,22 @@ class BotClient:
     def set_display_name(self, name: str) -> None:
         self._request("POST", "/api/bot-api/setDisplayName", {"name": name})
 
-    def enable_e2ee(self) -> E2EEKeys:
+    def enable_e2ee(
+        self,
+        *,
+        encryption_key: EncryptionKeyPair | None = None,
+        identity_key: EncryptionKeyPair | None = None,
+    ) -> E2EEKeys:
+        """Enable E2EE, optionally with keys generated and stored by the caller.
+
+        A caller that persists the private keys before this call can survive a
+        lost PUT response: retrying with the same keys is idempotent on the
+        server, while generating a fresh pair would be rejected with 409.
+        """
+        if (encryption_key is None) != (identity_key is None):
+            raise ValueError("encryption_key and identity_key must be provided together")
+        if encryption_key is not None and identity_key is not None:
+            self._pending_e2ee = E2EEKeys(encryption_key, identity_key)
         # Reuse the pair from a failed attempt: a lost PUT response must not
         # make the bot generate a new identity (the server would answer 409).
         if self._pending_e2ee is None:
@@ -121,8 +136,6 @@ class BotClient:
             )
         keys = self._pending_e2ee
         encryption_key, identity_key = keys
-        self.encryption_key = encryption_key
-        self.identity_key = identity_key
         self._request(
             "PUT",
             "/api/bot-api/encryption-key",
@@ -131,6 +144,11 @@ class BotClient:
                 "identityPublicKey": identity_key.public_key,
             },
         )
+        # Apply the keys only after the server accepted the public halves. A
+        # failed PUT leaves _pending_e2ee set so a retry sends the same pair
+        # instead of minting a new identity.
+        self.encryption_key = encryption_key
+        self.identity_key = identity_key
         self._pending_e2ee = None
         self._mode = "e2ee"
         # _encryption_options() loads the bot id lazily: a getMe failure here

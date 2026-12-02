@@ -1,6 +1,6 @@
 name: fastchat
 kind: platform
-version: 0.1.0
+version: 0.2.0
 description: Fast Chat messaging platform adapter for Hermes Agent
 author: Fast Chat
 license: MIT
@@ -18,6 +18,9 @@ optional_env:
     password: false
   - name: FASTCHAT_BOT_DISPLAY_NAME
     description: "Display name the bot reports on connect"
+    password: false
+  - name: FASTCHAT_BOT_E2EE
+    description: "Enable E2EE for the bot (default: true; set false to keep server mode)"
     password: false
 capabilities: []
 provides_hooks: []

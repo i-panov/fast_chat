@@ -165,6 +165,7 @@ test:
 	make backend:test
 	make frontend:test
 	make sdk:test
+	make hermes:test
 
 coverage: coverage\:backend coverage\:frontend
 
@@ -245,4 +246,9 @@ sdk\:test:
 	cd sdk/typescript && npm_config_cache=/tmp/fastchat-npm-cache npm install && npm_config_cache=/tmp/fastchat-npm-cache npm test
 	cd sdk/python && UV_CACHE_DIR=/tmp/fastchat-uv-cache $(UV) sync --frozen && UV_CACHE_DIR=/tmp/fastchat-uv-cache $(UV) run python -m unittest discover -s tests -v
 
-.PHONY: sdk\:test sdk\:lint python\:lint python\:typecheck
+# Adapter helpers are tested without a Hermes install: the test stubs the
+# gateway modules and exercises key storage, encrypted dispatch and the tool.
+hermes\:test:
+	cd sdk/python && UV_CACHE_DIR=/tmp/fastchat-uv-cache $(UV) run python -m unittest discover -s ../../integrations/hermes-fastchat/tests -v
+
+.PHONY: sdk\:test sdk\:lint python\:lint python\:typecheck hermes\:test

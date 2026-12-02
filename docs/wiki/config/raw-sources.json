@@ -60,5 +60,8 @@
   "frontend-useAuth-2026-12-02.tsx": "frontend/src/useAuth.tsx",
   "session-state-2026-12-02b.md": "docs/SESSION-STATE.md",
   "backend-service-admin-2026-12-02.go": "backend/service/admin.go",
-  "frontend-useSseEvents-2026-12-02.ts": "frontend/src/hooks/useSseEvents.ts"
+  "frontend-useSseEvents-2026-12-02.ts": "frontend/src/hooks/useSseEvents.ts",
+  "hermes-fastchat-readme-2026-12-02.md": "integrations/hermes-fastchat/README.md",
+  "hermes-fastchat-adapter-2026-12-02.py": "integrations/hermes-fastchat/adapter.py",
+  "session-state-2026-12-02c.md": "docs/SESSION-STATE.md"
 }

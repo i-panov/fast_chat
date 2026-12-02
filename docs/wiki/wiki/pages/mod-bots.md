@@ -3,9 +3,9 @@ title: Bots (root bot and external bots)
 category: Modules
 summary: Бот-платформа fast_chat — root-бот как единственный интерфейс управления, soft delete, смена display name, bot-чаты 1-1, presence по Bot API и федеративные бот-чаты.
 tags: [module, bots, bot-api, root-bot, federation]
-sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md, raw/backend-service-bots-2026-11-30.go]
+sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md, raw/backend-service-bots-2026-11-30.go, raw/hermes-fastchat-readme-2026-12-02.md, raw/hermes-fastchat-adapter-2026-12-02.py]
 created: 2026-11-30
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # Bots (root bot and external bots)
@@ -64,6 +64,17 @@ Bot-чаты — это чаты 1-1 с ботом: в шапке показыв
 общую v3-схему: ключ файла едет внутри зашифрованного сообщения, поэтому
 федеративные бот-чаты тоже обходятся без plaintext-канала.[^8]
 
+Hermes-плагин включает E2EE по умолчанию: на первом коннекте к server-mode боту
+он генерирует пару, сохраняет приватную половину в `fastchat/keys/` внутри
+Hermes home (`~/.hermes` по умолчанию) с режимом 0600 и вызывает
+`enable_e2ee` (`PUT /api/bot-api/encryption-key`); при потере
+файла адаптер падает с `e2ee_key_missing`, а не создаёт новую identity. Это
+ломает конкретный бот-чат и его зашифрованную историю, но не память Hermes:
+агент может продолжить в новом боте и новом чате. `FASTCHAT_BOT_E2EE=false`
+оставляет server mode, а уже включённый E2EE назад не откатывается. После
+рестарта gateway проактивная отправка не работает до нового входящего
+сообщения: `_chat_users` живёт в памяти.[^14]
+
 ## Lifecycle and limits
 
 Имя бота обязано заканчиваться на `_bot` (6–32 символа, без `__`), имя root-бота
@@ -103,3 +114,4 @@ Bot-чаты — это чаты 1-1 с ботом: в шапке показыв
 [^11]: raw/backend-service-bots-2026-11-30.go §GetBotByToken L178-182 — "// A banned owner must not regain Bot API access just because an admin" ... "if owner, ok := s.store.GetUserByID(ctx, bot.OwnerID); !ok || owner.Banned {"
 [^12]: raw/bots-profile-2026-12-01.md §Root bot menu L34-42 — "`/mybots` … one inline button per bot … `New token` … `Delete bot` … Owner-facing enable/disable was removed"; §One-time token L26-32 — "replaces the message text with `rootTokenExpiredText`"; §Bot profile and display name L11-24 — "soft-deleted bot … invisible … username is never changed"
 [^13]: raw/bots-profile-2026-12-01b.md §Soft-deleted bot L11-22 — "the chat keeps the history but is read-only … `CountBotsByOwner` counts soft-deleted rows too … writes a `bot.deleted` audit entry"
+[^14]: raw/hermes-fastchat-readme-2026-12-02.md §E2EE and key backup L91-110 — "E2EE is enabled by default" … "`~/.hermes/fastchat/keys/`" … "`e2ee_key_missing`"; raw/hermes-fastchat-adapter-2026-12-02.py §connect L286-330 — "keys = _load_bot_keys(me.id)" … "client.enable_e2ee"

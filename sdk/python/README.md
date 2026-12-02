@@ -29,15 +29,22 @@ for update in bot.get_updates():
 - `send_file(chat_id, file_id, caption=None)`
 - `send_location(chat_id, latitude, longitude)`
 - `download_file(file_id)`
-- `enable_e2ee()`
+- `enable_e2ee(*, encryption_key=None, identity_key=None)`
 - `get_user_device_keys(user_id)`
 - `run(on_message=..., on_callback=..., stop=..., initial_offset=0)`
 
 ## E2EE
 
 ```python
+from fastchat_bot import generate_key_pair
+from fastchat_bot.crypto import generate_signing_key_pair
+
+encryption_key = generate_key_pair()
+identity_key = generate_signing_key_pair()
+persist(encryption_key, identity_key)  # save both private halves first
+
 bot = BotClient(token)
-encryption_key, identity_key = bot.enable_e2ee()  # persist both
+bot.enable_e2ee(encryption_key=encryption_key, identity_key=identity_key)
 ...
 
 bot = BotClient(
@@ -46,6 +53,11 @@ bot = BotClient(
     identity_key=identity_key,
 )
 ```
+
+Passing keys that were persisted before the request makes a lost PUT response
+retryable: the server accepts the same public halves again. Calling
+`enable_e2ee()` without arguments still works, but the private keys exist only
+in memory until the call returns.
 
 ### Breaking changes (v3)
 

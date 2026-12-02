@@ -206,6 +206,12 @@ jobs:
         run: uv sync --frozen && uv run python -m unittest discover -s tests -v
         working-directory: sdk/python
 
+      # The adapter helpers are tested with stubbed Hermes gateway modules;
+      # this keeps key storage and encrypted dispatch covered without a
+      # Hermes installation.
+      - name: Test Hermes adapter
+        run: make hermes:test
+
   # Checks that do not belong to a language runtime: the workflow files, the
   # shell helpers and the container build. They are cheap and catch the class
   # of mistakes that neither Go nor Node tooling looks at.

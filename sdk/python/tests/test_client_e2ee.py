@@ -78,6 +78,64 @@ class EncryptedClientTests(unittest.TestCase):
         self.assertIn("encrypted_payload", sent[0])
 
 
+    def test_enable_e2ee_accepts_pre_generated_keys(self) -> None:
+        client = BotClient("token")
+        encryption_key = generate_key_pair()
+        identity_key = generate_signing_key_pair()
+
+        with patch.object(client, "_request", return_value={}) as request:
+            keys = client.enable_e2ee(
+                encryption_key=encryption_key,
+                identity_key=identity_key,
+            )
+
+        self.assertIs(keys.encryption_key, encryption_key)
+        self.assertIs(keys.identity_key, identity_key)
+        self.assertEqual(client.encryption_key, encryption_key)
+        self.assertEqual(client.identity_key, identity_key)
+        request.assert_called_once_with(
+            "PUT",
+            "/api/bot-api/encryption-key",
+            {
+                "publicKey": encryption_key.public_key,
+                "identityPublicKey": identity_key.public_key,
+            },
+        )
+
+    def test_enable_e2ee_rejects_a_half_pair(self) -> None:
+        client = BotClient("token")
+        with self.assertRaises(ValueError):
+            client.enable_e2ee(encryption_key=generate_key_pair())
+
+    def test_enable_e2ee_retries_the_same_keys_after_a_failed_put(self) -> None:
+        client = BotClient("token")
+        encryption_key = generate_key_pair()
+        identity_key = generate_signing_key_pair()
+
+        with patch.object(
+            client, "_request", side_effect=BotAPIError("temporary failure")
+        ), self.assertRaises(BotAPIError):
+            client.enable_e2ee(
+                encryption_key=encryption_key,
+                identity_key=identity_key,
+            )
+
+        self.assertIsNone(client.encryption_key)
+        self.assertIsNone(client.identity_key)
+
+        with patch.object(client, "_request", return_value={}) as request:
+            keys = client.enable_e2ee()
+
+        self.assertIs(keys.encryption_key, encryption_key)
+        request.assert_called_once_with(
+            "PUT",
+            "/api/bot-api/encryption-key",
+            {
+                "publicKey": encryption_key.public_key,
+                "identityPublicKey": identity_key.public_key,
+            },
+        )
+
     def test_malformed_callback_does_not_kill_polling(self) -> None:
         bot_key = generate_key_pair()
         client = BotClient("token", encryption_key=bot_key)
