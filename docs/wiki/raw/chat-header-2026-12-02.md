@@ -18,9 +18,10 @@ header redesign).
   lock for an E2EE bot, an open lock for a bot the server can read. The full
   sentence moved from the permanent subtitle into the popover.
 - The second line is the status: `online` / a coarse last-seen bucket for a
-  direct chat, `N members` for a group and `bot` for a bot. A typing user
-  replaces that line instead of adding a third one. The last-seen label
-  refreshes once a minute while it is on screen.
+  direct chat and `N members` for a group. A bot's second line carries the
+  `BOT` badge and the lock. A typing user replaces the status: `typing…` in a
+  direct chat, `Name is typing…` in a group. The last-seen label refreshes
+  once a minute while it is shown.
 
 ## Last seen
 

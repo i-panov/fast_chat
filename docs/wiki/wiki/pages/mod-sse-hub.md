@@ -130,4 +130,4 @@ durable-активность из `sessions.last_seen_at`) только полу
 [^16]: raw/backend-sse-hub-2026-11-30.go §Send L353-357 — "select {" ... "SSE channel full, dropping event"
 [^17]: raw/backend-sse-hub-2026-11-30.go §CloseSession L275-281 — "A stale index entry from an older binding must not close a stream" ... "continue"
 [^18]: raw/backend-sse-hub-2026-11-30.go §cleanupLastTyping L424-446 — "ticker := time.NewTicker(cleanupInterval)" ... "case <-h.closeCh:"
-[^19]: raw/chat-header-2026-12-02.md §Last seen L36-39 — "An offline `user_status_changed` event carries `lastSeenAt` to the recipients of a private chat only… a bot never carries it"
+[^19]: raw/chat-header-2026-12-02.md §Last seen L37-40 — "An offline `user_status_changed` event carries `lastSeenAt` to the recipients of a private chat only… a bot never carries it"
