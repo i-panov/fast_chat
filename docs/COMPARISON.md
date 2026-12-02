@@ -104,11 +104,12 @@ provider is the more honest choice.
 
 ## Scale and storage
 
-Fast Chat is often described as a small self-hosted messenger, but that label is
-too simple. The architecture does not forbid a powerful server: Go handles
-concurrency well and the workload is mostly I/O-bound. The honest statement is
-that **there are no published load tests or benchmark numbers**, so capacity
-claims should be treated as architectural expectations, not measurements.
+It is tempting to describe Fast Chat as a small self-hosted messenger, but that
+label is too simple. The architecture does not forbid a powerful server: Go
+handles concurrency well and the workload is mostly I/O-bound. The honest
+statement is that **there are no published load tests or benchmark numbers**, so
+capacity claims should be treated as architectural expectations, not
+measurements.
 
 What scales today:
 
