@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"fast_chat/model"
@@ -166,20 +167,28 @@ func (s *Service) loadChatListState(ctx context.Context, userID string, chatIDs 
 	return state, nil
 }
 
+// lastMessageTextMaxRunes bounds the preview text. The client ellipsizes the
+// row, so a longer body only bloats every sync response.
+const lastMessageTextMaxRunes = 120
+
+// previewFileKinds is the deterministic priority of the file kinds in a
+// preview: a message with a photo and a document is a photo message.
+var previewFileKinds = []string{"photo", "video", "audio", "file"}
+
 // lastMessageView builds the chat list preview. Encrypted text stays on the
 // server as ciphertext, so only the client can fill it in.
 func lastMessageView(msg *model.Message, files []model.FileInfo) *model.LastMessage {
 	kind := keyText
 	switch {
 	case msg.Location != nil:
-		kind = "location"
+		kind = keyLocation
 	case len(files) > 0:
-		kind = files[0].FileType
+		kind = previewFileKind(files)
 	}
 
-	text := msg.Text
-	if msg.Encrypted {
-		text = ""
+	text := ""
+	if !msg.Encrypted {
+		text = previewText(msg.Text)
 	}
 
 	return &model.LastMessage{
@@ -190,6 +199,47 @@ func lastMessageView(msg *model.Message, files []model.FileInfo) *model.LastMess
 		Kind:      kind,
 		Text:      text,
 	}
+}
+
+// previewFileKind picks one kind regardless of the order the attachments were
+// loaded in: GetMessageFilesBatch uses an unordered query, so files[0] could
+// flip between syncs.
+func previewFileKind(files []model.FileInfo) string {
+	present := make(map[string]struct{}, len(files))
+	for i := range files {
+		present[files[i].FileType] = struct{}{}
+	}
+
+	for _, kind := range previewFileKinds {
+		if _, ok := present[kind]; ok {
+			return kind
+		}
+	}
+
+	return "file"
+}
+
+// previewText strips control and bidi characters and truncates the text to
+// the preview limit without splitting a multi-byte rune.
+func previewText(text string) string {
+	cleaned := make([]rune, 0, min(len(text), lastMessageTextMaxRunes))
+
+	for _, r := range text {
+		if unicode.IsControl(r) || isBidiControl(r) {
+			continue
+		}
+
+		cleaned = append(cleaned, r)
+		if len(cleaned) == lastMessageTextMaxRunes {
+			break
+		}
+	}
+
+	return string(cleaned)
+}
+
+func isBidiControl(r rune) bool {
+	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
 }
 
 // applyChatListState copies the per-user fields into a view.
@@ -296,24 +346,20 @@ func (s *Service) enrichChatFromNicks(ctx context.Context, chat *model.Chat, nic
 	return view
 }
 
-// EnrichChat builds a ChatView resolving member data from the store. An
-// optional viewerID adds the unread counter and the pin instant of that user;
-// broadcast paths omit it and get only the chat-wide fields.
-func (s *Service) EnrichChat(ctx context.Context, chat *model.Chat, viewerIDs ...string) ChatView {
-	viewerID := ""
-	if len(viewerIDs) > 0 {
-		viewerID = viewerIDs[0]
-	}
-
-	return s.EnrichChatFromNicks(ctx, chat, nil, viewerID)
+// EnrichChat builds the chat-wide view used by broadcasts. It never carries
+// the per-user fields (unread counter, pin instant): one broadcast view goes
+// to every member, so those fields would leak or reset their state.
+func (s *Service) EnrichChat(ctx context.Context, chat *model.Chat) ChatView {
+	return s.EnrichChatFromNicks(ctx, chat, nil, "")
 }
 
 // ChatViewFor builds the view a specific user may see: the enriched chat with
-// the presence of a blocked private peer masked. The profile itself stays —
-// the chat row still has to render — but online state is a live channel a
-// block must close, or the blocker keeps leaking activity to the blocked user.
+// the per-user fields and the presence of a blocked private peer masked. The
+// profile itself stays — the chat row still has to render — but online state is
+// a live channel a block must close, or the blocker keeps leaking activity to
+// the blocked user.
 func (s *Service) ChatViewFor(ctx context.Context, c *model.Chat, viewerID string) ChatView {
-	view := s.EnrichChat(ctx, c, viewerID)
+	view := s.EnrichChatFromNicks(ctx, c, nil, viewerID)
 	s.maskBlockedPeerPresence(ctx, &view, viewerID)
 
 	return view
@@ -459,7 +505,7 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 		}
 	}
 
-	view := s.EnrichChat(ctx, chat, userID)
+	view := s.ChatViewFor(ctx, chat, userID)
 	s.sendEvent(userID, sse.Event{Event: eventChatCreated, Data: view})
 
 	if remoteServer == "" {
@@ -523,7 +569,7 @@ func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, mem
 		return ChatView{}, err
 	}
 
-	view := s.EnrichChat(ctx, chat, ownerID)
+	view := s.ChatViewFor(ctx, chat, ownerID)
 	eventView := s.EnrichChat(ctx, chat)
 	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatCreated, Data: eventView})
@@ -554,7 +600,7 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID, name string) (Chat
 		return ChatView{}, err
 	}
 
-	view := s.EnrichChat(ctx, updated, updated.OwnerID)
+	view := s.ChatViewFor(ctx, updated, updated.OwnerID)
 	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: eventView})
@@ -674,7 +720,7 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 		return ChatView{}, ErrChatNotFound
 	}
 
-	view := s.EnrichChat(ctx, updated, updated.OwnerID)
+	view := s.ChatViewFor(ctx, updated, updated.OwnerID)
 	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatMemberAdded, Data: map[string]any{
@@ -733,7 +779,7 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 		return ChatView{}, ErrChatNotFound
 	}
 
-	view := s.EnrichChat(ctx, updated, actorID)
+	view := s.ChatViewFor(ctx, updated, actorID)
 	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatMemberRemoved, Data: map[string]any{
@@ -788,7 +834,7 @@ func (s *Service) UpdateChatAvatar(ctx context.Context, chatID, fileID string) (
 		return ChatView{}, err
 	}
 
-	view := s.EnrichChat(ctx, updated, updated.OwnerID)
+	view := s.ChatViewFor(ctx, updated, updated.OwnerID)
 	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: eventView})

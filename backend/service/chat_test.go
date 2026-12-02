@@ -1,7 +1,9 @@
 package service
 
 import (
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"fast_chat/model"
 )
@@ -64,5 +66,53 @@ func TestGroupMemberNotFoundError(t *testing.T) {
 	err := &GroupMemberNotFoundError{ID: "missing"}
 	if got := err.Error(); got != "user not found: missing" {
 		t.Errorf("GroupMemberNotFoundError.Error() = %q, want %q", got, "user not found: missing")
+	}
+}
+
+// The preview truncates by runes, not bytes, so a Cyrillic or emoji body is not
+// cut in the middle of a character.
+func TestLastMessageViewTruncatesByRunes(t *testing.T) {
+	view := lastMessageView(&model.Message{
+		ID:     "m1",
+		FromID: "bob",
+		Text:   strings.Repeat("я", lastMessageTextMaxRunes+50),
+	}, nil)
+
+	if got := utf8.RuneCountInString(view.Text); got != lastMessageTextMaxRunes {
+		t.Fatalf("preview length = %d runes, want %d", got, lastMessageTextMaxRunes)
+	}
+	if !utf8.ValidString(view.Text) {
+		t.Fatal("preview is not valid UTF-8")
+	}
+}
+
+func TestLastMessageViewStripsControlAndBidi(t *testing.T) {
+	view := lastMessageView(&model.Message{
+		ID:     "m1",
+		FromID: "bob",
+		Text:   "a\x00b\u202Ec\u2066d\ne",
+	}, nil)
+
+	if view.Text != "abcde" {
+		t.Fatalf("preview = %q, want %q", view.Text, "abcde")
+	}
+}
+
+func TestLastMessageViewFileKindPriority(t *testing.T) {
+	cases := []struct {
+		files []model.FileInfo
+		want  string
+	}{
+		{[]model.FileInfo{{FileType: "file"}, {FileType: "photo"}}, "photo"},
+		{[]model.FileInfo{{FileType: "audio"}, {FileType: "video"}}, "video"},
+		{[]model.FileInfo{{FileType: "file"}, {FileType: "audio"}}, "audio"},
+		{[]model.FileInfo{{FileType: "file"}}, "file"},
+	}
+
+	for _, c := range cases {
+		view := lastMessageView(&model.Message{ID: "m1", FromID: "bob"}, c.files)
+		if view.Kind != c.want {
+			t.Errorf("kind for %v = %q, want %q", c.files, view.Kind, c.want)
+		}
 	}
 }

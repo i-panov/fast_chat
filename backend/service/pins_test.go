@@ -104,6 +104,37 @@ func TestPinChatLimitAndMembership(t *testing.T) {
 	}
 }
 
+// A hidden private chat is absent from the caller's list, so it must not be
+// pinnable: the pin would take one of the five slots invisibly.
+func TestPinChatRejectsHiddenChat(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	alice := createChatListUser(t, s, "alice")
+	bob := createChatListUser(t, s, "bob")
+
+	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteChatForUser(ctx, chat.ID, alice.ID); err != nil {
+		t.Fatalf("hide the chat: %v", err)
+	}
+
+	if err := s.PinChat(ctx, chat.ID, alice.ID); !errors.Is(err, ErrChatNotFound) {
+		t.Fatalf("pin of a hidden chat = %v, want ErrChatNotFound", err)
+	}
+
+	count, err := s.store.CountPinnedChats(ctx, alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("a hidden chat took a pin slot: %d", count)
+	}
+}
+
 func TestPinChatKeepsThePinInstant(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()

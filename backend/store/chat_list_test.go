@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -146,6 +148,147 @@ func TestUnreadCountsSkipNilLastReadAt(t *testing.T) {
 	}
 	if counts[chat.ID] != 0 {
 		t.Fatalf("unread with a nil read mark = %d, want 0", counts[chat.ID])
+	}
+}
+
+// A member added by the federation catch-up must start with a read marker, not
+// NULL: a NULL row reports zero unread forever, so the new member would never
+// see a badge for messages that arrive afterwards.
+func TestReplaceChatMembersSetsLastReadAt(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	alice := createTestUser(t, s, "alice")
+	bob := createTestUser(t, s, "bob")
+
+	chat, err := s.CreateGroupChat(ctx, "G", alice.ID, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ReplaceChatMembers(ctx, chat.ID, []string{alice.ID, bob.ID}); err != nil {
+		t.Fatalf("replace members: %v", err)
+	}
+
+	if _, _, err := s.AddMessage(ctx, chat.ID, "", alice.ID, alice.Username, "hello", "m1", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	counts, err := s.UnreadCountsByChats(ctx, bob.ID, []string{chat.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts[chat.ID] != 1 {
+		t.Fatalf("unread for a catch-up-added member = %d, want 1", counts[chat.ID])
+	}
+}
+
+// Two concurrent pins at count=limit-1 must not both succeed: the count and the
+// insert share one write transaction.
+func TestPinChatLimitedConcurrent(t *testing.T) {
+	s := initTestDB(t)
+	ctx := context.Background()
+
+	alice := createTestUser(t, s, "alice")
+
+	chats := make([]string, 0, 6)
+	for i := range 6 {
+		chat, err := s.CreateGroupChat(ctx, fmt.Sprintf("group-%d", i), alice.ID, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		chats = append(chats, chat.ID)
+	}
+
+	for _, chatID := range chats[:4] {
+		if err := s.PinChat(ctx, alice.ID, chatID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	type result struct {
+		pinned bool
+		err    error
+	}
+
+	start := make(chan struct{})
+	results := make(chan result, 2)
+
+	var wg sync.WaitGroup
+
+	for i := range 2 {
+		wg.Add(1)
+
+		go func(idx int) {
+			defer wg.Done()
+
+			<-start
+
+			pinned, err := s.PinChatLimited(ctx, alice.ID, chats[4+idx], 5)
+			results <- result{pinned: pinned, err: err}
+		}(i)
+	}
+
+	close(start)
+	wg.Wait()
+	close(results)
+
+	successes, limited := 0, 0
+
+	for res := range results {
+		if res.err != nil {
+			t.Fatalf("pin: %v", res.err)
+		}
+
+		if res.pinned {
+			successes++
+		} else {
+			limited++
+		}
+	}
+
+	if successes != 1 || limited != 1 {
+		t.Fatalf("concurrent pins = %d success, %d limited; want 1 and 1", successes, limited)
+	}
+
+	var count int64
+	if err := s.DB().Model(&model.PinnedChat{}).Where("user_id = ?", alice.ID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 5 {
+		t.Fatalf("pin rows = %d, want 5", count)
+	}
+}
+
+// The chat list preview must not load the ciphertext payload: the column is
+// large and never rendered.
+func TestLastMessagesDoesNotLoadEncryptedPayload(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	alice := createTestUser(t, s, "alice")
+	bob := createTestUser(t, s, "bob")
+
+	chat, err := s.CreateChat(ctx, alice.ID, bob.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := s.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "secret", "m1", "", nil, true, "ciphertext-payload"); err != nil {
+		t.Fatal(err)
+	}
+
+	last, err := s.LastMessagesByChats(ctx, []string{chat.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := last[chat.ID]
+	if got == nil {
+		t.Fatal("last message is missing")
+	}
+	if got.EncryptedPayload != "" {
+		t.Fatalf("encrypted payload was loaded into the preview: %q", got.EncryptedPayload)
 	}
 }
 

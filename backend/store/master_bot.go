@@ -81,6 +81,7 @@ func (s *Store) MigrateLegacyMasterBot(ctx context.Context, legacyID, newID, use
 			{"user_blocks", "blocker_id"},
 			{"user_blocks", "blocked_id"},
 			{"deleted_chats", colUserID},
+			{"pinned_chats", colUserID},
 			{"message_read_statuses", colUserID},
 			{"bot_father_states", colUserID},
 			{"bots", colUserID},

@@ -937,8 +937,12 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 	}
 
 	validIDs := make([]string, len(messages))
+	markAt := time.Time{}
 	for i := range messages {
 		validIDs[i] = messages[i].ID
+		if messages[i].CreatedAt.After(markAt) {
+			markAt = messages[i].CreatedAt
+		}
 	}
 
 	// One instant for the stored row and the broadcast receipt: the client
@@ -950,9 +954,13 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 	}
 
 	// The chat list counts a message as unread until the member's read mark
-	// passes it, so the mark has to move with the per-message receipts.
-	if err := s.store.SetChatLastRead(ctx, chatID, userID, now); err != nil {
-		return err
+	// passes it. Moving the mark to the newest message actually read (rather
+	// than to now) keeps a message committed after this query unread, and an
+	// empty batch does not clear the whole badge.
+	if !markAt.IsZero() {
+		if err := s.store.SetChatLastRead(ctx, chatID, userID, markAt); err != nil {
+			return err
+		}
 	}
 
 	// Collect unique authors (excluding self and anyone in a block with the

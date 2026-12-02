@@ -844,8 +844,8 @@ func (s *Store) LastMessagesByChats(ctx context.Context, chatIDs []string) (map[
 	}
 
 	const query = `
-		SELECT * FROM (
-			SELECT messages.*,
+		SELECT id, chat_id, from_id, created_at, encrypted, text, location FROM (
+			SELECT id, chat_id, from_id, created_at, encrypted, text, location,
 				ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, id DESC) AS rn
 			FROM messages
 			WHERE chat_id IN ?

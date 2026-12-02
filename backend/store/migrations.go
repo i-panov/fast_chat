@@ -406,7 +406,8 @@ func backfillChatLastReadAt(db *gorm.DB) error {
 	).Error
 }
 
-// migrateLegacyUserColumnNames renames the old users.nick column before// AutoMigrate adds users.username. The project had no production users, but a
+// migrateLegacyUserColumnNames renames the old users.nick column before
+// AutoMigrate adds users.username. The project had no production users, but a
 // development database may still carry the old shape.
 func migrateLegacyUserColumnNames(db *gorm.DB) error {
 	if !db.Migrator().HasTable(&model.User{}) {

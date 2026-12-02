@@ -279,6 +279,52 @@ func TestSyncCarriesLastMessageUnreadAndKind(t *testing.T) {
 	}
 }
 
+// Reading only an older message must not mark a newer one read: the chat mark
+// moves to the newest message actually read, not to the request time. An
+// unknown id must not clear the badge either.
+func TestMarkMessagesReadUsesTheNewestMessageRead(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	alice := createChatListUser(t, s, "alice")
+	bob := createChatListUser(t, s, "bob")
+
+	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "old", "m1", "", nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A message that arrives after the read request would be counted read if
+	// the mark moved to now.
+	time.Sleep(time.Millisecond)
+
+	if _, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "new", "m2", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.MarkMessagesRead(ctx, chat.ID, alice.ID, []string{first.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	if view := syncChatByID(t, s, alice.ID, chat.ID); view.UnreadCount != 1 {
+		t.Fatalf("unread after reading only the old message = %d, want 1", view.UnreadCount)
+	}
+
+	// A request that reads nothing must leave the badge alone.
+	if err := s.MarkMessagesRead(ctx, chat.ID, alice.ID, []string{"missing-message"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if view := syncChatByID(t, s, alice.ID, chat.ID); view.UnreadCount != 1 {
+		t.Fatalf("an unknown id cleared the badge: unread = %d, want 1", view.UnreadCount)
+	}
+}
+
 // A message from the user does not count as unread for that user, even when it
 // is the newest message of the chat.
 func TestUnreadDoesNotCountOwnMessages(t *testing.T) {

@@ -24,26 +24,27 @@ func (s *Service) PinChat(ctx context.Context, chatID, userID string) error {
 		return ErrChatNotFound
 	}
 
-	count, err := s.store.CountPinnedChats(ctx, userID)
+	// A hidden chat is missing from the list: pinning it would take one of
+	// the five slots without giving the user anything to see.
+	hidden, err := s.store.IsChatHidden(ctx, chatID, userID)
 	if err != nil {
 		return err
 	}
 
-	if count >= MaxPinnedChats {
-		// An already pinned chat keeps the limit satisfied; reporting an
-		// error for a retry would make the client roll the pin back.
-		pinned, pinnedErr := s.store.PinnedChatsByUser(ctx, userID)
-		if pinnedErr != nil {
-			return pinnedErr
-		}
-		if _, ok := pinned[chatID]; ok {
-			return nil
-		}
+	if hidden {
+		return ErrChatNotFound
+	}
 
+	pinned, err := s.store.PinChatLimited(ctx, userID, chatID, MaxPinnedChats)
+	if err != nil {
+		return err
+	}
+
+	if !pinned {
 		return ErrTooManyPinnedChats
 	}
 
-	return s.store.PinChat(ctx, userID, chatID)
+	return nil
 }
 
 // UnpinChat removes a pin. It is idempotent: unpinning a chat that is not
