@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the auth provider owns storage, token rotation, session hydration and profile refresh; splitting one lifecycle across modules would make the invariants harder to follow. */
 import {
 	createContext,
 	type ReactNode,
@@ -8,6 +9,7 @@ import {
 	useState,
 } from "react";
 import {
+	getMyProfile,
 	getSessions,
 	logoutAllSessions,
 	refreshToken,
@@ -50,9 +52,14 @@ import {
 } from "./utils/clearAllData.ts";
 import { getDeviceId, getDeviceName } from "./utils/device.ts";
 
+type StoredUserPatch = Pick<StoredUser, "id"> & Partial<Omit<StoredUser, "id">>;
+
 interface AuthContextValue {
 	accounts: StoredAccount[];
 	activeAccount: StoredAccount | null;
+	// True while the cached role is being refreshed from GET /me. The admin
+	// screen waits for it instead of flashing "access denied" after a grant.
+	profileRefreshing: boolean;
 	switchAccount: (token: string) => void;
 	addAccount: (
 		token: string,
@@ -69,7 +76,7 @@ interface AuthContextValue {
 		newToken: string,
 		newExpiresAt: string,
 	) => void;
-	updateAccountUser: (user: StoredUser) => void;
+	updateAccountUser: (user: StoredUserPatch) => void;
 	logout: () => void;
 	logoutAll: () => Promise<void>;
 	// sessionExpired drops the dead token without erasing the account's local
@@ -270,6 +277,76 @@ function useSessionHydration(
 	}, [activeAccount, setAccounts]);
 }
 
+// The stored account carries the role from login time. Refresh only the
+// authorization-relevant fields on load so a grant or revoke in the admin panel
+// reaches the UI without a logout/login round trip. Nick and avatar are left to
+// the profile flow and SSE: writing the snapshot returned here could revert a
+// concurrent rename from another tab.
+const PROFILE_REFRESH_TIMEOUT_MS = 8_000;
+
+function useProfileRefresh(
+	activeAccount: StoredAccount | null,
+	updateAccountUser: (user: StoredUserPatch) => void,
+): boolean {
+	const token = activeAccount?.token ?? null;
+	const userId = activeAccount?.user.id ?? null;
+	// Start in the refreshing state when an account is already active: the
+	// effect runs after the first paint, and a false initial value would let
+	// /admin flash the forbidden alert for one frame.
+	const [refreshing, setRefreshing] = useState(activeAccount !== null);
+
+	useEffect(() => {
+		if (token === null || userId === null) {
+			setRefreshing(false);
+			return;
+		}
+
+		let cancelled = false;
+		const controller = new AbortController();
+		const timer = setTimeout(
+			() => controller.abort(),
+			PROFILE_REFRESH_TIMEOUT_MS,
+		);
+		setRefreshing(true);
+		const done = () => {
+			clearTimeout(timer);
+			if (!cancelled) setRefreshing(false);
+		};
+
+		try {
+			void getMyProfile(token, controller.signal)
+				.then(({ user }) => {
+					if (cancelled) return;
+					// Key by the local account, not the response id: an id
+					// mismatch must not silently leave the role stale.
+					updateAccountUser({
+						id: userId,
+						isAdmin: user.isAdmin === true,
+						isBot: user.isBot === true,
+					});
+				})
+				.catch(() => {
+					// Keep the cached role when the network is down or the
+					// request timed out. A 401 is already handled by request()'s
+					// unauthorized policy.
+				})
+				.finally(done);
+		} catch {
+			// Partial API mocks in unit tests may omit the export; the real
+			// build always provides it.
+			done();
+		}
+
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+			controller.abort();
+		};
+	}, [token, userId, updateAccountUser]);
+
+	return refreshing;
+}
+
 // eslint-disable-next-line max-lines-per-function -- account state, token rotation and storage sync share one reducer-like hook.
 function useAuthState() {
 	const [accounts, setAccounts] = useState<StoredAccount[]>(readAccounts);
@@ -440,7 +517,7 @@ function useAuthState() {
 		[],
 	);
 
-	const updateAccountUser = useCallback((user: StoredUser) => {
+	const updateAccountUser = useCallback((user: StoredUserPatch) => {
 		const updated = readAccounts().map((a) =>
 			// Merge: profile updates carry only the fields they changed, and
 			// replacing the whole object would drop isAdmin/isBot.
@@ -554,10 +631,12 @@ function useAuthState() {
 	}, [activeAccount]);
 
 	useSessionHydration(activeAccount, setAccounts);
+	const profileRefreshing = useProfileRefresh(activeAccount, updateAccountUser);
 
 	return {
 		accounts,
 		activeAccount,
+		profileRefreshing,
 		switchAccount: switchAccountWithCleanup,
 		addAccount,
 		removeAccount,

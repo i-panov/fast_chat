@@ -15,6 +15,11 @@ vi.mock("../api.ts", async (importOriginal) => {
 
 	return {
 		ApiError,
+		getMyProfile: vi.fn(() =>
+			Promise.resolve({
+				user: { id: "me:test", nick: "me", online: true },
+			}),
+		),
 		sendCode: vi.fn(),
 		verifyCode: vi.fn(),
 		completeRegistration: vi.fn(),

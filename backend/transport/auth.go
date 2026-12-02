@@ -367,6 +367,9 @@ type authUser struct {
 	Nick      string
 	SessionID string
 	IsAdmin   bool
+	// User is the row the middleware already loaded for this session. Keeping
+	// it avoids a second read in handlers that need profile fields.
+	User *model.User
 }
 
 // userFromContext retrieves the authenticated user from the request context.
@@ -530,6 +533,7 @@ func AuthMiddleware(st *store.Store) func(ctx huma.Context, next func(huma.Conte
 			Nick:      user.Username,
 			SessionID: session.ID,
 			IsAdmin:   user.IsAdmin,
+			User:      user,
 		}))
 	}
 }

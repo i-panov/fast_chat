@@ -17,7 +17,17 @@ const (
 	maxAuditIPLen = 64
 	// maxAuditUserAgentLen matches the session device column.
 	maxAuditUserAgentLen = 512
+	// eventUserRoleUpdated tells the target account that its admin flag
+	// changed. It is separate from user_updated because the latter is a
+	// profile-name event consumed by every co-member.
+	eventUserRoleUpdated = "user_role_updated"
 )
+
+// userRoleEvent is the payload of eventUserRoleUpdated.
+type userRoleEvent struct {
+	ID      string `json:"id"`
+	IsAdmin bool   `json:"isAdmin"`
+}
 
 // Admin domain errors. The transport maps them to 403/400/404.
 var (
@@ -224,7 +234,18 @@ func (s *Service) AdminSetUserAdmin(ctx context.Context, actorID, targetID strin
 
 	entry := auditEntry(ctx, actorID, "user.admin", "user", targetID,
 		map[bool]string{true: "granted", false: "revoked"}[admin])
-	return mapAdminStoreError(s.store.AdminSetUserAdmin(ctx, targetID, admin, entry))
+	if err := s.store.AdminSetUserAdmin(ctx, targetID, admin, entry); err != nil {
+		return mapAdminStoreError(err)
+	}
+	// A signed-in client must not keep rendering an admin panel (or hide the
+	// menu item) after the opposite role change. The event is scoped to the
+	// target; other members have no reason to learn the role.
+	s.sendEvent(targetID, sse.Event{
+		Event: eventUserRoleUpdated,
+		Data:  userRoleEvent{ID: targetID, IsAdmin: admin},
+	})
+
+	return nil
 }
 
 // AdminSetUserBanned bans or unbans an account. A ban also revokes the

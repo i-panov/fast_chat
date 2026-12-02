@@ -17,6 +17,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 
 vi.mock("./api.ts", () => ({
 	getConfig: vi.fn(),
+	getMyProfile: vi.fn(() =>
+		Promise.resolve({
+			user: { id: "me:test", nick: "me", online: true },
+		}),
+	),
 	getKeyBackup: vi.fn(() => {
 		throw new Error("http 404: no key backup");
 	}),

@@ -215,7 +215,7 @@ func isProfileMutation(r *http.Request) bool {
 	return r.Method == http.MethodPatch && r.URL.Path == pathProfile
 }
 
-// pathProfile is the caller's own profile (PATCH /api/users/me).
+// pathProfile is the caller's own profile (GET/PATCH /api/users/me).
 const pathProfile = "/api/users/me"
 
 // Handler returns the underlying chi mux for mounting.

@@ -7,7 +7,21 @@ import (
 	"time"
 
 	"fast_chat/model"
+	"fast_chat/sse"
 )
+
+type recordedAdminEvent struct {
+	userID string
+	event  sse.Event
+}
+
+type recordingAdminEvents struct {
+	events []recordedAdminEvent
+}
+
+func (r *recordingAdminEvents) Send(userID string, event sse.Event) {
+	r.events = append(r.events, recordedAdminEvent{userID: userID, event: event})
+}
 
 func newAdminUser(t *testing.T, s *Service, username string) (*model.User, string) {
 	t.Helper()
@@ -33,6 +47,34 @@ func TestAdminEndpointsRequireTheRole(t *testing.T) {
 	}
 	if _, err := s.AdminListAudit(ctx, alice.ID, 0); !errors.Is(err, ErrAdminRequired) {
 		t.Fatalf("audit err = %v, want ErrAdminRequired", err)
+	}
+}
+
+func TestAdminRoleChangeNotifiesTheTarget(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	alice, _ := newAdminUser(t, s, "alice")
+	bob, _ := newAdminUser(t, s, "bob")
+	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := &recordingAdminEvents{}
+	s.events = recorder
+
+	if err := s.AdminSetUserAdmin(ctx, alice.ID, bob.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder.events) != 1 {
+		t.Fatalf("events = %d, want 1", len(recorder.events))
+	}
+	got := recorder.events[0]
+	if got.userID != bob.ID || got.event.Event != eventUserRoleUpdated {
+		t.Fatalf("event = %+v, want %s for %s", got, eventUserRoleUpdated, bob.ID)
+	}
+	payload, ok := got.event.Data.(userRoleEvent)
+	if !ok || payload.ID != bob.ID || !payload.IsAdmin {
+		t.Fatalf("payload = %#v, want bob promoted", got.event.Data)
 	}
 }
 

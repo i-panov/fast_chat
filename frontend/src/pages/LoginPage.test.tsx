@@ -22,6 +22,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 vi.mock("../api.ts", () => ({
+	getMyProfile: vi.fn(() =>
+		Promise.resolve({
+			user: { id: "me:test", nick: "me", online: true },
+		}),
+	),
 	sendCode: vi.fn(),
 	verifyCode: vi.fn(),
 	completeRegistration: vi.fn(),

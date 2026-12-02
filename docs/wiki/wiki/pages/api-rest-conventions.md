@@ -3,9 +3,9 @@ title: REST API conventions
 category: APIs
 summary: Конвенции /api/* — форма ошибки {"error"}, схемы безопасности, пагинация limit/before, лимиты тела и рейтов, правила SSE и fallback на infra-mux.
 tags: [api, rest, huma, errors, pagination, auth]
-sources: [raw/backend-transport-errors-2026-11-30.go, raw/backend-transport-transport-2026-11-30.go, raw/backend-transport-messages-2026-11-30.go]
+sources: [raw/backend-transport-errors-2026-11-30.go, raw/backend-transport-transport-2026-11-30.go, raw/backend-transport-messages-2026-11-30.go, raw/backend-transport-users-2026-12-02.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # REST API conventions
@@ -46,6 +46,14 @@ source, а UI документации отдаётся из вендоренн�
 времени ±300 секунд, версия протокола и подпись; тело до проверки подписи
 ограничено 1 МиБ, потому что читается до того, как отправитель доказал право
 на запрос.[^9]
+
+## Own profile
+
+`GET /api/users/me` отдаёт профиль вызывающего и его `isAdmin`, `PATCH` меняет
+только display name, но возвращает тот же конверт с ролью. Обе операции требуют
+bearer и берут id из контекста аутентификации, а не из запроса; GET помечен
+`Cache-Control: no-store`, потому что роль в закэшированном ответе могла бы
+устареть.[^21]
 
 ## Pagination
 
@@ -115,3 +123,4 @@ Chi-роутер помечает «настоящий промах» загол
 [^18]: raw/backend-transport-transport-2026-11-30.go §checkSSEHeartbeat L596-618 — "The session is the source of truth: logout and per-device" ... "conn.Authorized = false"
 [^19]: raw/backend-transport-transport-2026-11-30.go §FallbackHandler L198-209 — "FallbackHandler serves unmatched requests through the next handler" ... "No Huma route matched — discard the buffered miss response and"
 [^20]: raw/backend-transport-transport-2026-11-30.go §fallbackBuffer L221-231 — "The body is NOT buffered: as soon as the response" ... "streaming response."
+[^21]: raw/backend-transport-users-2026-12-02.go §registerUserProfile L39-107 — "Get the caller's profile" … "pub.IsAdmin = auth.User.IsAdmin" … `Cache-Control: no-store`.

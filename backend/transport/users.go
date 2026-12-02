@@ -24,7 +24,7 @@ import (
 // operations. All routes except /api/config require a Bearer token.
 func RegisterUsers(api huma.API, st *store.Store, svc *service.Service, fed *federation.Client, cfg *config.Config, apiCfg *APIConfig) {
 	registerClientConfig(api, cfg, apiCfg)
-	registerUserProfile(api, svc)
+	registerUserProfile(api, st, svc)
 	registerUserSearch(api, st, fed, cfg)
 	registerUserKeys(api, st, fed, cfg)
 	registerKeyBackup(api, st)
@@ -36,14 +36,53 @@ func RegisterUsers(api huma.API, st *store.Store, svc *service.Service, fed *fed
 // registerUserProfile exposes the caller's own profile fields. The username is
 // deliberately immutable: it is part of every id and every federation route,
 // so renaming it would break conversations that were already shared.
-func registerUserProfile(api huma.API, svc *service.Service) {
+func registerUserProfile(api huma.API, st *store.Store, svc *service.Service) {
+	// The client caches the profile in localStorage at login time. Without a
+	// read endpoint, a role granted by an administrator in the panel would not
+	// reach an already signed-in browser until the user logged out and back in.
+	huma.Register(api, huma.Operation{
+		OperationID: "get-me",
+		Method:      http.MethodGet,
+		Path:        pathProfile,
+		Summary:     "Get the caller's profile",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+		// A role-bearing response must not be reused by an intermediary. The
+		// Authorization header already prevents shared caching, but no-store
+		// makes the intent explicit.
+		Middlewares: huma.Middlewares{
+			func(ctx huma.Context, next func(huma.Context)) {
+				ctx.SetHeader("Cache-Control", "no-store")
+				next(ctx)
+			},
+		},
+	}, func(ctx context.Context, _ *struct{}) (*userEnvelopeOutput, error) {
+		auth, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+		if auth.User == nil {
+			return nil, errInternal
+		}
+
+		pub := auth.User.Public()
+		// The own-account response may carry the role; public user DTOs must
+		// not. The client uses this field to refresh its cached account.
+		pub.IsAdmin = auth.User.IsAdmin
+		pub.Online = st.IsOnline(auth.ID)
+
+		var out userEnvelopeOutput
+		out.Body.User = pub
+
+		return &out, nil
+	})
+
 	huma.Register(api, huma.Operation{
 		OperationID: "update-me",
 		Method:      http.MethodPatch,
 		Path:        pathProfile,
 		Summary:     "Update the caller's profile",
 		Security:    []map[string][]string{{bearerScheme: {}}},
-	}, func(ctx context.Context, input *updateMeInput) (*updateMeOutput, error) {
+	}, func(ctx context.Context, input *updateMeInput) (*userEnvelopeOutput, error) {
 		user, ok := userFromContext(ctx)
 		if !ok {
 			return nil, errUnauthorized
@@ -64,8 +103,12 @@ func registerUserProfile(api huma.API, svc *service.Service) {
 			return nil, errInternal
 		}
 
-		var out updateMeOutput
+		var out userEnvelopeOutput
 		out.Body.User = updated
+		// Keep the own-account responses symmetric: GET /me carries the role,
+		// so a PATCH response must not silently drop it.
+		out.Body.User.IsAdmin = user.IsAdmin
+		out.Body.User.Online = st.IsOnline(user.ID)
 
 		return &out, nil
 	})
@@ -541,7 +584,7 @@ func registerUserAvatar(api huma.API, st *store.Store) {
 		Path:        "/api/users/avatar",
 		Summary:     "Set the profile avatar by file ID",
 		Security:    []map[string][]string{{bearerScheme: {}}},
-	}, func(ctx context.Context, input *userAvatarInput) (*userAvatarOutput, error) {
+	}, func(ctx context.Context, input *userAvatarInput) (*userEnvelopeOutput, error) {
 		user, ok := userFromContext(ctx)
 		if !ok {
 			return nil, errUnauthorized
@@ -566,7 +609,7 @@ func registerUserAvatar(api huma.API, st *store.Store) {
 			return nil, &statusError{ErrorMessage: msgUserNotFound, code: http.StatusNotFound}
 		}
 
-		var out userAvatarOutput
+		var out userEnvelopeOutput
 		out.Body.User = updated.Public()
 		return &out, nil
 	})
@@ -578,7 +621,8 @@ type userAvatarInput struct {
 	}
 }
 
-type userAvatarOutput struct {
+// userEnvelopeOutput is the shared shape of GET and PATCH /api/users/me.
+type userEnvelopeOutput struct {
 	Body struct {
 		User model.PublicUser `json:"user"`
 	}
@@ -587,11 +631,5 @@ type userAvatarOutput struct {
 type updateMeInput struct {
 	Body struct {
 		DisplayName string `json:"displayName"`
-	}
-}
-
-type updateMeOutput struct {
-	Body struct {
-		User model.PublicUser `json:"user"`
 	}
 }

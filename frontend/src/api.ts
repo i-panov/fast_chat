@@ -225,6 +225,14 @@ export function searchUsers(token: string, q: string) {
 	);
 }
 
+export function getMyProfile(token: string, signal?: AbortSignal) {
+	return request<{ user: User }>(
+		"/api/users/me",
+		token,
+		signal === undefined ? undefined : { signal },
+	);
+}
+
 export function updateProfile(token: string, displayName: string) {
 	return request<{ user: User }>("/api/users/me", token, {
 		method: "PATCH",

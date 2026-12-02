@@ -369,6 +369,27 @@ describe("useSseEvents", () => {
 		});
 	});
 
+	it("applies a role change to the stored account", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("user_role_updated", { id: "alice:test", isAdmin: true });
+
+		expect(updateAccountUser).toHaveBeenCalledWith({
+			id: "alice:test",
+			isAdmin: true,
+		});
+	});
+
+	it("leaves the stored account alone when another member's role changes", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("user_role_updated", { id: "bob:test", isAdmin: true });
+
+		expect(updateAccountUser).not.toHaveBeenCalled();
+	});
+
 	it("leaves the stored account alone when another member renames", async () => {
 		await chatsRepo.upsert(chat());
 		renderHook(() => useSseEvents(baseParams()));

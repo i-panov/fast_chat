@@ -236,11 +236,20 @@ async function applyUserEvent(
 	event: string,
 	data: unknown,
 	selfId: string | undefined,
-	updateAccountUser: (user: { id: string; nick: string }) => void,
+	updateAccountUser: (user: {
+		id: string;
+		nick?: string;
+		isAdmin?: boolean;
+	}) => void,
 ): Promise<boolean> {
 	if (event === "user_status_changed") {
 		const { userId, online } = data as { userId: string; online: boolean };
 		await chatsRepo.updateMemberStatus(userId, online);
+		return true;
+	}
+	if (event === "user_role_updated") {
+		const { id, isAdmin } = data as { id: string; isAdmin?: boolean };
+		if (id === selfId) updateAccountUser({ id, isAdmin: isAdmin === true });
 		return true;
 	}
 	if (event === "user_updated") {

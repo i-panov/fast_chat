@@ -108,6 +108,70 @@ func TestUpdateMeChangesOnlyTheDisplayName(t *testing.T) {
 	}
 }
 
+// A role granted in the admin panel must reach a browser that is already
+// signed in: the client refreshes its cached account from GET /me on load.
+func TestGetMeRefreshesTheAdminRole(t *testing.T) {
+	ts := newDomainTestServer(t)
+	alice := createTestUser(t, ts.Store)
+
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodGet, pathProfile, alice.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/users/me = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	user, ok := decodeBody(t, rec)["user"].(map[string]any)
+	if !ok || user["id"] != alice.ID || user["isAdmin"] == true {
+		t.Fatalf("initial profile = %v", decodeBody(t, rec)["user"])
+	}
+
+	if err := ts.Store.AdminSetUserAdmin(context.Background(), alice.ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodGet, pathProfile, alice.Token, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/users/me after promotion = %d: %s", rec.Code, rec.Body.String())
+	}
+	user, ok = decodeBody(t, rec)["user"].(map[string]any)
+	if !ok || user["isAdmin"] != true {
+		t.Fatalf("promoted profile = %v, want isAdmin=true", decodeBody(t, rec)["user"])
+	}
+}
+
+func TestGetMeRequiresAuth(t *testing.T) {
+	ts := newDomainTestServer(t)
+
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodGet, pathProfile, "", ""))
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /api/users/me without a token = %d, want 401: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUpdateMeKeepsTheAdminRole(t *testing.T) {
+	ts := newDomainTestServer(t)
+	alice := createTestUser(t, ts.Store)
+	if err := ts.Store.AdminSetUserAdmin(context.Background(), alice.ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPatch, pathProfile, alice.Token,
+		`{"displayName":"Alice Admin"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/users/me = %d: %s", rec.Code, rec.Body.String())
+	}
+	user, ok := decodeBody(t, rec)["user"].(map[string]any)
+	if !ok || user["isAdmin"] != true || user["displayName"] != "Alice Admin" {
+		t.Fatalf("updated profile = %v, want isAdmin=true and the new name", decodeBody(t, rec)["user"])
+	}
+}
+
 // The profile write has its own bucket: a rename costs every co-member a
 // cached-chat rewrite, so it must not ride the generic limiter.
 func TestProfileIsRateLimited(t *testing.T) {

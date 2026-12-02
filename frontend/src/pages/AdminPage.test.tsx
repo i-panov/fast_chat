@@ -33,7 +33,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 vi.mock("../useAuth.tsx", () => ({
-	useAuth: () => ({ activeAccount: account }),
+	useAuth: () => ({ activeAccount: account, profileRefreshing: false }),
 }));
 
 // This suite asserts translation keys: an identity t() keeps it stable
@@ -170,13 +170,55 @@ describe("AdminPage", () => {
 		});
 	});
 
-	it("does not offer the admin panel to a regular account", async () => {
+	it("waits for the role refresh before showing forbidden to a regular account", async () => {
 		const auth = await import("../useAuth.tsx");
-		vi.spyOn(auth, "useAuth").mockReturnValue({
+		const spy = vi.spyOn(auth, "useAuth").mockReturnValue({
 			activeAccount: {
 				token: "tok",
 				user: { id: "bob:test", nick: "bob" },
 			},
+			profileRefreshing: true,
+		} as never);
+
+		render(
+			<MantineProvider>
+				<AdminPage />
+			</MantineProvider>,
+		);
+
+		expect(screen.queryByText("admin.forbidden")).toBeNull();
+		expect(adminListUsers).not.toHaveBeenCalled();
+		spy.mockRestore();
+	});
+
+	it("renders immediately for a cached admin while the role refreshes", async () => {
+		const auth = await import("../useAuth.tsx");
+		const spy = vi.spyOn(auth, "useAuth").mockReturnValue({
+			activeAccount: account,
+			profileRefreshing: true,
+		} as never);
+
+		render(
+			<MantineProvider>
+				<AdminPage />
+			</MantineProvider>,
+		);
+
+		await waitFor(() => {
+			expect(adminListUsers).toHaveBeenCalled();
+		});
+		expect(screen.queryByLabelText("chat.loading")).toBeNull();
+		spy.mockRestore();
+	});
+
+	it("does not offer the admin panel to a regular account", async () => {
+		const auth = await import("../useAuth.tsx");
+		const spy = vi.spyOn(auth, "useAuth").mockReturnValue({
+			activeAccount: {
+				token: "tok",
+				user: { id: "bob:test", nick: "bob" },
+			},
+			profileRefreshing: false,
 		} as never);
 
 		render(
@@ -187,5 +229,6 @@ describe("AdminPage", () => {
 
 		expect(screen.getByText("admin.forbidden")).toBeTruthy();
 		expect(adminListUsers).not.toHaveBeenCalled();
+		spy.mockRestore();
 	});
 });

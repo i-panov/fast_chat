@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- one suite covers the storage, rotation, hydration and profile-refresh lifecycle of the same provider. */
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +9,17 @@ const navigate = vi.hoisted(() => vi.fn());
 const api = vi.hoisted(() => ({
 	getSessions: vi.fn(() =>
 		Promise.resolve({ currentSessionId: "s1", sessions: [] }),
+	),
+	getMyProfile: vi.fn(
+		(
+			_token: string,
+			_signal?: AbortSignal,
+		): Promise<{
+			user: { id: string; nick: string; online: boolean; isAdmin?: boolean };
+		}> =>
+			Promise.resolve({
+				user: { id: "a:test", nick: "a", online: true },
+			}),
 	),
 	refreshToken: vi.fn(),
 	revokeSession: vi.fn(() => Promise.resolve()),
@@ -246,6 +258,103 @@ describe("useAuth", () => {
 		await waitFor(() => {
 			expect(result.current.activeAccount?.sessionId).toBe("s1");
 		});
+	});
+
+	it("refreshes the cached role and picks up a granted admin role", async () => {
+		localStorage.setItem(
+			"accounts",
+			JSON.stringify([
+				{
+					...account("t1", "a"),
+					user: { id: "a:test", nick: "a", isAdmin: false },
+				},
+			]),
+		);
+		api.getMyProfile.mockResolvedValueOnce({
+			user: { id: "a:test", nick: "Alice", online: true, isAdmin: true },
+		});
+
+		const { result } = renderHook(() => useAuth(), { wrapper });
+
+		await waitFor(() => {
+			expect(result.current.activeAccount?.user.isAdmin).toBe(true);
+		});
+		expect(api.getMyProfile.mock.calls[0]?.[0]).toBe("t1");
+		// The role refresh must not clobber a display name that another tab
+		// may be updating at the same time.
+		expect(result.current.activeAccount?.user.nick).toBe("a");
+	});
+
+	it("reports the profile refresh while it is in flight", async () => {
+		localStorage.setItem("accounts", JSON.stringify([account("t1", "a")]));
+		let resolveProfile!: (value: {
+			user: { id: string; nick: string; online: boolean; isAdmin?: boolean };
+		}) => void;
+		api.getMyProfile.mockReturnValueOnce(
+			new Promise<{
+				user: { id: string; nick: string; online: boolean; isAdmin?: boolean };
+			}>((resolve) => {
+				resolveProfile = resolve;
+			}),
+		);
+
+		const { result } = renderHook(() => useAuth(), { wrapper });
+
+		await waitFor(() => {
+			expect(api.getMyProfile).toHaveBeenCalled();
+		});
+		expect(result.current.profileRefreshing).toBe(true);
+
+		resolveProfile({
+			user: { id: "a:test", nick: "a", online: true, isAdmin: true },
+		});
+		await waitFor(() => {
+			expect(result.current.profileRefreshing).toBe(false);
+		});
+	});
+
+	it("clears a stale admin role when the server no longer reports it", async () => {
+		localStorage.setItem(
+			"accounts",
+			JSON.stringify([
+				{
+					...account("t1", "a"),
+					user: { id: "a:test", nick: "a", isAdmin: true },
+				},
+			]),
+		);
+		api.getMyProfile.mockResolvedValueOnce({
+			user: { id: "a:test", nick: "a", online: true },
+		});
+
+		const { result } = renderHook(() => useAuth(), { wrapper });
+
+		await waitFor(() => {
+			expect(result.current.activeAccount?.user.isAdmin).toBe(false);
+		});
+	});
+
+	it("keeps the cached admin role when the refresh fails", async () => {
+		localStorage.setItem(
+			"accounts",
+			JSON.stringify([
+				{
+					...account("t1", "a"),
+					user: { id: "a:test", nick: "a", isAdmin: true },
+				},
+			]),
+		);
+		api.getMyProfile.mockRejectedValueOnce(new Error("offline"));
+
+		const { result } = renderHook(() => useAuth(), { wrapper });
+
+		await waitFor(() => {
+			expect(api.getMyProfile.mock.calls[0]?.[0]).toBe("t1");
+		});
+		await waitFor(() => {
+			expect(result.current.profileRefreshing).toBe(false);
+		});
+		expect(result.current.activeAccount?.user.isAdmin).toBe(true);
 	});
 
 	it("refreshes the account token and activates the rotated one", async () => {

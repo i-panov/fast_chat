@@ -1,4 +1,12 @@
-import { Alert, Button, Container, Group, Tabs, Title } from "@mantine/core";
+import {
+	Alert,
+	Button,
+	Container,
+	Group,
+	Loader,
+	Tabs,
+	Title,
+} from "@mantine/core";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,7 +25,7 @@ import { useAuth } from "../useAuth.tsx";
 
 export function AdminPage() {
 	const { t } = useTranslation();
-	const { activeAccount } = useAuth();
+	const { activeAccount, profileRefreshing } = useAuth();
 	const navigate = useNavigate();
 	const [tab, setTab] = useState<string | null>("users");
 	const [selectedChat, setSelectedChat] = useState<AdminChat | null>(null);
@@ -36,6 +44,16 @@ export function AdminPage() {
 		return (
 			<Container size="sm" py="xl">
 				<Alert color="red">{t("admin.forbidden")}</Alert>
+			</Container>
+		);
+	}
+
+	// A role granted while this browser was signed in is refreshed on load.
+	// Wait for that request instead of flashing the forbidden alert.
+	if (profileRefreshing && activeAccount.user.isAdmin !== true) {
+		return (
+			<Container size="sm" py="xl">
+				<Loader size="sm" aria-label={t("chat.loading")} />
 			</Container>
 		);
 	}

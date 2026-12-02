@@ -8,6 +8,21 @@ import {
 } from "./attachmentTestUtils.tsx";
 import { PhotoAttachment } from "./PhotoAttachment.tsx";
 
+// AuthProvider refreshes the cached profile on load. Keep that request away
+// from the fetch stub below, which belongs to the attachment loader.
+vi.mock("../../api.ts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../api.ts")>();
+
+	return {
+		...actual,
+		getMyProfile: vi.fn(() =>
+			Promise.resolve({
+				user: { id: "alice:test", nick: "alice", online: true },
+			}),
+		),
+	};
+});
+
 beforeEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
