@@ -31,7 +31,7 @@ interface Props {
 	identity?: ChatIdentity;
 	peer?: PeerPresence;
 	badge?: string;
-	typingNick?: string;
+	typingLabel?: string;
 	pinnedButton?: React.ReactNode;
 	callButton?: React.ReactNode;
 	onOpenSettings?: () => void;
@@ -96,7 +96,7 @@ export function ChatHeader({
 	identity,
 	peer,
 	badge,
-	typingNick,
+	typingLabel,
 	pinnedButton,
 	callButton,
 	onOpenSettings,
@@ -135,32 +135,63 @@ export function ChatHeader({
 					{t("chat.newChat")}
 				</Text>
 			)}
-			{isBot && (
-				<Badge
-					component="span"
-					size="xs"
-					variant="light"
-					color="grape"
-					leftSection={<Bot size={10} aria-hidden />}
-					style={{ flexShrink: 0 }}
-				>
-					{t("chat.botBadge")}
-				</Badge>
-			)}
-			{isBot && (
-				<span style={{ display: "inline-flex", flexShrink: 0 }}>
-					<EncryptionMark mode={identity?.encryptionMode ?? "server"} />
-				</span>
-			)}
 		</Group>
 	);
 
-	const secondLine =
-		typingNick !== undefined
-			? t("chat.typing", { nick: typingNick })
+	const statusLine =
+		typingLabel !== undefined
+			? typingLabel
 			: peer !== undefined
 				? memberStatus(peer, now)
 				: subtitle;
+
+	// The bot markers live on the second line: the first one stays a plain
+	// name, and the BOT badge no longer competes with it for width.
+	const metaLine =
+		isBot || statusLine !== undefined ? (
+			<Group
+				component="span"
+				gap={6}
+				wrap="nowrap"
+				style={{ marginTop: 2, minWidth: 0 }}
+			>
+				{isBot && (
+					<Badge
+						component="span"
+						size="xs"
+						variant="light"
+						color="grape"
+						leftSection={<Bot size={10} aria-hidden />}
+						style={{ flexShrink: 0 }}
+					>
+						{t("chat.botBadge")}
+					</Badge>
+				)}
+				{isBot && (
+					<span style={{ display: "inline-flex", flexShrink: 0 }}>
+						<EncryptionMark mode={identity?.encryptionMode ?? "server"} />
+					</span>
+				)}
+				{statusLine !== undefined && (
+					<Text
+						component="span"
+						size="xs"
+						c="dimmed"
+						truncate
+						style={{ display: "block", minWidth: 0 }}
+					>
+						{statusLine}
+					</Text>
+				)}
+			</Group>
+		) : null;
+
+	const identityBlock = (
+		<span style={{ display: "block", minWidth: 0 }}>
+			{titleNode}
+			{metaLine}
+		</span>
+	);
 
 	return (
 		<Paper
@@ -197,7 +228,7 @@ export function ChatHeader({
 										textAlign: "left",
 									}}
 								>
-									{titleNode}
+									{identityBlock}
 								</UnstyledButton>
 							</Popover.Target>
 							<Popover.Dropdown p="sm">
@@ -231,12 +262,7 @@ export function ChatHeader({
 							</Popover.Dropdown>
 						</Popover>
 					) : (
-						titleNode
-					)}
-					{secondLine !== undefined && (
-						<Text size="xs" c="dimmed" truncate>
-							{secondLine}
-						</Text>
+						identityBlock
 					)}
 				</div>
 				<Group gap={4} wrap="nowrap">

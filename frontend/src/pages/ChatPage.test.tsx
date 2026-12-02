@@ -402,6 +402,9 @@ describe("chat page", () => {
 		expect(header.textContent).toContain(i18n.t("chat.botBadge"));
 		expect(header.textContent).not.toContain("@root_bot");
 		expect(
+			within(header as HTMLElement).queryByText(i18n.t("chat.botStatus")),
+		).toBeNull();
+		expect(
 			within(header as HTMLElement).getByTestId("chat-lock-open"),
 		).toBeTruthy();
 		expect(screen.queryByRole("button", { name: CALL_BUTTON_RE })).toBeNull();

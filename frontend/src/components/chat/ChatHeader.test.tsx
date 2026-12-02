@@ -9,7 +9,7 @@ function renderHeader(props: {
 	subtitle?: string;
 	identity?: ChatIdentity;
 	peer?: { online?: boolean; lastSeenAt?: string };
-	typingNick?: string;
+	typingLabel?: string;
 }) {
 	return render(
 		<MantineProvider>
@@ -30,12 +30,13 @@ const TEAM_NAME_RE = /Team/;
 
 describe("ChatHeader", () => {
 	it("shows the bot name, badge and the open lock without a handle", () => {
-		renderHeader({ title: "Fast Chat Bot", subtitle: "bot", identity: bot });
+		renderHeader({ title: "Fast Chat Bot", identity: bot });
 
 		expect(screen.getByText("Fast Chat Bot")).toBeTruthy();
 		expect(screen.getByText(i18n.t("chat.botBadge"))).toBeTruthy();
 		expect(screen.getByTestId("chat-lock-open")).toBeTruthy();
 		expect(screen.queryByText("@fast_chat_bot")).toBeNull();
+		expect(screen.queryByText(i18n.t("chat.botStatus"))).toBeNull();
 		// The handle lives in the popover; the accessible name must not leak
 		// it back into the header.
 		expect(
@@ -46,7 +47,7 @@ describe("ChatHeader", () => {
 	});
 
 	it("puts the handle and the warning into the identity popover", async () => {
-		renderHeader({ title: "Fast Chat Bot", subtitle: "bot", identity: bot });
+		renderHeader({ title: "Fast Chat Bot", identity: bot });
 
 		fireEvent.click(screen.getByRole("button", { name: BOT_NAME_RE }));
 
@@ -57,7 +58,6 @@ describe("ChatHeader", () => {
 	it("shows the closed lock for an E2EE bot", () => {
 		renderHeader({
 			title: "Fast Chat Bot",
-			subtitle: "bot",
 			identity: { ...bot, encryptionMode: "e2ee" },
 		});
 
@@ -116,13 +116,11 @@ describe("ChatHeader", () => {
 		renderHeader({
 			title: "Bob B.",
 			peer: { online: true },
-			typingNick: "Bob B.",
+			typingLabel: i18n.t("chat.typingPrivate"),
 		});
 
 		expect(screen.queryByText(i18n.t("chat.status.online"))).toBeNull();
-		expect(
-			screen.getByText(i18n.t("chat.typing", { nick: "Bob B." })),
-		).toBeTruthy();
+		expect(screen.getByText(i18n.t("chat.typingPrivate"))).toBeTruthy();
 	});
 
 	it("keeps the title plain when there is nothing to open", () => {

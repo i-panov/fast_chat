@@ -20,6 +20,7 @@
 	"chat.loading": "Загрузка...",
 	"chat.unknownUser": "Неизвестный",
 	"chat.typing": "{{nick}} печатает...",
+	"chat.typingPrivate": "печатает...",
 	"chat.favorites": "Избранное",
 	"chat.groupFallback": "Группа",
 	"chat.createGroup": "Создать группу",

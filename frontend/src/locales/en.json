@@ -20,6 +20,7 @@
 	"chat.loading": "Loading...",
 	"chat.unknownUser": "Unknown",
 	"chat.typing": "{{nick}} is typing...",
+	"chat.typingPrivate": "typing...",
 	"chat.favorites": "Favorites",
 	"chat.groupFallback": "Group",
 	"chat.createGroup": "Create group",

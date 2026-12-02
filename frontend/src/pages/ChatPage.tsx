@@ -126,7 +126,7 @@ function ChatHeaderSlot({
 
 	const typingNicks =
 		s.activeChatId !== null ? (s.typingUsers[s.activeChatId] ?? []) : [];
-	const typingNick = typingNicks[0]?.nick;
+	const typingUser = typingNicks[0];
 
 	if (s.pendingChatWith !== null) {
 		return (
@@ -145,6 +145,14 @@ function ChatHeaderSlot({
 	const isGroup = s.activeChat.type === "group";
 	const isSelf = s.activeChat.type === "self";
 	const isBotChat = s.activeChat.isBotChat === true;
+	// A direct chat already names the peer in the title, so the typing line
+	// is just "typing…"; a group needs the author's name.
+	const typingLabel =
+		typingUser !== undefined
+			? isGroup
+				? t("chat.typing", { nick: typingUser.nick })
+				: t("chat.typingPrivate")
+			: undefined;
 	const otherMember =
 		isGroup || isSelf
 			? undefined
@@ -154,11 +162,10 @@ function ChatHeaderSlot({
 		: chatTitle(s.activeChat, userId);
 	const subtitle = isGroup
 		? t("chat.membersCount", { count: s.activeChat.members.length })
-		: isBotChat
-			? t("chat.botStatus")
-			: undefined;
+		: undefined;
 	// The header renders and ages the human status itself; groups keep the
-	// member count and bots keep "bot" as a static subtitle.
+	// member count. A bot already has the BOT badge and the lock, so it gets
+	// no second "bot" line.
 	const peer = isGroup || isSelf || isBotChat ? undefined : otherMember;
 	// The identity popover carries the handle and the bot warning. It is
 	// useless for a group (the members list has the names) and for a peer
@@ -185,7 +192,7 @@ function ChatHeaderSlot({
 			identity={identity}
 			peer={peer}
 			pinnedButton={pinnedButton}
-			typingNick={typingNick}
+			typingLabel={typingLabel}
 			onBack={onBack}
 			selectionButton={
 				onStartSelection !== undefined ? (
