@@ -1,12 +1,17 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { chatsRepo } from "../db/chatsRepo.ts";
 import { setActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
-import type { Message } from "../types/api.ts";
+import type { Chat, Message } from "../types/api.ts";
 
 vi.mock("../api.ts", () => ({
 	markMessagesRead: vi.fn(),
+}));
+
+vi.mock("../sync/syncEngine.ts", () => ({
+	scheduleSync: vi.fn(),
 }));
 
 vi.mock("../useAuth.tsx", () => ({
@@ -21,7 +26,23 @@ vi.mock("../useAuth.tsx", () => ({
 }));
 
 const { markMessagesRead } = await import("../api.ts");
+const { scheduleSync } = await import("../sync/syncEngine.ts");
 const { useMessageReadStatuses } = await import("./useMessageReadStatuses.ts");
+
+function chat(unreadCount: number): Chat {
+	return {
+		id: "c1",
+		type: "private",
+		name: "",
+		ownerId: "alice:test",
+		members: [
+			{ id: "alice:test", nick: "alice" },
+			{ id: "bob:test", nick: "bob" },
+		],
+		createdAt: "2026-01-01T00:00:00Z",
+		unreadCount,
+	};
+}
 
 function msg(id: string): Message {
 	return {
@@ -62,6 +83,40 @@ describe("useMessageReadStatuses", () => {
 		expect((await messagesRepo.getById("c1", "m1"))?.deliveryStatus).toBe(
 			"read",
 		);
+	});
+
+	it("clears the chat badge after a successful read", async () => {
+		await chatsRepo.upsert(chat(3));
+		await messagesRepo.upsertMany([msg("m1")]);
+		const { result } = renderHook(() =>
+			useMessageReadStatuses({ token: "tok", chatId: "c1" }),
+		);
+
+		act(() => {
+			result.current.markVisibleAsRead(["m1"]);
+		});
+
+		await waitFor(async () => {
+			expect((await chatsRepo.getById("c1"))?.unreadCount).toBe(0);
+		});
+		expect(vi.mocked(scheduleSync)).toHaveBeenCalled();
+	});
+
+	it("clears the chat badge for a thread read as well", async () => {
+		await chatsRepo.upsert(chat(2));
+		await threadMessagesRepo.upsert(msg("tm1"), "th1");
+		const { result } = renderHook(() =>
+			useMessageReadStatuses({ token: "tok", chatId: "c1", isInThread: true }),
+		);
+
+		act(() => {
+			result.current.markVisibleAsRead(["tm1"]);
+		});
+
+		await waitFor(async () => {
+			expect((await chatsRepo.getById("c1"))?.unreadCount).toBe(0);
+		});
+		expect(vi.mocked(scheduleSync)).toHaveBeenCalled();
 	});
 
 	it("marks thread messages in thread mode", async () => {

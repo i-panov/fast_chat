@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { markMessagesRead } from "../api.ts";
+import { chatsRepo } from "../db/chatsRepo.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
@@ -56,6 +57,9 @@ export function useMessageReadStatuses({
 			} else {
 				await messagesRepo.markAsRead(messageIds);
 			}
+			// Reading the chat clears its badge even before the queued receipt
+			// reaches the server; the sync refreshes the authoritative value.
+			await chatsRepo.setUnread(chatId, 0);
 			scheduleSync();
 			if (pendingRef.current.size > 0) {
 				scheduleFlushRef.current?.();
@@ -70,6 +74,12 @@ export function useMessageReadStatuses({
 			} else {
 				await messagesRepo.markAsRead(messageIds);
 			}
+			// The badge is chat-level even for a receipt of a thread message:
+			// the list shows the chat's unread counter, not the thread's.
+			await chatsRepo.setUnread(chatId, 0);
+			// The server snapshot is the source of truth for the per-user
+			// fields; a local zero alone would be reverted by the next delta.
+			scheduleSync();
 			// A leftover tail schedules its own flush.
 			if (pendingRef.current.size > 0) {
 				scheduleFlushRef.current?.();

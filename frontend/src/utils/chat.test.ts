@@ -3,7 +3,7 @@ import type { Chat } from "../types/api.ts";
 
 vi.mock("../i18n.ts", () => ({
 	default: {
-		t: (key: string) => {
+		t: (key: string, _options?: { lng?: string }) => {
 			const map: Record<string, string> = {
 				"date.today": "Today",
 				"date.yesterday": "Yesterday",
@@ -16,6 +16,7 @@ vi.mock("../i18n.ts", () => ({
 	},
 }));
 
+const i18n = (await import("../i18n.ts")).default;
 const {
 	otherNick,
 	extractCodeText,
@@ -230,14 +231,29 @@ describe("formatChatTime", () => {
 		minutes = 0,
 	) => new Date(year, month, day, hours, minutes).toISOString();
 
-	it("shows the clock time for today", () => {
+	it("shows the clock time in the interface locale for today", () => {
 		expect(formatChatTime(iso(2026, 11, 2, 9, 5), "ru", now)).toBe("09:05");
+
+		// The feed and the chat list must not disagree on 12h vs 24h.
+		const expected = new Intl.DateTimeFormat("en", {
+			hour: "2-digit",
+			minute: "2-digit",
+		}).format(new Date(2026, 11, 2, 9, 5));
+		expect(formatChatTime(iso(2026, 11, 2, 9, 5), "en", now)).toBe(expected);
 	});
 
-	it("shows yesterday as a word", () => {
+	it("shows yesterday as a word in the interface locale", () => {
+		const spy = vi.spyOn(i18n, "t");
 		expect(formatChatTime(iso(2026, 11, 1, 23, 59), "ru", now)).toBe(
 			"Yesterday",
 		);
+		expect(spy).toHaveBeenCalledWith("chat.yesterday", { lng: "ru" });
+		spy.mockRestore();
+	});
+
+	it("shows a date instead of a clock time for a future timestamp", () => {
+		// Clock skew must not render a future date as the current time.
+		expect(formatChatTime(iso(2026, 11, 5, 9, 5), "ru", now)).toBe("05.12");
 	});
 
 	it("shows a short weekday within the last six days", () => {

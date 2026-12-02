@@ -1,5 +1,11 @@
 import { MantineProvider } from "@mantine/core";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { type ReactElement, useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, pinChat, unpinChat } from "../../api.ts";
@@ -372,6 +378,35 @@ describe("ChatList: Telegram-like row", () => {
 		);
 
 		expect(await screen.findByText("локальный секрет")).toBeInTheDocument();
+	});
+
+	it("replaces the placeholder when the local message arrives later", async () => {
+		setActiveAccountKey("alice:test");
+		const createdAt = todayAt(10, 0);
+		renderChat(
+			aliceBob({
+				lastMessage: lastMessage({
+					id: "late-message",
+					createdAt,
+					encrypted: true,
+				}),
+			}),
+		);
+
+		expect(screen.getByText("Зашифрованное сообщение")).toBeInTheDocument();
+
+		await act(async () => {
+			await messagesRepo.upsert({
+				id: "late-message",
+				chatId: "alice-bob",
+				fromId: "bob:test",
+				fromNick: "bob",
+				text: "пришло позже",
+				createdAt,
+			});
+		});
+
+		expect(await screen.findByText("пришло позже")).toBeInTheDocument();
 	});
 
 	it("hides the badge at zero and caps it at 99+", () => {

@@ -82,6 +82,62 @@ describe("chatsRepo", () => {
 		expect((await chatsRepo.getById("g1"))?.lastMessage).toEqual(message);
 	});
 
+	it("keeps the per-user fields of a broadcast chat view", async () => {
+		await chatsRepo.upsert({
+			...chat("g1", "group", "2026-01-02T00:00:00Z"),
+			lastMessage: lastMessage("2026-01-05T00:00:00Z"),
+			unreadCount: 3,
+			pinnedAt: "2026-01-06T00:00:00Z",
+		});
+
+		// An SSE chat event has no viewer: unreadCount is 0 and pinnedAt is
+		// absent, so the broadcast view must not clear them. The preview is
+		// not per-user and follows the server.
+		const newer = lastMessage("2026-01-07T00:00:00Z");
+		await chatsRepo.mergeServerChat({
+			...chat("g1", "group", "2026-01-02T00:00:00Z"),
+			name: "renamed",
+			lastMessage: newer,
+			unreadCount: 0,
+		});
+
+		const stored = await chatsRepo.getById("g1");
+		expect(stored?.name).toBe("renamed");
+		expect(stored?.lastMessage).toEqual(newer);
+		expect(stored?.unreadCount).toBe(3);
+		expect(stored?.pinnedAt).toBe("2026-01-06T00:00:00Z");
+	});
+
+	it("stores a new chat from a broadcast view as is", async () => {
+		await chatsRepo.mergeServerChat({
+			...chat("g2", "group", "2026-01-02T00:00:00Z"),
+			unreadCount: 0,
+		});
+
+		expect((await chatsRepo.getById("g2"))?.name).toBe("g2");
+	});
+
+	it("clears the unread badge without touching the preview or the pin", async () => {
+		const message = lastMessage("2026-01-05T00:00:00Z");
+		await chatsRepo.upsert({
+			...chat("g1", "group", "2026-01-02T00:00:00Z"),
+			lastMessage: message,
+			unreadCount: 3,
+			pinnedAt: "2026-01-06T00:00:00Z",
+		});
+
+		await chatsRepo.setUnread("g1", 0);
+		expect((await chatsRepo.getById("g1"))?.unreadCount).toBe(0);
+
+		const stored = await chatsRepo.getById("g1");
+		expect(stored?.lastMessage).toEqual(message);
+		expect(stored?.pinnedAt).toBe("2026-01-06T00:00:00Z");
+
+		// A missing row is a no-op, not a new chat.
+		await chatsRepo.setUnread("missing", 0);
+		expect(await chatsRepo.getById("missing")).toBeUndefined();
+	});
+
 	it("ignores empty batches", async () => {
 		await chatsRepo.upsertMany([]);
 		await chatsRepo.removeMany([]);

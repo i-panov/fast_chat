@@ -68,6 +68,25 @@ function footerButton(text: string): HTMLButtonElement {
 	return button;
 }
 
+// useMediaQuery reads window.matchMedia in an effect; overriding it before
+// render is enough to drive the mobile/desktop branches of the modal.
+function setMatchMedia(matches: boolean): () => void {
+	const original = window.matchMedia.bind(window);
+	window.matchMedia = (query: string) => ({
+		matches,
+		media: query,
+		onchange: null,
+		addListener: () => {},
+		removeListener: () => {},
+		addEventListener: () => {},
+		removeEventListener: () => {},
+		dispatchEvent: () => false,
+	});
+	return () => {
+		window.matchMedia = original;
+	};
+}
+
 let scopeCounter = 0;
 
 beforeEach(async () => {
@@ -116,6 +135,51 @@ describe("RecoveryModal", () => {
 		});
 
 		expect(passwordInput()).toBeTruthy();
+	});
+
+	it("fills the screen and stacks the buttons on a phone", async () => {
+		const restore = setMatchMedia(true);
+		try {
+			render(
+				<MantineProvider>
+					<RecoveryModal activeToken="tok" />
+				</MantineProvider>,
+			);
+			act(() => {
+				emitRecoveryNeeded("tok");
+			});
+
+			await waitFor(() => {
+				expect(
+					document.querySelector('[data-full-screen="true"]'),
+				).toBeTruthy();
+			});
+			const footer = footerButton("backup.recoveryRecover").parentElement;
+			expect(footer?.style.flexDirection).toBe("column-reverse");
+		} finally {
+			restore();
+		}
+	});
+
+	it("stays compact and keeps the buttons in a row on a desktop", async () => {
+		const restore = setMatchMedia(false);
+		try {
+			render(
+				<MantineProvider>
+					<RecoveryModal activeToken="tok" />
+				</MantineProvider>,
+			);
+			act(() => {
+				emitRecoveryNeeded("tok");
+			});
+
+			await screen.findByText("backup.recoveryRecover");
+			expect(document.querySelector('[data-full-screen="true"]')).toBeNull();
+			const footer = footerButton("backup.recoveryRecover").parentElement;
+			expect(footer?.style.flexDirection).toBe("row");
+		} finally {
+			restore();
+		}
 	});
 
 	it("recovers the key pair with the right password", async () => {

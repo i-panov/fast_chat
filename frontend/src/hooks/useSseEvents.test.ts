@@ -257,6 +257,33 @@ describe("useSseEvents", () => {
 		});
 	});
 
+	it("keeps unread and pin when a broadcast chat event arrives", async () => {
+		await chatsRepo.upsert({
+			...chat(),
+			unreadCount: 3,
+			pinnedAt: "2026-01-02T00:00:00Z",
+		});
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		// Every chat_* event is a broadcast built without a viewer: no
+		// pinnedAt and unreadCount 0. Neither may wipe the local per-user
+		// state of the recipient.
+		await h("chat_updated", { ...chat(), name: "renamed", unreadCount: 0 });
+		await h("chat_member_added", {
+			chatId: "c1",
+			userId: "carol:test",
+			chat: { ...chat(), name: "with carol", unreadCount: 0 },
+		});
+
+		await waitFor(async () => {
+			const stored = await chatsRepo.getById("c1");
+			expect(stored?.name).toBe("with carol");
+			expect(stored?.unreadCount).toBe(3);
+			expect(stored?.pinnedAt).toBe("2026-01-02T00:00:00Z");
+		});
+	});
+
 	it("stores threads and thread messages", async () => {
 		renderHook(() => useSseEvents(baseParams()));
 		const h = handler();

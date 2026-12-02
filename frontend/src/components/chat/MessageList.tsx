@@ -2,6 +2,7 @@ import { Loader, Text } from "@mantine/core";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
+import { useMarkLoadedAsRead } from "../../hooks/useMarkLoadedAsRead.ts";
 import { useMessageReadStatuses } from "../../hooks/useMessageReadStatuses.ts";
 import { getCurrentLocale } from "../../i18n.ts";
 import type { FileInfo, Message, Thread } from "../../types/api.ts";
@@ -465,6 +466,8 @@ export function MessageList({
 			markVisibleAsRead(visibleIds);
 		}
 	}, [visibleRange, datedMessages, userId, markVisibleAsRead]);
+
+	useMarkLoadedAsRead(messages, userId, markVisibleAsRead);
 
 	const itemContent = useCallback(
 		(_index: number, entry: DatedEntry) => (

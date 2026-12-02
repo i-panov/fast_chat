@@ -379,7 +379,9 @@ export function useSseEvents({
 			) {
 				const chat = chatFromEvent(data);
 				if (chat !== null) {
-					await chatsRepo.upsert(chat);
+					// The event is a broadcast: it carries no viewer, so its
+					// unreadCount/pinnedAt must not replace the local ones.
+					await chatsRepo.mergeServerChat(chat);
 				}
 
 				return;

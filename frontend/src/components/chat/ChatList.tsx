@@ -21,11 +21,21 @@ import {
 	Trash2,
 	Video,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import {
+	memo,
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, pinChat, unpinChat } from "../../api.ts";
 import { chatsRepo } from "../../db/chatsRepo.ts";
-import { messagesRepo } from "../../db/messagesRepo.ts";
+import { getDB } from "../../db/init.ts";
+import { subscribeToChanges } from "../../db/notify.ts";
+import type { StoredMessage } from "../../db/schema.ts";
 import {
 	getMyKeyPair,
 	hasLocalLock,
@@ -46,55 +56,125 @@ interface LocalPreview {
 	kind?: ChatLastMessageKind;
 }
 
-// useLocalPreview resolves the decrypted text of an E2EE last message from the local history.
-function useLocalPreview(
-	messageId: string | undefined,
-	enabled: boolean,
+// readLastMessages loads every visible E2EE last message in one transaction.
+// A per-row lookup would open one IndexedDB transaction per encrypted chat on
+// every list render.
+async function readLastMessages(
+	messageIds: string[],
+): Promise<Map<string, StoredMessage>> {
+	const result = new Map<string, StoredMessage>();
+	if (messageIds.length === 0) return result;
+
+	const db = await getDB();
+	const tx = db.transaction("messages");
+	for (const id of new Set(messageIds)) {
+		const stored = await tx.store.get(id);
+		if (stored !== undefined) result.set(id, stored);
+	}
+	await tx.done;
+	return result;
+}
+
+function samePreview(a: LocalPreview, b: LocalPreview): boolean {
+	return a.id === b.id && a.text === b.text && a.kind === b.kind;
+}
+
+// useLocalPreviews resolves the decrypted preview of every visible E2EE last
+// message. One batched read and one key lookup serve the whole list, and a
+// repository change re-runs the pass so a row that arrives after the render
+// (fresh history, a just-synced message) replaces the placeholder.
+function useLocalPreviews(
+	chats: Chat[],
 	userId: string,
-): LocalPreview | null {
-	const [preview, setPreview] = useState<LocalPreview | null>(null);
+): Map<string, LocalPreview> {
+	const idsKey = useMemo(() => {
+		const seen = new Set<string>();
+		for (const chat of chats) {
+			const last = chat.lastMessage;
+			if (last?.encrypted === true) seen.add(last.id);
+		}
+		return [...seen].join("\n");
+	}, [chats]);
+	const messageIds = useMemo(
+		() => (idsKey === "" ? [] : idsKey.split("\n")),
+		[idsKey],
+	);
+	const [previews, setPreviews] = useState<Map<string, LocalPreview>>(
+		() => new Map(),
+	);
 
 	useEffect(() => {
-		if (!enabled || messageId === undefined) return;
 		let alive = true;
 
-		void (async () => {
+		const resolve = async () => {
+			if (!alive || messageIds.length === 0) return;
 			try {
-				const locked = (await hasLocalLock()) && !isLocalLockUnlocked();
-				if (locked) return;
+				if ((await hasLocalLock()) && !isLocalLockUnlocked()) {
+					if (alive) setPreviews(new Map());
+					return;
+				}
 
-				const stored = await messagesRepo.getByIdAny(messageId);
-				if (!alive || stored === undefined) return;
+				const stored = await readLastMessages(messageIds);
+				if (!alive || stored.size === 0) return;
 
 				const key = await getMyKeyPair();
-				const decrypted = await decryptMessage(stored, userId, key);
-				if (!alive || decrypted.undecryptable) return;
+				if (!alive) return;
 
-				const text = decrypted.text.trim();
-				if (text !== "") {
-					setPreview({ id: messageId, text });
-					return;
+				const next = new Map<string, LocalPreview>();
+				for (const [id, message] of stored) {
+					const decrypted = await decryptMessage(message, userId, key);
+					if (!alive) return;
+					if (decrypted.undecryptable) continue;
+
+					const text = decrypted.text.trim();
+					if (text !== "") {
+						next.set(id, { id, text });
+						continue;
+					}
+					const file = decrypted.files?.[0];
+					if (file !== undefined) {
+						next.set(id, { id, kind: file.fileType });
+						continue;
+					}
+					if (decrypted.location !== undefined) {
+						next.set(id, { id, kind: "location" });
+					}
 				}
 
-				const file = decrypted.files?.[0];
-				if (file !== undefined) {
-					setPreview({ id: messageId, kind: file.fileType });
-					return;
-				}
-				if (decrypted.location !== undefined) {
-					setPreview({ id: messageId, kind: "location" });
-				}
+				setPreviews((previous) => {
+					const merged = new Map<string, LocalPreview>();
+					for (const id of messageIds) {
+						const preview = next.get(id);
+						if (preview === undefined) continue;
+						// Reuse the previous object when nothing changed so a
+						// memoized row does not re-render for another chat.
+						const prior = previous.get(id);
+						merged.set(
+							id,
+							prior !== undefined && samePreview(prior, preview)
+								? prior
+								: preview,
+						);
+					}
+					return merged;
+				});
 			} catch {
 				// Keep the placeholder: a key or a row may be missing.
 			}
-		})();
+		};
+
+		void resolve();
+		const unsubscribe = subscribeToChanges(() => {
+			void resolve();
+		});
 
 		return () => {
 			alive = false;
+			unsubscribe();
 		};
-	}, [messageId, enabled, userId]);
+	}, [messageIds, userId]);
 
-	return preview !== null && preview.id === messageId ? preview : null;
+	return previews;
 }
 
 const MEDIA_ICONS: Partial<Record<ChatLastMessageKind, LucideIcon>> = {
@@ -174,13 +254,16 @@ function chatPreview(
 	};
 }
 
-function ChatRowPreview({ chat, userId }: { chat: Chat; userId: string }) {
+function ChatRowPreview({
+	chat,
+	userId,
+	local,
+}: {
+	chat: Chat;
+	userId: string;
+	local: LocalPreview | null;
+}) {
 	const { t } = useTranslation();
-	const local = useLocalPreview(
-		chat.lastMessage?.id,
-		chat.lastMessage?.encrypted === true,
-		userId,
-	);
 	const preview = chatPreview(chat, userId, local, t);
 	const PreviewIcon = preview.icon;
 
@@ -285,6 +368,7 @@ interface ChatRowProps {
 	activeChatId: string | null;
 	userId: string;
 	titleCounts: Map<string, number>;
+	localPreview: LocalPreview | null;
 	avatarSize: number;
 	rowMinHeight: number;
 	rowPadding: number;
@@ -294,11 +378,14 @@ interface ChatRowProps {
 	onTogglePin: (chat: Chat) => void;
 }
 
-function ChatRow({
+// ChatRow is memoized: the list re-sorts and re-renders on every sync, but a
+// row only changes when its own chat, the active chat or the pin state does.
+const ChatRow = memo(function ChatRow({
 	chat,
 	activeChatId,
 	userId,
 	titleCounts,
+	localPreview,
 	avatarSize,
 	rowMinHeight,
 	rowPadding,
@@ -414,7 +501,11 @@ function ChatRow({
 								justify="space-between"
 								style={{ width: "100%", minWidth: 0 }}
 							>
-								<ChatRowPreview chat={chat} userId={userId} />
+								<ChatRowPreview
+									chat={chat}
+									userId={userId}
+									local={localPreview}
+								/>
 								{unread > 0 && (
 									<Badge
 										size="sm"
@@ -451,7 +542,7 @@ function ChatRow({
 			</Menu.Dropdown>
 		</Menu>
 	);
-}
+});
 
 interface Props {
 	chats: Chat[];
@@ -480,40 +571,55 @@ export function ChatList({
 	const avatarSize = isMobile ? 44 : 40;
 	const rowMinHeight = isMobile ? 80 : 64;
 	const rowPadding = isMobile ? 12 : 8;
-	const [pinningId, setPinningId] = useState<string | null>(null);
+	// The in-flight pin is a guard, not rendered state: keeping it in a ref
+	// avoids re-rendering (and re-sorting) the whole list on every pin.
+	const pinningRef = useRef<string | null>(null);
 	// An empty list during the first sync is not "no chats yet".
 	const showLoading =
 		chats.length === 0 && (loading === true || syncState === "syncing");
-	const titleCounts = new Map<string, number>();
-	for (const chat of chats) {
-		const title = chatTitle(chat, userId);
-		titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
-	}
-	const orderedChats = [...chats].sort(compareChats);
-
-	async function togglePin(chat: Chat): Promise<void> {
-		if (token === undefined || pinningId !== null) return;
-		const wasPinned = chat.pinnedAt != null;
-		const previous = chat.pinnedAt ?? null;
-		setPinningId(chat.id);
-		// Optimistic: the row jumps at once, and a refusal puts it back.
-		await chatsRepo.setPinnedAt(
-			chat.id,
-			wasPinned ? null : new Date().toISOString(),
-		);
-		try {
-			await (wasPinned ? unpinChat(token, chat.id) : pinChat(token, chat.id));
-		} catch (error) {
-			await chatsRepo.setPinnedAt(chat.id, previous);
-			emitNotification(
-				isPinLimitError(error)
-					? t("chat.pinLimitReached")
-					: t("chat.pinFailed"),
-			);
-		} finally {
-			setPinningId(null);
+	const titleCounts = useMemo(() => {
+		const counts = new Map<string, number>();
+		for (const chat of chats) {
+			const title = chatTitle(chat, userId);
+			counts.set(title, (counts.get(title) ?? 0) + 1);
 		}
-	}
+		return counts;
+	}, [chats, userId]);
+	const orderedChats = useMemo(() => [...chats].sort(compareChats), [chats]);
+	const localPreviews = useLocalPreviews(chats, userId);
+
+	const togglePin = useCallback(
+		async (chat: Chat): Promise<void> => {
+			if (token === undefined || pinningRef.current !== null) return;
+			const wasPinned = chat.pinnedAt != null;
+			const previous = chat.pinnedAt ?? null;
+			pinningRef.current = chat.id;
+			// Optimistic: the row jumps at once, and a refusal puts it back.
+			await chatsRepo.setPinnedAt(
+				chat.id,
+				wasPinned ? null : new Date().toISOString(),
+			);
+			try {
+				await (wasPinned ? unpinChat(token, chat.id) : pinChat(token, chat.id));
+			} catch (error) {
+				await chatsRepo.setPinnedAt(chat.id, previous);
+				emitNotification(
+					isPinLimitError(error)
+						? t("chat.pinLimitReached")
+						: t("chat.pinFailed"),
+				);
+			} finally {
+				pinningRef.current = null;
+			}
+		},
+		[token, t],
+	);
+	const handleTogglePin = useCallback(
+		(chat: Chat) => {
+			void togglePin(chat);
+		},
+		[togglePin],
+	);
 
 	return (
 		<ScrollArea style={{ flex: 1 }}>
@@ -534,15 +640,14 @@ export function ChatList({
 					activeChatId={activeChatId}
 					userId={userId}
 					titleCounts={titleCounts}
+					localPreview={localPreviews.get(chat.lastMessage?.id ?? "") ?? null}
 					avatarSize={avatarSize}
 					rowMinHeight={rowMinHeight}
 					rowPadding={rowPadding}
 					locale={locale}
 					onSelectChat={onSelectChat}
 					onDeleteChat={onDeleteChat}
-					onTogglePin={(target) => {
-						void togglePin(target);
-					}}
+					onTogglePin={handleTogglePin}
 				/>
 			))}
 		</ScrollArea>

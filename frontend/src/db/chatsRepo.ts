@@ -13,6 +13,24 @@ function pendingFileIds(op: OutboxOp): string[] {
 	return "pendingFileClientIds" in op ? op.pendingFileClientIds : [];
 }
 
+// mergeServerFields keeps the per-user fields when a broadcast chat view
+// arrives. The SSE events are built without a viewer, so their unreadCount is
+// always 0 and pinnedAt is absent: writing them verbatim would clear every
+// recipient's badge and pin on any rename or membership change. The per-user
+// fields are written only by the sync delta and by local actions.
+function mergeServerFields(chat: Chat, existing: StoredChat | undefined): Chat {
+	if (existing === undefined) return chat;
+
+	return {
+		...chat,
+		unreadCount:
+			chat.unreadCount === undefined || chat.unreadCount === 0
+				? existing.unreadCount
+				: chat.unreadCount,
+		pinnedAt: chat.pinnedAt === undefined ? existing.pinnedAt : chat.pinnedAt,
+	};
+}
+
 export const chatsRepo = {
 	async getAll(): Promise<StoredChat[]> {
 		const db = await getDB();
@@ -42,17 +60,57 @@ export const chatsRepo = {
 		notify();
 	},
 
+	// mergeServerChat applies the chat of an SSE event without losing the
+	// per-user fields (see mergeServerFields). The read and the write share one
+	// transaction so a sync landing in between cannot be clobbered.
+	async mergeServerChat(chat: Chat): Promise<void> {
+		const db = await getDB();
+		const tx = db.transaction("chats", "readwrite");
+		const existing = await tx.store.get(chat.id);
+		await tx.store.put(stamp(mergeServerFields(chat, existing)));
+		await tx.done;
+		notify();
+	},
+
 	// setPinnedAt touches only the pin so a concurrent sync that refreshed
 	// the preview and the unread badge is not reverted by an optimistic pin.
+	// The read and the write share one transaction: otherwise a sync landing
+	// between them would be overwritten with the stale row.
 	async setPinnedAt(id: string, pinnedAt: string | null): Promise<void> {
 		const db = await getDB();
-		const existing = await db.get("chats", id);
-		if (existing === undefined) return;
-		await db.put("chats", {
+		const tx = db.transaction("chats", "readwrite");
+		const existing = await tx.store.get(id);
+		if (existing === undefined) {
+			await tx.done;
+			return;
+		}
+		await tx.store.put({
 			...existing,
 			pinnedAt,
 			_updatedAt: new Date().toISOString(),
 		});
+		await tx.done;
+		notify();
+	},
+
+	// setUnread clears (or refreshes) the badge of one chat without touching
+	// the preview or the pin. The mark-read receipt updates it locally, and a
+	// concurrent sync writing the same fields stays consistent because the
+	// read and the write are one transaction.
+	async setUnread(id: string, unreadCount: number): Promise<void> {
+		const db = await getDB();
+		const tx = db.transaction("chats", "readwrite");
+		const existing = await tx.store.get(id);
+		if (existing === undefined || existing.unreadCount === unreadCount) {
+			await tx.done;
+			return;
+		}
+		await tx.store.put({
+			...existing,
+			unreadCount,
+			_updatedAt: new Date().toISOString(),
+		});
+		await tx.done;
 		notify();
 	},
 

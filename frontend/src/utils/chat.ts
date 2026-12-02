@@ -137,15 +137,22 @@ export function formatChatTime(
 	const loc = locale ?? getCurrentLocale();
 	const dayDiff = Math.round((startOfDay(now) - startOfDay(date)) / DAY_MS);
 
-	if (dayDiff <= 0) {
-		return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+	if (dayDiff === 0) {
+		// The clock follows the interface locale, like formatTime: a hard-coded
+		// 24h clock would show "09:05" next to a feed timestamp "9:05 AM".
+		return new Intl.DateTimeFormat(loc, {
+			hour: "2-digit",
+			minute: "2-digit",
+		}).format(date);
 	}
 	if (dayDiff === 1) {
-		return i18n.t("chat.yesterday");
+		return i18n.t("chat.yesterday", { lng: loc });
 	}
-	if (dayDiff <= 6) {
+	if (dayDiff > 1 && dayDiff <= 6) {
 		return new Intl.DateTimeFormat(loc, { weekday: "short" }).format(date);
 	}
+	// Future timestamps (clock skew) fall through to the date branch instead
+	// of pretending they happened today.
 
 	const day = `${pad2(date.getDate())}.${pad2(date.getMonth() + 1)}`;
 	return date.getFullYear() === now.getFullYear()
