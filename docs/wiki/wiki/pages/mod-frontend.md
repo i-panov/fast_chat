@@ -48,6 +48,14 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
   только authorization-поля закэшированного аккаунта, поэтому выданная или
   снятая в админке роль появляется без перелогина, а `/admin` ждёт первый запрос
   и не показывает ложный запрет.[^21][^22]
+- **Шапка чата:** заголовок — display name (fallback: username, затем nick, то
+  есть member id для неразрешённого федеративного участника) без `@`;
+  у ботов — бейдж `BOT` и иконка замка (закрытый для E2EE, открытый для
+  серверного режима), а полный текст предупреждения и `@username` — в popover
+  по клику на имя. Вторая строка — статус: «онлайн»/грубая давность для личного
+  чата, «N участников» для группы, «бот» для бота; «печатает…» заменяет её.
+  `chatTitle` с display name работает и в списке, пересылке и поиске, а ссылки
+  по-прежнему строятся из username.[^23]
 - **Приватность:** блокировка пользователя скрывает его из поиска и запрещает
   новые личные чаты, сообщения и звонки; список блокировок — в меню аккаунта.[^9]
 - **Список чатов:** две строки — имя и превью последнего сообщения (`Вы:`/автор,
@@ -105,3 +113,4 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 [^20]: raw/chat-list-review-fixes-2026-12-02.md §Read marker and unread L8-24 — "a successful read calls `chatsRepo.setUnread(chatId, 0)` and `scheduleSync()`… `useMarkLoadedAsRead`… `mergeServerChat`"
 [^21]: raw/frontend-useAuth-2026-12-02.tsx §useProfileRefresh L285-335 — "Refresh only the authorization-relevant fields on load" … "updateAccountUser({ id: userId, isAdmin: …, isBot: … })"; raw/backend-transport-users-2026-12-02.go §get-me L39-80 — "Get the caller's profile" … "pub.IsAdmin = auth.User.IsAdmin"
 [^22]: raw/backend-service-admin-2026-12-02.go §AdminSetUserAdmin L208-250 — "eventUserRoleUpdated = \"user_role_updated\"" … "s.sendEvent(targetID, …)"; raw/frontend-useSseEvents-2026-12-02.ts §applyUserEvent L235-260 — "if (event === \"user_role_updated\") … updateAccountUser({ id, isAdmin: … })"
+[^23]: raw/chat-header-2026-12-02.md §Header layout L9-23 — "display name (`displayName` when it is non-empty, then the username, then `nick`…", "A bot chat carries a compact `BOT` badge…", "The username is not printed in the header"; §Display names elsewhere L43-48 — "`chatTitle()` now prefers the display name"

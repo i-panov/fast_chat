@@ -85,6 +85,16 @@ server-ботом.[^9]
 чат; превью обрезается до 120 рун и чистится от control/bidi, `kind` выбирается
 по приоритету `photo > video > audio > file`.
 
+`MemberView.LastSeenAt` заполняется только для личных чатов: store берёт
+максимум `sessions.last_seen_at` (обновляется запросами и SSE, переживает
+дисконнект), группы и боты поле не получают, а блок обнуляет его вместе с
+`Online` и в live-событии, и в sync. Поле заполняют `ChatViewFor` и sync
+(`buildChats`), поэтому старый клиент получает его на ближайшем синке, не
+дожидаясь переименования чата; offline-событие `user_status_changed` несёт
+`lastSeenAt` только получателям личного чата. На клиенте — грубые корзины
+(недавно, сегодня, вчера, на днях, давно), без точного времени; подпись
+обновляется раз в минуту, пока видна.[^26]
+
 Закрепление чатов — per-user (`pinned_chats`, лимит 5), `PUT`/`DELETE`
 `/api/chats/{id}/pin`. Лимит проверяется в одной транзакции (`PinChatLimited`),
 скрытый чат закрепить нельзя, а скрытие и снятие пина идут одной транзакцией.
@@ -143,3 +153,4 @@ private и link-local адреса отклоняются, если не вкл�
 [^23]: raw/backend-service-chat-2026-11-30.go §IsValidRemoteDomainFor L724-764 — "rejects loopback, private and link-local targets" ... "return allowPrivate"
 [^24]: raw/backend-chat-list-2026-12-02.md §Read marker L9-16 — "`chat_members.last_read_at`… `backfillChatLastReadAt`"; §View fields L18-32 — "`lastMessage`… `unreadCount`… `pinnedAt`"; §Pins L34-44 — "`pinned_chats`… `MaxPinnedChats = 5`… `PUT/DELETE /api/chats/{id}/pin`"
 [^25]: raw/chat-list-review-fixes-2026-12-02.md §Read marker and unread L8-24 — "ReplaceChatMembers sets last_read_at… newest read message timestamp… setUnread… mergeServerChat"; §Pins L26-32 — "`PinChatLimited`… one write transaction… hidden"; §Preview payload L34-38 — "truncates `text` to 120 runes"; §Service API L40-44 — "`ChatViewFor`"
+[^26]: raw/chat-header-2026-12-02.md §Last seen L25-41 — "`MemberView.LastSeenAt` is filled for private chats only…", "newest `sessions.last_seen_at`… survives a disconnect", "A block nils `LastSeenAt` together with `Online`, including the periodic sync response", "`buildChats` fill the field", "to the recipients of a private chat only", "coarse buckets only"
