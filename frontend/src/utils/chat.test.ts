@@ -10,6 +10,13 @@ vi.mock("../i18n.ts", () => ({
 				"chat.unknownUser": "Unknown",
 				"chat.groupFallback": "Group",
 				"chat.yesterday": "Yesterday",
+				"chat.status.online": "online",
+				"chat.status.offline": "offline",
+				"chat.lastSeen.recent": "last seen recently",
+				"chat.lastSeen.today": "last seen today",
+				"chat.lastSeen.yesterday": "last seen yesterday",
+				"chat.lastSeen.days": "last seen a few days ago",
+				"chat.lastSeen.longAgo": "last seen a while ago",
 			};
 			return map[key] ?? key;
 		},
@@ -26,6 +33,9 @@ const {
 	privateChatRef,
 	formatCoords,
 	formatChatTime,
+	formatLastSeen,
+	memberStatus,
+	memberDisplayName,
 	compareChats,
 	openStreetMapURL,
 } = await import("./chat.ts");
@@ -138,6 +148,35 @@ describe("chatTitle", () => {
 			createdAt: "",
 		};
 		expect(chatTitle(chat, "alice")).toBe("bob");
+	});
+
+	it("prefers the display name and falls back to the nick", () => {
+		const chat = {
+			id: "c1",
+			type: "private" as const,
+			name: "",
+			ownerId: "",
+			members: [
+				{ id: "alice", nick: "alice" },
+				{ id: "bob", nick: "bob", displayName: "Bob B." },
+			],
+			createdAt: "",
+		};
+		expect(memberDisplayName(chat.members[1])).toBe("Bob B.");
+		expect(chatTitle(chat, "alice")).toBe("Bob B.");
+
+		expect(
+			memberDisplayName({ id: "bot", nick: "weather_bot", displayName: " " }),
+		).toBe("weather_bot");
+
+		expect(
+			memberDisplayName({
+				id: "bot",
+				nick: "unresolved:peer.test",
+				displayName: "",
+				username: "remote_bot",
+			}),
+		).toBe("remote_bot");
 	});
 
 	it("returns group name for group chat", () => {
@@ -348,5 +387,73 @@ describe("compareChats", () => {
 			"pinned",
 			"active",
 		]);
+	});
+});
+
+describe("formatLastSeen", () => {
+	const now = new Date(2026, 11, 2, 15, 30);
+	const ago = (ms: number) => new Date(now.getTime() - ms).toISOString();
+	const minute = 60 * 1000;
+	const hour = 60 * minute;
+	const day = 24 * hour;
+
+	it("calls the last hour 'recently'", () => {
+		expect(formatLastSeen(ago(2 * minute), now)).toBe("last seen recently");
+		expect(formatLastSeen(ago(59 * minute), now)).toBe("last seen recently");
+	});
+
+	it("does not call 25 minutes across midnight yesterday", () => {
+		const midnight = new Date(2026, 11, 2, 0, 20);
+		const beforeMidnight = new Date(2026, 11, 1, 23, 55).toISOString();
+
+		expect(formatLastSeen(beforeMidnight, midnight)).toBe("last seen recently");
+	});
+
+	it("treats a future timestamp as clock skew", () => {
+		const future = new Date(now.getTime() + 10 * minute).toISOString();
+
+		expect(formatLastSeen(future, now)).toBe("last seen recently");
+	});
+
+	it("says today, yesterday, a few days and a while ago", () => {
+		expect(formatLastSeen(ago(5 * hour), now)).toBe("last seen today");
+		expect(formatLastSeen(ago(23 * hour), now)).toBe("last seen yesterday");
+		expect(formatLastSeen(ago(3 * day), now)).toBe("last seen a few days ago");
+		expect(formatLastSeen(ago(10 * day), now)).toBe("last seen a while ago");
+	});
+
+	it("returns an empty label for an invalid timestamp", () => {
+		expect(formatLastSeen("not a date", now)).toBe("");
+	});
+});
+
+describe("memberStatus", () => {
+	const now = new Date(2026, 11, 2, 15, 30);
+
+	it("prefers online over the last-seen trail", () => {
+		expect(
+			memberStatus(
+				{
+					online: true,
+					lastSeenAt: new Date(now.getTime() - 10_000).toISOString(),
+				},
+				now,
+			),
+		).toBe("online");
+	});
+
+	it("renders the last-seen bucket when offline", () => {
+		expect(
+			memberStatus(
+				{
+					lastSeenAt: new Date(now.getTime() - 2 * 60 * 1000).toISOString(),
+				},
+				now,
+			),
+		).toBe("last seen recently");
+	});
+
+	it("falls back to plain offline without a trail", () => {
+		expect(memberStatus({}, now)).toBe("offline");
 	});
 });

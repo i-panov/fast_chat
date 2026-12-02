@@ -56,7 +56,7 @@ export function ForwardModal({
 									<Text size="sm">
 										{chat.type === "group"
 											? chat.name || t("chat.groupFallback")
-											: `@${chatTitle(chat, userId)}`}
+											: chatTitle(chat, userId)}
 									</Text>
 								</Group>
 							</Button>

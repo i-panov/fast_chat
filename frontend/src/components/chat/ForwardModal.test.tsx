@@ -12,6 +12,17 @@ const chat: Chat = {
 	members: [{ id: "alice:test", nick: "alice" }],
 	createdAt: "2026-01-01T00:00:00Z",
 };
+const privateChat: Chat = {
+	id: "c3",
+	type: "private",
+	name: "",
+	ownerId: "alice:test",
+	members: [
+		{ id: "alice:test", nick: "alice" },
+		{ id: "bob:test", nick: "bob", username: "bob", displayName: "Bob B." },
+	],
+	createdAt: "2026-01-01T00:00:00Z",
+};
 const message: Message = {
 	id: "m1",
 	chatId: "c1",
@@ -39,5 +50,23 @@ describe("ForwardModal", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "Target" }));
 		expect(onForward).toHaveBeenCalledWith("c2");
+	});
+
+	it("labels a direct chat with the display name, not the handle", () => {
+		render(
+			<MantineProvider>
+				<ForwardModal
+					open
+					onClose={() => {}}
+					chats={[privateChat]}
+					userId="alice:test"
+					message={message}
+					onForward={() => {}}
+				/>
+			</MantineProvider>,
+		);
+
+		expect(screen.getByRole("button", { name: "Bob B." })).toBeTruthy();
+		expect(screen.queryByText("@bob")).toBeNull();
 	});
 });

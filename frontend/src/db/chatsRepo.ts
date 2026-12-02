@@ -196,23 +196,42 @@ export const chatsRepo = {
 		notify();
 	},
 
-	async updateMemberStatus(userId: string, online: boolean): Promise<void> {
+	async updateMemberStatus(
+		userId: string,
+		online: boolean,
+		lastSeenAt?: string,
+	): Promise<void> {
 		const db = await getDB();
 		const chats = await db.getAll("chats");
 		const tx = db.transaction("chats", "readwrite");
+		let changed = false;
 		for (const chat of chats) {
 			const memberIndex = chat.members.findIndex((m) => m.id === userId);
 			if (memberIndex !== -1) {
+				const member = chat.members[memberIndex];
+				// Only a direct chat carries the trail. Going online clears
+				// it; going offline keeps the fresh instant from the event or
+				// the one already stored. A group row is left without the
+				// field even if an older build had written one.
+				let seen: string | undefined;
+				if (chat.type === "private") {
+					seen = online ? undefined : (lastSeenAt ?? member.lastSeenAt);
+				}
+				if (member.online === online && member.lastSeenAt === seen) {
+					continue;
+				}
 				chat.members[memberIndex] = {
-					...chat.members[memberIndex],
+					...member,
 					online,
+					lastSeenAt: seen,
 				};
 				chat._updatedAt = new Date().toISOString();
 				await tx.store.put(chat);
+				changed = true;
 			}
 		}
 		await tx.done;
-		notify();
+		if (changed) notify();
 	},
 
 	async updateMemberProfile(

@@ -14,7 +14,7 @@ import {
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { ArrowLeft, CheckSquare, Pin, Settings, Trash2, X } from "lucide-react";
+import { CheckSquare, Pin, Trash2, X } from "lucide-react";
 import type * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,6 +33,10 @@ import { BackupSetupGate } from "../components/chat/BackupSetupGate.tsx";
 import { useAuthorNames } from "../components/chat/bubble/MessageAuthor.tsx";
 import { resolveAuthorName } from "../components/chat/bubble/MessageReplyPreview.tsx";
 import { CallButton } from "../components/chat/CallButton.tsx";
+import {
+	ChatHeader,
+	type ChatIdentity,
+} from "../components/chat/ChatHeader.tsx";
 import { ChatList } from "../components/chat/ChatList.tsx";
 import { CreateGroupModal } from "../components/chat/CreateGroupModal.tsx";
 import { EndedCallNotice } from "../components/chat/EndedCallNotice.tsx";
@@ -49,7 +53,6 @@ import { RecoveryModal } from "../components/chat/RecoveryModal.tsx";
 import { SearchBox } from "../components/chat/SearchBox.tsx";
 import { ThreadView } from "../components/chat/ThreadView.tsx";
 import { ErrorBoundary } from "../components/ErrorBoundary.tsx";
-import { OnlineDot } from "../components/shared/OnlineDot.tsx";
 import ChatContext from "../context/ChatContext.tsx";
 import {
 	type MessageSelection,
@@ -106,97 +109,6 @@ function callPeerNick(s: ChatPageState): string {
 	return peer?.nick ?? "";
 }
 
-function ChatHeader({
-	title,
-	subtitle,
-	badge,
-	typingNick,
-	online,
-	pinnedButton,
-	callButton,
-	onOpenSettings,
-	onBack,
-	selectionButton,
-}: {
-	title: string;
-	subtitle?: string;
-	badge?: string;
-	typingNick?: string;
-	online?: boolean;
-	pinnedButton?: React.ReactNode;
-	callButton?: React.ReactNode;
-	onOpenSettings?: () => void;
-	onBack?: () => void;
-	selectionButton?: React.ReactNode;
-}) {
-	const { t } = useTranslation();
-
-	return (
-		<Paper
-			component="header"
-			style={{
-				padding: "12px 16px",
-				borderRadius: 0,
-				background: PANEL_BACKGROUND,
-				borderBottom: PANEL_BORDER,
-			}}
-		>
-			<Group justify="space-between" wrap="nowrap" gap="xs">
-				{onBack !== undefined && (
-					<ActionIcon
-						variant="subtle"
-						color="gray"
-						size="lg"
-						onClick={onBack}
-						aria-label={t("chat.back")}
-					>
-						<ArrowLeft size={20} />
-					</ActionIcon>
-				)}
-				<div style={{ minWidth: 0, flex: 1 }}>
-					<Group gap={6} wrap="nowrap">
-						<Text fw={600} truncate>
-							{title}
-							{badge !== undefined && (
-								<Text component="span" size="xs" c="dimmed" ml={8}>
-									{t("chat.newChat")}
-								</Text>
-							)}
-						</Text>
-						{online !== undefined && <OnlineDot online={online} />}
-					</Group>
-					{subtitle !== undefined && (
-						<Text size="xs" c="dimmed">
-							{subtitle}
-						</Text>
-					)}
-					{typingNick !== undefined && (
-						<Text size="xs" c="dimmed">
-							{t("chat.typing", { nick: typingNick })}
-						</Text>
-					)}
-				</div>
-				<Group gap={4} wrap="nowrap">
-					{selectionButton}
-					{pinnedButton}
-					{callButton}
-					{onOpenSettings !== undefined && (
-						<ActionIcon
-							variant="subtle"
-							color="gray"
-							size="lg"
-							onClick={onOpenSettings}
-							aria-label={t("chat.settings")}
-						>
-							<Settings size={18} />
-						</ActionIcon>
-					)}
-				</Group>
-			</Group>
-		</Paper>
-	);
-}
-
 function ChatHeaderSlot({
 	s,
 	userId,
@@ -219,7 +131,7 @@ function ChatHeaderSlot({
 	if (s.pendingChatWith !== null) {
 		return (
 			<ChatHeader
-				title={`@${s.pendingChatNick ?? ""}`}
+				title={s.pendingChatNick ?? ""}
 				badge="newChat"
 				onBack={onBack}
 			/>
@@ -232,30 +144,36 @@ function ChatHeaderSlot({
 
 	const isGroup = s.activeChat.type === "group";
 	const isSelf = s.activeChat.type === "self";
+	const isBotChat = s.activeChat.isBotChat === true;
 	const otherMember =
 		isGroup || isSelf
 			? undefined
 			: s.activeChat.members.find((m) => m.id !== userId);
-	// A bot's display name may contain spaces; the username is the stable
-	// nickname shown in the chat header, exactly like a human @nick. A
-	// missing username (remote bots have no local row) falls back to the
-	// display name rather than rendering "@undefined".
-	const botHandle =
-		s.activeChat.isBotChat === true ? otherMember?.username : undefined;
-	const title = isSelf
-		? chatTitle(s.activeChat, userId)
-		: isGroup
-			? s.activeChat.name || t("chat.groupFallback")
-			: botHandle
-				? `@${botHandle}`
-				: `@${chatTitle(s.activeChat, userId)}`;
+	const title = isGroup
+		? s.activeChat.name || t("chat.groupFallback")
+		: chatTitle(s.activeChat, userId);
 	const subtitle = isGroup
 		? t("chat.membersCount", { count: s.activeChat.members.length })
-		: s.activeChat.isBotChat === true
-			? s.activeChat.botEncryptionMode === "e2ee"
-				? t("chat.botE2EE")
-				: t("chat.botPlaintext")
+		: isBotChat
+			? t("chat.botStatus")
 			: undefined;
+	// The header renders and ages the human status itself; groups keep the
+	// member count and bots keep "bot" as a static subtitle.
+	const peer = isGroup || isSelf || isBotChat ? undefined : otherMember;
+	// The identity popover carries the handle and the bot warning. It is
+	// useless for a group (the members list has the names) and for a peer
+	// without either a username or a bot flag.
+	const identity: ChatIdentity | undefined =
+		isGroup ||
+		isSelf ||
+		otherMember === undefined ||
+		(!isBotChat && otherMember.username === undefined)
+			? undefined
+			: {
+					username: otherMember.username,
+					isBot: isBotChat,
+					encryptionMode: s.activeChat.botEncryptionMode,
+				};
 	// A call that is going on keeps the button out of reach: the manager
 	// refuses a second call anyway.
 	const callBusy = s.call.phase !== "idle" && s.call.phase !== "ended";
@@ -264,6 +182,8 @@ function ChatHeaderSlot({
 		<ChatHeader
 			title={title}
 			subtitle={subtitle}
+			identity={identity}
+			peer={peer}
 			pinnedButton={pinnedButton}
 			typingNick={typingNick}
 			onBack={onBack}
@@ -280,9 +200,8 @@ function ChatHeaderSlot({
 					</ActionIcon>
 				) : undefined
 			}
-			online={isGroup || isSelf ? undefined : (otherMember?.online ?? false)}
 			callButton={
-				s.activeChat.isBotChat === true ? undefined : (
+				isBotChat ? undefined : (
 					<CallButton
 						peer={otherMember}
 						localUserId={userId}

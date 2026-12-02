@@ -243,8 +243,12 @@ async function applyUserEvent(
 	}) => void,
 ): Promise<boolean> {
 	if (event === "user_status_changed") {
-		const { userId, online } = data as { userId: string; online: boolean };
-		await chatsRepo.updateMemberStatus(userId, online);
+		const { userId, online, lastSeenAt } = data as {
+			userId: string;
+			online: boolean;
+			lastSeenAt?: string;
+		};
+		await chatsRepo.updateMemberStatus(userId, online, lastSeenAt);
 		return true;
 	}
 	if (event === "user_role_updated") {

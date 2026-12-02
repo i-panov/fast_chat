@@ -177,6 +177,72 @@ describe("chatsRepo", () => {
 		expect((await chatsRepo.getById("g1"))?.members).toHaveLength(2);
 	});
 
+	it("keeps the last-seen trail on direct chats only", async () => {
+		await chatsRepo.upsertMany([
+			{
+				...chat("g1", "group", "2026-01-02T00:00:00Z"),
+				members: [
+					{ id: "alice:test", nick: "alice" },
+					{ id: "bob:test", nick: "bob", online: true },
+				],
+			},
+			{
+				...chat("p1", "private", "2026-01-03T00:00:00Z"),
+				members: [
+					{ id: "alice:test", nick: "alice" },
+					{ id: "bob:test", nick: "bob", online: true },
+				],
+			},
+		]);
+		const seen = "2026-12-02T10:00:00Z";
+
+		await chatsRepo.updateMemberStatus("bob:test", false, seen);
+		let bob = (await chatsRepo.getById("p1"))?.members.find(
+			(m) => m.id === "bob:test",
+		);
+		expect(bob?.online).toBe(false);
+		expect(bob?.lastSeenAt).toBe(seen);
+		expect(
+			(await chatsRepo.getById("g1"))?.members.find((m) => m.id === "bob:test")
+				?.lastSeenAt,
+		).toBeUndefined();
+
+		// A later offline event without an instant keeps the stored one.
+		await chatsRepo.updateMemberStatus("bob:test", false);
+		bob = (await chatsRepo.getById("p1"))?.members.find(
+			(m) => m.id === "bob:test",
+		);
+		expect(bob?.lastSeenAt).toBe(seen);
+
+		await chatsRepo.updateMemberStatus("bob:test", true);
+		bob = (await chatsRepo.getById("p1"))?.members.find(
+			(m) => m.id === "bob:test",
+		);
+		expect(bob?.online).toBe(true);
+		expect(bob?.lastSeenAt).toBeUndefined();
+	});
+
+	it("does not wake the live queries when presence did not change", async () => {
+		await chatsRepo.upsert({
+			...chat("p1", "private", "2026-01-03T00:00:00Z"),
+			members: [
+				{ id: "alice:test", nick: "alice" },
+				{ id: "bob:test", nick: "bob", online: true },
+			],
+		});
+
+		let changes = 0;
+		const unsubscribe = subscribeToChanges(() => {
+			changes += 1;
+		});
+		try {
+			await chatsRepo.updateMemberStatus("bob:test", true);
+			expect(changes).toBe(0);
+		} finally {
+			unsubscribe();
+		}
+	});
+
 	it("updates member display names in every chat", async () => {
 		const bob = { id: "bob:test", nick: "bob", displayName: "Bob" };
 		await chatsRepo.upsertMany([

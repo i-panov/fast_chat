@@ -27,6 +27,9 @@ export interface MemberInfo {
 	isBot?: boolean;
 	online?: boolean;
 	avatarUrl?: string;
+	// lastSeenAt is the newest session activity of a private-chat peer. It
+	// is absent for groups, bots and peers without a retained session.
+	lastSeenAt?: string;
 }
 
 export type ChatLastMessageKind =

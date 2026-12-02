@@ -1,8 +1,30 @@
 import { getCurrentLocale, default as i18n } from "../i18n.ts";
 import type { Chat, Location, MemberInfo } from "../types/api.ts";
 
+// memberDisplayName is the name shown for a person or a bot. A display name
+// is optional on the wire: accounts that never set one fall back to the
+// username, and an unresolved federated member (no local profile) keeps the
+// member id in nick.
+export function memberDisplayName(member: MemberInfo): string {
+	const display = member.displayName?.trim();
+	if (display !== undefined && display !== "") return display;
+
+	const username = member.username?.trim();
+	if (username !== undefined && username !== "") return username;
+
+	return member.nick;
+}
+
 export function otherNick(members: MemberInfo[], myId: string): string {
 	return members.find((m) => m.id !== myId)?.nick ?? i18n.t("chat.unknownUser");
+}
+
+function otherDisplayName(members: MemberInfo[], myId: string): string {
+	const other = members.find((m) => m.id !== myId);
+
+	return other === undefined
+		? i18n.t("chat.unknownUser")
+		: memberDisplayName(other);
 }
 
 export function chatTitle(chat: Chat, myId: string): string {
@@ -12,7 +34,7 @@ export function chatTitle(chat: Chat, myId: string): string {
 	if (chat.type === "group") {
 		return chat.name || i18n.t("chat.groupFallback");
 	}
-	return otherNick(chat.members, myId);
+	return otherDisplayName(chat.members, myId);
 }
 
 // privateChatRef is the part of the URL that identifies a direct chat: the
@@ -158,6 +180,43 @@ export function formatChatTime(
 	return date.getFullYear() === now.getFullYear()
 		? day
 		: `${day}.${date.getFullYear()}`;
+}
+
+const LAST_SEEN_RECENT_MS = 60 * 60 * 1000;
+
+// formatLastSeen is deliberately coarse. The header only answers "is the
+// peer around", and an exact clock time would broadcast activity the chat
+// does not need. The first bucket is elapsed time, not a calendar day: 25
+// minutes after midnight must read "recently", not "yesterday". A future
+// timestamp is clock skew and gets the same benefit of the doubt. An invalid
+// timestamp yields an empty string, rendered as plain "offline".
+export function formatLastSeen(isoStr: string, now: Date = new Date()): string {
+	const date = new Date(isoStr);
+	if (Number.isNaN(date.getTime())) return "";
+
+	if (now.getTime() - date.getTime() < LAST_SEEN_RECENT_MS) {
+		return i18n.t("chat.lastSeen.recent");
+	}
+
+	const dayDiff = Math.round((startOfDay(now) - startOfDay(date)) / DAY_MS);
+	if (dayDiff <= 0) return i18n.t("chat.lastSeen.today");
+	if (dayDiff === 1) return i18n.t("chat.lastSeen.yesterday");
+	if (dayDiff < 7) return i18n.t("chat.lastSeen.days");
+
+	return i18n.t("chat.lastSeen.longAgo");
+}
+
+export function memberStatus(
+	member: Pick<MemberInfo, "online" | "lastSeenAt">,
+	now: Date = new Date(),
+): string {
+	if (member.online === true) return i18n.t("chat.status.online");
+	if (member.lastSeenAt !== undefined) {
+		const label = formatLastSeen(member.lastSeenAt, now);
+		if (label !== "") return label;
+	}
+
+	return i18n.t("chat.status.offline");
 }
 
 function timeOf(value: string | undefined): number {

@@ -12,7 +12,21 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { User } from "../../types/api.ts";
 import { useAuth } from "../../useAuth.tsx";
+import { memberDisplayName } from "../../utils/chat.ts";
 import { UserAvatar } from "../shared/UserAvatar.tsx";
+
+// userName is the label of a search result. A real display name wins; a bare
+// username is shown with the @ sigil so it reads as a handle; an unresolved
+// federated user falls back to the nick the server sent.
+function userName(user: User): string {
+	const display = user.displayName?.trim();
+	if (display !== undefined && display !== "") return display;
+	if (user.username !== undefined && user.username !== "") {
+		return `@${user.username}`;
+	}
+
+	return user.nick;
+}
 
 interface Props {
 	query: string;
@@ -59,7 +73,7 @@ export function SearchBox({
 				const user = results[activeIndex];
 				if (user !== undefined) {
 					e.preventDefault();
-					onSelectUser(user.id, user.nick, user.isBot === true);
+					onSelectUser(user.id, memberDisplayName(user), user.isBot === true);
 				}
 			}
 		}
@@ -156,7 +170,9 @@ export function SearchBox({
 									fullWidth
 									justify="flex-start"
 									style={{ borderRadius: 0 }}
-									onClick={() => onSelectUser(u.id, u.nick, u.isBot === true)}
+									onClick={() =>
+										onSelectUser(u.id, memberDisplayName(u), u.isBot === true)
+									}
 									role="option"
 									aria-selected={i === activeIndex}
 								>
@@ -167,11 +183,7 @@ export function SearchBox({
 											token={activeAccount?.token}
 											size={24}
 										/>
-										<Text size="sm">
-											{u.displayName !== undefined && u.displayName !== ""
-												? u.displayName
-												: `@${u.username ?? u.nick}`}
-										</Text>
+										<Text size="sm">{userName(u)}</Text>
 										{u.isBot === true && (
 											<Badge size="xs" variant="light" color="grape">
 												{t("search.bot")}

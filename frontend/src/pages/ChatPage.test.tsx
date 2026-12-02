@@ -147,6 +147,8 @@ function sseHandler(): SseHandler {
 const SELECT_PROMPT = /selectPrompt|Select/;
 const BACK_BUTTON_RE = /chat\.back|Back|Назад/;
 const ROOT_BOT_RE = /Root Bot/;
+const ROOT_BOT_HEADER_RE = /Root Bot/;
+const BOB_DISPLAY_NAME_RE = /Bob B\./;
 const BOB_BUTTON_RE = /bob/;
 const DELETE_CHAT_RE = /Delete chat|Удалить чат/;
 const DELETE_CONFIRM_RE = /Delete the chat|Удалить чат «/;
@@ -234,7 +236,8 @@ function botChat(): Chat {
 			{ id: "alice:test", nick: "alice", online: true },
 			{
 				id: "root_bot:test",
-				nick: "Root Bot",
+				nick: "root_bot",
+				displayName: "Root Bot",
 				username: "root_bot",
 				isBot: true,
 				online: true,
@@ -384,15 +387,90 @@ describe("chat page", () => {
 		}
 	});
 
-	it("shows the bot username and no call button", async () => {
+	it("shows the bot name and no call button", async () => {
 		seedAccount();
 		await chatsRepo.upsert(botChat());
 		renderPage();
 
 		fireEvent.click(await screen.findByText(ROOT_BOT_RE));
 
-		expect(await screen.findByText("@root_bot")).toBeTruthy();
+		const header = document.querySelector("main header");
+		if (header === null) throw new Error("chat header missing");
+		await waitFor(() => {
+			expect(header.textContent).toContain("Root Bot");
+		});
+		expect(header.textContent).toContain(i18n.t("chat.botBadge"));
+		expect(header.textContent).not.toContain("@root_bot");
+		expect(
+			within(header as HTMLElement).getByTestId("chat-lock-open"),
+		).toBeTruthy();
 		expect(screen.queryByRole("button", { name: CALL_BUTTON_RE })).toBeNull();
+	});
+
+	it("opens the bot identity card with the handle and the warning", async () => {
+		seedAccount();
+		await chatsRepo.upsert(botChat());
+		renderPage();
+
+		fireEvent.click(await screen.findByText(ROOT_BOT_RE));
+		const header = document.querySelector("main header");
+		if (header === null) throw new Error("chat header missing");
+
+		fireEvent.click(
+			within(header as HTMLElement).getByRole("button", {
+				name: ROOT_BOT_HEADER_RE,
+			}),
+		);
+
+		expect(await screen.findByText("@root_bot")).toBeTruthy();
+		expect(screen.getByText(i18n.t("chat.botPlaintext"))).toBeTruthy();
+	});
+
+	it("keeps the E2EE lock in the header of an encrypted bot", async () => {
+		seedAccount();
+		await chatsRepo.upsert({ ...botChat(), botEncryptionMode: "e2ee" });
+		renderPage();
+
+		fireEvent.click(await screen.findByText(ROOT_BOT_RE));
+
+		const header = document.querySelector("main header");
+		if (header === null) throw new Error("chat header missing");
+		await waitFor(() => {
+			expect(
+				within(header as HTMLElement).getByTestId("chat-lock-e2ee"),
+			).toBeTruthy();
+		});
+	});
+
+	it("shows the display name and the presence of a direct peer", async () => {
+		seedAccount();
+		await chatsRepo.upsert({
+			...privateChat(),
+			members: [
+				{ id: "alice:test", nick: "alice", online: true },
+				{
+					id: "bob:test",
+					nick: "bob",
+					displayName: "Bob B.",
+					username: "bob",
+					online: false,
+					lastSeenAt: new Date().toISOString(),
+				},
+			],
+		});
+		renderPage();
+
+		fireEvent.click(
+			await screen.findByRole("button", { name: BOB_DISPLAY_NAME_RE }),
+		);
+
+		const header = document.querySelector("main header");
+		if (header === null) throw new Error("chat header missing");
+		await waitFor(() => {
+			expect(header.textContent).toContain("Bob B.");
+			expect(header.textContent).toContain(i18n.t("chat.lastSeen.recent"));
+		});
+		expect(header.textContent).not.toContain("@bob");
 	});
 
 	it("falls back to the display name for a bot without a username", async () => {
@@ -427,18 +505,18 @@ describe("chat page", () => {
 		renderPage();
 
 		// Assert on the active chat header specifically: the sidebar row
-		// would render the display name even while the header is broken.
-		for (const [row, handle] of [
-			["Remote Bot", "@Remote Bot"],
-			["Empty Bot", "@Empty Bot"],
-		] as const) {
-			fireEvent.click(await screen.findByText(row));
+		// would render the display name even while the header is broken. A
+		// bot without a username still carries the bot flag, so the badge and
+		// the lock stay, but the title never invents an "@undefined" handle.
+		for (const name of ["Remote Bot", "Empty Bot"] as const) {
+			fireEvent.click(await screen.findByText(name));
 			const header = document.querySelector("main header");
 			if (header === null) throw new Error("chat header missing");
 			await waitFor(() => {
-				expect(header.textContent).toContain(handle);
+				expect(header.textContent).toContain(name);
 			});
 			expect(header.textContent).not.toContain("@undefined");
+			expect(header.textContent).not.toContain(`@${name}`);
 		}
 	});
 
@@ -634,15 +712,15 @@ describe("chat page", () => {
 		if (!(search instanceof HTMLInputElement)) throw new Error("no search box");
 		fireEvent.change(search, { target: { value: "car" } });
 
-		await screen.findByText("@carol");
-		fireEvent.click(screen.getByText("@carol"));
+		await screen.findByText("carol");
+		fireEvent.click(screen.getByText("carol"));
 
-		// Pending-chat header shows the recipient.
+		// Pending-chat header shows the recipient by name, not by @handle.
 		await waitFor(() => {
-			const headers = [...document.querySelectorAll("header")];
-			if (!headers.some((h) => h.textContent?.includes("@carol"))) {
-				throw new Error("pending header missing");
-			}
+			const header = document.querySelector("main header");
+			if (header === null) throw new Error("pending header missing");
+			expect(header.textContent).toContain("carol");
+			expect(header.textContent).not.toContain("@carol");
 		});
 	});
 

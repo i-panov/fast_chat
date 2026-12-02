@@ -318,6 +318,35 @@ describe("useSseEvents", () => {
 		});
 	});
 
+	it("stores the last-seen instant of an offline direct peer", async () => {
+		await chatsRepo.upsert({ ...chat(), type: "private" });
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+		const seen = "2026-12-02T10:00:00Z";
+
+		await h("user_status_changed", {
+			userId: "bob:test",
+			online: false,
+			lastSeenAt: seen,
+		});
+
+		await waitFor(async () => {
+			const members = (await chatsRepo.getById("c1"))?.members ?? [];
+			const bob = members.find((m) => m.id === "bob:test");
+			expect(bob?.online).toBe(false);
+			expect(bob?.lastSeenAt).toBe(seen);
+		});
+
+		await h("user_status_changed", { userId: "bob:test", online: true });
+
+		await waitFor(async () => {
+			const members = (await chatsRepo.getById("c1"))?.members ?? [];
+			const bob = members.find((m) => m.id === "bob:test");
+			expect(bob?.online).toBe(true);
+			expect(bob?.lastSeenAt).toBeUndefined();
+		});
+	});
+
 	it("updates member display names on user_updated", async () => {
 		await chatsRepo.upsert(chat());
 		renderHook(() => useSseEvents(baseParams()));
