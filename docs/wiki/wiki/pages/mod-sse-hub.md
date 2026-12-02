@@ -80,6 +80,13 @@ refresh не вернёт его через `UpdateSessionExpiry` — иначе
 Отправка неблокирующая: если канал полон, событие отбрасывается с логом, а не
 тормозит остальных получателей.[^16]
 
+`new_message` несёт само сообщение; `thread_message_new` — обёртку
+`{threadId, message}`. Клиент принимает и плоский, и обёрнутый вариант для
+`new_message`/`message_updated`, а payload без `id`/`chatId` отбрасывает с
+предупреждением, чтобы не писать битую строку в IndexedDB. Это закрывает
+live-обновление открытого чата: раньше локальный путь слал `{message}`, клиент
+читал его как сообщение, и до sync сообщение не появлялось.[^20]
+
 Событие `user_status_changed` при уходе в офлайн несёт `lastSeenAt` (последнюю
 durable-активность из `sessions.last_seen_at`) только получателям личного чата;
 шапка открытого чата переключается на «был(а) недавно» без перезапроса, а боты
@@ -131,3 +138,4 @@ durable-активность из `sessions.last_seen_at`) только полу
 [^17]: raw/backend-sse-hub-2026-11-30.go §CloseSession L275-281 — "A stale index entry from an older binding must not close a stream" ... "continue"
 [^18]: raw/backend-sse-hub-2026-11-30.go §cleanupLastTyping L424-446 — "ticker := time.NewTicker(cleanupInterval)" ... "case <-h.closeCh:"
 [^19]: raw/chat-header-2026-12-02.md §Last seen L37-40 — "An offline `user_status_changed` event carries `lastSeenAt` to the recipients of a private chat only… a bot never carries it"
+[^20]: raw/sse-new-message-payload-2026-12-02.md §The bug L9-14 — "wrapped the local event as `{ \"message\": msg }`… `messagesRepo.upsert` then received an object without `id`/`chatId`… swallowed the rejection"; §Contract L16-24 — "`new_message` carries the message object directly…", "The client accepts both `{ message }` and a flat message…", "drops a payload without `id`/`chatId`"
