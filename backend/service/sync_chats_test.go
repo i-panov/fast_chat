@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"fast_chat/model"
 )
 
 // The sync carries the whole list of the user's chats. A chat the user joined
@@ -159,5 +161,146 @@ func TestSyncReturnsTheThreadMessages(t *testing.T) {
 
 	if resp.ThreadMessages[0].ThreadID != thread.ID {
 		t.Errorf("thread id = %q, want %q", resp.ThreadMessages[0].ThreadID, thread.ID)
+	}
+}
+
+func createChatListUser(t *testing.T, s *Service, nick string) *model.User {
+	t.Helper()
+
+	user, err := s.store.CreateUser(
+		context.Background(), nick+"@test.local", nick, "localhost:8080", time.Hour,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return user
+}
+
+func syncChatByID(t *testing.T, s *Service, userID, chatID string) *SyncChatDTO {
+	t.Helper()
+
+	resp, err := s.Sync(context.Background(), userID, time.Now().UTC().Add(-time.Hour), "", 0)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	for i := range resp.Chats {
+		if resp.Chats[i].ID == chatID {
+			return &resp.Chats[i]
+		}
+	}
+
+	t.Fatalf("chat %q is missing from the sync: %+v", chatID, resp.Chats)
+
+	return nil
+}
+
+// The chat list carries the last message and the unread counter of the
+// requesting user. Encrypted text never leaves the server: only the client can
+// decrypt it.
+func TestSyncCarriesLastMessageUnreadAndKind(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	alice := createChatListUser(t, s, "alice")
+	bob := createChatListUser(t, s, "bob")
+
+	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if view := syncChatByID(t, s, alice.ID, chat.ID); view.UnreadCount != 0 || view.LastMessage != nil {
+		t.Fatalf("a new chat has state: %+v", view)
+	}
+
+	msg, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "hello", "m1", "", nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	view := syncChatByID(t, s, alice.ID, chat.ID)
+	if view.UnreadCount != 1 {
+		t.Fatalf("unread = %d, want 1", view.UnreadCount)
+	}
+	if view.LastMessage == nil {
+		t.Fatal("last message is missing")
+	}
+	if view.LastMessage.ID != msg.ID || view.LastMessage.Text != "hello" || view.LastMessage.Kind != "text" {
+		t.Fatalf("last message = %+v", view.LastMessage)
+	}
+
+	if err := s.MarkMessagesRead(ctx, chat.ID, alice.ID, []string{msg.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if view := syncChatByID(t, s, alice.ID, chat.ID); view.UnreadCount != 0 {
+		t.Fatalf("unread after mark-read = %d, want 0", view.UnreadCount)
+	}
+
+	// Location wins over every file and the text body.
+	if _, _, err := s.store.AddMessage(
+		ctx, chat.ID, "", bob.ID, bob.Username, "", "m2", "",
+		&model.Location{Lat: 1, Lng: 2}, false, "",
+	); err != nil {
+		t.Fatal(err)
+	}
+	if view := syncChatByID(t, s, alice.ID, chat.ID); view.LastMessage.Kind != "location" {
+		t.Fatalf("location kind = %q", view.LastMessage.Kind)
+	}
+
+	// An encrypted message carries no text to the list; the client fills it
+	// from its own copy.
+	if _, _, err := s.store.AddMessage(
+		ctx, chat.ID, "", bob.ID, bob.Username, "secret", "m3", "",
+		nil, true, "ciphertext",
+	); err != nil {
+		t.Fatal(err)
+	}
+	view = syncChatByID(t, s, alice.ID, chat.ID)
+	if !view.LastMessage.Encrypted || view.LastMessage.Text != "" {
+		t.Fatalf("encrypted last message = %+v, want empty text", view.LastMessage)
+	}
+
+	// A file message is classified by the first attachment.
+	file, err := s.store.SaveFile(ctx, "hash-1", "image/png", 3, "photo.png", "stored.png", bob.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	photo, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "", "m4", "", nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetMessageFiles(ctx, photo.ID, []string{file.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if view := syncChatByID(t, s, alice.ID, chat.ID); view.LastMessage.Kind != "photo" {
+		t.Fatalf("file kind = %q, want photo", view.LastMessage.Kind)
+	}
+}
+
+// A message from the user does not count as unread for that user, even when it
+// is the newest message of the chat.
+func TestUnreadDoesNotCountOwnMessages(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	alice := createChatListUser(t, s, "alice")
+	bob := createChatListUser(t, s, "bob")
+
+	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := s.store.AddMessage(ctx, chat.ID, "", alice.ID, alice.Username, "mine", "m1", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	if view := syncChatByID(t, s, alice.ID, chat.ID); view.UnreadCount != 0 {
+		t.Fatalf("own message counted as unread: %d", view.UnreadCount)
+	}
+	if view := syncChatByID(t, s, bob.ID, chat.ID); view.UnreadCount != 1 {
+		t.Fatalf("unread of the recipient = %d, want 1", view.UnreadCount)
 	}
 }

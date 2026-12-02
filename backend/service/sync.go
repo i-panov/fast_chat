@@ -12,17 +12,20 @@ const syncDefaultSince = "1970-01-01T00:00:00Z"
 
 // SyncChatDTO describes a changed chat in the sync response.
 type SyncChatDTO struct {
-	ID                string       `json:"id"`
-	Type              string       `json:"type"`
-	Name              string       `json:"name"`
-	OwnerID           string       `json:"ownerId"`
-	AvatarURL         string       `json:"avatarUrl,omitempty"`
-	PinnedMessageIDs  []string     `json:"pinnedMessageIds,omitempty"` //nolint:tagliatelle // the API uses lower-case Id
-	Members           []MemberView `json:"members"`
-	BotID             string       `json:"botId,omitempty"`
-	IsBotChat         bool         `json:"isBotChat,omitempty"`
-	BotEncryptionMode string       `json:"botEncryptionMode,omitempty"`
-	CreatedAt         time.Time    `json:"createdAt"`
+	ID                string             `json:"id"`
+	Type              string             `json:"type"`
+	Name              string             `json:"name"`
+	OwnerID           string             `json:"ownerId"`
+	AvatarURL         string             `json:"avatarUrl,omitempty"`
+	PinnedMessageIDs  []string           `json:"pinnedMessageIds,omitempty"` //nolint:tagliatelle // the API uses lower-case Id
+	Members           []MemberView       `json:"members"`
+	BotID             string             `json:"botId,omitempty"`
+	IsBotChat         bool               `json:"isBotChat,omitempty"`
+	BotEncryptionMode string             `json:"botEncryptionMode,omitempty"`
+	CreatedAt         time.Time          `json:"createdAt"`
+	LastMessage       *model.LastMessage `json:"lastMessage,omitempty"`
+	UnreadCount       int                `json:"unreadCount"`
+	PinnedAt          *time.Time         `json:"pinnedAt,omitempty"`
 }
 
 // SyncDeletedMessageDTO is a tombstone for a deleted message.
@@ -147,9 +150,14 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		cursorPage{deletedChatsPage.NextSince, deletedChatsPage.NextID, deletedChatsPage.HasMore},
 	)
 
+	chatViews, err := s.buildChats(ctx, chats, userID, onlineStatus)
+	if err != nil {
+		return SyncResponse{}, err
+	}
+
 	return SyncResponse{
 		ServerNow:       serverNow,
-		Chats:           s.buildChats(ctx, chats, nil, onlineStatus),
+		Chats:           chatViews,
 		Messages:        messages,
 		ThreadMessages:  threadMessages,
 		DeletedMessages: deletedMessages,
@@ -235,9 +243,15 @@ func ParseSince(sinceStr string) (time.Time, error) {
 // was renamed, a member that was added or removed — none of them change the
 // creation date of the chat. The list holds only the chats the user belongs
 // to, so sending it whole is cheap and leaves no gap.
-func (s *Service) buildChats(ctx context.Context, chats []*model.Chat, _ map[string]string, online ...map[string]bool) []SyncChatDTO {
+func (s *Service) buildChats(
+	ctx context.Context,
+	chats []*model.Chat,
+	viewerID string,
+	onlineStatus map[string]bool,
+) ([]SyncChatDTO, error) {
+
 	if len(chats) == 0 {
-		return []SyncChatDTO{}
+		return []SyncChatDTO{}, nil
 	}
 
 	out := make([]SyncChatDTO, 0, len(chats))
@@ -268,16 +282,18 @@ func (s *Service) buildChats(ctx context.Context, chats []*model.Chat, _ map[str
 	bots := s.store.GetBotsByUserIDs(ctx, botIDs)
 	files := s.store.GetFilesByIDs(ctx, fileIDs)
 	pins := s.store.GetPinnedMessageIDsByChats(ctx, chatIDs)
+
+	state, err := s.loadChatListState(ctx, viewerID, chatIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	for _, chat := range chats {
-		var onlineStatus map[string]bool
-		if len(online) > 0 {
-			onlineStatus = online[0]
-		}
-		view := s.enrichSyncChat(chat, users, bots, files, pins, onlineStatus)
+		view := s.enrichSyncChat(chat, users, bots, files, pins, onlineStatus, state)
 		out = append(out, SyncChatDTO(view))
 	}
 
-	return out
+	return out, nil
 }
 
 func (s *Service) enrichSyncChat(
@@ -287,6 +303,7 @@ func (s *Service) enrichSyncChat(
 	files map[string]*model.File,
 	pins map[string][]string,
 	onlineStatus map[string]bool,
+	state chatListState,
 ) ChatView {
 
 	view := ChatView{
@@ -330,6 +347,9 @@ func (s *Service) enrichSyncChat(
 		}
 		view.Members = append(view.Members, memberView)
 	}
+
+	applyChatListState(&view, chat.ID, state)
+
 	return view
 }
 

@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -18,6 +19,7 @@ func RegisterChats(api huma.API, svc *service.Service, fed *federation.Client, c
 	registerChatLifecycle(api, svc, fed, cfg)
 	registerChatMembership(api, svc)
 	registerChatPins(api, svc)
+	registerChatPinList(api, svc)
 }
 
 // registerChatLifecycle registers a subset of the operations.
@@ -159,7 +161,7 @@ func registerChatUpdateDelete(api huma.API, svc *service.Service) {
 		// If no updatable field is present, echo the current chat unchanged.
 		if input.Body.Name == nil {
 			var out chatOutput
-			out.Body.Chat = svc.EnrichChat(ctx, chat)
+			out.Body.Chat = svc.ChatViewFor(ctx, chat, user.ID)
 
 			return &out, nil
 		}
@@ -315,6 +317,63 @@ func registerChatMembership(api huma.API, svc *service.Service) {
 
 		return &out, nil
 	})
+}
+
+// registerChatPinList registers the per-user chat pinning operations.
+func registerChatPinList(api huma.API, svc *service.Service) {
+	huma.Register(api, huma.Operation{
+		OperationID: "pin-chat",
+		Method:      http.MethodPut,
+		Path:        pathChatByID + "/pin",
+		Summary:     "Pin a chat for the caller",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *chatPathInput) (*statusOutput, error) {
+		return pinChatForUser(ctx, svc, input.ID, true)
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "unpin-chat",
+		Method:      http.MethodDelete,
+		Path:        pathChatByID + "/pin",
+		Summary:     "Unpin a chat for the caller",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *chatPathInput) (*statusOutput, error) {
+		return pinChatForUser(ctx, svc, input.ID, false)
+	})
+}
+
+func pinChatForUser(ctx context.Context, svc *service.Service, chatID string, pin bool) (*statusOutput, error) {
+	user, ok := userFromContext(ctx)
+	if !ok {
+		return nil, errUnauthorized
+	}
+
+	if _, err := requireChatMember(ctx, svc, chatID, user.ID); err != nil {
+		return nil, err
+	}
+
+	status := "unpinned"
+
+	var err error
+	if pin {
+		status = "pinned"
+		err = svc.PinChat(ctx, chatID, user.ID)
+	} else {
+		err = svc.UnpinChat(ctx, chatID, user.ID)
+	}
+
+	if err != nil {
+		if errors.Is(err, service.ErrTooManyPinnedChats) {
+			return nil, &statusError{ErrorMessage: "too many pinned chats", code: http.StatusBadRequest}
+		}
+
+		return nil, chatOrInternalError(err)
+	}
+
+	var out statusOutput
+	out.Body.Status = status
+
+	return &out, nil
 }
 
 // Shared chat-domain constants.

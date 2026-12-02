@@ -949,6 +949,12 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 		return err
 	}
 
+	// The chat list counts a message as unread until the member's read mark
+	// passes it, so the mark has to move with the per-message receipts.
+	if err := s.store.SetChatLastRead(ctx, chatID, userID, now); err != nil {
+		return err
+	}
+
 	// Collect unique authors (excluding self and anyone in a block with the
 	// reader): a read receipt is a signal, and a block must silence it too.
 	authors := make(map[string]bool)

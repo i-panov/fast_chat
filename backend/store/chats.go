@@ -62,8 +62,10 @@ func (s *Store) CreateChat(ctx context.Context, member1, member2, remoteServer s
 	}
 
 	members := make([]ChatMember, 0, len(memberIDs))
+	now := time.Now().UTC()
 	for _, memberID := range memberIDs {
-		members = append(members, ChatMember{ChatID: id, UserID: memberID})
+		readAt := now
+		members = append(members, ChatMember{ChatID: id, UserID: memberID, LastReadAt: &readAt})
 	}
 
 	// Lookup and insert share one write transaction: _txlock=immediate
@@ -188,8 +190,10 @@ func (s *Store) CreateGroupChat(ctx context.Context, name, ownerID string, membe
 	}
 
 	members := make([]ChatMember, 0, len(dedup))
+	now := time.Now().UTC()
 	for _, m := range dedup {
-		members = append(members, ChatMember{ChatID: id, UserID: m})
+		readAt := now
+		members = append(members, ChatMember{ChatID: id, UserID: m, LastReadAt: &readAt})
 	}
 
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -221,8 +225,9 @@ func (s *Store) EnsureSelfChat(ctx context.Context, userID string) (*model.Chat,
 			return err
 		}
 
+		readAt := time.Now().UTC()
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&ChatMember{ChatID: chatID, UserID: userID}).Error; err != nil {
+			Create(&ChatMember{ChatID: chatID, UserID: userID, LastReadAt: &readAt}).Error; err != nil {
 			return err
 		}
 
@@ -280,8 +285,9 @@ func (s *Store) AddChatMember(ctx context.Context, chatID, userID string, maxMem
 			return ErrTooManyMembers
 		}
 
+		readAt := time.Now().UTC()
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&ChatMember{ChatID: chatID, UserID: userID}).Error; err != nil {
+			Create(&ChatMember{ChatID: chatID, UserID: userID, LastReadAt: &readAt}).Error; err != nil {
 			return err
 		}
 
@@ -336,6 +342,15 @@ func (s *Store) RemoveChatMember(ctx context.Context, chatID, userID string) err
 			// "member removed" and a federation DELETE for someone who was
 			// never in the group.
 			return ErrNotMember
+		}
+
+		// A pin is per user: the removed member must not carry a row that
+		// counts against the pin limit or resumes when they rejoin.
+		if tx.Migrator().HasTable(&model.PinnedChat{}) {
+			if err := tx.Where("chat_id = ? AND user_id = ?", chatID, userID).
+				Delete(&model.PinnedChat{}).Error; err != nil {
+				return err
+			}
 		}
 
 		return writeChatDeleteTombs(tx, chatID, []string{userID}, time.Now().UTC())
@@ -408,6 +423,15 @@ func (s *Store) ReplaceChatMembers(ctx context.Context, chatID string, members [
 			// offline; the old tombstone must not hide the chat afterwards.
 			if err := tx.Where("chat_id = ? AND user_id IN ?", chatID, added).
 				Delete(&model.DeletedChat{}).Error; err != nil {
+				return err
+			}
+		}
+
+		// Catch-up can drop a member: their pin must not outlive the
+		// membership the peer reports.
+		if len(removed) > 0 && tx.Migrator().HasTable(&model.PinnedChat{}) {
+			if err := tx.Where("chat_id = ? AND user_id IN ?", chatID, removed).
+				Delete(&model.PinnedChat{}).Error; err != nil {
 				return err
 			}
 		}
@@ -538,9 +562,15 @@ func (s *Store) HideChatForUser(ctx context.Context, chatID, userID string) erro
 		DeletedAt: time.Now().UTC(),
 	}
 
-	return s.db.WithContext(ctx).
+	if err := s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{UpdateAll: true}).
-		Create(&tomb).Error
+		Create(&tomb).Error; err != nil {
+		return err
+	}
+
+	// The hidden chat must not keep a pin: it would be invisible in the list
+	// while still counting against the pin limit.
+	return s.UnpinChat(ctx, userID, chatID)
 }
 
 // ClearChatDeletesForChat clears tombstones only for users who are members
@@ -607,6 +637,13 @@ func (s *Store) deleteChatTx(ctx context.Context, chat *model.Chat, audit *model
 		// pinnedMessageIds pointing at messages that no longer exist.
 		if err := tx.Where("chat_id = ?", chatID).Delete(&model.ChatPin{}).Error; err != nil {
 			return err
+		}
+
+		// Chat pins are per user and have no cascade either.
+		if tx.Migrator().HasTable(&model.PinnedChat{}) {
+			if err := tx.Where("chat_id = ?", chatID).Delete(&model.PinnedChat{}).Error; err != nil {
+				return err
+			}
 		}
 
 		// Reactions have no chat id of their own: resolve them through the
@@ -774,7 +811,7 @@ func (s *Store) GetUserChatsE(ctx context.Context, userID string) ([]*model.Chat
 	var chats []*model.Chat
 
 	chatsQuery := s.db.WithContext(ctx).Where("id IN ?", chatIDs).
-		Order("CASE WHEN type = 'self' THEN 0 ELSE 1 END, created_at DESC")
+		Order("created_at DESC")
 	if err := chatsQuery.Find(&chats).Error; err != nil {
 		return nil, err
 	}
@@ -859,6 +896,7 @@ func (s *Store) CreateRemoteChat(ctx context.Context, chat *model.Chat) error {
 
 	seen := make(map[string]struct{}, len(chat.Members))
 	dedup := make([]ChatMember, 0, len(chat.Members))
+	now := time.Now().UTC()
 	for _, memberID := range chat.Members {
 		if memberID == "" {
 			continue
@@ -867,7 +905,8 @@ func (s *Store) CreateRemoteChat(ctx context.Context, chat *model.Chat) error {
 			continue
 		}
 		seen[memberID] = struct{}{}
-		dedup = append(dedup, ChatMember{ChatID: chat.ID, UserID: memberID})
+		readAt := now
+		dedup = append(dedup, ChatMember{ChatID: chat.ID, UserID: memberID, LastReadAt: &readAt})
 	}
 
 	// Idempotent: a concurrent federated receive of the same chat hits the
@@ -883,4 +922,51 @@ func (s *Store) CreateRemoteChat(ctx context.Context, chat *model.Chat) error {
 
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&dedup).Error
 	})
+}
+
+// PinChat pins a chat for one user. The pin is idempotent: pinning an
+// already pinned chat keeps the original instant, so the order of the pinned
+// list does not change on a repeated request.
+func (s *Store) PinChat(ctx context.Context, userID, chatID string) error {
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&model.PinnedChat{
+			UserID:   userID,
+			ChatID:   chatID,
+			PinnedAt: time.Now().UTC(),
+		}).Error
+}
+
+// UnpinChat removes a user's pin. It is idempotent: unpinning a chat that is
+// not pinned succeeds.
+func (s *Store) UnpinChat(ctx context.Context, userID, chatID string) error {
+	return s.db.WithContext(ctx).
+		Where("user_id = ? AND chat_id = ?", userID, chatID).
+		Delete(&model.PinnedChat{}).Error
+}
+
+// PinnedChatsByUser returns the chats pinned by a user and the instant of the
+// pin. The map is keyed by chat id.
+func (s *Store) PinnedChatsByUser(ctx context.Context, userID string) (map[string]time.Time, error) {
+	var pins []model.PinnedChat
+	if err := s.db.WithContext(ctx).Where("user_id = ?", userID).Find(&pins).Error; err != nil {
+		return nil, err
+	}
+
+	out := make(map[string]time.Time, len(pins))
+	for _, pin := range pins {
+		out[pin.ChatID] = pin.PinnedAt
+	}
+
+	return out, nil
+}
+
+// CountPinnedChats returns how many chats the user has pinned.
+func (s *Store) CountPinnedChats(ctx context.Context, userID string) (int, error) {
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&model.PinnedChat{}).
+		Where("user_id = ?", userID).Count(&count).Error; err != nil {
+		return 0, err
+	}
+
+	return int(count), nil
 }

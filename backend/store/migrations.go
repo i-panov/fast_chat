@@ -396,8 +396,17 @@ func normalizeTimestampColumnUTC(db *gorm.DB, table, column string) error {
 	}
 }
 
-// migrateLegacyUserColumnNames renames the old users.nick column before
-// AutoMigrate adds users.username. The project had no production users, but a
+// backfillChatLastReadAt marks existing memberships as read once. The column
+// is new: a NULL would either hide the badge for future messages or turn the
+// whole history unread. New memberships get the instant at creation.
+func backfillChatLastReadAt(db *gorm.DB) error {
+	return db.Exec(
+		"UPDATE chat_members SET last_read_at = ? WHERE last_read_at IS NULL",
+		time.Now().UTC(),
+	).Error
+}
+
+// migrateLegacyUserColumnNames renames the old users.nick column before// AutoMigrate adds users.username. The project had no production users, but a
 // development database may still carry the old shape.
 func migrateLegacyUserColumnNames(db *gorm.DB) error {
 	if !db.Migrator().HasTable(&model.User{}) {

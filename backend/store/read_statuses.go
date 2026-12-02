@@ -63,6 +63,17 @@ func (s *Store) MarkMessagesReadAt(ctx context.Context, messageIDs []string, use
 	return nil
 }
 
+// SetChatLastRead moves the member's read mark forward. It never moves it
+// backwards: an out-of-order mark-read request (a delayed one from another
+// device) must not make already read messages unread again.
+func (s *Store) SetChatLastRead(ctx context.Context, chatID, userID string, at time.Time) error {
+	at = at.UTC()
+
+	return s.db.WithContext(ctx).Model(&ChatMember{}).
+		Where("chat_id = ? AND user_id = ? AND (last_read_at IS NULL OR last_read_at < ?)", chatID, userID, at).
+		UpdateColumn("last_read_at", at).Error
+}
+
 // MarkMessagesDelivered marks messages as delivered for a user. Uses upsert
 // but does not overwrite "read" status (read is higher priority than delivered).
 func (s *Store) MarkMessagesDelivered(ctx context.Context, messageIDs []string, userID string) error {

@@ -19,6 +19,10 @@ import (
 type ChatMember struct {
 	ChatID string `gorm:"primaryKey"`
 	UserID string `gorm:"primaryKey"`
+	// LastReadAt is the instant the member last read the chat. A nil value
+	// means the row predates the unread counter; such chats report zero
+	// unread messages instead of counting the whole history.
+	LastReadAt *time.Time
 }
 
 // maxOpenConns bounds the SQLite connection pool. The driver is pure Go and
@@ -124,6 +128,7 @@ func InitDB(dsn string) (*gorm.DB, error) {
 		&model.MessageReaction{},
 		&model.ReactionDeletion{},
 		&model.ChatPin{},
+		&model.PinnedChat{},
 		&model.UserBlock{},
 		&model.UserDevice{},
 		&model.Thread{},
@@ -143,6 +148,13 @@ func InitDB(dsn string) (*gorm.DB, error) {
 		&model.AdminAuditLog{},
 	); err != nil {
 		return nil, err
+	}
+
+	// The membership read marker is new: mark existing memberships as read
+	// once, otherwise a NULL would either turn the whole history unread or
+	// hide the badge for messages that arrive later.
+	if err := backfillChatLastReadAt(db); err != nil {
+		return nil, fmt.Errorf("backfill chat last read: %w", err)
 	}
 
 	if err := createIndexes(db); err != nil {

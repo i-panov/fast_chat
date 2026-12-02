@@ -86,17 +86,121 @@ type MemberView struct {
 // matches the pre-migration handler DTO so SSE events and HTTP payloads stay
 // byte-identical during the migration.
 type ChatView struct {
-	ID                string       `json:"id"`
-	Type              string       `json:"type"`
-	Name              string       `json:"name"`
-	OwnerID           string       `json:"ownerId"`
-	AvatarURL         string       `json:"avatarUrl,omitempty"`
-	PinnedMessageIDs  []string     `json:"pinnedMessageIds,omitempty"` //nolint:tagliatelle // the API uses lower-case Id
-	Members           []MemberView `json:"members"`
-	BotID             string       `json:"botId,omitempty"`
-	IsBotChat         bool         `json:"isBotChat,omitempty"`
-	BotEncryptionMode string       `json:"botEncryptionMode,omitempty"`
-	CreatedAt         time.Time    `json:"createdAt"`
+	ID                string             `json:"id"`
+	Type              string             `json:"type"`
+	Name              string             `json:"name"`
+	OwnerID           string             `json:"ownerId"`
+	AvatarURL         string             `json:"avatarUrl,omitempty"`
+	PinnedMessageIDs  []string           `json:"pinnedMessageIds,omitempty"` //nolint:tagliatelle // the API uses lower-case Id
+	Members           []MemberView       `json:"members"`
+	BotID             string             `json:"botId,omitempty"`
+	IsBotChat         bool               `json:"isBotChat,omitempty"`
+	BotEncryptionMode string             `json:"botEncryptionMode,omitempty"`
+	CreatedAt         time.Time          `json:"createdAt"`
+	LastMessage       *model.LastMessage `json:"lastMessage,omitempty"`
+	UnreadCount       int                `json:"unreadCount"`
+	PinnedAt          *time.Time         `json:"pinnedAt,omitempty"`
+}
+
+// chatListState carries the per-user fields of a chat list. The fields are
+// loaded in batches so a list never costs a query per chat.
+type chatListState struct {
+	lastMessages map[string]*model.LastMessage
+	unreadCounts map[string]int
+	pinnedAt     map[string]time.Time
+}
+
+// loadChatListState loads the last message, unread counter and pin instant of
+// the given chats. An empty userID skips the user-specific fields; those are
+// never shipped to SSE broadcasts, where one view goes to every member.
+func (s *Service) loadChatListState(ctx context.Context, userID string, chatIDs []string) (chatListState, error) {
+	state := chatListState{
+		lastMessages: make(map[string]*model.LastMessage, len(chatIDs)),
+		unreadCounts: make(map[string]int, len(chatIDs)),
+		pinnedAt:     make(map[string]time.Time, len(chatIDs)),
+	}
+	if len(chatIDs) == 0 {
+		return state, nil
+	}
+
+	raw, err := s.store.LastMessagesByChats(ctx, chatIDs)
+	if err != nil {
+		return state, err
+	}
+
+	messageIDs := make([]string, 0, len(raw))
+	for _, msg := range raw {
+		messageIDs = append(messageIDs, msg.ID)
+	}
+
+	files, err := s.store.GetMessageFilesBatch(ctx, messageIDs)
+	if err != nil {
+		return state, err
+	}
+
+	for _, msg := range raw {
+		state.lastMessages[msg.ChatID] = lastMessageView(msg, files[msg.ID])
+	}
+
+	if userID == "" {
+		return state, nil
+	}
+
+	unread, err := s.store.UnreadCountsByChats(ctx, userID, chatIDs)
+	if err != nil {
+		return state, err
+	}
+	state.unreadCounts = unread
+
+	pinned, err := s.store.PinnedChatsByUser(ctx, userID)
+	if err != nil {
+		return state, err
+	}
+
+	for _, chatID := range chatIDs {
+		if at, ok := pinned[chatID]; ok {
+			state.pinnedAt[chatID] = at
+		}
+	}
+
+	return state, nil
+}
+
+// lastMessageView builds the chat list preview. Encrypted text stays on the
+// server as ciphertext, so only the client can fill it in.
+func lastMessageView(msg *model.Message, files []model.FileInfo) *model.LastMessage {
+	kind := keyText
+	switch {
+	case msg.Location != nil:
+		kind = "location"
+	case len(files) > 0:
+		kind = files[0].FileType
+	}
+
+	text := msg.Text
+	if msg.Encrypted {
+		text = ""
+	}
+
+	return &model.LastMessage{
+		ID:        msg.ID,
+		FromID:    msg.FromID,
+		CreatedAt: msg.CreatedAt,
+		Encrypted: msg.Encrypted,
+		Kind:      kind,
+		Text:      text,
+	}
+}
+
+// applyChatListState copies the per-user fields into a view.
+func applyChatListState(view *ChatView, chatID string, state chatListState) {
+	view.LastMessage = state.lastMessages[chatID]
+	view.UnreadCount = state.unreadCounts[chatID]
+
+	if at, ok := state.pinnedAt[chatID]; ok {
+		pinnedAt := at
+		view.PinnedAt = &pinnedAt
+	}
 }
 
 // IsMember reports whether userID is a member of chat.
@@ -122,8 +226,18 @@ func (s *Service) Chat(ctx context.Context, chatID string) (*model.Chat, error) 
 // EnrichChatFromNicks builds a ChatView, resolving avatar URL, member nicks
 // and online status from the store. When nicks is non-nil it is used as a
 // ready-made nick lookup; the member profiles themselves are loaded in one
-// batched query, not per member.
-func (s *Service) EnrichChatFromNicks(ctx context.Context, chat *model.Chat, nicks map[string]string) ChatView {
+// batched query, not per member. Empty viewerID skips the per-user fields.
+func (s *Service) EnrichChatFromNicks(ctx context.Context, chat *model.Chat, nicks map[string]string, viewerID string) ChatView {
+	state, err := s.loadChatListState(ctx, viewerID, []string{chat.ID})
+	if err != nil {
+		log().Warn("failed to load the chat list state", "chatID", chat.ID, "err", err)
+	}
+
+	return s.enrichChatFromNicks(ctx, chat, nicks, state)
+}
+
+// enrichChatFromNicks builds the view from an already loaded list state.
+func (s *Service) enrichChatFromNicks(ctx context.Context, chat *model.Chat, nicks map[string]string, state chatListState) ChatView {
 	view := ChatView{
 		ID:                chat.ID,
 		Type:              chat.Type,
@@ -177,12 +291,21 @@ func (s *Service) EnrichChatFromNicks(ctx context.Context, chat *model.Chat, nic
 		view.Members = append(view.Members, memberView)
 	}
 
+	applyChatListState(&view, chat.ID, state)
+
 	return view
 }
 
-// EnrichChat builds a ChatView resolving member data from the store.
-func (s *Service) EnrichChat(ctx context.Context, c *model.Chat) ChatView {
-	return s.EnrichChatFromNicks(ctx, c, nil)
+// EnrichChat builds a ChatView resolving member data from the store. An
+// optional viewerID adds the unread counter and the pin instant of that user;
+// broadcast paths omit it and get only the chat-wide fields.
+func (s *Service) EnrichChat(ctx context.Context, chat *model.Chat, viewerIDs ...string) ChatView {
+	viewerID := ""
+	if len(viewerIDs) > 0 {
+		viewerID = viewerIDs[0]
+	}
+
+	return s.EnrichChatFromNicks(ctx, chat, nil, viewerID)
 }
 
 // ChatViewFor builds the view a specific user may see: the enriched chat with
@@ -190,7 +313,7 @@ func (s *Service) EnrichChat(ctx context.Context, c *model.Chat) ChatView {
 // the chat row still has to render — but online state is a live channel a
 // block must close, or the blocker keeps leaking activity to the blocked user.
 func (s *Service) ChatViewFor(ctx context.Context, c *model.Chat, viewerID string) ChatView {
-	view := s.EnrichChat(ctx, c)
+	view := s.EnrichChat(ctx, c, viewerID)
 	s.maskBlockedPeerPresence(ctx, &view, viewerID)
 
 	return view
@@ -232,13 +355,18 @@ func (s *Service) GetChatsE(ctx context.Context, userID string) ([]ChatView, err
 		return nil, err
 	}
 
-	_, memberIDs := collectChatAndMemberIDs(chats)
+	chatIDs, memberIDs := collectChatAndMemberIDs(chats)
 
 	nicks := s.store.GetUsersByIDs(ctx, memberIDs)
 
+	state, err := s.loadChatListState(ctx, userID, chatIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	out := make([]ChatView, 0, len(chats))
 	for _, c := range chats {
-		view := s.EnrichChatFromNicks(ctx, c, nicks)
+		view := s.enrichChatFromNicks(ctx, c, nicks, state)
 		s.maskBlockedPeerPresence(ctx, &view, userID)
 		out = append(out, view)
 	}
@@ -331,11 +459,11 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 		}
 	}
 
-	view := s.EnrichChat(ctx, chat)
+	view := s.EnrichChat(ctx, chat, userID)
 	s.sendEvent(userID, sse.Event{Event: eventChatCreated, Data: view})
 
 	if remoteServer == "" {
-		s.sendEvent(withUserID, sse.Event{Event: eventChatCreated, Data: view})
+		s.sendEvent(withUserID, sse.Event{Event: eventChatCreated, Data: s.EnrichChat(ctx, chat)})
 	}
 
 	return view, nil
@@ -395,9 +523,10 @@ func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, mem
 		return ChatView{}, err
 	}
 
-	view := s.EnrichChat(ctx, chat)
+	view := s.EnrichChat(ctx, chat, ownerID)
+	eventView := s.EnrichChat(ctx, chat)
 	for _, memberID := range chat.Members {
-		s.sendEvent(memberID, sse.Event{Event: eventChatCreated, Data: view})
+		s.sendEvent(memberID, sse.Event{Event: eventChatCreated, Data: eventView})
 	}
 	for domain := range remoteDomains {
 		body := map[string]any{
@@ -425,9 +554,10 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID, name string) (Chat
 		return ChatView{}, err
 	}
 
-	view := s.EnrichChat(ctx, updated)
+	view := s.EnrichChat(ctx, updated, updated.OwnerID)
+	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
-		s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: view})
+		s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: eventView})
 	}
 	if updated.RemoteServer == "" && s.fed != nil {
 		seen := make(map[string]struct{})
@@ -544,12 +674,13 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 		return ChatView{}, ErrChatNotFound
 	}
 
-	view := s.EnrichChat(ctx, updated)
+	view := s.EnrichChat(ctx, updated, updated.OwnerID)
+	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatMemberAdded, Data: map[string]any{
 			keyChatID: chatID,
 			keyUserID: userID,
-			keyChat:   view,
+			keyChat:   eventView,
 		}})
 	}
 
@@ -602,12 +733,13 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 		return ChatView{}, ErrChatNotFound
 	}
 
-	view := s.EnrichChat(ctx, updated)
+	view := s.EnrichChat(ctx, updated, actorID)
+	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatMemberRemoved, Data: map[string]any{
 			keyChatID: chatID,
 			keyUserID: targetUserID,
-			keyChat:   view,
+			keyChat:   eventView,
 			"isLeave": targetUserID == actorID,
 		}})
 	}
@@ -656,9 +788,10 @@ func (s *Service) UpdateChatAvatar(ctx context.Context, chatID, fileID string) (
 		return ChatView{}, err
 	}
 
-	view := s.EnrichChat(ctx, updated)
+	view := s.EnrichChat(ctx, updated, updated.OwnerID)
+	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
-		s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: view})
+		s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: eventView})
 	}
 
 	return view, nil

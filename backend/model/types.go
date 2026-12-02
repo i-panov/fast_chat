@@ -255,6 +255,25 @@ type UserBlock struct {
 	CreatedAt time.Time `gorm:"not null"   json:"createdAt"`
 }
 
+// LastMessage is the brief of the newest chat-level message, used by the chat
+// list. Text is empty for encrypted messages: only the client can decrypt it.
+type LastMessage struct {
+	ID        string    `json:"id"`
+	FromID    string    `json:"fromId"`
+	CreatedAt time.Time `json:"createdAt"`
+	Encrypted bool      `json:"encrypted"`
+	Kind      string    `json:"kind"`
+	Text      string    `json:"text"`
+}
+
+// PinnedChat is a chat pinned by one user. The pin is per user, not a property
+// of the chat: two members of the same group keep their own lists.
+type PinnedChat struct {
+	UserID   string    `gorm:"primaryKey" json:"userId"`
+	ChatID   string    `gorm:"primaryKey" json:"chatId"`
+	PinnedAt time.Time `gorm:"not null"   json:"pinnedAt"`
+}
+
 // ChatPin is a message pinned in a chat. Composite key: one pin per message.
 type ChatPin struct {
 	ChatID    string    `gorm:"primaryKey" json:"chatId"`

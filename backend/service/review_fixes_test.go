@@ -645,11 +645,15 @@ func TestSyncReturnsEmptySlicesNotNull(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	if got := s.buildChats(ctx, nil, nil); got == nil {
+	got, err := s.buildChats(ctx, nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil {
 		t.Fatal("buildChats(nil) must return [], not nil")
 	}
 
-	raw, err := json.Marshal(s.buildChats(ctx, nil, nil))
+	raw, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)
 	}
