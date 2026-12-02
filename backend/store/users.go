@@ -405,3 +405,31 @@ func (s *Store) GetUsersFullByIDs(ctx context.Context, userIDs []string) map[str
 	}
 	return out
 }
+
+// LastSeenByUserIDs returns the newest session activity of each account. The
+// sessions row is the durable presence trail: it is touched by every
+// authenticated request and by the open SSE stream, throttled by the store,
+// and outlives a disconnect. A user without any retained session is absent
+// from the map, which the caller renders as "not seen".
+func (s *Store) LastSeenByUserIDs(ctx context.Context, userIDs []string) map[string]time.Time {
+	out := make(map[string]time.Time, len(userIDs))
+	for start := 0; start < len(userIDs); start += deleteBatchIDs {
+		end := min(start+deleteBatchIDs, len(userIDs))
+
+		var sessions []model.Session
+		if err := s.db.WithContext(ctx).
+			Select("user_id", "last_seen_at").
+			Where("user_id IN ?", userIDs[start:end]).
+			Find(&sessions).Error; err != nil {
+			slog.Warn("LastSeenByUserIDs failed", "err", err)
+			continue
+		}
+		for idx := range sessions {
+			session := &sessions[idx]
+			if session.LastSeenAt.After(out[session.UserID]) {
+				out[session.UserID] = session.LastSeenAt
+			}
+		}
+	}
+	return out
+}

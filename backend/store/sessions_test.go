@@ -671,3 +671,44 @@ func TestCreateUserZeroTTLUsesDefault(t *testing.T) {
 		t.Fatalf("session expiry = %v, want a future time", session.ExpiresAt)
 	}
 }
+
+func TestLastSeenByUserIDsTakesTheNewestSession(t *testing.T) {
+	s := newSessionTestStore(t)
+	ctx := context.Background()
+
+	user := createTestUserWithoutSessions(t, s, "alice")
+	stranger := createTestUserWithoutSessions(t, s, "bob")
+	older := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
+	newer := older.Add(2 * time.Hour)
+
+	for _, session := range []model.Session{
+		{ID: "s-old", UserID: user.ID, DeviceID: "dev-1", TokenHash: "hash-1", LastSeenAt: older, CreatedAt: older, ExpiresAt: newer.Add(time.Hour)},
+		{ID: "s-new", UserID: user.ID, DeviceID: "dev-2", TokenHash: "hash-2", LastSeenAt: newer, CreatedAt: older, ExpiresAt: newer.Add(time.Hour)},
+	} {
+		if err := s.DB().Create(&session).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := s.LastSeenByUserIDs(ctx, []string{user.ID, stranger.ID})
+
+	if seen, ok := got[user.ID]; !ok || !seen.Equal(newer) {
+		t.Fatalf("last seen = %v (ok %v), want %v", seen, ok, newer)
+	}
+	if _, ok := got[stranger.ID]; ok {
+		t.Fatal("a user without sessions must be absent from the map")
+	}
+}
+
+func TestLastSeenByUserIDsEmptyInput(t *testing.T) {
+	s := newSessionTestStore(t)
+
+	got := s.LastSeenByUserIDs(context.Background(), nil)
+
+	if got == nil {
+		t.Fatal("empty input must return an empty map, not nil")
+	}
+	if len(got) != 0 {
+		t.Fatalf("empty input returned %d entries", len(got))
+	}
+}

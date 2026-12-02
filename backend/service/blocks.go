@@ -40,6 +40,32 @@ func (s *Service) IsBlockedBetween(ctx context.Context, firstID, secondID string
 	return s.store.IsBlockedBetween(ctx, firstID, secondID)
 }
 
+// blockedPeerSet returns every account related to userID by a block in
+// either direction. Sync masks presence for the whole set in one pass: a
+// block has to close the activity channel in a periodic refresh too, not
+// only in the live events.
+func (s *Service) blockedPeerSet(ctx context.Context, userID string) map[string]struct{} {
+	out := make(map[string]struct{})
+
+	blocked, err := s.store.BlockedIDs(ctx, userID)
+	if err != nil {
+		log().Warn("failed to load the blocked accounts", "userID", userID, "err", err)
+	}
+	for _, id := range blocked {
+		out[id] = struct{}{}
+	}
+
+	blockedBy, err := s.store.BlockedByIDs(ctx, userID)
+	if err != nil {
+		log().Warn("failed to load the accounts that blocked the user", "userID", userID, "err", err)
+	}
+	for _, id := range blockedBy {
+		out[id] = struct{}{}
+	}
+
+	return out
+}
+
 // ensureNotBlocked rejects a chat action that would reach a member who blocked
 // the actor (or whom the actor blocked) in a private chat. Blocking has to
 // silence every channel, not only new messages: typing indicators, read

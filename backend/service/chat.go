@@ -40,11 +40,12 @@ const (
 	eventChatPinned        = "chat_pinned"
 	eventBotCallbackAnswer = "bot_callback_answer"
 
-	keyUserID = "userId"
-	keyChatID = "chatId"
-	keyOnline = "online"
-	keyChat   = "chat"
-	keyPinned = "pinned"
+	keyUserID     = "userId"
+	keyChatID     = "chatId"
+	keyOnline     = "online"
+	keyLastSeenAt = "lastSeenAt"
+	keyChat       = "chat"
+	keyPinned     = "pinned"
 )
 
 // Chat domain errors. Handlers map a specific error to an HTTP status and a
@@ -81,6 +82,10 @@ type MemberView struct {
 	IsBot       bool   `json:"isBot,omitempty"`
 	Online      bool   `json:"online,omitempty"`
 	AvatarURL   string `json:"avatarUrl,omitempty"`
+	// LastSeenAt is filled for the members of a private chat only. A group
+	// view is shared with everyone in it, and a coarse "last seen" there
+	// would leak activity that the row has no use for.
+	LastSeenAt *time.Time `json:"lastSeenAt,omitempty"`
 }
 
 // ChatView is the transport-neutral enriched chat descriptor. Its JSON shape
@@ -283,11 +288,20 @@ func (s *Service) EnrichChatFromNicks(ctx context.Context, chat *model.Chat, nic
 		log().Warn("failed to load the chat list state", "chatID", chat.ID, "err", err)
 	}
 
-	return s.enrichChatFromNicks(ctx, chat, nicks, state)
+	return s.enrichChatFromNicks(ctx, chat, nicks, state, nil)
 }
 
-// enrichChatFromNicks builds the view from an already loaded list state.
-func (s *Service) enrichChatFromNicks(ctx context.Context, chat *model.Chat, nicks map[string]string, state chatListState) ChatView {
+// enrichChatFromNicks builds the view from an already loaded list state. A
+// nil lastSeen map asks for the trail of a direct chat; a list path passes
+// one batch for all chats.
+func (s *Service) enrichChatFromNicks(
+	ctx context.Context,
+	chat *model.Chat,
+	nicks map[string]string,
+	state chatListState,
+	lastSeen map[string]time.Time,
+) ChatView {
+
 	view := ChatView{
 		ID:                chat.ID,
 		Type:              chat.Type,
@@ -317,6 +331,13 @@ func (s *Service) enrichChatFromNicks(ctx context.Context, chat *model.Chat, nic
 
 	users := s.store.GetUsersFullByIDs(ctx, chat.Members)
 
+	// The last-seen trail explains an absent peer in a direct chat. Groups
+	// keep the member count instead, and bots are always "bot" no matter
+	// when their API last answered.
+	if chat.Type == callChatTypePrivate && lastSeen == nil {
+		lastSeen = s.store.LastSeenByUserIDs(ctx, chat.Members)
+	}
+
 	for _, member := range chat.Members {
 		nick, ok := nicks[member]
 		profile := users[member]
@@ -337,6 +358,12 @@ func (s *Service) enrichChatFromNicks(ctx context.Context, chat *model.Chat, nic
 			memberView.Username = profile.Username
 			memberView.DisplayName = profile.DisplayName
 			memberView.IsBot = profile.IsBot
+		}
+		if chat.Type == callChatTypePrivate && !memberView.IsBot {
+			if seen, ok := lastSeen[member]; ok && !seen.IsZero() {
+				seen := seen
+				memberView.LastSeenAt = &seen
+			}
 		}
 		view.Members = append(view.Members, memberView)
 	}
@@ -377,6 +404,32 @@ func (s *Service) maskBlockedPeerPresence(ctx context.Context, view *ChatView, v
 
 		if s.IsBlockedBetween(ctx, viewerID, view.Members[idx].ID) {
 			view.Members[idx].Online = false
+			// The block closes the activity channel as well: a precise
+			// "last seen" would keep reporting the peer the blocker asked
+			// to hear nothing from.
+			view.Members[idx].LastSeenAt = nil
+		}
+	}
+}
+
+// maskBlockedSyncPresence applies a preloaded block set to the chat list of
+// one sync response. The online map is masked separately; this pass clears
+// the last-seen instant, which is present only on direct chats.
+func maskBlockedSyncPresence(views []SyncChatDTO, blocked map[string]struct{}) {
+	if len(blocked) == 0 {
+		return
+	}
+
+	for idx := range views {
+		if views[idx].Type != callChatTypePrivate {
+			continue
+		}
+		for memberIdx := range views[idx].Members {
+			member := &views[idx].Members[memberIdx]
+			if _, ok := blocked[member.ID]; ok {
+				member.Online = false
+				member.LastSeenAt = nil
+			}
 		}
 	}
 }
@@ -410,9 +463,17 @@ func (s *Service) GetChatsE(ctx context.Context, userID string) ([]ChatView, err
 		return nil, err
 	}
 
+	privateMemberIDs := make([]string, 0)
+	for _, c := range chats {
+		if c.Type == callChatTypePrivate {
+			privateMemberIDs = append(privateMemberIDs, c.Members...)
+		}
+	}
+	lastSeen := s.store.LastSeenByUserIDs(ctx, privateMemberIDs)
+
 	out := make([]ChatView, 0, len(chats))
 	for _, c := range chats {
-		view := s.enrichChatFromNicks(ctx, c, nicks, state)
+		view := s.enrichChatFromNicks(ctx, c, nicks, state, lastSeen)
 		s.maskBlockedPeerPresence(ctx, &view, userID)
 		out = append(out, view)
 	}
@@ -425,24 +486,62 @@ func (s *Service) GetChatsE(ctx context.Context, userID string) ([]ChatView, err
 // someone who asked for no contact.
 func (s *Service) BroadcastUserStatus(ctx context.Context, userID string, online bool) {
 	chats := s.store.GetUserChats(ctx, userID)
-	notified := make(map[string]bool)
 
+	// lastSeenAt is durable session activity, not the instant of the
+	// disconnect: a later sync must yield the same value or the header would
+	// change its bucket on a refetch. Bots have no sessions and never carry
+	// the field.
+	var lastSeen time.Time
+	if !online {
+		if user, ok := s.store.GetUserByID(ctx, userID); ok && !user.IsBot {
+			lastSeen = s.store.LastSeenByUserIDs(ctx, []string{userID})[userID]
+		}
+	}
+
+	// Only a direct-chat recipient may receive the instant. Computing this
+	// per recipient instead of reordering the chats keeps a block in a
+	// direct chat from silencing the group presence the recipient saw
+	// before.
+	privateEligible := make(map[string]bool)
+	blockedInPrivate := make(map[string]bool)
 	for _, chat := range chats {
+		if chat.Type != callChatTypePrivate {
+			continue
+		}
+		for _, memberID := range chat.Members {
+			if memberID == userID {
+				continue
+			}
+			if s.IsBlockedBetween(ctx, userID, memberID) {
+				blockedInPrivate[memberID] = true
+			} else {
+				privateEligible[memberID] = true
+			}
+		}
+	}
+
+	notified := make(map[string]bool)
+	for _, chat := range chats {
+		isPrivate := chat.Type == callChatTypePrivate
 		for _, memberID := range chat.Members {
 			if memberID == userID || notified[memberID] {
 				continue
 			}
-			if chat.Type == callChatTypePrivate && s.IsBlockedBetween(ctx, userID, memberID) {
-				notified[memberID] = true
-
+			if isPrivate && blockedInPrivate[memberID] {
+				// Do not mark the recipient: a shared group still delivers
+				// the transition, just without the private instant.
 				continue
+			}
+			eventData := map[string]any{
+				keyUserID: userID,
+				keyOnline: online,
+			}
+			if !online && privateEligible[memberID] && !lastSeen.IsZero() {
+				eventData[keyLastSeenAt] = lastSeen
 			}
 			s.sendEvent(memberID, sse.Event{
 				Event: eventUserStatusChanged,
-				Data: map[string]any{
-					keyUserID: userID,
-					keyOnline: online,
-				},
+				Data:  eventData,
 			})
 			notified[memberID] = true
 		}

@@ -112,8 +112,18 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 
 	chatIDs, memberIDs := collectChatAndMemberIDs(chats)
 
+	// A block has to silence presence in the periodic refresh too. The set
+	// is loaded once for the whole response; the online map is masked before
+	// the views are built, and the last-seen instant is cleared afterwards.
+	blocked := s.blockedPeerSet(ctx, userID)
+
 	onlineStatus := make(map[string]bool, len(memberIDs))
 	for _, id := range memberIDs {
+		if _, ok := blocked[id]; ok {
+			onlineStatus[id] = false
+
+			continue
+		}
 		onlineStatus[id] = s.store.IsOnline(id)
 	}
 
@@ -154,6 +164,7 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 	if err != nil {
 		return SyncResponse{}, err
 	}
+	maskBlockedSyncPresence(chatViews, blocked)
 
 	return SyncResponse{
 		ServerNow:       serverNow,
@@ -283,13 +294,23 @@ func (s *Service) buildChats(
 	files := s.store.GetFilesByIDs(ctx, fileIDs)
 	pins := s.store.GetPinnedMessageIDsByChats(ctx, chatIDs)
 
+	// A private row shows when the peer was last around. Groups keep the
+	// member count, so only peers of direct chats need the trail.
+	privateMemberIDs := make([]string, 0)
+	for _, chat := range chats {
+		if chat.Type == callChatTypePrivate {
+			privateMemberIDs = append(privateMemberIDs, chat.Members...)
+		}
+	}
+	lastSeen := s.store.LastSeenByUserIDs(ctx, privateMemberIDs)
+
 	state, err := s.loadChatListState(ctx, viewerID, chatIDs)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, chat := range chats {
-		view := s.enrichSyncChat(chat, users, bots, files, pins, onlineStatus, state)
+		view := s.enrichSyncChat(chat, users, bots, files, pins, lastSeen, onlineStatus, state)
 		out = append(out, SyncChatDTO(view))
 	}
 
@@ -302,6 +323,7 @@ func (s *Service) enrichSyncChat(
 	bots map[string]*model.Bot,
 	files map[string]*model.File,
 	pins map[string][]string,
+	lastSeen map[string]time.Time,
 	onlineStatus map[string]bool,
 	state chatListState,
 ) ChatView {
@@ -344,6 +366,12 @@ func (s *Service) enrichSyncChat(
 			}
 		} else if nick == "" { // nosemgrep: go.lang.correctness.eqeq-is-bad -- empty-string check, not a self-comparison
 			memberView.Nick = memberID
+		}
+		if chat.Type == callChatTypePrivate && !memberView.IsBot {
+			if seen, ok := lastSeen[memberID]; ok && !seen.IsZero() {
+				seen := seen
+				memberView.LastSeenAt = &seen
+			}
 		}
 		view.Members = append(view.Members, memberView)
 	}
