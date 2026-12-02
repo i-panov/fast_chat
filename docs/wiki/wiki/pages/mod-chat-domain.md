@@ -5,7 +5,7 @@ summary: Чаты fast_chat — приватные, групповые и «Из
 tags: [module, chats, groups, membership, federation, presence]
 sources: [raw/backend-service-chat-2026-11-30.go, raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Chat domain
@@ -73,6 +73,19 @@ server-ботом.[^9]
 владелец продолжит федератить группу ушедшему и следующая синхронизация вернёт
 его обратно.[^20]
 
+## Список чатов
+
+К `ChatView` добавлены три поля для списка: `lastMessage` (id, автор, время, тип;
+текст — только для plaintext), `unreadCount` и `pinnedAt`.[^24]
+`chat_members.last_read_at` двигается при mark-read, поэтому unread — это
+сообщения после отметки от других авторов; миграция заполняет существующие
+отметки, чтобы архив не стал непрочитанным. Последние сообщения и счётчики
+читаются батчем (`ROW_NUMBER` и join), а не запросом на чат.
+
+Закрепление чатов — per-user (`pinned_chats`, лимит 5), `PUT`/`DELETE`
+`/api/chats/{id}/pin`. «Избранное» больше не форсируется сверху: порядок
+клиентский — закреплённые по дате закрепления, затем по последнему сообщению.
+
 ## Удаление и «Избранное»
 
 Группа удаляется для всех, приватный чат — только для конкретного пользователя:
@@ -122,3 +135,4 @@ private и link-local адреса отклоняются, если не вкл�
 [^21]: raw/backend-service-chat-2026-11-30.go §DeleteChatForUser L476-499 — "DeleteChatForUser hides a private chat for one member" ... "s.store.HideChatForUser(ctx, chatID, userID)"
 [^22]: raw/backend-service-chat-2026-11-30.go §DeleteChatForUser L485-491 — "if chat.Type == chatTypeGroup {" ... "return ErrDeleteSelfChat"
 [^23]: raw/backend-service-chat-2026-11-30.go §IsValidRemoteDomainFor L724-764 — "rejects loopback, private and link-local targets" ... "return allowPrivate"
+[^24]: raw/backend-chat-list-2026-12-02.md §Read marker L9-16 — "`chat_members.last_read_at`… `backfillChatLastReadAt`"; §View fields L18-32 — "`lastMessage`… `unreadCount`… `pinnedAt`"; §Pins L34-44 — "`pinned_chats`… `MaxPinnedChats = 5`… `PUT/DELETE /api/chats/{id}/pin`"

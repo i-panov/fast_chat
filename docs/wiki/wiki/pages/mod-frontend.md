@@ -45,6 +45,12 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
   bidi-символы отклоняются, лимит на клиенте — 64 code points.[^17]
 - **Приватность:** блокировка пользователя скрывает его из поиска и запрещает
   новые личные чаты, сообщения и звонки; список блокировок — в меню аккаунта.[^9]
+- **Список чатов:** две строки — имя и превью последнего сообщения (`Вы:`/автор,
+  медиа, расшифрованный текст E2EE); справа время и badge непрочитанных.
+  Закреплённые — сверху по дате закрепления (лимит 5), затем все по времени
+  последнего сообщения. На телефоне строка 80 px, аватар 44, точка presence —
+  на аватаре; на десктопе компактнее. Время локализовано: сегодня, вчера, день
+  недели, дата.[^19]
 - **Пересылка:** текст и вложения расшифровываются на клиенте и заново шифруются
   для целевого чата.[^10]
 - **Файловый кэш:** до 200 записей и 200 МБ, LRU по последнему доступу; файлы
@@ -88,3 +94,5 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 [^15]: raw/frontend-message-bubble-2026-12-01b.md §Bubble width L11-25 — "width: fit-content… max-width: min(75%, 720px)… 85%"; §Time and status L27-33 — "the meta on its own line below, aligned right"; §Code blocks L35-45 — "the copy button sits inside the block in the top-right corner… a right-edge gradient appears while the block can still be scrolled"
 [^16]: raw/bots-profile-2026-12-01.md §Frontend L45-53 — "Group author labels use `authorNames` built from chat members (`displayName ?? nick`)… 1-1 chats show no author"; §Bot profile and display name L11-24 — "`PATCH /api/users/me` … publishes the SSE event `user_updated`"
 [^17]: raw/bots-profile-2026-12-01b.md §Display name L24-34 — "`MessageAuthor` renders it without `@`… rejects control characters … 64 code points on the client"; §Soft-deleted bot L11-22 — "read-only"
+[^18]: raw/frontend-chat-list-2026-12-02.md §Row layout L7-22 — "row `minHeight: 80`… avatar 44… `styles={{ inner: { width: \"100%\" }…`… the `OnlineDot` sits at the right edge"
+[^19]: raw/frontend-chat-list-2026-12-02b.md §Data L8-25 — "`chat_members.last_read_at`… `unreadCount`… `pinnedAt`… `MaxPinnedChats = 5`"; §Row L27-42 — "sorts pinned chats first… `formatChatTime`… unread badge… presence dot at its bottom right"
