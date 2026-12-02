@@ -2,6 +2,7 @@ import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useMarkLoadedAsRead } from "./useMarkLoadedAsRead.ts";
 
+// biome-ignore lint/security/noSecrets: the test suite name is not a credential
 describe("useMarkLoadedAsRead", () => {
 	it("marks loaded messages from others that are not read yet", () => {
 		const mark = vi.fn();
