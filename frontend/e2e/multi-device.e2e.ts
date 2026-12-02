@@ -134,6 +134,55 @@ async function openChat(
 	return { context, page };
 }
 
+test("an open direct chat receives a message from the other account", async ({
+	browser,
+	request,
+}) => {
+	const suffix = `${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
+	const alice = await login(
+		request,
+		`live-a-${suffix}@e2e.local`,
+		`la${suffix}`.slice(0, 20),
+		"e2e-live-a",
+		"Desktop",
+	);
+	const bob = await login(
+		request,
+		`live-b-${suffix}@e2e.local`,
+		`lb${suffix}`.slice(0, 20),
+		"e2e-live-b",
+		"Phone",
+	);
+
+	const created = await request.post("/api/chats", {
+		headers: { Authorization: `Bearer ${alice.token}` },
+		data: { type: "private", withUserId: bob.user.id },
+	});
+	expect(created.ok()).toBeTruthy();
+	const chat = (await created.json()) as { chat: { id: string } };
+
+	const desktop = await openChat(browser, alice);
+
+	// Alice's page has synced the chat; open it and let the SSE stream bind.
+	await desktop.page.getByText(bob.user.nick).click();
+	const header = desktop.page.locator("main header");
+	await expect(header.getByText(bob.user.nick)).toBeVisible();
+	await desktop.page.waitForTimeout(1500);
+
+	const text = `live-message-${suffix}`;
+	const sent = await request.post(`/api/chats/${chat.chat.id}/messages`, {
+		headers: { Authorization: `Bearer ${bob.token}` },
+		data: { id: crypto.randomUUID(), text },
+	});
+	expect(sent.ok()).toBeTruthy();
+
+	// The open chat must render the message from the SSE event, without a
+	// reload: a sync on reopen must not be what hides a broken payload.
+	await expect(desktop.page.getByText(text)).toBeVisible({ timeout: 10_000 });
+
+	await desktop.context.close();
+});
+
 test("two devices keep independent sessions", async ({ browser, request }) => {
 	const suffix = `${Date.now().toString(36)}${crypto.randomUUID().slice(0, 8)}`;
 	const email = `multi-${suffix}@e2e.local`;

@@ -135,6 +135,50 @@ function isCallEvent(event: string): boolean {
 	);
 }
 
+// messageFromEvent normalizes the two shapes of a message event: older local
+// servers and rolling upgrades wrap the message ("{ message }"), federation,
+// bots and the current local path send it flat. A payload without id/chatId
+// must not reach IndexedDB: put() would reject on the missing key and the
+// event chain would swallow the error, leaving an open chat silently stale
+// until the next sync.
+function messageFromEvent(data: unknown): Message | null {
+	if (data === null || typeof data !== "object") return null;
+
+	const wrapped = (data as { message?: unknown }).message;
+	const candidate =
+		wrapped !== undefined && wrapped !== null ? wrapped : (data as unknown);
+	if (candidate === null || typeof candidate !== "object") return null;
+
+	const message = candidate as Partial<Message>;
+	if (typeof message.id !== "string" || typeof message.chatId !== "string") {
+		return null;
+	}
+
+	return candidate as Message;
+}
+
+// applyMessageEvent stores a new or edited message. Both event names share the
+// payload normalization, so the branch lives outside the main SSE handler and
+// keeps its complexity in check.
+async function applyMessageEvent(
+	event: string,
+	data: unknown,
+): Promise<boolean> {
+	if (event !== "new_message" && event !== "message_updated") return false;
+
+	const message = messageFromEvent(data);
+	if (message === null) {
+		console.warn("ignored malformed SSE message", event);
+		return true;
+	}
+	// No explicit "sent": upsert without a status keeps a local queued/failed
+	// row (with its pending file references) until the outbox finishes,
+	// instead of flipping it to sent early.
+	await messagesRepo.upsert(message);
+
+	return true;
+}
+
 // chatFromEvent extracts the chat from an SSE payload. The membership events
 // carry it wrapped ("{ chatId, userId, chat }"), the other chat events send
 // the chat itself.
@@ -333,14 +377,7 @@ export function useSseEvents({
 				void showBotCallbackAnswer(data, userIdRef.current);
 				return;
 			}
-			if (event === "new_message" || event === "message_updated") {
-				const msg = data as Message;
-				// No explicit "sent": upsert without a status keeps a local
-				// queued/failed row (with its pending file references) until
-				// the outbox finishes, instead of flipping it to sent early.
-				await messagesRepo.upsert(msg);
-				return;
-			}
+			if (await applyMessageEvent(event, data)) return;
 			if (event === "thread_message_updated") {
 				const { threadId, message } = data as {
 					threadId: string;

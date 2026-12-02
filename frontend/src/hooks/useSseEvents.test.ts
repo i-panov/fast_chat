@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the SSE contract covers messages, calls, chat membership, presence and auth in one handler. */
 import { notifications } from "@mantine/notifications";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -101,6 +102,43 @@ describe("useSseEvents", () => {
 		await waitFor(async () => {
 			expect((await messagesRepo.getById("c1", "m1"))?.text).toBe("edited");
 		});
+	});
+
+	it("stores a new message wrapped like the local server event", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("new_message", { message: msg("m-local") });
+
+		await waitFor(async () => {
+			expect(await messagesRepo.getById("c1", "m-local")).toBeTruthy();
+		});
+	});
+
+	it("stores a flat federated new message", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("new_message", msg("m-fed"));
+
+		await waitFor(async () => {
+			expect(await messagesRepo.getById("c1", "m-fed")).toBeTruthy();
+		});
+	});
+
+	it("ignores a malformed message payload instead of writing it", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("new_message", { message: { text: "no id" } });
+
+		expect(warn).toHaveBeenCalled();
+		const stored = (await messagesRepo.getAll()).find(
+			(message) => message.text === "no id",
+		);
+		expect(stored).toBeUndefined();
+		warn.mockRestore();
 	});
 
 	it("updates reaction aggregates in both stores", async () => {
