@@ -20,6 +20,7 @@ Go + React + SQLite.
 - **Bots are first-class.** A long-polling Bot API, TypeScript and Python SDKs, and ready-made Hermes/DSH plugins.
 - **Works offline.** A PWA with IndexedDB, an outbox, background sync and Web Push.
 - **Calls included.** WebRTC audio/video with configurable STUN/TURN, including federated signalling.
+- **Familiar where it matters.** Slack-style threads («Обсуждения»), GFM Markdown with copyable code blocks, forwarding, reactions and read receipts.
 
 ## Features
 
@@ -30,6 +31,39 @@ Go + React + SQLite.
 - **Client** — React 19 + Mantine, TanStack Router, Tailwind, English/Russian UI, dark theme, responsive mobile layout.
 - **Operations** — health/readiness probes, structured logs, rate limits, SSRF guards, admin panel with audit log, bans that revoke sessions, push subscriptions and device keys.
 - **Quality gates** — 622 Go tests, 986 frontend tests, 19 Playwright scenarios (including two real browsers in a call and a federated stand), CI across three time zones.
+
+## How it compares
+
+Fast Chat is not a drop-in replacement for Telegram or Slack. It trades their
+native-app ecosystems and managed scale for self-hosting, E2EE by default and
+federation. The short version:
+
+| | Fast Chat | Telegram | Slack | Matrix/Element | Discord |
+| --- | --- | --- | --- | --- | --- |
+| Hosting | Self-hosted; one Go binary + SQLite | Cloud | SaaS | Self-hosted homeserver or matrix.org | SaaS |
+| E2EE | Default for messages and files | Secret Chats only | No | Per-room; client-dependent | No for text |
+| Federation | Native | No | Slack Connect (cross-org, not open) | Native | No |
+| Bots | Bot API + TypeScript/Python SDKs | Large bot platform | Apps and marketplace | Appservices and widgets | Large bot platform |
+| Calls | 1-1 WebRTC; group calls planned | 1-1 + group video chats | Huddles + screen sharing | 1-1/group via Element Call | Voice channels + screen sharing |
+| Native apps | PWA; mobile apps planned | All major platforms | All major platforms | Element on all major platforms | All major platforms |
+| Channels | Planned; groups today | Channels | Channels | Rooms and spaces | Servers and channels |
+| Scale model | Federation across instances; SQLite per instance | Central cloud | SaaS | Federation of homeservers | Central cloud |
+
+**Planned, not shipped:** group calls/SFU, native mobile apps and channels.
+The [full comparison](docs/COMPARISON.md) covers the details, the honest gaps and
+the storage/scaling caveats (SQLite single writer, no published load tests yet).
+
+## Who it is for
+
+- **Personal use.** A private server for family and friends: no phone number,
+  email allowlist, E2EE by default and a PWA that works on any device.
+- **Small teams and communities.** Groups, threads («Обсуждения»), pins,
+  reactions, files, calls and bots cover everyday collaboration without a SaaS
+  account.
+- **Corporate self-hosted deployments.** Your data stays on your infrastructure;
+  the admin panel, audit log, bans and allowlist cover day-to-day operations. For
+  SSO/SCIM, retention/eDiscovery and formal compliance certifications, see the
+  gaps in the comparison.
 
 | Desktop | Mobile |
 | --- | --- |
@@ -146,7 +180,7 @@ Two servers can serve one conversation without either client trusting the other 
 
 Fast Chat is **pre-1.0**. The core is in production on a self-hosted instance, but APIs, storage details and the federation protocol may still change.
 
-Next: public English documentation, release packaging, and a stable federation compatibility policy.
+Next: public English documentation, release packaging, and a stable federation compatibility policy. Longer term: native mobile apps, group calls/SFU, channels and load testing.
 
 ## Contributing
 

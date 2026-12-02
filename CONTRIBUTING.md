@@ -47,6 +47,7 @@ See `sdk/typescript` and `sdk/python`.
 - **TypeScript/React:** biome for formatting and imports, eslint for correctness. Prefer the existing hooks and stores over new state containers.
 - **Commits:** conventional prefixes, e.g. `feat:`, `fix:`, `docs:`, `test:`, `chore:`.
 - **Tests:** a bug fix should come with a regression test; a feature with tests for its main path and its failure modes.
+- **User-visible features:** update [`docs/COMPARISON.md`](docs/COMPARISON.md) and [`docs/COMPARISON.ru.md`](docs/COMPARISON.ru.md), and bump their "Last checked" date. The table is a positioning aid, not a marketing claim.
 
 ## Pull requests
 
