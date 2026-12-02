@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"fast_chat/model"
 	"fast_chat/sse"
 	"fast_chat/store"
 )
@@ -220,6 +221,44 @@ func TestSendMessageRejectsIDUsedByAnotherChat(t *testing.T) {
 	_, err = svc.SendMessage(ctx, chatTwo, "", alice, "alice", &SendMessageInput{ID: "shared-id", Text: "in chat two"})
 	if !errors.Is(err, store.ErrMessageIDConflict) {
 		t.Fatalf("err = %v, want store.ErrMessageIDConflict", err)
+	}
+}
+
+func TestNewMessageEventCarriesTheMessageDirectly(t *testing.T) {
+	svc, hub := newHubbedTestService(t)
+	ctx := context.Background()
+
+	alice := "alice:test"
+	bob := "bob:test"
+	for _, nick := range []string{"alice", "bob"} {
+		if _, err := svc.store.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chat, err := svc.store.CreateChat(ctx, alice, bob, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobEvents := subscribe(t, hub, bob)
+
+	if _, err := svc.SendMessage(ctx, chat, "", alice, "alice", &SendMessageInput{ID: "msg-flat", Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case event := <-bobEvents:
+		if event.Event != eventNewMessage {
+			t.Fatalf("event = %s, want %s", event.Event, eventNewMessage)
+		}
+		msg, ok := event.Data.(*model.Message)
+		if !ok {
+			t.Fatalf("payload = %T, want *model.Message", event.Data)
+		}
+		if msg.ID != "msg-flat" || msg.ChatID != chat.ID {
+			t.Fatalf("payload = %+v, want the sent message", msg)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no new_message event")
 	}
 }
 

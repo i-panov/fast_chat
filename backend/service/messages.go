@@ -664,7 +664,9 @@ func (s *Service) notifyMessageSent(ctx context.Context, chat *model.Chat, msg *
 	}
 
 	eventName := eventNewMessage
-	eventData := map[string]any{keyMessage: msg}
+	// A local new_message carries the message itself, like the federation and
+	// bot paths do. Thread messages keep the extra threadId wrapper.
+	var eventData any = msg
 	if threadID != "" {
 		eventName = eventThreadMessageNew
 		eventData = map[string]any{keyThreadID: threadID, keyMessage: msg}
