@@ -449,6 +449,14 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: service.ErrGroupCallNotGroup.Error(), code: http.StatusBadRequest},
 	},
 	{
+		sentinel: service.ErrGroupCallSFUUnavailable,
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallSFUUnavailable.Error(),
+			ErrorCode:    "group-call-unavailable",
+			code:         http.StatusServiceUnavailable,
+		},
+	},
+	{
 		sentinel: service.ErrGroupCallUnavailable,
 		target: &statusError{
 			ErrorMessage: service.ErrGroupCallUnavailable.Error(),
@@ -487,6 +495,10 @@ var sentinelErrors = []sentinelErrPair{
 	{
 		sentinel: service.ErrGroupCallKeyNotFound,
 		target:   &statusError{ErrorMessage: service.ErrGroupCallKeyNotFound.Error(), code: http.StatusNotFound},
+	},
+	{
+		sentinel: store.ErrSystemMessageReadOnly,
+		target:   &statusError{ErrorMessage: store.ErrSystemMessageReadOnly.Error(), code: http.StatusBadRequest},
 	},
 	{
 		sentinel: service.ErrInvalidGroupCallEnvelopes,

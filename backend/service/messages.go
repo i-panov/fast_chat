@@ -1010,6 +1010,9 @@ func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, me
 
 	// A message that already lives inside a thread cannot parent another
 	// thread.
+	if msg.Kind == model.MessageKindGroupCall {
+		return nil, store.ErrSystemMessageReadOnly
+	}
 	if msg.ThreadID != "" {
 		return nil, ErrThreadOnThread
 	}

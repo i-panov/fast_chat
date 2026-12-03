@@ -48,6 +48,27 @@ The run exposed and fixed two real client bugs:
 
 Gate 0 (`livekit-e2ee-spike.spike.ts`) also passes against the same SFU.
 
+## 2026-12-03: review-fix run
+
+The suite now asserts decoded frames (`videoWidth > 0`) and
+`data-encrypted="true"` for both local and remote video. Three regressions it
+caught and the fixes:
+
+1. Envelope pinning used the recipient `keyId`, so the second publisher looked
+   like an identity swap and the client left the call. Envelopes now carry a
+   signed `senderId`, membership is checked, and the identity is pinned by the
+   sender.
+2. `videoParticipantIds` was only refreshed at the end of `join`, so a remote
+   participant that arrived later stayed an avatar. The manager listener now
+   refreshes the tile list on every topology change.
+3. The unsupported-browser test clicked a disabled button whose accessible name
+   is the explanation; it now asserts the disabled state and the banner. A
+   transient single-node `no available nodes` answer during signaling is
+   retried once with the same token (never retried for `e2eeUnsupported`).
+
+Results: opt-in group e2e 3/3, default e2e 15/15, vitest 1107, backend
+`-race`, `make lint` — green.
+
 ## Follow-up
 
 - Manual desktop/mobile/Safari checklist remains mandatory.

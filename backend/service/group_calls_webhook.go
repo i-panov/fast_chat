@@ -40,6 +40,13 @@ func (s *Service) HandleLiveKitWebhook(ctx context.Context, event *livekit.Webho
 	if !ok {
 		return nil
 	}
+	// The room name is per chat and is reused by the next call. A delayed
+	// webhook from the previous room must not touch the new active call.
+	if created := event.GetRoom().GetCreationTime(); created > 0 &&
+		time.Unix(created, 0).Before(call.StartedAt.Add(-5*time.Second)) {
+
+		return nil
+	}
 
 	switch event.GetEvent() {
 	case "participant_joined", "participant_left":
@@ -56,7 +63,11 @@ func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.
 		return
 	}
 
-	participants, err := s.groupCallParticipants(ctx, call.Room)
+	chat, ok := s.store.GetChat(ctx, call.ChatID)
+	if !ok {
+		return
+	}
+	participants, err := s.groupCallLiveParticipants(ctx, chat, call.Room)
 	if err != nil {
 		log().Warn("failed to read livekit participants after a webhook", "room", call.Room, "err", err)
 		return
@@ -91,6 +102,15 @@ func (s *Service) finishGroupCall(ctx context.Context, call *model.GroupCall, re
 	if reason == "chat_deleted" {
 		if err := s.store.DeleteGroupCallKeys(ctx, ended.ID); err != nil {
 			log().Warn("failed to drop group call keys", "call", ended.ID, "err", err)
+		}
+	}
+
+	// A locally ended call must stop the SFU too: otherwise the room keeps
+	// its participants and the next call inherits them under the same name.
+	// A room_finished webhook means LiveKit has already closed it.
+	if reason != "empty" && s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
+		if err := s.livekit.CloseRoom(ctx, ended.Room); err != nil {
+			log().Warn("failed to close the group call room", "room", ended.Room, "err", err)
 		}
 	}
 
@@ -215,6 +235,38 @@ func (s *Service) reconcileGroupCalls(ctx context.Context) {
 		}
 		if !exists {
 			s.finishGroupCall(ctx, call, "livekit_error")
+			continue
+		}
+
+		chat, ok := s.store.GetChat(ctx, call.ChatID)
+		if ok {
+			s.pruneGroupCallParticipants(ctx, chat, call)
+		}
+	}
+}
+
+// pruneGroupCallParticipants removes identities that still hold a valid JWT
+// after being removed from the chat. Best-effort: reconcile retries next tick.
+func (s *Service) pruneGroupCallParticipants(ctx context.Context, chat *model.Chat, call *model.GroupCall) {
+	if s.livekit == nil {
+		return
+	}
+	participants, err := s.groupCallParticipants(ctx, call.Room)
+	if err != nil {
+		log().Warn("group call prune could not list participants", "room", call.Room, "err", err)
+		return
+	}
+
+	members := make(map[string]struct{}, len(chat.Members))
+	for _, memberID := range chat.Members {
+		members[memberID] = struct{}{}
+	}
+	for _, participant := range participants {
+		if _, ok := members[participant.Identity]; ok {
+			continue
+		}
+		if err := s.livekit.RemoveParticipant(ctx, call.Room, participant.Identity); err != nil {
+			log().Warn("failed to remove a non-member from the group call", "room", call.Room, "user", participant.Identity, "err", err)
 		}
 	}
 }
@@ -232,7 +284,11 @@ func (s *Service) groupCallMembershipChanged(ctx context.Context, chatID string)
 		return
 	}
 
-	participants, err := s.groupCallParticipants(ctx, call.Room)
+	chat, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return
+	}
+	participants, err := s.groupCallLiveParticipants(ctx, chat, call.Room)
 	if err != nil {
 		log().Warn("failed to read participants after a membership change", "room", call.Room, "err", err)
 		return

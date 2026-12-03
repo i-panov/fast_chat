@@ -14,6 +14,7 @@ import type { GroupCall } from "../../types/api.ts";
 interface Props {
 	call: GroupCall;
 	starterNick: string;
+	canJoin?: boolean;
 	onJoin?: (callId: string) => void;
 }
 
@@ -36,7 +37,12 @@ function formatDuration(
 // GroupCallCard is the system message in the timeline. It is not a user
 // message: it has no author line, reply, reaction or menu, and its only action
 // is joining an active call.
-export function GroupCallCard({ call, starterNick, onJoin }: Props) {
+export function GroupCallCard({
+	call,
+	starterNick,
+	canJoin = true,
+	onJoin,
+}: Props) {
 	const { t } = useTranslation();
 	const active = call.status === "active";
 
@@ -74,7 +80,11 @@ export function GroupCallCard({ call, starterNick, onJoin }: Props) {
 				</Group>
 
 				{active ? (
-					<Button size="compact-sm" onClick={() => onJoin?.(call.id)}>
+					<Button
+						size="compact-sm"
+						disabled={!canJoin}
+						onClick={() => onJoin?.(call.id)}
+					>
 						{t("call.join")}
 					</Button>
 				) : (

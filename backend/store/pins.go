@@ -2,14 +2,29 @@ package store
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"fast_chat/model"
 )
 
 func (s *Store) PinMessage(ctx context.Context, chatID, messageID, userID string) error {
+	var msg model.Message
+	if err := s.db.WithContext(ctx).Select("id", "kind").
+		Where("chat_id = ? AND id = ?", chatID, messageID).First(&msg).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrMessageNotFound
+		}
+
+		return err
+	}
+	if err := rejectSystemMessage(&msg); err != nil {
+		return err
+	}
+
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).
 		Create(&model.ChatPin{
 			ChatID:    chatID,

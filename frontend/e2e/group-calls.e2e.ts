@@ -253,11 +253,23 @@ async function enableEncryption(page: Page): Promise<void> {
 // publishNextKey calls read the same key version, the loser gets 409, and
 // useGroupCall.leave() tears the room down. Report that cause instead of a
 // bare "element not found" so the failure names the blocker.
+async function expectVideoPlaying(page: Page, testId: string): Promise<void> {
+	const video = page.getByTestId(testId).first();
+	await expect
+		.poll(
+			async () =>
+				video.evaluate((element) => (element as HTMLVideoElement).videoWidth),
+			{ timeout: 15_000, message: `${testId} has decoded frames` },
+		)
+		.toBeGreaterThan(0);
+	await expect(video).toHaveAttribute("data-encrypted", "true");
+}
+
 async function waitForLocalVideo(session: Session): Promise<void> {
 	try {
-		await expect(session.page.getByTestId("local-video")).toBeVisible({
-			timeout: 20_000,
-		});
+		const local = session.page.getByTestId("local-video");
+		await expect(local).toBeVisible({ timeout: 20_000 });
+		await expectVideoPlaying(session.page, "local-video");
 	} catch (error) {
 		const rekey = session.logs.find((line) =>
 			line.includes("group call rekey failed"),
@@ -305,21 +317,29 @@ function header(page: Page) {
 	return page.locator("main header");
 }
 
+// The SFU answers 406 for a short while after the container starts, before
+// its HTTP endpoint becomes ready. Poll instead of failing on the first probe.
 test.beforeAll(async ({ request }) => {
-	let response: APIResponse;
-	try {
-		response = await request.get(SFU_HTTP_URL, { timeout: 5_000 });
-	} catch (error) {
+	let response: APIResponse | undefined;
+	let reason: unknown;
+	for (let attempt = 1; attempt <= 30; attempt += 1) {
+		try {
+			response = await request.get(SFU_HTTP_URL, { timeout: 5_000 });
+			if (response.ok()) return;
+		} catch (error) {
+			reason = error;
+		}
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+	}
+	if (response === undefined) {
 		throw new Error(
 			`LiveKit SFU is not reachable at ${SFU_HTTP_URL}. Start it with "docker compose -f e2e/group-calls.compose.yml up -d" from frontend/ before running playwright.groupcalls.config.ts.`,
-			{ cause: error },
+			{ cause: reason },
 		);
 	}
-	if (!response.ok()) {
-		throw new Error(
-			`LiveKit SFU at ${SFU_HTTP_URL} answered ${response.status()}; the group-call suite needs a running dev server (e2e/group-calls.compose.yml).`,
-		);
-	}
+	throw new Error(
+		`LiveKit SFU at ${SFU_HTTP_URL} answered ${response.status()}; the group-call suite needs a running dev server (e2e/group-calls.compose.yml).`,
+	);
 });
 
 test("two members join, one leaves, and the last leave ends the card", async ({
@@ -371,6 +391,8 @@ test("two members join, one leaves, and the last leave ends the card", async ({
 		).toBeVisible();
 		await expect(aliceSession.page.getByTestId("remote-video")).toHaveCount(1);
 		await expect(bobSession.page.getByTestId("remote-video")).toHaveCount(1);
+		await expectVideoPlaying(aliceSession.page, "remote-video");
+		await expectVideoPlaying(bobSession.page, "remote-video");
 
 		// Bob leaves; the overlay is driven by the LiveKit participant list and
 		// the card by the participant_left webhook.
@@ -476,10 +498,18 @@ test("a browser without encoded transforms refuses to join", async ({
 		).toBeVisible();
 		await openGroup(session.page, group);
 
-		await header(session.page).getByRole("button", { name: "Join" }).click();
-
+		// The capability gate disables the action before any click: joining
+		// would have to hand a plaintext track to the SFU. The banner explains
+		// why instead of leaving a dead button.
+		const join = header(session.page).getByRole("button", {
+			name: "This browser cannot encrypt a group call",
+		});
+		await expect(join).toBeVisible();
+		await expect(join).toBeDisabled();
 		await expect(
-			session.page.getByText("This browser cannot encrypt a group call"),
+			session.page
+				.getByRole("alert")
+				.filter({ hasText: "This browser cannot encrypt a group call" }),
 		).toBeVisible();
 		await expect(session.page.getByTestId("local-video")).toHaveCount(0);
 

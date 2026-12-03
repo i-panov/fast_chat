@@ -1166,10 +1166,12 @@ it("renders the grid, E2EE badge and controls", () => {
 - [x] **Step 2: Реализовать overlay**
 
 - responsive grid: до 9 видео, остальные аудио-аватары;
-- active speaker/pinned first;
+- active speaker first и подсветка;
 - self-preview;
-- mute/camera/leave/participants;
+- mute/camera/leave/participants list;
 - minimize to sticky bar;
+- quality ladder 9 → 4 → 1 и audio-only, реальные подписки, не только плитки;
+- E2EE badge из фактического состояния комнаты;
 - `data-testid="remote-video"` for e2e.
 
 - [x] **Step 3: Интеграция**
@@ -1293,10 +1295,12 @@ make frontend:e2e
 
 Expected: все зелёные; `make lint` может упираться в отсутствующий `uvx` — зафиксировать как окружение.
 
-**Статус 2026-12-02:** `make test` (backend `-race` + vitest 1095 + Python SDK),
-`make frontend:e2e` (15/15) и opt-in group-call e2e (3/3) зелёные;
-backend/frontend/sdk lint — 0 issues. `make lint` останавливается только на
-`python:lint`: в окружении нет `uvx`.
+**Статус 2026-12-03:** после review-фиксов `make test` (backend `-race` +
+vitest 1107 + Python SDK), `make frontend:e2e` (15/15), opt-in group-call e2e
+(3/3) и `make lint` — зелёные. Исправлены гонка двух издателей ключа (пиннинг
+identity по `senderId`, а не по получателю), обновление `videoParticipantIds`
+на каждое изменение топологии и проверка unsupported-браузера без клика по
+недоступной кнопке.
 
 - [ ] **Step 4: Manual test**
 
@@ -1320,13 +1324,14 @@ git add deploy/livekit README.md docs
 
 ## Acceptance checklist
 
-- [ ] 16 участников, аудио+видео, E2EE, без plaintext fallback.
+- [ ] 16 участников, аудио+видео, E2EE, без plaintext fallback. (cap и unit покрыты; нагрузочный прогон — manual)
 - [x] Карточка в истории и sticky banner; chat-list badge без unread.
 - [x] Push без рингтона; 1-1 ringtone не изменён.
-- [ ] Join/leave/rekey/removed member/reload/network drop.
+- [x] Join/leave/rekey и removed member — e2e на реальном LiveKit, rekey-stale в unit.
+- [ ] Reload и network drop на реальном устройстве — manual.
 - [x] LiveKit webhooks + reconcile; нет вечных active.
 - [x] Локальные группы — можно; federated — disabled.
 - [x] Full-screen UI, minimize, mute/camera/leave, video cap.
-- [ ] `go test -race`, vitest, e2e, lint.
+- [x] `go test -race`, vitest, e2e, lint.
 - [ ] Manual desktop+mobile pass.
 - [x] Spec and wiki updated.

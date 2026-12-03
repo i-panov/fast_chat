@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/livekit/protocol/auth"
@@ -31,6 +32,8 @@ var (
 	ErrGroupCallUnavailable = errors.New("group calls are not configured")
 	// ErrGroupCallKeyNotFound means no key version was published yet.
 	ErrGroupCallKeyNotFound = errors.New("group call key not found")
+	// ErrGroupCallSFUUnavailable marks a LiveKit admin failure.
+	ErrGroupCallSFUUnavailable = errors.New("the call server is unavailable")
 )
 
 // groupCallTokenTTL bounds a join token. Rejoining refreshes it; a device that
@@ -142,9 +145,9 @@ func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (Gro
 
 	_, hadCall := s.store.GetActiveGroupCall(ctx, chatID)
 
-	participants, err := s.groupCallParticipants(ctx, room)
+	participants, err := s.groupCallLiveParticipants(ctx, chat, room)
 	if err != nil {
-		return GroupCallJoin{}, fmt.Errorf("list livekit participants: %w", err)
+		return GroupCallJoin{}, fmt.Errorf("%w: %w", ErrGroupCallSFUUnavailable, err)
 	}
 
 	alreadyConnected := slices.ContainsFunc(participants, func(p calls.LiveKitParticipant) bool {
@@ -228,6 +231,30 @@ func (s *Service) groupCallParticipants(ctx context.Context, room string) ([]cal
 	return s.livekit.Participants(ctx, room)
 }
 
+// groupCallLiveParticipants intersects the SFU list with the current chat
+// membership. A participant removed from the chat may still hold a valid JWT
+// and stay connected; it must not count towards the cap, peak or rekey owner.
+func (s *Service) groupCallLiveParticipants(ctx context.Context, chat *model.Chat, room string) ([]calls.LiveKitParticipant, error) {
+	participants, err := s.groupCallParticipants(ctx, room)
+	if err != nil {
+		return nil, err
+	}
+
+	members := make(map[string]struct{}, len(chat.Members))
+	for _, memberID := range chat.Members {
+		members[memberID] = struct{}{}
+	}
+
+	allowed := participants[:0]
+	for _, participant := range participants {
+		if _, ok := members[participant.Identity]; ok {
+			allowed = append(allowed, participant)
+		}
+	}
+
+	return allowed, nil
+}
+
 func (s *Service) groupCallIdentity(ctx context.Context, userID string) (string, string) {
 	user, ok := s.store.GetUserByID(ctx, userID)
 	if !ok {
@@ -239,7 +266,12 @@ func (s *Service) groupCallIdentity(ctx context.Context, userID string) (string,
 		avatarURL = "/api/files/" + user.AvatarFileID
 	}
 
-	return user.Username, avatarURL
+	name := user.DisplayName
+	if name == "" {
+		name = user.Username
+	}
+
+	return name, avatarURL
 }
 
 // groupCallRekeyBy picks the earliest connected device as the owner of the
@@ -363,9 +395,13 @@ func validateGroupCallEnvelopes(envelopes string) error {
 	if len(envelopes) > maxGroupCallEnvelopes {
 		return ErrInvalidGroupCallEnvelopes
 	}
+	trimmed := strings.TrimSpace(envelopes)
+	if trimmed == "" || trimmed[0] != '[' {
+		return ErrInvalidGroupCallEnvelopes
+	}
 
 	var list []json.RawMessage
-	if err := json.Unmarshal([]byte(envelopes), &list); err != nil {
+	if err := json.Unmarshal([]byte(envelopes), &list); err != nil || list == nil {
 		return ErrInvalidGroupCallEnvelopes
 	}
 
@@ -421,7 +457,11 @@ func (s *Service) groupCallViewWithLive(ctx context.Context, call *model.GroupCa
 		return view
 	}
 
-	participants, err := s.groupCallParticipants(ctx, call.Room)
+	chat, ok := s.store.GetChat(ctx, call.ChatID)
+	if !ok {
+		return view
+	}
+	participants, err := s.groupCallLiveParticipants(ctx, chat, call.Room)
 	if err != nil {
 		log().Warn("failed to read livekit participants", "room", call.Room, "err", err)
 		return view

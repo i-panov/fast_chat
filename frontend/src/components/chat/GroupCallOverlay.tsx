@@ -1,5 +1,6 @@
 import {
 	ActionIcon,
+	Alert,
 	Avatar,
 	Badge,
 	Box,
@@ -13,15 +14,18 @@ import {
 } from "@mantine/core";
 import { type Participant, Track } from "livekit-client";
 import {
+	Headphones,
 	Mic,
 	MicOff,
 	Minimize2,
 	PhoneOff,
+	Users,
 	Video,
 	VideoOff,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { MediaWarning } from "../../calls/groupCallManager.ts";
 
 interface Props {
 	open: boolean;
@@ -29,8 +33,13 @@ interface Props {
 	encrypted: boolean;
 	micEnabled: boolean;
 	cameraEnabled: boolean;
+	mediaWarning: MediaWarning;
+	audioOnly: boolean;
+	activeSpeakerIds: string[];
+	videoParticipantIds: string[];
 	onToggleMic: () => void;
 	onToggleCamera: () => void;
+	onToggleAudioOnly: () => void;
 	onLeave: () => void;
 	onMinimize: () => void;
 }
@@ -38,17 +47,18 @@ interface Props {
 // ParticipantTile renders one camera feed, or the avatar when the camera is
 // off. The audio element is separate: a video element muted by autoplay rules
 // must not silence the call.
-function ParticipantTile({ participant }: { participant: Participant }) {
+function ParticipantTile({
+	participant,
+	active,
+}: {
+	participant: Participant;
+	active: boolean;
+}) {
 	const videoRef = useRef<HTMLVideoElement>(null);
-	const audioRef = useRef<HTMLAudioElement>(null);
 
 	const videoTrack = participant.getTrackPublication(
 		Track.Source.Camera,
 	)?.videoTrack;
-	const audioTrack = participant.getTrackPublication(
-		Track.Source.Microphone,
-	)?.audioTrack;
-
 	useEffect(() => {
 		const element = videoRef.current;
 		if (element === null || videoTrack === undefined) return;
@@ -58,19 +68,6 @@ function ParticipantTile({ participant }: { participant: Participant }) {
 			videoTrack.detach(element);
 		};
 	}, [videoTrack]);
-
-	useEffect(() => {
-		const element = audioRef.current;
-		// Playing the local microphone back would echo; the element is only
-		// for remote participants.
-		if (element === null || audioTrack === undefined || participant.isLocal)
-			return;
-		audioTrack.attach(element);
-
-		return () => {
-			audioTrack.detach(element);
-		};
-	}, [audioTrack, participant.isLocal]);
 
 	const name = participant.name || participant.identity;
 
@@ -82,18 +79,18 @@ function ParticipantTile({ participant }: { participant: Participant }) {
 				background: "var(--mantine-color-dark-7)",
 				borderRadius: 8,
 				overflow: "hidden",
+				outline: active ? "2px solid var(--mantine-color-green-5)" : undefined,
 			}}
-			data-testid={participant.isLocal ? "local-video" : "remote-video"}
 		>
 			<video
 				ref={videoRef}
 				autoPlay
 				playsInline
 				muted={participant.isLocal}
+				data-testid={participant.isLocal ? "local-video" : "remote-video"}
+				data-encrypted={participant.isEncrypted}
 				style={{ width: "100%", height: "100%", objectFit: "cover" }}
 			/>
-			{/* biome-ignore lint/a11y/useMediaCaption: live call audio has no caption track */}
-			<audio ref={audioRef} autoPlay />
 			{videoTrack === undefined && (
 				<ThemeIcon
 					size={56}
@@ -128,6 +125,53 @@ function ParticipantTile({ participant }: { participant: Participant }) {
 	);
 }
 
+// AudioParticipant keeps one remote microphone attached to a hidden audio
+// element. It lives outside the full-screen modal, so audio survives
+// minimization, the 9-video cap and audio-only mode.
+function AudioParticipant({ participant }: { participant: Participant }) {
+	const audioRef = useRef<HTMLAudioElement>(null);
+	const track = participant.getTrackPublication(
+		Track.Source.Microphone,
+	)?.audioTrack;
+
+	useEffect(() => {
+		const element = audioRef.current;
+		if (element === null || track === undefined) return;
+		track.attach(element);
+
+		return () => {
+			track.detach(element);
+		};
+	}, [track]);
+
+	return (
+		// biome-ignore lint/a11y/useMediaCaption: live call audio has no caption track
+		<audio ref={audioRef} autoPlay />
+	);
+}
+
+// GroupCallAudio renders the remote audio independently of the visual tiles.
+// A participant without a video slot, an audio-only call and a minimized
+// overlay all keep producing sound.
+export function GroupCallAudio({
+	participants,
+}: {
+	participants: Participant[];
+}) {
+	return (
+		<>
+			{participants
+				.filter((participant) => !participant.isLocal)
+				.map((participant) => (
+					<AudioParticipant
+						key={participant.identity}
+						participant={participant}
+					/>
+				))}
+		</>
+	);
+}
+
 // GroupCallOverlay is the full-screen group call. The grid shows at most nine
 // camera feeds; the rest stay as compact audio avatars, which is the v1
 // degradation rule.
@@ -137,14 +181,34 @@ export function GroupCallOverlay({
 	encrypted,
 	micEnabled,
 	cameraEnabled,
+	mediaWarning,
+	audioOnly,
+	activeSpeakerIds,
+	videoParticipantIds,
 	onToggleMic,
 	onToggleCamera,
+	onToggleAudioOnly,
 	onLeave,
 	onMinimize,
 }: Props) {
 	const { t } = useTranslation();
-	const videoTiles = participants.slice(0, 9);
-	const audioOnly = participants.slice(9);
+	const [listOpen, setListOpen] = useState(false);
+	const participantsLabel = t("call.participantsList");
+	const visible = new Set(audioOnly ? [] : videoParticipantIds);
+	const localParticipant = participants.find(
+		(participant) => participant.isLocal,
+	);
+	const remoteVideo = participants.filter(
+		(participant) => !participant.isLocal && visible.has(participant.identity),
+	);
+	const videoTiles =
+		localParticipant === undefined
+			? remoteVideo
+			: [localParticipant, ...remoteVideo];
+	const avatarTiles = participants.filter(
+		(participant) => !participant.isLocal && !visible.has(participant.identity),
+	);
+	const active = new Set(activeSpeakerIds);
 
 	return (
 		<Modal
@@ -160,23 +224,47 @@ export function GroupCallOverlay({
 			<Stack h="100%" gap="sm" p="sm">
 				<Group justify="space-between">
 					<Group gap="xs">
-						{encrypted && (
+						{encrypted ? (
 							<Badge color="green" variant="light">
 								E2EE
+							</Badge>
+						) : (
+							<Badge color="red" variant="light">
+								{t("call.notEncrypted")}
 							</Badge>
 						)}
 						<Text size="sm" c="dimmed">
 							{t("call.participants", { count: participants.length })}
 						</Text>
 					</Group>
-					<ActionIcon
-						variant="subtle"
-						color="gray"
-						aria-label={t("call.minimize")}
-						onClick={onMinimize}
-					>
-						<Minimize2 size={18} />
-					</ActionIcon>
+					<Group gap={4}>
+						<ActionIcon
+							variant={audioOnly ? "filled" : "subtle"}
+							color={audioOnly ? "green" : "gray"}
+							aria-label={t("call.audioOnly")}
+							title={t("call.audioOnly")}
+							onClick={onToggleAudioOnly}
+						>
+							<Headphones size={18} />
+						</ActionIcon>
+						<ActionIcon
+							variant="subtle"
+							color="gray"
+							aria-label={participantsLabel}
+							title={participantsLabel}
+							onClick={() => setListOpen(true)}
+						>
+							<Users size={18} />
+						</ActionIcon>
+						<ActionIcon
+							variant="subtle"
+							color="gray"
+							aria-label={t("call.minimize")}
+							onClick={onMinimize}
+						>
+							<Minimize2 size={18} />
+						</ActionIcon>
+					</Group>
 				</Group>
 
 				<SimpleGrid
@@ -188,13 +276,14 @@ export function GroupCallOverlay({
 						<ParticipantTile
 							key={participant.identity}
 							participant={participant}
+							active={active.has(participant.identity)}
 						/>
 					))}
 				</SimpleGrid>
 
-				{audioOnly.length > 0 && (
+				{avatarTiles.length > 0 && (
 					<Group gap="xs" justify="center">
-						{audioOnly.map((participant) => (
+						{avatarTiles.map((participant) => (
 							<Avatar key={participant.identity} radius="xl">
 								{(participant.name || participant.identity)
 									.slice(0, 1)
@@ -202,6 +291,12 @@ export function GroupCallOverlay({
 							</Avatar>
 						))}
 					</Group>
+				)}
+
+				{mediaWarning !== null && (
+					<Alert color="yellow" variant="light">
+						{t(`call.mediaWarning.${mediaWarning}`)}
+					</Alert>
 				)}
 
 				<Group justify="center" gap="sm" pb="md">
@@ -231,6 +326,27 @@ export function GroupCallOverlay({
 						{t("call.hangup")}
 					</Button>
 				</Group>
+
+				<Modal
+					opened={listOpen}
+					onClose={() => setListOpen(false)}
+					title={participantsLabel}
+				>
+					<Stack gap="xs">
+						{participants.map((participant) => (
+							<Group key={participant.identity} justify="space-between">
+								<Text size="sm">
+									{participant.name || participant.identity}
+								</Text>
+								<Text size="xs" c="dimmed">
+									{participant.isMicrophoneEnabled
+										? t("call.micOn")
+										: t("call.micOff")}
+								</Text>
+							</Group>
+						))}
+					</Stack>
+				</Modal>
 			</Stack>
 		</Modal>
 	);

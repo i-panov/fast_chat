@@ -1,17 +1,29 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { GroupCallMediaState } from "../calls/groupCallManager.ts";
 import type { GroupCall } from "../types/api.ts";
 
 const joinGroupCall = vi.fn();
 const getGroupCallKey = vi.fn();
 const putGroupCallKey = vi.fn();
 const getMyKeyPair = vi.fn();
+const getIdentityKeyPair = vi.fn();
 const getRecipientDeviceKeys = vi.fn();
 const generateGroupCallKey = vi.fn();
 const sealGroupCallKey = vi.fn();
 const openGroupCallKey = vi.fn();
 
 vi.mock("../api.ts", () => ({
+	ApiError: class ApiError extends Error {
+		readonly status: number;
+		readonly code: string | undefined;
+
+		constructor(status: number, message: string, code?: string) {
+			super(message);
+			this.status = status;
+			this.code = code;
+		}
+	},
 	joinGroupCall,
 	getGroupCallKey,
 	putGroupCallKey,
@@ -19,7 +31,18 @@ vi.mock("../api.ts", () => ({
 
 vi.mock("../e2ee/keys.ts", () => ({
 	getMyKeyPair,
+	getIdentityKeyPair,
 	getRecipientDeviceKeys,
+}));
+
+vi.mock("../db/chatsRepo.ts", () => ({
+	chatsRepo: {
+		getById: vi.fn(() =>
+			Promise.resolve({
+				members: [{ id: "alice:test" }, { id: "bob:test" }],
+			}),
+		),
+	},
 }));
 
 vi.mock("../calls/groupCallKeys.ts", async (importOriginal) => {
@@ -34,11 +57,20 @@ vi.mock("../calls/groupCallKeys.ts", async (importOriginal) => {
 	};
 });
 
-const connect = vi.fn(async () => {});
+const connect = vi.fn(
+	(): Promise<GroupCallMediaState> =>
+		Promise.resolve({
+			micEnabled: true,
+			cameraEnabled: true,
+			warning: null,
+		}),
+);
 const disconnect = vi.fn(async () => {});
 const setKey = vi.fn(async () => {});
 const setMicrophoneEnabled = vi.fn(async () => {});
 const setCameraEnabled = vi.fn(async () => {});
+const managerListeners = new Set<() => void>();
+let currentVideoParticipantIds: string[] = [];
 
 vi.mock("../calls/groupCallManager.ts", () => ({
 	GroupCallManager: class {
@@ -53,12 +85,24 @@ vi.mock("../calls/groupCallManager.ts", () => ({
 		setCameraEnabled = setCameraEnabled;
 		participants = () => [];
 		getPhase = () => "connected";
+		getDisconnectReason = () => undefined;
+		getActiveSpeakerIds = () => [];
+		getVideoCap = () => 9;
+		getVideoParticipantIds = () => currentVideoParticipantIds;
+		isAudioOnly = () => false;
+		isE2EEEnabled = () => true;
 		isMicrophoneEnabled = () => true;
 		isCameraEnabled = () => true;
-		onChange = () => () => {};
+		onChange = (listener: () => void) => {
+			managerListeners.add(listener);
+			return () => {
+				managerListeners.delete(listener);
+			};
+		};
 	},
 }));
 
+const { ApiError } = await import("../api.ts");
 const { useGroupCall } = await import("./useGroupCall.ts");
 const { GroupCallManager } = await import("../calls/groupCallManager.ts");
 
@@ -90,9 +134,17 @@ function options(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	managerListeners.clear();
+	currentVideoParticipantIds = [];
 	getMyKeyPair.mockResolvedValue({
 		publicKey: "cHVi",
 		privateKey: "cHJp",
+	});
+	getIdentityKeyPair.mockResolvedValue({
+		// biome-ignore lint/security/noSecrets: test fixture, not a credential
+		publicKey: "aWRlbnRpdHk=",
+		// biome-ignore lint/security/noSecrets: test fixture, not a credential
+		privateKey: "cHJpdmF0ZQ==",
 	});
 	getRecipientDeviceKeys.mockResolvedValue(
 		new Map([
@@ -105,7 +157,7 @@ beforeEach(() => {
 	generateGroupCallKey.mockResolvedValue(new Uint8Array([1, 2, 3]));
 	sealGroupCallKey.mockResolvedValue([{ keyId: "alice:test" }]);
 	putGroupCallKey.mockResolvedValue({ status: "ok" });
-	getGroupCallKey.mockRejectedValue(new Error("404"));
+	getGroupCallKey.mockRejectedValue(new ApiError(404, "not found"));
 	joinGroupCall.mockResolvedValue({
 		call: call(),
 		token: "lk-token",
@@ -130,6 +182,48 @@ describe("useGroupCall", () => {
 			1,
 		);
 		expect(putGroupCallKey).toHaveBeenCalled();
+	});
+
+	it("retries the room once after a transient signaling failure", async () => {
+		connect.mockRejectedValueOnce(
+			new Error("could not establish signal connection"),
+		);
+		const { result } = renderHook(() => useGroupCall(options()));
+
+		await act(async () => {
+			await result.current.join();
+		});
+
+		await waitFor(() => expect(result.current.phase).toBe("active"));
+		expect(connect).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not retry a browser that cannot enable E2EE", async () => {
+		connect.mockRejectedValueOnce(new Error("e2eeUnsupported"));
+		const { result } = renderHook(() => useGroupCall(options()));
+
+		await act(async () => {
+			await result.current.join();
+		});
+
+		await waitFor(() => expect(result.current.phase).toBe("error"));
+		expect(result.current.error).toBe("e2eeUnsupported");
+		expect(connect).toHaveBeenCalledTimes(1);
+	});
+
+	it("refreshes the video tiles when remote participants join", async () => {
+		const { result } = renderHook(() => useGroupCall(options()));
+		await act(async () => {
+			await result.current.join();
+		});
+		expect(result.current.videoParticipantIds).toEqual([]);
+
+		currentVideoParticipantIds = ["bob:test"];
+		act(() => {
+			for (const listener of managerListeners) listener();
+		});
+
+		expect(result.current.videoParticipantIds).toEqual(["bob:test"]);
 	});
 
 	it("maps a full room to the full error", async () => {
@@ -243,5 +337,24 @@ describe("useGroupCall rekey", () => {
 		expect(setKey).toHaveBeenCalledWith(2, new Uint8Array([7]));
 		expect(disconnect).not.toHaveBeenCalled();
 		expect(result.current.phase).toBe("active");
+	});
+});
+
+describe("useGroupCall media fallback", () => {
+	it("keeps the call active when the camera permission is denied", async () => {
+		connect.mockResolvedValueOnce({
+			micEnabled: true,
+			cameraEnabled: false,
+			warning: "camera",
+		});
+		const { result } = renderHook(() => useGroupCall(options()));
+
+		await act(async () => {
+			await result.current.join();
+		});
+
+		expect(result.current.phase).toBe("active");
+		expect(result.current.mediaWarning).toBe("camera");
+		expect(result.current.cameraEnabled).toBe(false);
 	});
 });

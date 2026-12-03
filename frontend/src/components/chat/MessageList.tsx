@@ -84,6 +84,7 @@ interface Props {
 	) => void;
 	onReply?: (chatId: string, messageId: string) => void;
 	onJoinGroupCall?: (callId: string) => void;
+	groupCallsSupported?: boolean;
 	editTTL: number;
 	deleteTTL: number;
 	hasMore?: boolean;
@@ -258,6 +259,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 	onDelete: Props["onDelete"];
 	onReply?: Props["onReply"];
 	onJoinGroupCall?: Props["onJoinGroupCall"];
+	groupCallsSupported?: boolean;
 	editTTL: number;
 	deleteTTL: number;
 	onCreateThread?: Props["onCreateThread"];
@@ -283,6 +285,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 		onDelete,
 		onReply,
 		onJoinGroupCall,
+		groupCallsSupported,
 		editTTL,
 		deleteTTL,
 		onCreateThread,
@@ -313,6 +316,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 				<GroupCallCard
 					call={msg.groupCall}
 					starterNick={authorNames?.[msg.fromId] ?? msg.fromNick}
+					canJoin={groupCallsSupported !== false}
 					onJoin={onJoinGroupCall}
 				/>
 			</div>
@@ -387,6 +391,7 @@ export function MessageList({
 	onStartEdit,
 	onReply,
 	onJoinGroupCall,
+	groupCallsSupported,
 	editTTL,
 	deleteTTL,
 	hasMore,
@@ -497,6 +502,7 @@ export function MessageList({
 				onDelete={onDelete}
 				onReply={onReply}
 				onJoinGroupCall={onJoinGroupCall}
+				groupCallsSupported={groupCallsSupported}
 				editTTL={editTTL}
 				deleteTTL={deleteTTL}
 				onCreateThread={onCreateThread}
@@ -522,6 +528,7 @@ export function MessageList({
 			onDelete,
 			onReply,
 			onJoinGroupCall,
+			groupCallsSupported,
 			editTTL,
 			deleteTTL,
 			onCreateThread,

@@ -26,6 +26,7 @@ import {
 	pinMessage,
 	unpinMessage,
 } from "../api.ts";
+import { GroupCallManager } from "../calls/groupCallManager.ts";
 import { ActiveCallOverlay } from "../components/chat/ActiveCallOverlay.tsx";
 import { AppHeader } from "../components/chat/AppHeader.tsx";
 import { AudioPlayerBar } from "../components/chat/AudioPlayerBar.tsx";
@@ -42,7 +43,10 @@ import { CreateGroupModal } from "../components/chat/CreateGroupModal.tsx";
 import { EndedCallNotice } from "../components/chat/EndedCallNotice.tsx";
 import { ForwardModal } from "../components/chat/ForwardModal.tsx";
 import { GroupCallBanner } from "../components/chat/GroupCallBanner.tsx";
-import { GroupCallOverlay } from "../components/chat/GroupCallOverlay.tsx";
+import {
+	GroupCallAudio,
+	GroupCallOverlay,
+} from "../components/chat/GroupCallOverlay.tsx";
 import { GroupSettingsModal } from "../components/chat/GroupSettingsModal.tsx";
 import { IncomingCallSection } from "../components/chat/IncomingCallOverlay.tsx";
 import { InputBar } from "../components/chat/InputBar.tsx";
@@ -118,6 +122,7 @@ function HeaderCallButton({
 	isBotChat,
 	peer,
 	callBusy,
+	supported,
 }: {
 	s: ChatPageState;
 	userId: string;
@@ -125,6 +130,7 @@ function HeaderCallButton({
 	isBotChat: boolean;
 	peer: MemberInfo | undefined;
 	callBusy: boolean;
+	supported: boolean;
 }) {
 	const { t } = useTranslation();
 	if (isBotChat) return null;
@@ -155,9 +161,21 @@ function HeaderCallButton({
 			variant="subtle"
 			color={active ? "green" : "gray"}
 			size="lg"
-			disabled={!local || s.groupCall === undefined}
-			aria-label={local ? t("call.join") : t("call.groupLocalOnly")}
-			title={local ? t("call.join") : t("call.groupLocalOnly")}
+			disabled={!supported || !local || s.groupCall === undefined}
+			aria-label={
+				supported
+					? local
+						? t("call.join")
+						: t("call.groupLocalOnly")
+					: t("call.error.e2eeUnsupported")
+			}
+			title={
+				supported
+					? local
+						? t("call.join")
+						: t("call.groupLocalOnly")
+					: t("call.error.e2eeUnsupported")
+			}
 			onClick={() => {
 				void s.groupCall?.join();
 			}}
@@ -173,12 +191,14 @@ function ChatHeaderSlot({
 	pinnedButton,
 	onBack,
 	onStartSelection,
+	groupCallsSupported,
 }: {
 	s: ChatPageState;
 	userId: string;
 	pinnedButton?: React.ReactNode;
 	onBack?: () => void;
 	onStartSelection?: () => void;
+	groupCallsSupported: boolean;
 }): React.ReactElement | null {
 	const { t } = useTranslation();
 
@@ -273,6 +293,7 @@ function ChatHeaderSlot({
 					isBotChat={isBotChat}
 					peer={otherMember}
 					callBusy={callBusy}
+					supported={groupCallsSupported}
 				/>
 			}
 			onOpenSettings={
@@ -400,7 +421,12 @@ function PendingChatView({
 
 	return (
 		<>
-			<ChatHeaderSlot s={s} userId={userId} onBack={onBack} />
+			<ChatHeaderSlot
+				s={s}
+				userId={userId}
+				onBack={onBack}
+				groupCallsSupported={false}
+			/>
 			<div
 				style={{
 					flex: 1,
@@ -426,6 +452,8 @@ function ActiveChatView({
 	scrollToMessageId,
 	scrollToMessageNonce,
 	groupCallMinimized,
+	onRestoreGroupCall,
+	groupCallsSupported,
 }: {
 	s: ChatPageState;
 	userId: string;
@@ -433,6 +461,8 @@ function ActiveChatView({
 	scrollToMessageId?: string | null;
 	scrollToMessageNonce?: number;
 	groupCallMinimized: boolean;
+	onRestoreGroupCall: () => void;
+	groupCallsSupported: boolean;
 }) {
 	const { t } = useTranslation();
 	const showAuthorForGroup = s.activeChat?.type === "group";
@@ -604,6 +634,7 @@ function ActiveChatView({
 					s={s}
 					userId={userId}
 					onBack={onBack}
+					groupCallsSupported={groupCallsSupported}
 					onStartSelection={() => setSelectionMode(true)}
 					pinnedButton={
 						canPin ? (
@@ -635,6 +666,7 @@ function ActiveChatView({
 					onDelete={s.handleDeleteMessage}
 					onStartEdit={s.handleStartEdit}
 					onReply={s.handleReply}
+					groupCallsSupported={groupCallsSupported}
 					onJoinGroupCall={() => {
 						void s.groupCall?.join();
 					}}
@@ -758,6 +790,8 @@ function ActiveChatView({
 					<GroupCallBanner
 						state={s.groupCall}
 						activeCall={s.activeChat.activeGroupCall}
+						onRestore={onRestoreGroupCall}
+						supported={groupCallsSupported}
 					/>
 				)}
 			<ChatInputBar s={s} withTyping authorNames={authorNames} />
@@ -783,6 +817,10 @@ export function ChatPage() {
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [deletingChat, setDeletingChat] = useState(false);
 	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
+	const groupCallsSupported = GroupCallManager.isSupported();
+	useEffect(() => {
+		if (s.groupCall?.phase !== "active") setGroupCallMinimized(false);
+	}, [s.groupCall?.phase]);
 
 	usePushNotifications(s.activeAccount?.token ?? "");
 
@@ -1090,6 +1128,8 @@ export function ChatPage() {
 											s={s}
 											userId={s.user.id}
 											groupCallMinimized={groupCallMinimized}
+											onRestoreGroupCall={() => setGroupCallMinimized(false)}
+											groupCallsSupported={groupCallsSupported}
 											scrollToMessageId={scrollTargetId(scrollTarget)}
 											scrollToMessageNonce={scrollTargetNonce(scrollTarget)}
 											onBack={isMobile ? closeMobileChat : undefined}
@@ -1142,12 +1182,22 @@ export function ChatPage() {
 				</div>
 				<IncomingCallSection s={s} peerNick={callPeerNick(s)} />
 				{s.groupCall !== undefined && (
+					<GroupCallAudio participants={s.groupCall.participants} />
+				)}
+				{s.groupCall !== undefined && (
 					<GroupCallOverlay
 						open={s.groupCall.phase === "active" && !groupCallMinimized}
 						participants={s.groupCall.participants}
-						encrypted
+						encrypted={s.groupCall.encrypted}
 						micEnabled={s.groupCall.micEnabled}
 						cameraEnabled={s.groupCall.cameraEnabled}
+						mediaWarning={s.groupCall.mediaWarning}
+						audioOnly={s.groupCall.audioOnly}
+						activeSpeakerIds={s.groupCall.activeSpeakerIds}
+						videoParticipantIds={s.groupCall.videoParticipantIds}
+						onToggleAudioOnly={() => {
+							void s.groupCall?.toggleAudioOnly();
+						}}
 						onToggleMic={() => {
 							void s.groupCall?.setMicEnabled(!s.groupCall.micEnabled);
 						}}

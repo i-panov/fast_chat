@@ -135,6 +135,9 @@ type RateLimiters struct {
 	// event out to every member of every shared chat, so a cheap request can
 	// cost every co-member's client a cache rewrite.
 	Profile *ratelimit.RateLimiter
+	// GroupCall limits join and key publication: both hit the SFU admin API
+	// and fan out SSE to the whole chat.
+	GroupCall *ratelimit.RateLimiter
 }
 
 // rateLimitMiddleware applies route-specific rate limits before the request
@@ -147,51 +150,88 @@ type RateLimiters struct {
 func rateLimitMiddleware(rl *RateLimiters) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			var limiter *ratelimit.RateLimiter
-
-			if strings.HasPrefix(r.URL.Path, "/api/bot-api/") && rl.BotAPI != nil {
-				token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-				if token != "" {
-					sum := sha256.Sum256([]byte(token))
-					if !rl.BotAPI.Allow(hex.EncodeToString(sum[:])) {
-						httputil.WriteRateLimited(w, rl.BotAPI.Window())
-						return
-					}
-				}
+			if rejectBotAPI(rl, w, r) {
+				return
 			}
 
-			if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/auth/") {
-				switch r.URL.Path {
-				case "/api/auth/send-code":
-					limiter = rl.SendCode
-				case "/api/auth/verify-code":
-					limiter = rl.VerifyCode
-				case "/api/auth/complete-registration":
-					limiter = rl.Register
-				case "/api/auth/sse-auth":
-					limiter = rl.SSEAuth
-				}
-			}
-
-			if limiter == nil && isBotManagementMutation(r) {
-				limiter = rl.BotManage
-			}
-
-			if limiter == nil && isProfileMutation(r) {
-				limiter = rl.Profile
-			}
-
-			if limiter != nil {
-				ip := rl.Extractor.ClientIP(r)
-				if !limiter.Allow(ip) {
-					httputil.WriteRateLimited(w, limiter.Window())
-					return
-				}
+			limiter := rl.limiterFor(r)
+			if limiter != nil && !limiter.Allow(rl.Extractor.ClientIP(r)) {
+				httputil.WriteRateLimited(w, limiter.Window())
+				return
 			}
 
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// rejectBotAPI limits bot API tokens by hash and reports whether the request
+// was rejected.
+func rejectBotAPI(rl *RateLimiters, w http.ResponseWriter, r *http.Request) bool {
+	if rl.BotAPI == nil || !strings.HasPrefix(r.URL.Path, "/api/bot-api/") {
+		return false
+	}
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if token == "" {
+		return false
+	}
+	sum := sha256.Sum256([]byte(token))
+	if rl.BotAPI.Allow(hex.EncodeToString(sum[:])) {
+		return false
+	}
+	httputil.WriteRateLimited(w, rl.BotAPI.Window())
+
+	return true
+}
+
+// limiterFor picks the first matching limiter for the route. Later categories
+// only run when the earlier ones do not match.
+func (rl *RateLimiters) limiterFor(r *http.Request) *ratelimit.RateLimiter {
+	if limiter := rl.authLimiter(r); limiter != nil {
+		return limiter
+	}
+	if isBotManagementMutation(r) {
+		return rl.BotManage
+	}
+	if isProfileMutation(r) {
+		return rl.Profile
+	}
+	if isGroupCallMutation(r) {
+		return rl.GroupCall
+	}
+
+	return nil
+}
+
+func (rl *RateLimiters) authLimiter(r *http.Request) *ratelimit.RateLimiter {
+	if r.Method != http.MethodPost || !strings.HasPrefix(r.URL.Path, "/api/auth/") {
+		return nil
+	}
+	switch r.URL.Path {
+	case "/api/auth/send-code":
+		return rl.SendCode
+	case "/api/auth/verify-code":
+		return rl.VerifyCode
+	case "/api/auth/complete-registration":
+		return rl.Register
+	case "/api/auth/sse-auth":
+		return rl.SSEAuth
+	default:
+		return nil
+	}
+}
+
+// isGroupCallMutation matches the two call writes that hit the SFU admin API
+// and fan out SSE: a join and a key publication.
+func isGroupCallMutation(r *http.Request) bool {
+	isJoin := r.Method == http.MethodPost &&
+		strings.HasPrefix(r.URL.Path, "/api/chats/") &&
+		strings.HasSuffix(r.URL.Path, "/group-call/join")
+	isKey := r.Method == http.MethodPut &&
+		strings.HasPrefix(r.URL.Path, "/api/group-calls/") &&
+		strings.HasSuffix(r.URL.Path, "/key")
+
+	return isJoin || isKey
 }
 
 // isBotManagementMutation reports the owner-facing bot writes: create,

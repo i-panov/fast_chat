@@ -325,6 +325,13 @@ func (s *Service) AdminDeleteChat(ctx context.Context, actorID, chatID string) e
 		}
 	}
 	entry := auditEntry(ctx, actorID, "chat.delete", "chat", chatID, chatDetail(chat))
+	if call, ok := s.store.GetActiveGroupCall(ctx, chatID); ok &&
+		s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
+
+		if err := s.livekit.CloseRoom(ctx, call.Room); err != nil {
+			log().Warn("failed to close the group call room", "room", call.Room, "err", err)
+		}
+	}
 	if err := s.store.DeleteChatAsAdmin(ctx, chatID, entry); err != nil {
 		return mapAdminStoreError(err)
 	}

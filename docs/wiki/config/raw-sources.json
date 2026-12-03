@@ -82,5 +82,8 @@
   "group-calls-spec-2026-12-02.md": "docs/superpowers/specs/2026-12-02-group-calls-design.md",
   "backend-service-group_calls-2026-12-03.go": "backend/service/group_calls.go",
   "backend-service-group_calls_webhook-2026-12-03.go": "backend/service/group_calls_webhook.go",
-  "frontend-useGroupCall-2026-12-03.ts": "frontend/src/hooks/useGroupCall.ts"
+  "frontend-useGroupCall-2026-12-03.ts": "frontend/src/hooks/useGroupCall.ts",
+  "frontend-groupCallManager-2026-12-03.ts": "frontend/src/calls/groupCallManager.ts",
+  "frontend-groupCallKeys-2026-12-03.ts": "frontend/src/calls/groupCallKeys.ts",
+  "frontend-groupCallOverlay-2026-12-03.tsx": "frontend/src/components/chat/GroupCallOverlay.tsx"
 }

@@ -3,29 +3,41 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-02 (live-сообщения; шапка и last seen; E2EE group calls в worktree).
+- Обновлено: 2026-12-03 (E2EE group calls: review-фиксы и зелёные проверки).
 - База: `master` @ `185b856` (шапка, last seen, боты).
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
 
 ## Worktree group-calls: E2EE групповые звонки на LiveKit
 
-Ветка/worktree `group-calls`, коммитов нет.
+Ветка/worktree `group-calls`. Базовая фича закоммичена (`90b2ef0`), review-фиксы
+после неё — **не закоммичены**.
 
 Сделано: backend (config/deploy, модели `group_calls`/`group_call_keys`,
 карточка-сообщение, store, join/JWT, key envelopes, webhook, reconcile, SSE/push,
-ChatView/Sync active call), frontend (типы/API, карточка, chat-list badge, SSE,
-`useGroupCall`, key manager, GroupCallManager, полноэкранный overlay и плашка),
-deploy (`deploy/livekit`, compose profile), спека/план, вики
-`mod-group-calls`. Тесты: `make test` (backend race + vitest + SDK) и `make lint`
-зелёные; LiveKit config проверен реальным образом `v1.13.11`.
+ChatView/Sync active call, CloseRoom на finish/delete/admin, фильтрация
+участников по членству, 503 при недоступном SFU, rate limit join/key), frontend
+(типы/API, карточка, chat-list badge, SSE, `useGroupCall`, key manager,
+GroupCallManager, полноэкранный overlay и плашка), deploy (`deploy/livekit`,
+compose profile), спека/план, вики `mod-group-calls`.
 
-Opt-in group-call e2e — 3/3 зелёные на реальном LiveKit
+Review-фиксы: identity-подпись конвертов и пиннинг по `senderId` (плюс проверка
+членства), аудио remote-участников вне video-плиток, фильтрация SSE по `call.id`,
+cleanup при смене аккаунта, generation-токен join и 409-adoption ключа, rekey по
+составу чата, restore из minimize, E2EE badge по фактическому состоянию,
+blocking screen для unsupported-браузера, subscription cap 9/4/1 с реальными
+подписками и слоями simulcast, audio-only, active speaker, participant list,
+permission fallback, second-device notice, reconnect после сетевого обрыва
+и один повтор signaling-connect при транспортной ошибке SFU.
+`videoParticipantIds` обновляется на каждое изменение топологии.
+
+Тесты: `make test` (backend race + vitest 1107 + SDK), `make lint`,
+default e2e 15/15 и opt-in group e2e 3/3 — зелёные. Group e2e проверяет
+`videoWidth > 0` и `data-encrypted="true"` для local/remote видео
 (`docs/superpowers/notes/2026-12-02-group-calls-e2e.md`).
 
-Осталось: ручная проверка desktop/mobile/Safari/16 участников; коммит/пуш
-(нужно явное разрешение). `make lint` останавливается только на отсутствующем
-`uvx` для `python:lint`.
+Осталось: ручная проверка desktop/mobile/Safari/16 участников/NAT-TURN и
+reload/network drop; коммит/пуш review-фиксов (нужно явное разрешение).
 
 ## Текущая сессия: критический фикс live-сообщений
 

@@ -89,7 +89,7 @@ const identityTrust = (userId: string) => `e2ee.identityTrust.${userId}`;
 
 // Trust-on-first-use for the account identity. The device key may change
 // (new browser, recovered backup); the identity is what must stay stable.
-async function pinSenderIdentity(
+export async function pinSenderIdentity(
 	fromId: string,
 	identityKey: string,
 	viewerId: string,

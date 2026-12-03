@@ -393,6 +393,7 @@ func newTransport(
 			BotAPI:     rl.botAPI,
 			BotManage:  rl.botManage,
 			Profile:    rl.profile,
+			GroupCall:  rl.groupCall,
 		},
 	})
 
@@ -802,6 +803,7 @@ type limiters struct {
 	botAPI     *ratelimit.RateLimiter
 	botManage  *ratelimit.RateLimiter
 	profile    *ratelimit.RateLimiter
+	groupCall  *ratelimit.RateLimiter
 }
 
 func newLimiters(cfg *config.Config) *limiters {
@@ -818,6 +820,8 @@ func newLimiters(cfg *config.Config) *limiters {
 		// A rename costs every co-member a cached-chat rewrite, so the
 		// profile sits on the same tight budget as the bot mutations.
 		profile: ratelimit.New(10, time.Minute, 10000),
+		// Join/key hit the SFU admin API and fan out to the whole chat.
+		groupCall: ratelimit.New(30, time.Minute, 10000),
 	}
 }
 
@@ -829,7 +833,11 @@ func (l *limiters) closeAll() {
 		return
 	}
 
-	for _, rl := range []*ratelimit.RateLimiter{l.general, l.sendCode, l.verifyCode, l.register, l.sseAuth, l.botAPI, l.botManage, l.profile} {
+	limiters := []*ratelimit.RateLimiter{
+		l.general, l.sendCode, l.verifyCode, l.register,
+		l.sseAuth, l.botAPI, l.botManage, l.profile, l.groupCall,
+	}
+	for _, rl := range limiters {
 		if rl != nil {
 			rl.Close()
 		}

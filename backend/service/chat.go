@@ -384,6 +384,10 @@ func (s *Service) enrichChatFromNicks(
 	}
 
 	applyChatListState(&view, chat.ID, state)
+	if call, ok := state.activeCalls[chat.ID]; ok {
+		live := s.groupCallViewWithLive(ctx, call)
+		view.ActiveGroupCall = &live
+	}
 
 	return view
 }
@@ -747,6 +751,13 @@ func (s *Service) DeleteChat(ctx context.Context, chat *model.Chat) error {
 			if domain != "" && domain != s.cfg.Server.Domain {
 				domains[domain] = struct{}{}
 			}
+		}
+	}
+	if call, ok := s.store.GetActiveGroupCall(ctx, chat.ID); ok &&
+		s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
+
+		if err := s.livekit.CloseRoom(ctx, call.Room); err != nil {
+			log().Warn("failed to close the group call room", "room", call.Room, "err", err)
 		}
 	}
 	if err := s.store.DeleteChat(ctx, chat.ID); err != nil {

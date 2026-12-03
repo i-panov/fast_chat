@@ -313,6 +313,10 @@ func (s *Service) buildChats(
 
 	for _, chat := range chats {
 		view := s.enrichSyncChat(chat, users, bots, files, pins, lastSeen, onlineStatus, state)
+		if call, ok := state.activeCalls[chat.ID]; ok {
+			live := s.groupCallViewWithLive(ctx, call)
+			view.ActiveGroupCall = &live
+		}
 		out = append(out, SyncChatDTO(view))
 	}
 

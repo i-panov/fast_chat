@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -311,13 +310,13 @@ func TestJoinGroupCallRejectsNonGroupAndNonMember(t *testing.T) {
 }
 
 func TestJoinGroupCallEnforcesCapAndAllowsSameIdentity(t *testing.T) {
-	s, admin, alice, _, chatID := newGroupCallService(t)
+	s, admin, alice, bob, chatID := newGroupCallService(t)
 	ctx := context.Background()
 	room := "chat:" + chatID
 
 	full := make([]calls.LiveKitParticipant, 0, 16)
-	for i := range 16 {
-		full = append(full, calls.LiveKitParticipant{Identity: fmt.Sprintf("user-%d", i)})
+	for range 16 {
+		full = append(full, calls.LiveKitParticipant{Identity: bob.ID})
 	}
 	admin.rooms[room] = full
 

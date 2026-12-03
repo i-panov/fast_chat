@@ -281,3 +281,69 @@ func TestGroupCallMembershipChangeBroadcastsNewRekeyOwner(t *testing.T) {
 		t.Fatalf("updated events = %d, want one per member", updated)
 	}
 }
+
+func TestGroupCallWebhookIgnoresOldRoomInstance(t *testing.T) {
+	s, admin, alice, _, chatID := newGroupCallService(t)
+	ctx := context.Background()
+
+	first, _, err := s.store.CreateGroupCall(ctx, chatID, alice.ID, "call-1", "msg-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.store.EndGroupCall(ctx, first.ID, "empty", time.Now().UTC()); !ok {
+		t.Fatal("end failed")
+	}
+	second, _, err := s.store.CreateGroupCall(ctx, chatID, alice.ID, "call-2", "msg-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	room := second.Room
+	admin.rooms[room] = []calls.LiveKitParticipant{{Identity: alice.ID}}
+
+	// A delayed webhook from the previous room has a creation time before
+	// the new call started; it must not update the new call.
+	old := s.HandleLiveKitWebhook(ctx, &livekit.WebhookEvent{
+		Event: "participant_joined",
+		Room: &livekit.Room{
+			Name:         room,
+			CreationTime: second.StartedAt.Add(-time.Hour).Unix(),
+		},
+	})
+	if old != nil {
+		t.Fatal(old)
+	}
+	stored, _ := s.store.GetGroupCall(ctx, second.ID)
+	if stored.PeakParticipants != 0 {
+		t.Fatalf("old room event updated the new call: peak=%d", stored.PeakParticipants)
+	}
+
+	// A webhook from the current room instance is applied.
+	if err := s.HandleLiveKitWebhook(ctx, &livekit.WebhookEvent{
+		Event: "participant_joined",
+		Room: &livekit.Room{
+			Name:         room,
+			CreationTime: second.StartedAt.Add(time.Second).Unix(),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ = s.store.GetGroupCall(ctx, second.ID)
+	if stored.PeakParticipants != 1 {
+		t.Fatalf("current room event peak = %d, want 1", stored.PeakParticipants)
+	}
+}
+
+func TestFinishGroupCallClosesTheRoom(t *testing.T) {
+	s, admin, alice, _, chatID := newGroupCallService(t)
+	ctx := context.Background()
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
+		t.Fatal(err)
+	}
+	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	s.finishGroupCall(ctx, call, "livekit_error")
+
+	if len(admin.closed) != 1 || admin.closed[0] != call.Room {
+		t.Fatalf("closed rooms = %v, want %q", admin.closed, call.Room)
+	}
+}

@@ -3,7 +3,7 @@ title: Group calls (LiveKit)
 category: Modules
 summary: Групповые E2EE аудио/видеозвонки на LiveKit — локальные группы до 16 участников, карточка-системное сообщение, версионированные конверты ключа, webhook/reconcile и деградация качества.
 tags: [module, calls, livekit, e2ee, sfu, group-calls]
-sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-02.yaml, raw/frontend-groupCallKeys-2026-12-02.ts, raw/frontend-groupCallManager-2026-12-02.ts, raw/frontend-useGroupCall-2026-12-03.ts]
+sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-02.yaml, raw/frontend-groupCallKeys-2026-12-03.ts, raw/frontend-groupCallManager-2026-12-03.ts, raw/frontend-useGroupCall-2026-12-03.ts, raw/frontend-groupCallOverlay-2026-12-03.tsx]
 created: 2026-12-02
 updated: 2026-12-03
 ---
@@ -62,6 +62,14 @@ badge. Редактирование, удаление, реакции, отве�
 ищет конверт своего `keyId`; отсутствие конверта или ошибка аутентификации
 возвращает `null`, и клиент обязан перекеить, а не продолжать без шифрования.
 
+Конверт несёт `senderId` — аккаунт-издатель, а не получателя. Identity-ключ
+издателя подписывает `senderKey` вместе с binding и `senderId`; получатель
+проверяет подпись, требует, чтобы `senderId` был в текущем составе чата, и
+пиннит identity через `pinSenderIdentity` именно по `senderId`. Пиннинг по
+`keyId` получателя склеивал ключи разных издателей: после join второго участника
+его конверт выглядел как подмена identity, и клиент выходил из звонка с
+`keyUnavailable`.[^23]
+
 ## Rekey
 
 - После выхода участника сервер считает `rekeyBy` по живым участникам и
@@ -103,6 +111,31 @@ E2EE badge и управление микрофоном/камерой/выхо�
 При отсутствии encoded transforms клиент отказывается входить в звонок с
 `e2eeUnsupported`.[^17]
 
+## UI and degradation
+
+Сетка показывает не больше девяти видео; менеджер не просто скрывает плитки, а
+отписывается от камер сверх лимита, оставляя audio-подписки и ставя активных
+говорящих первыми. При плохом качестве связи лестница снижает лимит до 4 и 1,
+просит у simulcast слой 320×180, а кнопка «Только звук» отключает удалённое видео
+и локальную камеру. E2EE при этом не выключается ни на одном шаге.[^19][^20]
+
+Сетка рендерит только тех remote-участников, которых менеджер вернул в
+`videoParticipantIds`; это состояние обновляется на каждое изменение топологии,
+а не только в конце join. Иначе новый участник или смена cap не доезжают до UI,
+хотя подписки уже переключены. Аудио всех remote-участников живёт в отдельных
+`<audio>` вне модалки, поэтому звук сохраняется при cap, minimize и audio-only.[^24]
+
+Badge `E2EE` берётся из фактического `localParticipant.isE2EEEnabled`, а не из
+константы. Отказ в доступе к камере или микрофону не срывает звонок: он
+продолжается без соответствующего медиа с предупреждением. Второй вход тем же
+`userID` вытесняет первое соединение, и первый клиент показывает «call moved to
+another device». Первый signaling-connect повторяется один раз при транспортной
+ошибке SFU: single-node LiveKit может кратко ответить «no available nodes», пока
+закрывает прошлую комнату. Повтор идёт с тем же токеном и не делается для
+`e2eeUnsupported`. После сетевого обрыва клиент до двух раз переподключается с
+новым join-токеном; reload оставляет плашку и требует явного Join, чтобы не
+запрашивать камеру/микрофон без действия пользователя.[^21][^22][^25]
+
 ## Configuration and deployment
 
 LiveKit запускается отдельным compose-профилем `livekit`; `deploy/livekit/config.yaml`
@@ -120,6 +153,10 @@ LiveKit запускается отдельным compose-профилем `live
   даёт encoded transforms.
 - Cap проверяется по текущему списку LiveKit; гонка двух join на границе 16
   дополнительно ограничена SFU-конфигом.
+- Пиннинг identity — TOFU: первый конверт от неизвестного `senderId` закрепляет
+  его identity. Сервер, подменивший самый первый конверт до любого сообщения,
+  неотличим от обычного TOFU сообщений; последующие смены требуют подписанной
+  цепочки ротации.[^23]
 
 [^1]: raw/group-calls-spec-2026-12-02.md §6 [synthesis] L118-215 — архитектура и модель данных звонка.
 [^2]: raw/backend-service-group_calls-2026-12-03.go §ensureLocalGroupCall L198-210 — боты и удалённые участники отклоняются.
@@ -129,13 +166,20 @@ LiveKit запускается отдельным compose-профилем `live
 [^6]: raw/backend-service-group_calls-2026-12-03.go §newGroupCallToken L59-91 — grants, TTL и metadata.
 [^7]: raw/backend-store-group_calls-2026-12-02.go §createGroupCallCard L138-175 — карточка и защита id.
 [^8]: raw/backend-service-group_calls-2026-12-03.go §attachGroupCallViews L439-470 — встраивание view в карточку.
-[^9]: raw/frontend-groupCallKeys-2026-12-02.ts §sealGroupCallKey L37-50 — конверты на устройства.
+[^9]: raw/frontend-groupCallKeys-2026-12-03.ts §sealGroupCallKey L52-75 — конверты на устройства.
 [^10]: raw/backend-store-group_calls-2026-12-02.go §PutGroupCallKey L276-320 — монотонная версия и активный звонок.
-[^11]: raw/frontend-groupCallManager-2026-12-02.ts §VersionedKeyProvider L19-31 — отдельный slot на версию.
+[^11]: raw/frontend-groupCallManager-2026-12-03.ts §VersionedKeyProvider L19-31 — отдельный slot на версию.
 [^12]: raw/backend-service-group_calls_webhook-2026-12-03.go §groupCallMembershipChanged L225-250 — `rekeyBy` после изменения состава.
 [^13]: raw/backend-service-group_calls_webhook-2026-12-03.go §groupCallMembershipChanged L225-250 — обновление view; удаление из комнаты — `service/chat.go`.
 [^14]: raw/backend-service-group_calls_webhook-2026-12-03.go §HandleLiveKitWebhook L34-55 — обработка событий.
 [^15]: raw/backend-service-group_calls_webhook-2026-12-03.go §reconcileGroupCalls L181-235 — причины и grace.
 [^16]: raw/frontend-useGroupCall-2026-12-03.ts §join L199-269 — join, ключ и комната.
-[^17]: raw/frontend-groupCallManager-2026-12-02.ts §connect L85-100 — E2EE до публикации треков.
+[^17]: raw/frontend-groupCallManager-2026-12-03.ts §connect L85-100 — E2EE до публикации треков.
 [^18]: raw/livekit-config-2026-12-02.yaml §webhook L30-39 — адрес и имя ключа.
+[^19]: raw/frontend-groupCallManager-2026-12-03.ts §connect L127-182 — E2EE до публикации, независимые mic/camera.
+[^20]: raw/frontend-groupCallManager-2026-12-03.ts §applyQuality/applyVideoPolicy L289-329 — лимит 9/4/1 и низкий слой.
+[^21]: raw/frontend-useGroupCall-2026-12-03.ts §join L252-365 — повторный join после обрыва; §attachManager L131-152 — `DUPLICATE_IDENTITY` → moved.
+[^22]: raw/frontend-groupCallOverlay-2026-12-03.tsx §GroupCallAudio L153-173 и grid L197-208 — независимое аудио, cap, active speaker и audio-only.
+[^23]: raw/frontend-groupCallKeys-2026-12-03.ts §openGroupCallKey L77-116 — проверка `senderId`, подписи и пиннинг identity.
+[^24]: raw/frontend-useGroupCall-2026-12-03.ts §attachManager L131-152; raw/frontend-groupCallOverlay-2026-12-03.tsx §GroupCallOverlay L178-208 — обновление `videoParticipantIds` и фильтр плиток.
+[^25]: raw/frontend-useGroupCall-2026-12-03.ts §openRoom L278-307 — один повтор транспортной ошибки, кроме `e2eeUnsupported`.

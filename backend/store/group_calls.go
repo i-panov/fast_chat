@@ -365,7 +365,9 @@ func (s *Store) ActiveGroupCalls(ctx context.Context) ([]model.GroupCall, error)
 // GetGroupCallByRoom resolves a call from the LiveKit room name used by a
 // webhook. Unknown rooms are ignored by the caller.
 func (s *Store) GetGroupCallByRoom(ctx context.Context, room string) (*model.GroupCall, bool) {
-	return s.groupCall(ctx, "room = ?", room)
+	// A room name is reused by every call in the chat. Only the active row
+	// belongs to the room that is currently live; ended rows are history.
+	return s.groupCall(ctx, "room = ? AND status = ?", room, model.GroupCallStatusActive)
 }
 
 // DeleteGroupCallKeys drops every envelope of a call. Used when the chat is
