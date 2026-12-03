@@ -3,9 +3,9 @@ title: Frontend (React SPA)
 category: Modules
 summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очередью, IndexedDB на аккаунт, локализация ru/en, клиентская расшифровка и поиск.
 tags: [module, frontend, react, pwa, indexeddb]
-sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-02.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts]
+sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-02.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts]
 created: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Frontend (React SPA)
@@ -30,7 +30,9 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 ## Product surface
 
 - **Сессии/устройства:** список устройств в меню аккаунта, отзыв чужой сессии,
-  выход на всех устройствах.[^7]
+  выход на всех устройствах. Сессия обновляется при открытии вкладки, если до
+  истечения осталось меньше трёх дней, и по SSE за пять минут до конца; TTL в
+  деплое — 168h, поэтому устройства переживают рестарт сервера.[^7][^24]
 - **Медиа и сообщения:** реакции (эмодзи с агрегатом), голосовые до 5 минут через
   `MediaRecorder`, закреплённые сообщения в шапке чата.[^8]
 - **Отображение сообщений:** пузырь сжимается по содержимому и занимает до 85%
@@ -115,3 +117,5 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 [^21]: raw/frontend-useAuth-2026-12-02.tsx §useProfileRefresh L285-335 — "Refresh only the authorization-relevant fields on load" … "updateAccountUser({ id: userId, isAdmin: …, isBot: … })"; raw/backend-transport-users-2026-12-02.go §get-me L39-80 — "Get the caller's profile" … "pub.IsAdmin = auth.User.IsAdmin"
 [^22]: raw/backend-service-admin-2026-12-02.go §AdminSetUserAdmin L208-250 — "eventUserRoleUpdated = \"user_role_updated\"" … "s.sendEvent(targetID, …)"; raw/frontend-useSseEvents-2026-12-02.ts §applyUserEvent L235-260 — "if (event === \"user_role_updated\") … updateAccountUser({ id, isAdmin: … })"
 [^23]: raw/chat-header-2026-12-02.md §Header layout L9-24 — "display name (`displayName` when it is non-empty, then the username, then `nick`…", "A bot chat carries a compact `BOT` badge…", "The username is not printed in the header"; §Display names elsewhere L44-49 — "`chatTitle()` now prefers the display name"
+
+[^24]: raw/frontend-useSessionRefresh-2026-12-03.ts L1-50 — `refreshDue` и `useSessionRefresh`: окно 3 дня, проверка при монтировании, `visibilitychange` и `focus`; ошибки refresh не удаляют токен.

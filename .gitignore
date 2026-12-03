@@ -55,3 +55,7 @@ config/*.bak-*
 .lint-*.txt
 .test-run.log
 frontend/.eslint.txt
+
+# Docker deployment state and host-specific compose overrides.
+data/
+docker-compose.override.yml

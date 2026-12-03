@@ -18,6 +18,7 @@ import {
 import { setActiveAccountKey, setActiveAccountKeySilently } from "./db/init.ts";
 import { notify } from "./db/notify.ts";
 import { clearLocalKeys, lockLocalKeys } from "./e2ee/keys.ts";
+import { useSessionRefresh } from "./hooks/useSessionRefresh.ts";
 import { getRouter } from "./router.tsx";
 import {
 	clearBackgroundSession,
@@ -631,6 +632,7 @@ function useAuthState() {
 	}, [activeAccount]);
 
 	useSessionHydration(activeAccount, setAccounts);
+	useSessionRefresh(activeAccount, refreshAccountToken);
 	const profileRefreshing = useProfileRefresh(activeAccount, updateAccountUser);
 
 	return {

@@ -3,10 +3,68 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-03 (E2EE group calls: review-фиксы и зелёные проверки).
-- База: `master` @ `185b856` (шапка, last seen, боты).
+- Обновлено: 2026-12-03 (переезд прода на Docker Compose + LiveKit).
+- База: `master` @ `6ef3819` (групповые звонки, deploy-инструкция).
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
+
+## Текущая сессия: прод переведён на Docker Compose + LiveKit
+
+Хост с прод-инстансом переведён с systemd на Docker Compose по
+`docs/DEPLOY.ru.md`; тестовый `fc-test` остался на systemd.
+
+Сделано:
+
+- `fastchat.service` остановлен и отключён; unit остался как symlink на
+  `config/fastchat.service` для отката, wants-симлинка нет, на boot не стартует.
+- `docker compose up -d fastchat` — образ `ghcr.io/i-panov/fast_chat:latest`
+  (commit `93ae0de`), контейнер `healthy`. Из-за CrowdSec на `127.0.0.1:8080`
+  добавлен локальный `docker-compose.override.yml`: публикация
+  `127.0.0.1:8085:8080`, поэтому Caddy для `fastchat.ithub24.ru` не менялся.
+- Данные скопированы из `backend/data` в `./data` (`base.db`, `uploads`,
+  `federation`, `vapid`, `backups`; `fc-test` исключён), старые данные не
+  удалялись. VAPID/federation-ключи подхватились, `readyz` — 200.
+- `config/docker.prod.yaml` (локальный, 600): `public_domain`, CORS, TURN,
+  SMTP, `/data`-пути, `livekit.enabled: true`. `.env` (локальный, 600):
+  SMTP/TURN секреты, `LIVEKIT_*` и `LIVEKIT_URL=wss://livekit.ithub24.ru`.
+- LiveKit запущен профилем `livekit` (v1.13.11): signaling `7880` только
+  loopback, `7881/TCP` и `7882–7885/UDP` опубликованы; внешний IP
+  `188.243.220.79` определён через STUN. Webhook
+  `http://fastchat:8080/api/livekit/webhook` доступен из сети compose.
+- Caddy: добавлен сайт `livekit.ithub24.ru` → `127.0.0.1:7880`, TLS выпущен.
+  `https://fastchat.ithub24.ru` и `https://livekit.ithub24.ru` отвечают 200,
+  `.well-known/fast-chat` и `fc-test` — ok.
+- `data/` и `docker-compose.override.yml` добавлены в `.gitignore`.
+
+Осталось `[manual]`: проброс на роутере `3480/TCP+UDP`,
+`49300–49340/UDP`, `7881/TCP`, `7882–7885/UDP`; проверить 1-1 звонок через
+coturn и групповой звонок через LiveKit с мобильного интернета; при желании —
+сертификат и `turns:` на `5350`.
+
+## Текущая сессия: сессии переживают рестарт (7 дней + refresh)
+
+Причина массового разлогина после рестарта — не потеря сессий, а TTL 24h:
+строки `sessions` лежат в SQLite и переживают reboot, но продлевались только
+SSE-событием `token_expiring` за 5 минут до истечения. Закрытая или замороженная
+вкладка не продлевала токен, через сутки сессия истекала, и клиент по 401
+удалял аккаунт из localStorage.
+
+Сделано:
+
+- `auth.token_expiry: 168h` (7 дней) в локальных `config/docker.prod.yaml` и
+  `config/prod.yaml`; `token_expiry_warning` остался `5m`.
+- Новый хук `frontend/src/hooks/useSessionRefresh.ts`: при монтировании,
+  `visibilitychange` и `focus` обновляет токен, если до истечения меньше трёх
+  дней. Использует существующие `withRefreshLock`/`registerTokenReplacement`,
+  ошибки refresh не удаляют токен.
+- Подключён в `AuthProvider` (`useAuth`), поэтому работает на всех маршрутах;
+  тесты хука — 8, frontend — **1115**.
+- Образ пересобран, контейнер пересоздан; в контейнере
+  `token_expiry: 168h`. Активные сессии с оставшимся TTL меньше трёх дней
+  продлятся при следующем открытии; уже истёкшие требуют одного входа.
+
+Осталось `[manual]`: после входа проверить `expiresAt` в localStorage (+7 дней)
+и пережить один рестарт контейнера без разлогина.
 
 ## Worktree group-calls: E2EE групповые звонки на LiveKit
 

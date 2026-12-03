@@ -89,5 +89,7 @@
   "livekit-config-2026-12-03.yaml": "deploy/livekit/config.yaml",
   "docker-compose-2026-12-03.yml": "docker-compose.yml",
   "livekit-readme-2026-12-03.md": "deploy/livekit/README.md",
-  "deploy-ru-2026-12-03.md": "docs/DEPLOY.ru.md"
+  "deploy-ru-2026-12-03.md": "docs/DEPLOY.ru.md",
+  "session-state-2026-12-03.md": "docs/SESSION-STATE.md",
+  "frontend-useSessionRefresh-2026-12-03.ts": "frontend/src/hooks/useSessionRefresh.ts"
 }

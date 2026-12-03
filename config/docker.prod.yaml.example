@@ -82,5 +82,8 @@ push:
     vapid_subject: "mailto:admin@example.com"
 
 auth:
+    # Session token lifetime. A longer value keeps devices signed in across
+    # restarts; the client refreshes it on app start when less than three days
+    # remain, and while an SSE stream is open. Example: 168h (7 days).
     token_expiry: 24h
     token_expiry_warning: 5m

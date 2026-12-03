@@ -138,7 +138,9 @@ push:
     key_path: /var/lib/fastchat/keys
 
 auth:
-    # Session token lifetime.
+    # Session token lifetime. A longer value keeps devices signed in across
+    # restarts; the client refreshes it on app start when less than three days
+    # remain, and while an SSE stream is open. Example: 168h (7 days).
     token_expiry: 24h
     # When to warn the client that the token is about to expire.
     token_expiry_warning: 5m
