@@ -1,0 +1,71 @@
+# Configuration for the Docker deployment.
+#
+#   cp config/docker.prod.yaml.example config/docker.prod.yaml
+#   # edit the placeholders below
+#   docker compose up -d --build
+#
+# Paths point into the /data volume mounted by docker-compose.yml. Secrets
+# (SMTP password, TURN secret) come from .env, not this file.
+#
+# Bare-metal equivalent: config/prod.yaml.example.
+# Install guide: deploy/baremetal/README.md.
+
+server:
+    host: 0.0.0.0
+    port: 8080
+    # Must be the public host:port or hostname. It becomes the domain part of
+    # every user id (nick:domain) and the target of federation requests.
+    public_domain: chat.example.com
+    static_dir: /app/dist
+    # The reverse proxy network. Docker Compose usually uses 172.16.0.0/12;
+    # narrow it to your actual proxy subnet when possible.
+    trusted_proxies:
+        - "172.16.0.0/12"
+
+database:
+    path: /data/fastchat.db
+
+uploads:
+    dir: /data/uploads
+
+cors:
+    # Must match the public URL of the frontend (no trailing slash).
+    origin: https://chat.example.com
+
+ice:
+    stun:
+        - "stun:stun.l.google.com:19302"
+    # TURN is optional. Run deploy/coturn and use the same secret in
+    # FASTCHAT_TURN_SECRET; see deploy/coturn/README.md. That compose listens
+    # on 3480, and turns: on 5350 requires a mounted certificate.
+    # turn:
+    #     - urls:
+    #           - "turn:turn.example.com:3480?transport=udp"
+    #           - "turn:turn.example.com:3480?transport=tcp"
+    #       secret: ""
+
+email:
+    debug_mode: false
+    allowed_emails:
+        - "admin@example.com"
+    smtp:
+        host: smtp.example.com
+        port: 587
+        username: <SMTP_USERNAME>
+        # Prefer FASTCHAT_SMTP_PASSWORD (or FASTCHAT_SMTP_PASSWORD_FILE) in .env.
+        password: ""
+        from: "Fast Chat <noreply@example.com>"
+
+federation:
+    scheme: https
+    timeout: 10
+    key_path: /data/federation
+    allow_private_addresses: false
+
+push:
+    key_path: /data/push
+    vapid_subject: "mailto:admin@example.com"
+
+auth:
+    token_expiry: 24h
+    token_expiry_warning: 5m

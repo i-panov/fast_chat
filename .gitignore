@@ -22,6 +22,8 @@ backend/keys/
 backend/data/
 backend/uploads/
 .env
+# coturn TLS private keys/certificates; mounted into the container.
+deploy/coturn/certs/
 # Secrets the dev server writes next to the config it is started with.
 config/data/
 config/keys/

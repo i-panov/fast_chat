@@ -103,13 +103,15 @@ ice:
         # Prefer the environment: FASTCHAT_TURN_SECRET or
         # FASTCHAT_TURN_SECRET_FILE (0600 file, wins when both are set) -->
         # overrides the secret of every TURN server below.
+        # When using deploy/coturn, the port is 3480 (not 3478) and turns:
+        # on 5350 stays off until a certificate is mounted.
         - urls:
-              - "turn:turn.example.com:3478?transport=udp"
+              - "turn:turn.example.com:3480?transport=udp"
           secret: "<TURN_SECRET>"
         # Static credentials work too, but they reach every authorized
         # client and never expire: the server warns about them at startup.
         # - urls:
-        #       - "turn:turn.example.com:3478?transport=udp"
+        #       - "turn:turn.example.com:3480?transport=udp"
         #   username: "fastchat"
         #   credential: "<TURN_CREDENTIAL>"
 

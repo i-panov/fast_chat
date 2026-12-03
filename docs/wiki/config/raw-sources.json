@@ -63,5 +63,12 @@
   "frontend-useSseEvents-2026-12-02.ts": "frontend/src/hooks/useSseEvents.ts",
   "hermes-fastchat-readme-2026-12-02.md": "integrations/hermes-fastchat/README.md",
   "hermes-fastchat-adapter-2026-12-02.py": "integrations/hermes-fastchat/adapter.py",
-  "session-state-2026-12-02c.md": "docs/SESSION-STATE.md"
+  "session-state-2026-12-02c.md": "docs/SESSION-STATE.md",
+  "coturn-2026-12-02.conf": "deploy/coturn/turnserver.conf",
+  "coturn-compose-2026-12-02.yml": "deploy/coturn/docker-compose.yml",
+  "coturn-readme-2026-12-02.md": "deploy/coturn/README.md",
+  "coturn-entrypoint-2026-12-02.sh": "deploy/coturn/entrypoint.sh",
+  "session-state-2026-12-02f.md": "docs/SESSION-STATE.md",
+  "prod-yaml-example-2026-12-02.yaml": "config/prod.yaml.example",
+  "docker-prod-yaml-example-2026-12-02.yaml": "config/docker.prod.yaml.example"
 }

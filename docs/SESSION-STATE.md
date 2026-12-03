@@ -198,6 +198,59 @@ ruff/mypy; key-store и encrypted-dispatch теперь автоматическ
 `hermes-gateway` перезапущен, `hermes_bot` в `e2ee`, ключи созданы. Осталось:
 коммит/пуш.
 
+## Текущая сессия: TURN для звонков Fast Chat
+
+Цель: подключить отдельный Fast Chat coturn, не трогая Matrix coturn.
+
+Сделано (локально, не закоммичено):
+
+- `deploy/coturn` запущен отдельным compose на порту **3480** (host network),
+  relay `49300-49340`; TLS-порт `5350` закреплён в конфиге, но выключен до
+  появления сертификата. Секрет, публичный `external-ip` и `relay-ip` берутся
+  из `.env`; `entrypoint.sh` дописывает секрет в приватную копию конфига,
+  поэтому его нет в `/proc/<pid>/cmdline` (`ps` проверен). Приватная часть
+  `external-ip` намеренно не используется: coturn вносит её в whitelist и это
+  обходит `denied-peer-ip`. Слушатель ограничен loopback + адресом
+  `TURN_LISTEN_IP` (по умолчанию `relay-ip`), в конфиге есть `denied-peer-ip`
+  для loopback, link-local, Docker-сетей, RFC1918 и зарезервированных
+  диапазонов (проверено: запрос к приватному адресу получает `Forbidden IP`,
+  включая собственный LAN-адрес relay).
+- В `config/prod.yaml` добавлена секция `ice` с
+  `<turn-host>:3480` и тем же TURN REST secret; Fast Chat
+  перезапущен, startup-warning про отсутствие TURN исчез.
+- Локальная проверка: STUN на loopback и на LAN-адресе отвечает, TURN
+  allocation + relay с REST-секретом проходят без потерь, `/api/ice` без
+  токена отдаёт 401, контейнер `healthy`.
+- Matrix coturn (`/etc/turnserver.conf`, 3478/5349) не изменялся.
+
+Осталось `[manual]`: проброс на роутере `3480/tcp+udp` и `49300-49340/udp` на
+LAN-адрес сервера; внешняя проверка `turnutils_stunclient -p 3480
+<turn-host>` пока таймаутит (возможен hairpin NAT). После проброса
+проверить звонок с мобильного интернета.
+
+## Текущая сессия: тестовый инстанс fc-test
+
+Цель: второй инстанс на том же сервере для проверки федерации.
+
+Сделано:
+
+- `config/fc-test.yaml` (локальный, gitignored): `<test-domain>`,
+  backend на loopback-порту, отдельные `backend/data/fc-test/{base.db,uploads,
+  federation,vapid}`, CORS `https://<test-domain>`, SMTP как у прода,
+  `debug_mode: false`, тот же TURN.
+- `fastchat-test.service` — тот же бинарник, отдельный конфиг; сервис
+  `active`, `/healthz` — ok.
+- Caddy: отдельный сайт `<test-domain>` → локальный backend, отдельный
+  JSON-лог; Caddy reload успешен, TLS выпущен.
+- `https://<test-domain>/.well-known/fast-chat` отвечает
+  `serverDomain=<test-domain>`; публичный домен резолвится, hairpin 443
+  работает, `allow_private_addresses` не нужен.
+- Основной `fastchat` и Matrix не менялись.
+
+Осталось `[manual]`: зарегистрировать тестовый аккаунт (код придёт на
+разрешённый email) и проверить федеративный чат/сообщения/вложения/звонки с
+основным инстансом.
+
 ## Вики проекта (`docs/wiki`)
 
 Инициализирована 2026-11-30 скиллом `wiki-init` для документации кодовой базы:

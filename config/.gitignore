@@ -2,3 +2,4 @@ Caddyfile
 fastchat.service
 prod.yaml
 docker.prod.yaml
+fc-test.yaml

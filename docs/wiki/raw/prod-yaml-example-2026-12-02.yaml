@@ -1,0 +1,147 @@
+# Production configuration template for Fast Chat backend.
+#
+# Docker equivalent: config/docker.prod.yaml.example.
+# Full bare-metal install guide: deploy/baremetal/README.md.
+#
+# Copy this file to prod.yaml (or any name) and fill in the values:
+#   cp config/prod.yaml.example config/prod.yaml
+#
+# Then run the backend with:
+#   cd backend && ./bin/fastchat --config=../config/prod.yaml
+#
+# SECURITY NOTES:
+# - Replace all <PLACEHOLDER> values before deploying.
+# - Keep prod.yaml out of version control (config/.gitignore already excludes it).
+# - Use strong random values for any secrets.
+
+server:
+    # Address the server binds to. Behind a local reverse proxy use 127.0.0.1;
+    # 0.0.0.0 (or ::) listens on all interfaces.
+    host: 127.0.0.1
+    port: 8080
+    # Address the server is reachable at from other servers. It becomes the
+    # domain part of every user id (nick:domain) and the target of federation
+    # requests, so it must be what peers can actually reach. When omitted, it
+    # falls back to host:port — fine only while the bind address is reachable;
+    # a wildcard bind requires this value.
+    public_domain: chat.example.com
+    # Path to the built frontend assets (output of `make build:frontend`).
+    static_dir: ../frontend/dist
+    # Optional: list the reverse proxies in front of this server, so the client
+    # IP can be recovered from X-Forwarded-For for rate limiting.
+    #
+    # Two rules. List proxy hops ONLY, never the address space of real clients:
+    # a client connecting from a listed range is skipped as if it were a proxy
+    # and a forged address becomes its rate limit key. And the proxy must
+    # OVERWRITE X-Real-IP (nginx: `proxy_set_header X-Real-IP $remote_addr`),
+    # not forward the client's copy, or the limiter can be bypassed again.
+    # The proxy must also send X-Forwarded-Proto: the server uses it to tell
+    # whether the request was secure, and sends Strict-Transport-Security
+    # only then.
+    # trusted_proxies:
+    #     - "10.0.0.0/8"
+
+    # E-mail addresses that get the administrator role (the /admin section).
+    # The list is applied at startup to accounts that already exist: register
+    # the administrator first, add the address, then restart the server. The
+    # role is also grantable in /admin; the startup list re-applies, and
+    # removing an address here does not demote the account.
+    # FASTCHAT_ADMINS (comma-separated) overrides the list.
+    # admins:
+    #     - "alice@example.com"
+
+database:
+    # SQLite database file path. Use an absolute path on production.
+    # Relative paths are resolved against the config file directory.
+    path: /var/lib/fastchat/fastchat.db
+
+uploads:
+    # Directory for uploaded files. Must be writable by the server process.
+    # Relative paths are resolved against the config file directory.
+    dir: /var/lib/fastchat/uploads
+
+cors:
+    # The origin allowed for browser requests. It must match the public URL
+    # of the frontend (no trailing slash). Only one origin is accepted.
+    origin: https://chat.example.com
+
+email:
+    # Set to false in production to send real emails.
+    debug_mode: false
+    # Restrict registration to these email addresses (empty = allow all).
+    allowed_emails: []
+    smtp:
+        host: smtp.example.com
+        port: 587
+        username: <SMTP_USERNAME>
+        # Prefer the environment over this file: set FASTCHAT_SMTP_PASSWORD
+        # directly, or FASTCHAT_SMTP_PASSWORD_FILE to a 0600 file holding it.
+        # A _FILE value wins when both are set.
+        password: <SMTP_PASSWORD>
+        from: noreply@example.com
+
+federation:
+    # http or https. Use https in production.
+    scheme: https
+    # Timeout in seconds for outbound federation requests.
+    timeout: 10
+    # Directory for federation signing keys.
+    key_path: /var/lib/fastchat/federation
+    # Keep it off in production: it lifts the SSRF protection of the
+    # federation client, so peers on private networks become reachable.
+    allow_private_addresses: false
+
+ice:
+    # STUN helps the browser find its public address.
+    stun:
+        - "stun:stun.l.google.com:19302"
+    # TURN relays the media when a direct connection is impossible.
+    turn:
+        # The TURN REST API is the recommended setup: coturn runs with
+        # use-auth-secret and the same static-auth-secret, and every client
+        # gets its own short-lived credentials. The key stays on the server.
+        # Prefer the environment: FASTCHAT_TURN_SECRET or
+        # FASTCHAT_TURN_SECRET_FILE (0600 file, wins when both are set) -->
+        # overrides the secret of every TURN server below.
+        # When using deploy/coturn, the port is 3480 (not 3478) and turns:
+        # on 5350 stays off until a certificate is mounted.
+        - urls:
+              - "turn:turn.example.com:3480?transport=udp"
+          secret: "<TURN_SECRET>"
+        # Static credentials work too, but they reach every authorized
+        # client and never expire: the server warns about them at startup.
+        # - urls:
+        #       - "turn:turn.example.com:3480?transport=udp"
+        #   username: "fastchat"
+        #   credential: "<TURN_CREDENTIAL>"
+
+push:
+    # VAPID subject for web push notifications (usually a mailto: link).
+    vapid_subject: mailto:admin@example.com
+    # Directory for VAPID push keys.
+    key_path: /var/lib/fastchat/keys
+
+auth:
+    # Session token lifetime.
+    token_expiry: 24h
+    # When to warn the client that the token is about to expire.
+    token_expiry_warning: 5m
+    # Maximum active devices per account. 0 means the default 50 and a
+    # negative value is rejected; unlimited mode is not supported. When the
+    # cap is exceeded, the oldest session is revoked on login (its SSE stream
+    # is closed and its push subscriptions are removed).
+    max_sessions_per_user: 50
+
+rate_limits:
+    send_code:
+        limit: 5
+        window: 1m
+    verify_code:
+        limit: 10
+        window: 1m
+    register:
+        limit: 5
+        window: 10m
+    general:
+        limit: 600
+        window: 1m

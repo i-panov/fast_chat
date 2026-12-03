@@ -238,7 +238,7 @@ jobs:
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
 
       - name: Lint shell scripts
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh deploy/coturn/entrypoint.sh
 
       - name: Lint Dockerfile
         run: docker run --rm -i hadolint/hadolint:v2.12.0 < Dockerfile

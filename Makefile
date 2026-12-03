@@ -211,7 +211,7 @@ docker\:logs:
 	docker compose logs -f
 
 docker\:coturn:
-	cd deploy/coturn && docker compose up -d
+	cd deploy/coturn && mkdir -p certs && docker compose up -d --force-recreate
 
 dev:
 	@echo "Run in separate terminals:"

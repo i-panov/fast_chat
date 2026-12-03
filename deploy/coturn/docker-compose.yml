@@ -3,12 +3,26 @@ services:
     image: coturn/coturn:4.6.3
     restart: unless-stopped
     # TURN needs the real client address and a wide UDP range. Host
-    # networking is the least surprising option on Linux; with a bridge use
-    # the ports below plus external-ip in turnserver.conf.
+    # networking is the least surprising option on Linux. The firewall/NAT
+    # must forward the listening and relay ports listed in README.md.
     network_mode: host
     env_file:
       - .env
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ./entrypoint.sh:/usr/local/bin/fastchat-coturn-entrypoint:ro
       - ./certs:/etc/coturn/certs:ro
-    command: ["-c", "/etc/coturn/turnserver.conf"]
+    # The entrypoint reads TURN_SECRET from the environment, copies the
+    # mounted config and appends the secret there, so it never appears in
+    # `ps`/`/proc/<pid>/cmdline`. Editing turnserver.conf or adding
+    # certificates requires `docker compose up -d --force-recreate`.
+    entrypoint:
+      - "/usr/local/bin/fastchat-coturn-entrypoint"
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "turnutils_stunclient -p 3480 \"$${TURN_RELAY_IP}\" >/dev/null 2>&1 || exit 1"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

@@ -36,12 +36,12 @@ ice:
     stun:
         - "stun:stun.l.google.com:19302"
     # TURN is optional. Run deploy/coturn and use the same secret in
-    # FASTCHAT_TURN_SECRET; see deploy/coturn/README.md.
+    # FASTCHAT_TURN_SECRET; see deploy/coturn/README.md. That compose listens
+    # on 3480, and turns: on 5350 requires a mounted certificate.
     # turn:
     #     - urls:
-    #           - "turn:turn.example.com:3478?transport=udp"
-    #           - "turn:turn.example.com:3478?transport=tcp"
-    #           - "turns:turn.example.com:5349?transport=tcp"
+    #           - "turn:turn.example.com:3480?transport=udp"
+    #           - "turn:turn.example.com:3480?transport=tcp"
     #       secret: ""
 
 email:
