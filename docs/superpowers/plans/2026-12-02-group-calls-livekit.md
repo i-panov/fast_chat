@@ -254,8 +254,7 @@ room:
   max_participants: 16
 rtc:
   tcp_port: 7881
-  port_range_start: 50000
-  port_range_end: 60000
+  udp_port: 7882-7885   # UDP mux, один порт на ядро; диапазон 50000-60000 не нужен
   use_external_ip: true
 keys:
   # пары key/secret приходят из LIVEKIT_KEYS
@@ -278,7 +277,7 @@ webhook:
     ports:
       - "127.0.0.1:7880:7880"
       - "7881:7881"
-      - "50000-60000:50000-60000/udp"
+      - "7882-7885:7882-7885/udp"
     environment:
       LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-fastchat}: ${LIVEKIT_API_SECRET:-}"
 ```
@@ -1301,6 +1300,11 @@ vitest 1107 + Python SDK), `make frontend:e2e` (15/15), opt-in group-call e2e
 identity по `senderId`, а не по получателю), обновление `videoParticipantIds`
 на каждое изменение топологии и проверка unsupported-браузера без клика по
 недоступной кнопке.
+
+Деплой: LiveKit переведён на UDP-mux `7882-7885`; диапазон `50000-60000`
+убран, чтобы Docker не поднимал 10 000 `docker-proxy` на Raspberry Pi.
+Добавлена инструкция `docs/DEPLOY.ru.md` (Docker + Caddy + coturn + LiveKit,
+порты, проверка, диагностика).
 
 - [ ] **Step 4: Manual test**
 

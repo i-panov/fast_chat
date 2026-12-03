@@ -88,7 +88,9 @@ Open <http://localhost:5173>, enter an email and sign in. The development config
 
 ## Deployment
 
-Both paths run the same binary and the same configuration model. Pick one:
+Both paths run the same binary and the same configuration model. Pick one.
+The end-to-end home-server walkthrough (Docker, Caddy, coturn, LiveKit, ports
+and verification) is in [`docs/DEPLOY.ru.md`](docs/DEPLOY.ru.md) (Russian).
 
 | | Docker | Bare metal |
 | --- | --- | --- |

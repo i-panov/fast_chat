@@ -21,9 +21,12 @@ rtc:
   # WebRTC over TCP fallback. It must be reachable directly, not through the
   # TLS reverse proxy.
   tcp_port: 7881
-  # UDP media range opened on the firewall.
-  port_range_start: 50000
-  port_range_end: 60000
+  # UDP mux: all rooms share these sockets instead of a per-participant port
+  # range. One port is enough; a short range (one per vCPU, four here) spreads
+  # packet processing across cores. Keep this list in sync with the compose
+  # port mapping and the router/firewall rules. When udp_port is set,
+  # port_range_start/end must not be set.
+  udp_port: 7882-7885
   # A cloud host usually sees a private address and is reached through a NAT:
   # advertise the mapped public address in the ICE candidates.
   use_external_ip: true

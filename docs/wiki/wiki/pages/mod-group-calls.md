@@ -3,7 +3,7 @@ title: Group calls (LiveKit)
 category: Modules
 summary: Групповые E2EE аудио/видеозвонки на LiveKit — локальные группы до 16 участников, карточка-системное сообщение, версионированные конверты ключа, webhook/reconcile и деградация качества.
 tags: [module, calls, livekit, e2ee, sfu, group-calls]
-sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-02.yaml, raw/frontend-groupCallKeys-2026-12-03.ts, raw/frontend-groupCallManager-2026-12-03.ts, raw/frontend-useGroupCall-2026-12-03.ts, raw/frontend-groupCallOverlay-2026-12-03.tsx]
+sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-03.yaml, raw/frontend-groupCallKeys-2026-12-03.ts, raw/frontend-groupCallManager-2026-12-03.ts, raw/frontend-useGroupCall-2026-12-03.ts, raw/frontend-groupCallOverlay-2026-12-03.tsx]
 created: 2026-12-02
 updated: 2026-12-03
 ---
@@ -140,8 +140,10 @@ another device». Первый signaling-connect повторяется один
 
 LiveKit запускается отдельным compose-профилем `livekit`; `deploy/livekit/config.yaml`
 монтируется read-only и задаёт `empty_timeout`, `departure_timeout=60`,
-`max_participants=16`, RTC-порты и webhook на `http://fastchat:8080/api/livekit/webhook`.
-Ключи приходят из `LIVEKIT_KEYS`; `webhook.api_key` — имя ключа, не секрет.[^18]
+`max_participants=16`, TCP `7881` и UDP-mux `7882-7885`, а также webhook на
+`http://fastchat:8080/api/livekit/webhook`. Ключи приходят из `LIVEKIT_KEYS`;
+`webhook.api_key` — имя ключа, не секрет. Порты, firewall и домашний деплой —
+в [[mod-build-deploy](pages/mod-build-deploy.md)].[^18]
 `livekit.enabled` по умолчанию `false`; `ws://` допустим локально, при публичном
 домене требуется `wss://`.
 
@@ -168,15 +170,15 @@ LiveKit запускается отдельным compose-профилем `live
 [^8]: raw/backend-service-group_calls-2026-12-03.go §attachGroupCallViews L439-470 — встраивание view в карточку.
 [^9]: raw/frontend-groupCallKeys-2026-12-03.ts §sealGroupCallKey L52-75 — конверты на устройства.
 [^10]: raw/backend-store-group_calls-2026-12-02.go §PutGroupCallKey L276-320 — монотонная версия и активный звонок.
-[^11]: raw/frontend-groupCallManager-2026-12-03.ts §VersionedKeyProvider L19-31 — отдельный slot на версию.
+[^11]: raw/frontend-groupCallManager-2026-12-03.ts §VersionedKeyProvider L31-46 — отдельный slot на версию.
 [^12]: raw/backend-service-group_calls_webhook-2026-12-03.go §groupCallMembershipChanged L225-250 — `rekeyBy` после изменения состава.
 [^13]: raw/backend-service-group_calls_webhook-2026-12-03.go §groupCallMembershipChanged L225-250 — обновление view; удаление из комнаты — `service/chat.go`.
 [^14]: raw/backend-service-group_calls_webhook-2026-12-03.go §HandleLiveKitWebhook L34-55 — обработка событий.
 [^15]: raw/backend-service-group_calls_webhook-2026-12-03.go §reconcileGroupCalls L181-235 — причины и grace.
-[^16]: raw/frontend-useGroupCall-2026-12-03.ts §join L199-269 — join, ключ и комната.
-[^17]: raw/frontend-groupCallManager-2026-12-03.ts §connect L85-100 — E2EE до публикации треков.
-[^18]: raw/livekit-config-2026-12-02.yaml §webhook L30-39 — адрес и имя ключа.
-[^19]: raw/frontend-groupCallManager-2026-12-03.ts §connect L127-182 — E2EE до публикации, независимые mic/camera.
+[^16]: raw/frontend-useGroupCall-2026-12-03.ts §join L252-365 — join, ключ и комната.
+[^17]: raw/frontend-groupCallManager-2026-12-03.ts §connect L130-173 — E2EE до публикации треков.
+[^18]: raw/livekit-config-2026-12-03.yaml §webhook L34-40 — адрес и имя ключа; §rtc L20-32 — TCP `7881` и UDP-mux `7882-7885`.
+[^19]: raw/frontend-groupCallManager-2026-12-03.ts §connect L130-173 — E2EE до публикации, независимые mic/camera.
 [^20]: raw/frontend-groupCallManager-2026-12-03.ts §applyQuality/applyVideoPolicy L289-329 — лимит 9/4/1 и низкий слой.
 [^21]: raw/frontend-useGroupCall-2026-12-03.ts §join L252-365 — повторный join после обрыва; §attachManager L131-152 — `DUPLICATE_IDENTITY` → moved.
 [^22]: raw/frontend-groupCallOverlay-2026-12-03.tsx §GroupCallAudio L153-173 и grid L197-208 — независимое аудио, cap, active speaker и audio-only.

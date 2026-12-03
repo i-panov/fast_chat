@@ -36,8 +36,15 @@ default e2e 15/15 и opt-in group e2e 3/3 — зелёные. Group e2e пров
 `videoWidth > 0` и `data-encrypted="true"` для local/remote видео
 (`docs/superpowers/notes/2026-12-02-group-calls-e2e.md`).
 
+Деплой: LiveKit переведён на UDP-mux `7882-7885` вместо диапазона
+`50000-60000` (один порт на ядро, Docker больше не поднимает 10 000
+`docker-proxy`); добавлена пошаговая инструкция `docs/DEPLOY.ru.md` для
+Docker + Caddy + coturn + LiveKit, с портами, проверкой и диагностикой.
+`deploy/livekit/README.md` и README обновлены.
+
 Осталось: ручная проверка desktop/mobile/Safari/16 участников/NAT-TURN и
-reload/network drop; коммит/пуш review-фиксов (нужно явное разрешение).
+reload/network drop; проверка деплоя по `docs/DEPLOY.ru.md` на реальном
+хосте; коммит/пуш (нужно явное разрешение).
 
 ## Текущая сессия: критический фикс live-сообщений
 

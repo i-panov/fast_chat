@@ -36,16 +36,23 @@ docker compose --profile livekit up -d
 |---|---|---|
 | 7880/tcp | loopback only | HTTP/WebSocket signalling, behind the TLS proxy |
 | 7881/tcp | public | WebRTC over TCP fallback |
-| 50000-60000/udp | public | WebRTC media |
+| 7882-7885/udp | public | WebRTC media, UDP mux |
 
-Open `7881/tcp` and `50000-60000/udp` in the host firewall and in the cloud
-security group. Do not expose `7880` directly: clients must reach it through
-TLS as `wss://livekit.<domain>`.
+Open `7881/tcp` and `7882-7885/udp` in the host firewall and in the router or
+cloud security group. Do not expose `7880` directly: clients must reach it
+through TLS as `wss://livekit.<domain>`.
+
+`rtc.udp_port` multiplexes every room over a small fixed set of UDP sockets
+(one per vCPU in the shipped config, `7882-7885`). A single `7882` also works;
+keep the value in sync with the `docker-compose.yml` port mapping and the
+firewall. Do not combine it with `port_range_start`/`port_range_end`: LiveKit
+ignores the range when `udp_port` is set. This replaces the old
+`50000-60000` range, which made Docker start one `docker-proxy` process per
+port — ten thousand of them on a Raspberry Pi.
 
 `docker-compose.yml` binds `7880` to `127.0.0.1` and publishes the media ports
-directly. Docker port mapping of a ten-thousand-port UDP range costs one
-`docker-proxy` process per port; on a busy host, run the `livekit` service
-with host networking and keep the same firewall rules instead.
+directly. If you prefer host networking, remove the `ports` block and let
+LiveKit bind the same ports on the host; keep the firewall rules identical.
 
 ## Configuration and keys
 
@@ -130,13 +137,14 @@ is enabled.
 ## TURN baseline
 
 v1 does **not** enable LiveKit's embedded TURN by default. Group calls use the
-UDP media range and the TCP fallback on `7881`, which covers normal networks.
+UDP mux ports (`7882-7885`) and the TCP fallback on `7881`, which covers normal
+networks, including CGNAT: the client only needs outbound UDP to the SFU.
 
-For restrictive networks, enable the embedded TURN in the LiveKit config on a
-dedicated TURN domain. Its ports must not collide with coturn, which keeps
-`3478/5349` and its relay range for 1-1 calls. The exact layout (TURN domain,
-UDP/TLS ports, relay range) is documented per host; do not reuse coturn's
-ports for LiveKit. coturn stays in place for 1-1 calls either way.
+For networks that block UDP entirely, enable the embedded TURN in the LiveKit
+config on a dedicated TURN domain. Its ports must not collide with coturn,
+which keeps `3480/5350` and its relay range for 1-1 calls. The exact layout
+(TURN domain, UDP/TLS ports, relay range) is documented per host; do not reuse
+coturn's ports for LiveKit. coturn stays in place for 1-1 calls either way.
 
 ## Development
 

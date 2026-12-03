@@ -51,7 +51,10 @@ services:
     ports:
       - "127.0.0.1:7880:7880"
       - "7881:7881"
-      - "50000-60000:50000-60000/udp"
+      # UDP mux ports from deploy/livekit/config.yaml. A single 7882 works;
+      # four ports match the Pi's cores and avoid ten thousand docker-proxy
+      # processes from the old 50000-60000 range.
+      - "7882-7885:7882-7885/udp"
     environment:
       # LIVEKIT_KEYS is a YAML mapping, so the secret must not contain spaces,
       # "#" or ": ". Starting this profile without LIVEKIT_API_SECRET makes
