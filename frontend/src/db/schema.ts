@@ -2,6 +2,7 @@ import type { DBSchema } from "idb";
 import type {
 	Chat,
 	FileInfo,
+	GroupCall,
 	Location,
 	MessageDeliveryStatus,
 	MessageStatus,
@@ -20,6 +21,9 @@ export interface StoredMessage {
 	fromId: string;
 	fromNick: string;
 	text: string;
+	kind?: "text" | "group_call";
+	callId?: string;
+	groupCall?: GroupCall;
 	encrypted?: boolean;
 	encryptedPayload?: string;
 	createdAt: string;
@@ -45,6 +49,9 @@ export interface StoredThreadMessage {
 	fromId: string;
 	fromNick: string;
 	text: string;
+	kind?: "text" | "group_call";
+	callId?: string;
+	groupCall?: GroupCall;
 	encrypted?: boolean;
 	encryptedPayload?: string;
 	createdAt: string;

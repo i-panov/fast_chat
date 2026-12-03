@@ -19,16 +19,30 @@ const (
 	fieldCreatedAt = "created_at"
 	fieldEditedAt  = "edited_at"
 	fieldUpdatedAt = "updated_at"
+	fieldEndedAt   = "ended_at"
 )
 
 var (
 	ErrMessageNotFound = errors.New("message not found")
 	ErrNotYourMessage  = errors.New("not your message")
+	// ErrSystemMessageReadOnly protects cards such as group calls: they are
+	// derived from another row and must not be edited, deleted, reacted to or
+	// used as a reply target.
+	ErrSystemMessageReadOnly = errors.New("system messages cannot be changed")
 	// ErrMessageIDConflict is returned when a client-supplied message id is
 	// already taken by a message in a different chat or thread. The id is the
 	// primary key, so it is unique table-wide, not per chat.
 	ErrMessageIDConflict = errors.New("message id already used by another message")
 )
+
+// rejectSystemMessage is the store-level gate behind the UI rules for cards.
+func rejectSystemMessage(msg *model.Message) error {
+	if msg.Kind == model.MessageKindGroupCall {
+		return ErrSystemMessageReadOnly
+	}
+
+	return nil
+}
 
 // GetMessageByID loads a message by its globally unique id. Federation
 // deltas carry reaction rows without a chat id, so this is how the receiver
@@ -91,6 +105,9 @@ func (s *Store) EditMessage(
 
 	if msg.FromID != userID {
 		return model.Message{}, ErrNotYourMessage
+	}
+	if err := rejectSystemMessage(&msg); err != nil {
+		return model.Message{}, err
 	}
 
 	// The message must live in the addressed container: without this a
@@ -208,12 +225,16 @@ func (s *Store) SetMessageFiles(ctx context.Context, messageID string, fileIDs [
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Same existence gate as AddMessageFiles: link rows must not
 		// dangle on a ghost id.
-		var msgCount int64
-		if err := tx.Model(&model.Message{}).Where("id = ?", messageID).Count(&msgCount).Error; err != nil {
+		var msg model.Message
+		if err := tx.Select("id", "kind").Where("id = ?", messageID).First(&msg).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrMessageNotFound
+			}
+
 			return err
 		}
-		if msgCount == 0 {
-			return ErrMessageNotFound
+		if err := rejectSystemMessage(&msg); err != nil {
+			return err
 		}
 
 		if err := tx.Where("message_id = ?", messageID).Delete(&model.MessageFile{}).Error; err != nil {
@@ -294,6 +315,9 @@ func (s *Store) AddMessage(
 
 			return nil, false, err
 		}
+		if err := rejectSystemMessage(&replyMsg); err != nil {
+			return nil, false, err
+		}
 
 		replyTo = &model.ReplyToInfo{
 			MessageID: replyToID,
@@ -317,6 +341,7 @@ func (s *Store) AddMessage(
 		FromID:           fromID,
 		FromNick:         fromNick,
 		Text:             text,
+		Kind:             model.MessageKindText,
 		Encrypted:        encrypted,
 		EncryptedPayload: encryptedPayload,
 		CreatedAt:        now,
@@ -515,6 +540,9 @@ func (s *Store) DeleteMessage(ctx context.Context, chatID, messageID, userID str
 	if msg.FromID != userID {
 		return ErrNotYourMessage
 	}
+	if err := rejectSystemMessage(&msg); err != nil {
+		return err
+	}
 
 	return s.deleteMessageTx(s.db.WithContext(ctx), chatID, messageID, nil)
 }
@@ -530,6 +558,9 @@ func (s *Store) DeleteMessageAsAdmin(ctx context.Context, chatID, messageID stri
 			return ErrMessageNotFound
 		}
 
+		return err
+	}
+	if err := rejectSystemMessage(&msg); err != nil {
 		return err
 	}
 
@@ -664,6 +695,19 @@ func (s *Store) EditRawMessage(
 	encryptedPayload *string,
 ) error {
 
+	var existing model.Message
+	if err := s.db.WithContext(ctx).Select("id", "kind").
+		Where("chat_id = ? AND id = ?", chatID, messageID).First(&existing).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrMessageNotFound
+		}
+
+		return err
+	}
+	if err := rejectSystemMessage(&existing); err != nil {
+		return err
+	}
+
 	updates := map[string]any{
 		fieldText:      text,
 		fieldEditedAt:  &editedAt,
@@ -712,13 +756,17 @@ func (s *Store) EditRawMessage(
 
 func (s *Store) DeleteRawMessage(ctx context.Context, chatID, messageID string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var exists int64
-		if err := tx.Model(&model.Message{}).Where("chat_id = ? AND id = ?", chatID, messageID).
-			Count(&exists).Error; err != nil {
+		var msg model.Message
+		if err := tx.Select("id", "kind").Where("chat_id = ? AND id = ?", chatID, messageID).
+			First(&msg).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrMessageNotFound
+			}
+
 			return err
 		}
-		if exists == 0 {
-			return ErrMessageNotFound
+		if err := rejectSystemMessage(&msg); err != nil {
+			return err
 		}
 
 		// Same cascade as a local delete: a peer's removal of a parent also
@@ -836,7 +884,9 @@ func decodeMessageCursor(cursor string) (time.Time, string, bool) {
 
 // LastMessagesByChats returns the newest message of every chat in one query
 // per chunk. Thread replies count: the unread counter includes them too, so
-// the preview and the counter stay consistent.
+// the preview and the counter stay consistent. System cards are skipped; the
+// kind column is NOT NULL, so the comparison cannot drop legacy rows through
+// three-valued logic.
 func (s *Store) LastMessagesByChats(ctx context.Context, chatIDs []string) (map[string]*model.Message, error) {
 	out := make(map[string]*model.Message, len(chatIDs))
 	if len(chatIDs) == 0 {
@@ -844,18 +894,18 @@ func (s *Store) LastMessagesByChats(ctx context.Context, chatIDs []string) (map[
 	}
 
 	const query = `
-		SELECT id, chat_id, from_id, created_at, encrypted, text, location FROM (
-			SELECT id, chat_id, from_id, created_at, encrypted, text, location,
+		SELECT id, chat_id, from_id, created_at, encrypted, text, location, kind FROM (
+			SELECT id, chat_id, from_id, created_at, encrypted, text, location, kind,
 				ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, id DESC) AS rn
 			FROM messages
-			WHERE chat_id IN ?
+			WHERE chat_id IN ? AND kind <> ?
 		) WHERE rn = 1`
 
 	for start := 0; start < len(chatIDs); start += deleteBatchIDs {
 		end := min(start+deleteBatchIDs, len(chatIDs))
 
 		var messages []model.Message
-		if err := s.db.WithContext(ctx).Raw(query, chatIDs[start:end]).Scan(&messages).Error; err != nil {
+		if err := s.db.WithContext(ctx).Raw(query, chatIDs[start:end], model.MessageKindGroupCall).Scan(&messages).Error; err != nil {
 			return nil, err
 		}
 
@@ -869,7 +919,8 @@ func (s *Store) LastMessagesByChats(ctx context.Context, chatIDs []string) (map[
 
 // UnreadCountsByChats counts messages newer than the member's read mark and
 // written by someone else. A nil last_read_at counts as zero: chats that
-// predate the read mark must not show their whole history as unread.
+// predate the read mark must not show their whole history as unread. System
+// cards do not count; kind is NOT NULL, so the filter cannot drop legacy rows.
 func (s *Store) UnreadCountsByChats(ctx context.Context, userID string, chatIDs []string) (map[string]int, error) {
 	out := make(map[string]int, len(chatIDs))
 	for _, chatID := range chatIDs {
@@ -891,9 +942,9 @@ func (s *Store) UnreadCountsByChats(ctx context.Context, userID string, chatIDs 
 		if err := s.db.WithContext(ctx).Model(&model.Message{}).
 			Select("messages.chat_id AS chat_id, COUNT(*) AS count").
 			Joins("JOIN chat_members ON chat_members.chat_id = messages.chat_id AND chat_members.user_id = ?", userID).
-			Where("messages.chat_id IN ? AND messages.from_id <> ? "+
+			Where("messages.chat_id IN ? AND messages.from_id <> ? AND messages.kind <> ? "+
 				"AND chat_members.last_read_at IS NOT NULL "+
-				"AND messages.created_at > chat_members.last_read_at", chatIDs[start:end], userID).
+				"AND messages.created_at > chat_members.last_read_at", chatIDs[start:end], userID, model.MessageKindGroupCall).
 			Group("messages.chat_id").
 			Scan(&rows).Error; err != nil {
 			return nil, err

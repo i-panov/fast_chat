@@ -1,0 +1,141 @@
+---
+title: Group calls (LiveKit)
+category: Modules
+summary: Групповые E2EE аудио/видеозвонки на LiveKit — локальные группы до 16 участников, карточка-системное сообщение, версионированные конверты ключа, webhook/reconcile и деградация качества.
+tags: [module, calls, livekit, e2ee, sfu, group-calls]
+sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-02.yaml, raw/frontend-groupCallKeys-2026-12-02.ts, raw/frontend-groupCallManager-2026-12-02.ts, raw/frontend-useGroupCall-2026-12-03.ts]
+created: 2026-12-02
+updated: 2026-12-03
+---
+
+# Group calls (LiveKit)
+
+## Description
+
+Групповой звонок — это комната LiveKit, запись `group_calls`, карточка-системное
+сообщение в чате и набор E2EE-ключей, разложенных по устройствам участников.
+Медиа идёт напрямую через SFU; backend проверяет членство и локальность группы,
+выдаёт короткоживущий JWT и управляет комнатой, но не видит ни медиа, ни ключ.[^1]
+
+## Scope (v1)
+
+- Только группы, все участники которых локальны для этого сервера; бот или
+  федеративный участник отклоняют звонок с `group-call-not-local`.[^2]
+- До 16 участников: cap проверяется и в backend-конфиге, и в
+  `room.max_participants` LiveKit.[^3]
+- Один активный звонок на чат; partial unique index
+  `idx_group_calls_active_chat` держит инвариант под конкурентными join.[^4]
+- Одно устройство на пользователя: identity JWT — `userID`, повторный вход
+  вытесняет старое соединение.
+- Screen share, запись и федеративные групповые звонки — вне scope v1.
+
+## Lifecycle
+
+`POST /api/chats/{chatId}/group-call/join` проверяет чат, членство и локальность,
+считает текущих участников через admin API, создаёт звонок и карточку в одной
+транзакции и возвращает `{call, token, livekitUrl}`.[^5] Повторный join
+идемпотентен: возвращается активный звонок и его карточка.
+
+JWT содержит `roomJoin`, `room=chat:<chatId>`, `canPublish`, `canSubscribe`,
+identity пользователя, имя и metadata аватара; TTL — 2 часа, повторный join его
+обновляет.[^6] `rekeyBy` — самый ранний по `joinedAt` подключённый участник,
+иначе стартер.
+
+Карточка — обычная строка `messages` с `kind=group_call` и `call_id`. Она
+исключена из unread и last-message; чат только с карточкой не имеет превью и
+badge. Редактирование, удаление, реакции, ответы и вложения для карточки
+отклоняются на уровне store.[^7] При сериализации карточки backend вкладывает
+`groupCall`, чтобы таймлайн не делал по запросу на карточку.[^8]
+
+## E2EE keys
+
+Ключ звонка — случайные 32 байта на версию. Клиент запечатывает его
+`crypto_box_easy` в конверт для каждого устройства текущих участников через те же
+примитивы, что и ключи сообщений; сервер хранит только массив конвертов.[^9]
+Версия монотонна: store отклоняет версию не выше сохранённой
+(`ErrGroupCallKeyStale`), публикация разрешена только для активного звонка, а
+размер payload ограничен 64 KiB и обязан быть JSON-массивом.[^10]
+
+Клиентский `VersionedKeyProvider` пишет каждую версию в отдельный ring-slot:
+предыдущая остаётся расшифровываемой для кадров в полёте, поэтому rekey даёт
+короткий фриз до следующего keyframe, а не разрыв соединения.[^11] `openGroupCallKey`
+ищет конверт своего `keyId`; отсутствие конверта или ошибка аутентификации
+возвращает `null`, и клиент обязан перекеить, а не продолжать без шифрования.
+
+## Rekey
+
+- После выхода участника сервер считает `rekeyBy` по живым участникам и
+  рассылает `group_call_updated`; устройство с этим identity публикует следующую
+  версию, запечатанную только для текущих участников.[^12]
+- Добавление/удаление участника чата во время звонка тоже рассылает
+  `group_call_updated`; удалённого участника backend дополнительно выкидывает из
+  комнаты через `RemoveParticipant`.[^13]
+- Если новую версию раздать не удалось, клиент выходит из звонка с
+  `keyUnavailable`, а не остаётся на старом ключе.
+
+## Webhooks and reconcile
+
+`POST /api/livekit/webhook` не требует bearer: подпись LiveKit проверяется
+официальным `webhook.ReceiveWebhookEvent` по точным байтам тела.[^14]
+
+- `participant_joined`/`participant_left` пересчитывают участников и peak,
+  рассылают `group_call_updated`;
+- `room_finished` завершает звонок с причиной `empty` и рассылает
+  `group_call_ended`;
+- неизвестная комната игнорируется, завершение идемпотентно и не переписывает
+  причину/время.
+
+Reconcile раз в минуту завершает звонки, у которых нет комнаты в LiveKit
+(`livekit_error`), которые старше 4 часов, или чей чат удалён (`chat_deleted`, с
+удалением ключей). У свежего звонка есть 2-минутное окно: комната создаётся
+первым подключением клиента, а не join-запросом.[^15]
+
+## Notifications and UI
+
+На старт всем членам уходит SSE `group_call_started` с карточкой и `cardMessageId`,
+а офлайн-подпискам всех участников, кроме стартера, — push без unread и без
+рингтона. В приложении показывается обычное in-app уведомление без звука.
+Карточка в таймлайне показывает стартера, число участников и join; в списке чатов
+есть badge «Идёт звонок».[^16]
+
+Полноэкранный overlay показывает до 9 видео в сетке, остальных — аудио-аватарами,
+E2EE badge и управление микрофоном/камерой/выходом; сворачивается в плашку.
+При отсутствии encoded transforms клиент отказывается входить в звонок с
+`e2eeUnsupported`.[^17]
+
+## Configuration and deployment
+
+LiveKit запускается отдельным compose-профилем `livekit`; `deploy/livekit/config.yaml`
+монтируется read-only и задаёт `empty_timeout`, `departure_timeout=60`,
+`max_participants=16`, RTC-порты и webhook на `http://fastchat:8080/api/livekit/webhook`.
+Ключи приходят из `LIVEKIT_KEYS`; `webhook.api_key` — имя ключа, не секрет.[^18]
+`livekit.enabled` по умолчанию `false`; `ws://` допустим локально, при публичном
+домене требуется `wss://`.
+
+## Risks and limits
+
+- E2EE не выключается при слабой сети: деградация только качеством/подписками.
+- Ротация даёт фриз 2–3.7 с до следующего keyframe; принудительный keyframe — TODO.
+- WebKit/Safari нужно проверять на реальном macOS/iOS: Linux WPE из Playwright не
+  даёт encoded transforms.
+- Cap проверяется по текущему списку LiveKit; гонка двух join на границе 16
+  дополнительно ограничена SFU-конфигом.
+
+[^1]: raw/group-calls-spec-2026-12-02.md §6 [synthesis] L118-215 — архитектура и модель данных звонка.
+[^2]: raw/backend-service-group_calls-2026-12-03.go §ensureLocalGroupCall L198-210 — боты и удалённые участники отклоняются.
+[^3]: raw/livekit-config-2026-12-02.yaml §room L10-19 — таймауты и `max_participants`.
+[^4]: raw/backend-store-group_calls-2026-12-02.go §CreateGroupCall L32-70 — транзакция звонка и карточки.
+[^5]: raw/backend-service-group_calls-2026-12-03.go §JoinGroupCall L123-190 — проверки и выдача join.
+[^6]: raw/backend-service-group_calls-2026-12-03.go §newGroupCallToken L59-91 — grants, TTL и metadata.
+[^7]: raw/backend-store-group_calls-2026-12-02.go §createGroupCallCard L138-175 — карточка и защита id.
+[^8]: raw/backend-service-group_calls-2026-12-03.go §attachGroupCallViews L439-470 — встраивание view в карточку.
+[^9]: raw/frontend-groupCallKeys-2026-12-02.ts §sealGroupCallKey L37-50 — конверты на устройства.
+[^10]: raw/backend-store-group_calls-2026-12-02.go §PutGroupCallKey L276-320 — монотонная версия и активный звонок.
+[^11]: raw/frontend-groupCallManager-2026-12-02.ts §VersionedKeyProvider L19-31 — отдельный slot на версию.
+[^12]: raw/backend-service-group_calls_webhook-2026-12-03.go §groupCallMembershipChanged L225-250 — `rekeyBy` после изменения состава.
+[^13]: raw/backend-service-group_calls_webhook-2026-12-03.go §groupCallMembershipChanged L225-250 — обновление view; удаление из комнаты — `service/chat.go`.
+[^14]: raw/backend-service-group_calls_webhook-2026-12-03.go §HandleLiveKitWebhook L34-55 — обработка событий.
+[^15]: raw/backend-service-group_calls_webhook-2026-12-03.go §reconcileGroupCalls L181-235 — причины и grace.
+[^16]: raw/frontend-useGroupCall-2026-12-03.ts §join L199-269 — join, ключ и комната.
+[^17]: raw/frontend-groupCallManager-2026-12-02.ts §connect L85-100 — E2EE до публикации треков.
+[^18]: raw/livekit-config-2026-12-02.yaml §webhook L30-39 — адрес и имя ключа.

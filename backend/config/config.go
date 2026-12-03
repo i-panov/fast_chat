@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/url"
@@ -18,36 +19,52 @@ import (
 )
 
 var (
-	ErrDatabasePathRequired = errors.New("database.path is required")
-	ErrServerHostRequired   = errors.New("server.host is required")
-	ErrInvalidServerHost    = errors.New("server.host must be a bind address without scheme or path")
-	ErrInvalidPublicDomain  = errors.New("server.public_domain must be host[:port] without scheme or path")
-	ErrPublicDomainRequired = errors.New("server.public_domain is required when server.host is a wildcard address")
-	ErrInvalidPort          = errors.New("server.port must be 1..65535")
-	ErrInvalidTTL           = errors.New("message_edit_ttl/message_delete_ttl must be >= 0")
-	ErrInvalidFedScheme     = errors.New("federation.scheme must be http or https")
-	ErrInvalidFedTimeout    = errors.New("federation.timeout must be 1..300 seconds")
-	ErrInvalidSMTPPort      = errors.New("email.smtp.port must be 1..65535")
-	ErrInvalidTokenExpiry   = errors.New("auth.token_expiry must be > 0")
-	ErrInvalidTokenWarning  = errors.New("auth.token_expiry_warning must be > 0")
-	ErrTokenWarningTooLarge = errors.New("auth.token_expiry_warning must be less than auth.token_expiry")
-	ErrInvalidMaxSessions   = errors.New("auth.max_sessions_per_user must be >= 0 (0 means the default 50)")
-	ErrInvalidRateLimit     = errors.New("rate_limits entry must have limit > 0 and window > 0")
-	ErrInvalidVAPIDSubject  = errors.New("push.vapid_subject must be a mailto: or http(s):// URL")
-	ErrInvalidTURNConfig    = errors.New("ice.turn entry must list at least one non-empty url")
-	ErrInvalidCORSOrigin    = errors.New("cors.origin must be an http(s)://host[:port] origin or empty")
-	ErrUnsafeDebugEmail     = errors.New("email.debug_mode must be off when server.public_domain is set")
-	ErrUnsafeFederation     = errors.New(
+	ErrDatabasePathRequired          = errors.New("database.path is required")
+	ErrServerHostRequired            = errors.New("server.host is required")
+	ErrInvalidServerHost             = errors.New("server.host must be a bind address without scheme or path")
+	ErrInvalidPublicDomain           = errors.New("server.public_domain must be host[:port] without scheme or path")
+	ErrPublicDomainRequired          = errors.New("server.public_domain is required when server.host is a wildcard address")
+	ErrInvalidPort                   = errors.New("server.port must be 1..65535")
+	ErrInvalidTTL                    = errors.New("message_edit_ttl/message_delete_ttl must be >= 0")
+	ErrInvalidFedScheme              = errors.New("federation.scheme must be http or https")
+	ErrInvalidFedTimeout             = errors.New("federation.timeout must be 1..300 seconds")
+	ErrInvalidSMTPPort               = errors.New("email.smtp.port must be 1..65535")
+	ErrInvalidTokenExpiry            = errors.New("auth.token_expiry must be > 0")
+	ErrInvalidTokenWarning           = errors.New("auth.token_expiry_warning must be > 0")
+	ErrTokenWarningTooLarge          = errors.New("auth.token_expiry_warning must be less than auth.token_expiry")
+	ErrInvalidMaxSessions            = errors.New("auth.max_sessions_per_user must be >= 0 (0 means the default 50)")
+	ErrInvalidRateLimit              = errors.New("rate_limits entry must have limit > 0 and window > 0")
+	ErrInvalidVAPIDSubject           = errors.New("push.vapid_subject must be a mailto: or http(s):// URL")
+	ErrInvalidTURNConfig             = errors.New("ice.turn entry must list at least one non-empty url")
+	ErrIncompleteLiveKitConfig       = errors.New("livekit.enabled requires url, api_key and api_secret")
+	ErrInvalidLiveKitURL             = errors.New("livekit.url must be a ws:// or wss:// URL")
+	ErrInvalidLiveKitMaxParticipants = errors.New("livekit.max_participants must be 1..16")
+	ErrInvalidLiveKitEnabled         = errors.New("FASTCHAT_LIVEKIT_ENABLED must be true or false")
+	ErrLiveKitPlaceholderConfig      = errors.New("livekit.api_key/api_secret still contain <...> placeholders")
+	ErrInvalidCORSOrigin             = errors.New("cors.origin must be an http(s)://host[:port] origin or empty")
+	ErrUnsafeDebugEmail              = errors.New("email.debug_mode must be off when server.public_domain is set")
+	ErrUnsafeFederation              = errors.New(
 		"insecure federation settings (http scheme or private addresses) " +
 			"are not allowed when server.public_domain is set",
 	)
 	ErrSecretNotRegular     = errors.New("secret file must be a regular file")
-	ErrSecretFilePermissive = errors.New("secret file permissions must be 0600")
+	ErrSecretFilePermissive = errors.New("secret file must not be accessible by group or other")
+	ErrSecretFileEmpty      = errors.New("secret file is empty")
+	ErrSecretFileTooLarge   = errors.New("secret file must not exceed 64 KiB")
 )
 
 // federationSchemeHTTPS is the default and only production scheme for
 // federation traffic.
 const federationSchemeHTTPS = "https"
+
+// maxSecretFileBytes caps a secret file read. The file is read through a
+// limit, so a misconfigured path to a large file fails instead of loading it.
+const maxSecretFileBytes = 64 * 1024
+
+// maxLiveKitParticipants is the product cap for one group call. A larger
+// configured value must fail instead of silently promising a call size the
+// client and the SFU budget were not designed for.
+const maxLiveKitParticipants = 16
 
 // maxHostLen is the DNS name limit (RFC 1035). Ids embed the domain, so an
 // overlong value would grow every row that stores a user id.
@@ -66,6 +83,29 @@ type Config struct {
 	Auth             AuthConfig       `yaml:"auth"`
 	RateLimits       RateLimitsConfig `yaml:"rate_limits"`
 	ICE              ICEConfig        `yaml:"ice"`
+	LiveKit          LiveKitConfig    `yaml:"livekit"` //nolint:tagliatelle // the section name is fixed by the spec
+}
+
+// LiveKitConfig points the backend at the group-calls SFU. The API key and
+// secret sign the short-lived join tokens; they never reach the browser.
+type LiveKitConfig struct {
+	Enabled         bool   `json:"enabled"         yaml:"enabled"`
+	URL             string `json:"url"             yaml:"url"`
+	APIKey          string `json:"-"               yaml:"api_key"`
+	APISecret       string `json:"-"               yaml:"api_secret"`
+	MaxParticipants int    `json:"maxParticipants" yaml:"max_participants"`
+}
+
+// LogValue keeps the API key and secret out of structured logs while still
+// showing whether group calls are enabled and where the browser connects.
+func (l LiveKitConfig) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.Bool("enabled", l.Enabled),
+		slog.String("url", l.URL),
+		slog.Int("max_participants", l.MaxParticipants),
+		slog.String("api_key", "***"),
+		slog.String("api_secret", "***"),
+	)
 }
 
 type ServerConfig struct {
@@ -191,6 +231,14 @@ func applyICEDefaults(cfg *Config) {
 
 	if cfg.ICE.TURN == nil {
 		cfg.ICE.TURN = []TURNServer{}
+	}
+}
+
+// applyLiveKitDefaults keeps group calls off unless an operator opts in and
+// gives the section a sane participant cap.
+func applyLiveKitDefaults(cfg *Config) {
+	if cfg.LiveKit.MaxParticipants == 0 {
+		cfg.LiveKit.MaxParticipants = maxLiveKitParticipants
 	}
 }
 
@@ -354,6 +402,13 @@ func splitList(value string) []string {
 // FASTCHAT_TURN_SECRET (or FASTCHAT_TURN_SECRET_FILE) overrides the secret of
 // every configured TURN server. A *_FILE value is a path to a file holding
 // the secret (mode 0600); it wins over the plain variable when both are set.
+//
+// The LiveKit section follows the same rule: FASTCHAT_LIVEKIT_URL,
+// FASTCHAT_LIVEKIT_API_KEY and FASTCHAT_LIVEKIT_API_SECRET (or
+// FASTCHAT_LIVEKIT_API_SECRET_FILE) override livekit.*, and
+// FASTCHAT_LIVEKIT_ENABLED toggles the section. The Docker deployment passes
+// them from .env, so the API secret never has to be written into a mounted
+// config file.
 func applyEnvOverrides(cfg *Config) error {
 	if host := strings.TrimSpace(os.Getenv("FASTCHAT_HOST")); host != "" {
 		cfg.Server.Host = host
@@ -433,37 +488,95 @@ func applyEnvOverrides(cfg *Config) error {
 		}
 	}
 
+	return applyLiveKitEnvOverrides(cfg)
+}
+
+// applyLiveKitEnvOverrides keeps the LiveKit secret out of a mounted config
+// file: the Docker deployment passes it from .env. The *_FILE variant wins over
+// the plain variable, like the SMTP and TURN secrets.
+func applyLiveKitEnvOverrides(cfg *Config) error {
+	if enabled := os.Getenv("FASTCHAT_LIVEKIT_ENABLED"); enabled != "" {
+		parsed, err := strconv.ParseBool(strings.TrimSpace(enabled))
+		if err != nil {
+			return fmt.Errorf("%w: FASTCHAT_LIVEKIT_ENABLED=%q", ErrInvalidLiveKitEnabled, enabled)
+		}
+		cfg.LiveKit.Enabled = parsed
+	}
+
+	if liveKitURL := strings.TrimSpace(os.Getenv("FASTCHAT_LIVEKIT_URL")); liveKitURL != "" {
+		cfg.LiveKit.URL = liveKitURL
+	}
+
+	if key := strings.TrimSpace(os.Getenv("FASTCHAT_LIVEKIT_API_KEY")); key != "" {
+		cfg.LiveKit.APIKey = key
+	}
+
+	if secret, err := readSecret("FASTCHAT_LIVEKIT_API_SECRET", "FASTCHAT_LIVEKIT_API_SECRET_FILE"); err != nil {
+		return err
+	} else if secret != "" {
+		cfg.LiveKit.APISecret = secret
+	}
+
 	return nil
 }
 
 // readSecret returns a secret from a plain env var or a file holding it.
-// The file wins when both are set. The file must be mode 0600 (no group/other
-// permissions) so a secret does not leak through backups or shared dirs.
+// The file wins when both are set, and a configured file is authoritative: an
+// empty or unreadable file fails startup instead of falling back to the plain
+// variable or to YAML. The file must be mode 0600 (no group/other permissions)
+// so a secret does not leak through backups or shared dirs.
 func readSecret(envName, fileEnvName string) (string, error) {
 	if path := strings.TrimSpace(os.Getenv(fileEnvName)); path != "" {
-		cleanPath := filepath.Clean(path)
-		info, err := os.Stat(cleanPath) //nolint:gosec // operator-controlled env path, not request input
-		if err != nil {
-			return "", fmt.Errorf("read %s: %w", fileEnvName, err)
-		}
-
-		if !info.Mode().IsRegular() {
-			return "", fmt.Errorf("%w: %s", ErrSecretNotRegular, fileEnvName)
-		}
-
-		if perm := info.Mode().Perm(); perm&0o077 != 0 {
-			return "", fmt.Errorf("%w: %s has %04o", ErrSecretFilePermissive, fileEnvName, perm)
-		}
-
-		data, err := os.ReadFile(cleanPath) //nolint:gosec // operator-controlled env path, not request input
-		if err != nil {
-			return "", fmt.Errorf("read %s: %w", fileEnvName, err)
-		}
-
-		return strings.TrimSpace(string(data)), nil
+		return readSecretFile(fileEnvName, filepath.Clean(path))
 	}
 
 	return strings.TrimSpace(os.Getenv(envName)), nil
+}
+
+// readSecretFile opens the file first and checks the descriptor it will read
+// from, so a symlink swap between the checks and the read cannot redirect the
+// loader to a file with different permissions.
+func readSecretFile(fileEnvName, path string) (string, error) {
+	file, err := os.Open(path) //nolint:gosec // operator-controlled env path, not request input
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", fileEnvName, err)
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			slog.Warn("failed to close secret file", "env", fileEnvName, "error", closeErr)
+		}
+	}()
+
+	info, err := file.Stat()
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", fileEnvName, err)
+	}
+
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: %s", ErrSecretNotRegular, fileEnvName)
+	}
+
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return "", fmt.Errorf("%w: %s has %04o", ErrSecretFilePermissive, fileEnvName, perm)
+	}
+
+	// Read one byte past the cap, so an oversized file is detected instead of
+	// silently truncated to a valid-looking secret.
+	data, err := io.ReadAll(io.LimitReader(file, maxSecretFileBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", fileEnvName, err)
+	}
+
+	if len(data) > maxSecretFileBytes {
+		return "", fmt.Errorf("%w: %s", ErrSecretFileTooLarge, fileEnvName)
+	}
+
+	secret := strings.TrimSpace(string(data))
+	if secret == "" {
+		return "", fmt.Errorf("%w: %s", ErrSecretFileEmpty, fileEnvName)
+	}
+
+	return secret, nil
 }
 
 func Load(configPath string) (*Config, error) {
@@ -521,6 +634,7 @@ func Load(configPath string) (*Config, error) {
 
 	applyDefaults(&cfg)
 	applyICEDefaults(&cfg)
+	applyLiveKitDefaults(&cfg)
 
 	// Filesystem paths are resolved against the config file directory so the
 	// server does not depend on the working directory it was started from.
@@ -717,6 +831,10 @@ func validateConfig(cfg *Config) error {
 		return err
 	}
 
+	if err := validateLiveKit(&cfg.LiveKit, cfg.Server.PublicDomain); err != nil {
+		return err
+	}
+
 	if cfg.CORS.Origin != "" && cfg.CORS.Origin != "*" && !isValidCORSOrigin(cfg.CORS.Origin) {
 		return fmt.Errorf("%w: got %q", ErrInvalidCORSOrigin, cfg.CORS.Origin)
 	}
@@ -832,6 +950,116 @@ func validateTURN(servers []TURNServer) error {
 			if strings.TrimSpace(rawURL) == "" {
 				return fmt.Errorf("%w: ice.turn[%d] has an empty url", ErrInvalidTURNConfig, idx)
 			}
+		}
+	}
+
+	return nil
+}
+
+// validateLiveKit checks the participant cap always and the server settings
+// only when group calls are enabled: a disabled section may keep placeholders,
+// but enabling it without a usable SFU must fail at startup instead of on the
+// first join attempt.
+//
+// A public domain marks a production deployment, so plain ws:// is refused
+// there: the join token and the media signalling would travel in clear text.
+// ws:// stays valid for the local setup without a public domain.
+func validateLiveKit(lk *LiveKitConfig, publicDomain string) error {
+	if lk.MaxParticipants < 1 || lk.MaxParticipants > maxLiveKitParticipants {
+		return fmt.Errorf("%w: got %d", ErrInvalidLiveKitMaxParticipants, lk.MaxParticipants)
+	}
+
+	if !lk.Enabled {
+		return nil
+	}
+
+	var missing []string
+
+	if lk.URL == "" {
+		missing = append(missing, "url")
+	}
+
+	if lk.APIKey == "" {
+		missing = append(missing, "api_key")
+	}
+
+	if lk.APISecret == "" {
+		missing = append(missing, "api_secret")
+	}
+
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: missing %s", ErrIncompleteLiveKitConfig, strings.Join(missing, ", "))
+	}
+
+	if isLiveKitPlaceholder(lk.APIKey) || isLiveKitPlaceholder(lk.APISecret) {
+		return fmt.Errorf("%w: replace api_key and api_secret with the real pair",
+			ErrLiveKitPlaceholderConfig)
+	}
+
+	return validateLiveKitURL(lk.URL, publicDomain)
+}
+
+// isLiveKitPlaceholder reports whether a credential is still the documentation
+// placeholder "<SOMETHING>". An empty value is handled as a missing field, not
+// as a placeholder.
+func isLiveKitPlaceholder(value string) bool {
+	trimmed := strings.TrimSpace(value)
+
+	return len(trimmed) >= 2 && strings.HasPrefix(trimmed, "<") && strings.HasSuffix(trimmed, ">")
+}
+
+// isLocalPublicDomain reports a development identity (localhost, 127.0.0.1,
+// ::1). It keeps the wss requirement for real deployments without forcing TLS
+// on a local e2e stack.
+func isLocalPublicDomain(domain string) bool {
+	host := domain
+	if split, _, err := net.SplitHostPort(domain); err == nil {
+		host = split
+	}
+	host = strings.Trim(host, "[]")
+
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+// validateLiveKitURL accepts only a bare ws:// or wss:// endpoint: no
+// credentials, path, query or fragment, and a numeric port in range. The
+// browser joins this URL directly, so anything a proxy would have to strip is
+// a configuration error.
+func validateLiveKitURL(rawURL, publicDomain string) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("%w: got %q", ErrInvalidLiveKitURL, rawURL)
+	}
+
+	if parsed.Scheme != "ws" && parsed.Scheme != "wss" {
+		return fmt.Errorf("%w: got %q (scheme must be ws or wss)", ErrInvalidLiveKitURL, rawURL)
+	}
+
+	if publicDomain != "" && !isLocalPublicDomain(publicDomain) && parsed.Scheme != "wss" {
+		return fmt.Errorf("%w: got %q (wss is required when server.public_domain is set)",
+			ErrInvalidLiveKitURL, rawURL)
+	}
+
+	if parsed.Hostname() == "" {
+		return fmt.Errorf("%w: got %q (host is required)", ErrInvalidLiveKitURL, rawURL)
+	}
+
+	if parsed.User != nil {
+		return fmt.Errorf("%w: got %q (credentials are not allowed)", ErrInvalidLiveKitURL, rawURL)
+	}
+
+	if parsed.Path != "" && parsed.Path != "/" {
+		return fmt.Errorf("%w: got %q (path is not allowed)", ErrInvalidLiveKitURL, rawURL)
+	}
+
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return fmt.Errorf("%w: got %q (query and fragment are not allowed)", ErrInvalidLiveKitURL, rawURL)
+	}
+
+	if port := parsed.Port(); port != "" {
+		number, err := strconv.Atoi(port)
+		if err != nil || number < 1 || number > 65535 {
+			return fmt.Errorf("%w: got %q (port must be 1..65535)", ErrInvalidLiveKitURL, rawURL)
 		}
 	}
 

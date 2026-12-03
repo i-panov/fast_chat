@@ -1,0 +1,39 @@
+# LiveKit server configuration for the single-node group-calls SFU.
+#
+# docker-compose.yml mounts this file read-only into the livekit container and
+# starts the server with --config, so this document is the source of truth.
+# The API key/secret pair is injected with LIVEKIT_KEYS from .env (see README),
+# so the secret never lives in this file.
+port: 7880
+
+room:
+  # Never-joined case: seconds a room created for a call is kept before the
+  # first participant connects.
+  empty_timeout: 60
+  # Post-leave grace: seconds the room survives after the last participant
+  # leaves, so a reload or a short network drop does not end the call.
+  departure_timeout: 60
+  # SFU-side cap. The backend enforces the same limit, but the SFU must not
+  # accept more participants if a client skips the backend.
+  max_participants: 16
+
+rtc:
+  # WebRTC over TCP fallback. It must be reachable directly, not through the
+  # TLS reverse proxy.
+  tcp_port: 7881
+  # UDP media range opened on the firewall.
+  port_range_start: 50000
+  port_range_end: 60000
+  # A cloud host usually sees a private address and is reached through a NAT:
+  # advertise the mapped public address in the ICE candidates.
+  use_external_ip: true
+
+keys:
+  # API key/secret pairs come from LIVEKIT_KEYS in the environment.
+
+webhook:
+  # The public key *name* from LIVEKIT_KEYS, never the secret. If
+  # LIVEKIT_API_KEY is changed from "fastchat", change it here too.
+  api_key: fastchat
+  urls:
+    - http://fastchat:8080/api/livekit/webhook

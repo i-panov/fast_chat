@@ -21,6 +21,10 @@ export default defineConfig({
 	// the ".test" one, and the two runners must not collect each other's
 	// files.
 	testMatch: "**/*.e2e.ts",
+	// Group calls need a LiveKit SFU and a backend with calls enabled; the
+	// opt-in playwright.groupcalls.config.ts owns that suite so the default
+	// `make frontend:e2e` does not require an external service.
+	testIgnore: "**/group-calls.e2e.ts",
 	// The call waits for the media of two browsers: the default of five
 	// seconds is not enough for the connection to be established.
 	timeout: 60_000,

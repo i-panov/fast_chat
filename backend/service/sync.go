@@ -26,6 +26,7 @@ type SyncChatDTO struct {
 	LastMessage       *model.LastMessage `json:"lastMessage,omitempty"`
 	UnreadCount       int                `json:"unreadCount"`
 	PinnedAt          *time.Time         `json:"pinnedAt,omitempty"`
+	ActiveGroupCall   *GroupCallView     `json:"activeGroupCall,omitempty"`
 }
 
 // SyncDeletedMessageDTO is a tombstone for a deleted message.
@@ -147,6 +148,7 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 
 	s.attachReactions(ctx, messages, userID)
 	s.attachReactions(ctx, threadMessages, userID)
+	s.attachGroupCallViews(ctx, messages)
 
 	deletedMessages, deletedPage, err := s.buildDeletedMessages(ctx, chatIDs, since, sinceID, limit)
 	if err != nil {

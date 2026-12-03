@@ -41,6 +41,11 @@ const (
 	federationCatchupInterval = 30 * time.Second
 	// callSweepInterval is how often the calls that cannot go on are ended.
 	callSweepInterval = 30 * time.Second
+
+	// groupCallReconcileInterval repairs active group calls whose webhook was
+	// lost. One minute keeps a stale "call in progress" badge short-lived
+	// without adding noticeable load.
+	groupCallReconcileInterval = time.Minute
 )
 
 func corsMiddleware(origin string) func(http.Handler) http.Handler {
@@ -572,6 +577,18 @@ func main() {
 	callManager := calls.NewManager(st.OfflineSince)
 	svc.SetCallManager(callManager)
 
+	// Group calls hand media to the SFU directly; the backend only mints
+	// join tokens and controls the room. A bad admin URL fails the start
+	// instead of the first join.
+	if cfg.LiveKit.Enabled {
+		liveKitAdmin, err := calls.NewLiveKitSDK(cfg.LiveKit.URL, cfg.LiveKit.APIKey, cfg.LiveKit.APISecret)
+		if err != nil {
+			slog.Error("failed to configure the LiveKit admin client", "err", err)
+			os.Exit(1)
+		}
+		svc.SetLiveKitAdmin(liveKitAdmin)
+	}
+
 	// The federation operations are queued in the database and delivered by a
 	// worker: an operation that cannot be delivered right now is retried
 	// until the peer accepts it, instead of being lost with the request.
@@ -739,6 +756,12 @@ func startWorkers(
 
 	workers.Go(func() {
 		svc.RunFileGC(ctx, 24*time.Hour)
+	})
+
+	// Reconcile is cheap and no-ops when LiveKit is disabled; a lost webhook
+	// must not leave "call in progress" forever.
+	workers.Go(func() {
+		svc.RunGroupCallReconcile(ctx, groupCallReconcileInterval)
 	})
 
 	return &workers

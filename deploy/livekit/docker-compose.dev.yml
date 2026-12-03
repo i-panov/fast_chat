@@ -1,0 +1,13 @@
+# Local single-node LiveKit for development and the E2EE spike.
+# Start with: LIVEKIT_VERSION=v1.13.11 docker compose -f docker-compose.dev.yml up -d
+services:
+  livekit:
+    image: docker.io/livekit/livekit-server:${LIVEKIT_VERSION:-v1.13.11}
+    # --dev disables TLS and falls back to the placeholder devkey/secret pair;
+    # --node-ip keeps the advertised ICE candidate on the loopback address,
+    # which a browser on this host can reach.
+    command: --dev --bind 0.0.0.0 --node-ip 127.0.0.1
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"

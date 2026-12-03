@@ -1,4 +1,5 @@
 import type { CallView } from "../calls/callTypes.ts";
+import type { UseGroupCallResult } from "../hooks/useGroupCall.ts";
 import type {
 	Chat,
 	FileInfo,
@@ -32,6 +33,7 @@ export interface ReplyTarget {
 }
 
 export interface ChatPageState {
+	groupCall?: UseGroupCallResult;
 	activeAccount: { token: string; user: { id: string; nick: string } } | null;
 	user: { id: string; nick: string } | null;
 	logout: () => void;

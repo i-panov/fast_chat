@@ -53,6 +53,9 @@ type Service struct {
 	// calls is the registry of the ongoing calls. It is optional: without it
 	// the call domain is disabled.
 	calls *calls.Manager
+	// livekit controls the group-call rooms (participant list, removal). It is
+	// optional: without it group calls are disabled.
+	livekit liveKitAdmin
 	// authMu serializes the per-account login + trim step. Without it two
 	// concurrent logins can both pass the session cap before either trims,
 	// or race the same-device SELECT→INSERT.

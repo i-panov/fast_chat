@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>LiveKit E2EE rotation spike</title>
+		<style>
+			body { font-family: sans-serif; background: #111; color: #eee; }
+			#remote-video, #local-video { width: 160px; height: 120px; background: #333; }
+		</style>
+	</head>
+	<body>
+		<h1>LiveKit E2EE rotation spike</h1>
+		<video id="remote-video" autoplay playsinline muted></video>
+		<canvas id="local-canvas" width="160" height="120"></canvas>
+		<video id="local-video" autoplay playsinline muted></video>
+		<pre id="log"></pre>
+		<script type="module" src="./main.ts"></script>
+	</body>
+</html>

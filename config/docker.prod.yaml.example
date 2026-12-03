@@ -44,6 +44,21 @@ ice:
     #           - "turn:turn.example.com:3480?transport=tcp"
     #       secret: ""
 
+livekit:
+    # Group audio/video calls over the LiveKit service in docker-compose.yml.
+    # Keep it off until the livekit service is configured and reachable.
+    enabled: false
+    # Public WebSocket URL behind the TLS reverse proxy. docker-compose.yml
+    # overrides it with FASTCHAT_LIVEKIT_URL from LIVEKIT_URL in .env.
+    url: "wss://livekit.example.com"
+    # docker-compose.yml overrides the pair with FASTCHAT_LIVEKIT_API_KEY and
+    # FASTCHAT_LIVEKIT_API_SECRET from LIVEKIT_API_KEY/LIVEKIT_API_SECRET in
+    # .env. No real secret belongs in this file.
+    api_key: "<LIVEKIT_API_KEY>"
+    api_secret: "<LIVEKIT_API_SECRET>"
+    # Hard cap for one call (1..16); the product limit is 16.
+    max_participants: 16
+
 email:
     debug_mode: false
     allowed_emails:

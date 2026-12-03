@@ -23,6 +23,7 @@ import { emitNotification } from "../utils/notify.ts";
 import { useCall } from "./useCall.ts";
 import { useChatList } from "./useChatList";
 import { useChatSubmit } from "./useChatSubmit";
+import { useGroupCall } from "./useGroupCall.ts";
 import { useGroupSettings } from "./useGroupSettings";
 import { useLocationPicker } from "./useLocationPicker";
 import { useMessageEditor } from "./useMessageEditor";
@@ -49,6 +50,13 @@ interface ChatLifecycleDeps {
 	sessionExpired: () => void;
 	// callManager receives the signaling events of the call domain.
 	callManager?: CallManager;
+	onGroupCallKey?: (
+		payload: import("../types/api.ts").GroupCallKeyEvent,
+	) => void;
+	onGroupCallUpdated?: (
+		call: import("../types/api.ts").GroupCall,
+		event: string,
+	) => void;
 }
 
 function useChatLifecycle({
@@ -59,6 +67,8 @@ function useChatLifecycle({
 	refreshAccountToken,
 	sessionExpired,
 	callManager,
+	onGroupCallKey,
+	onGroupCallUpdated,
 }: ChatLifecycleDeps) {
 	useEffect(() => {
 		setTokenProvider(() => token ?? null);
@@ -123,6 +133,8 @@ function useChatLifecycle({
 			sessionExpired();
 		},
 		callManager,
+		onGroupCallKey,
+		onGroupCallUpdated,
 	});
 }
 
@@ -209,6 +221,7 @@ interface ChatPageStateParts {
 	groups: ReturnType<typeof useGroupSettings>;
 	actions: ReturnType<typeof useChatActions>;
 	call: ReturnType<typeof useCall>;
+	groupCall: ReturnType<typeof useGroupCall>;
 	status: {
 		isOnline: ChatPageState["isOnline"];
 		syncState: ChatPageState["syncState"];
@@ -348,6 +361,7 @@ function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 		...parts.location,
 		...parts.groups,
 		call: parts.call.state,
+		groupCall: parts.groupCall,
 		startCall: parts.call.start,
 		acceptCall: parts.call.accept,
 		rejectCall: parts.call.reject,
@@ -511,6 +525,12 @@ export function useChatPage(): ChatPageState {
 	const isOnline = useNetworkStatus();
 	const syncState = useSyncStatus();
 	const call = useCall(token, user?.id);
+	const groupCall = useGroupCall({
+		token,
+		chatId: chatList.activeChatId,
+		userId: user?.id,
+		memberIds: chatList.activeChat?.members.map((member) => member.id) ?? [],
+	});
 
 	useChatLifecycle({
 		token,
@@ -520,6 +540,12 @@ export function useChatPage(): ChatPageState {
 		refreshAccountToken,
 		sessionExpired,
 		callManager: call.manager ?? undefined,
+		onGroupCallKey: (payload) => {
+			void groupCall.handleKeyEvent(payload);
+		},
+		onGroupCallUpdated: (callUpdate, event) => {
+			void groupCall.handleCallUpdate(callUpdate, event);
+		},
 	});
 
 	const {
@@ -591,6 +617,7 @@ export function useChatPage(): ChatPageState {
 		groups,
 		actions,
 		call,
+		groupCall,
 		status: { isOnline, syncState },
 	});
 }

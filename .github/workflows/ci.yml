@@ -40,6 +40,14 @@ jobs:
         run: make backend:lint
         working-directory: .
 
+      # The LiveKit SDK is imported only through the `tools` build tag. Building
+      # that tag keeps the pinned dependency from silently rotting after a
+      # go mod tidy or an unrelated dependency bump.
+      - name: Build tools-tagged packages
+        if: matrix.tz == 'UTC'
+        run: go build -tags tools ./...
+        working-directory: backend
+
       # Go's standard library is part of the product too: this is what caught
       # the net/http fix that landed in Go 1.26.11.
       - name: Vulnerability check

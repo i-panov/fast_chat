@@ -155,12 +155,17 @@ func (s *Store) AddMessageFiles(ctx context.Context, messageID string, fileIDs [
 
 	// The message itself must exist: without REFERENCES the link rows
 	// would otherwise dangle on a ghost id.
-	var msgCount int64
-	if err := s.db.WithContext(ctx).Model(&model.Message{}).Where("id = ?", messageID).Count(&msgCount).Error; err != nil {
+	var msg model.Message
+	if err := s.db.WithContext(ctx).Select("id", "kind").Where("id = ?", messageID).
+		First(&msg).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrMessageNotFound
+		}
+
 		return err
 	}
-	if msgCount == 0 {
-		return ErrMessageNotFound
+	if err := rejectSystemMessage(&msg); err != nil {
+		return err
 	}
 
 	// A retry after an idempotent send must not fail on the primary key,

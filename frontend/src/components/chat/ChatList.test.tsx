@@ -42,6 +42,7 @@ const STRINGS: Record<string, string> = {
 	"chat.file": "Файл",
 	"chat.location": "Местоположение",
 	"chat.unread": "Непрочитанные сообщения",
+	"call.inProgress": "Идёт звонок",
 };
 
 vi.mock("react-i18next", () => ({
@@ -532,5 +533,44 @@ describe("ChatList: pinning", () => {
 		});
 		expect((await chatsRepo.getById("alice-bob"))?.pinnedAt).toBeNull();
 		window.removeEventListener("app:notification", listener);
+	});
+});
+
+describe("ChatList: group call badge", () => {
+	it("marks a running call without touching the unread badge", () => {
+		const group: Chat = {
+			...privateChat(
+				"group-1",
+				{ id: "alice:test", nick: "alice" },
+				{ id: "bob:test", nick: "bob" },
+			),
+			type: "group",
+			name: "Team",
+			unreadCount: 2,
+			activeGroupCall: {
+				id: "gc1",
+				chatId: "group-1",
+				room: "chat:group-1",
+				status: "active",
+				startedBy: "bob:test",
+				startedAt: NOW,
+				participantCount: 2,
+				peakParticipants: 2,
+			},
+		};
+
+		renderChatList(
+			<ChatList
+				chats={[group]}
+				activeChatId={null}
+				userId="alice:test"
+				onSelectChat={() => {}}
+			/>,
+		);
+
+		expect(screen.getByTestId("chat-call-badge")).toBeTruthy();
+		expect(screen.getByLabelText(STRINGS["chat.unread"])).toHaveTextContent(
+			"2",
+		);
 	});
 });

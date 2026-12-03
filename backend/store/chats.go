@@ -617,6 +617,32 @@ func (s *Store) DeleteChatAsAdmin(ctx context.Context, chatID string, audit *mod
 	return s.deleteChatTx(ctx, chat, audit)
 }
 
+// endChatGroupCallsTx closes the active call of a deleted chat and drops its
+// envelopes. Ended call rows stay so a card in the history still renders; the
+// reconcile job also ends calls, but this closes the window until its tick.
+func endChatGroupCallsTx(tx *gorm.DB, chatID string, now time.Time) error {
+	if !tx.Migrator().HasTable(&model.GroupCall{}) {
+		return nil
+	}
+
+	if err := tx.Model(&model.GroupCall{}).
+		Where("chat_id = ? AND status = ?", chatID, model.GroupCallStatusActive).
+		Updates(map[string]any{
+			"status":     model.GroupCallStatusEnded,
+			fieldEndedAt: now,
+			"end_reason": "chat_deleted",
+		}).Error; err != nil {
+		return err
+	}
+
+	if !tx.Migrator().HasTable(&model.GroupCallKey{}) {
+		return nil
+	}
+
+	return tx.Where("call_id IN (SELECT id FROM group_calls WHERE chat_id = ?)", chatID).
+		Delete(&model.GroupCallKey{}).Error
+}
+
 func (s *Store) deleteChatTx(ctx context.Context, chat *model.Chat, audit *model.AdminAuditLog) error {
 	chatID := chat.ID
 
@@ -670,6 +696,10 @@ func (s *Store) deleteChatTx(ctx context.Context, chat *model.Chat, audit *model
 		}
 
 		if err := tx.Where("chat_id = ?", chatID).Delete(&model.Thread{}).Error; err != nil {
+			return err
+		}
+
+		if err := endChatGroupCallsTx(tx, chatID, now); err != nil {
 			return err
 		}
 

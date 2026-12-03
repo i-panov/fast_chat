@@ -3,9 +3,9 @@ title: Store (SQLite persistence)
 category: Modules
 summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, AutoMigrate, индексы, one-way миграции и in-memory presence.
 tags: [module, store, sqlite, gorm, migrations, presence]
-sources: [raw/backend-store-db-2026-11-30.go, raw/backend-store-migrations-2026-11-30.go, raw/backend-store-store-2026-11-30.go]
+sources: [raw/backend-store-db-2026-11-30.go, raw/backend-store-migrations-2026-11-30.go, raw/backend-store-store-2026-11-30.go, raw/backend-store-group_calls-2026-12-02.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Store (SQLite persistence)
@@ -62,6 +62,13 @@ parent_message_id)` — единственный способ сделать «�
 загрузить под разными именами, а старый уникальный индекс удаляется перед
 пересозданием.[^8]
 
+Групповые звонки добавили две модели (`group_calls`, `group_call_keys`) и
+partial unique index `group_calls(chat_id) WHERE status = 'active'`: он
+гарантирует один активный звонок на чат под конкурентными join, а завершённые
+строки истории не конфликтуют.[^16] Карточка звонка — обычное сообщение с
+`kind=group_call`; его `kind` получает default `text` при добавлении колонки, а
+unread/last-message фильтруют `group_call` явно.
+
 ## One-way repairs
 
 Три восстановления стоит помнить, потому что они молча влияют на синхронизацию:
@@ -106,6 +113,7 @@ Store считает соединения по пользователю и по 
 - [[flow-message-send](pages/flow-message-send.md)] — путь записи сообщения и его tombstone.
 - [[flow-message-send](pages/flow-message-send.md)] — путь записи сообщения и его tombstone.
 - [[mod-backend](pages/mod-backend.md)] — место `store` среди слоёв.
+- [[mod-group-calls](pages/mod-group-calls.md)] — таблицы звонков, карточки и ключей, partial unique index активного звонка.
 
 [^1]: raw/backend-store-db-2026-11-30.go §Package L1 — "Package store provides data persistence using SQLite via GORM."
 [^2]: raw/backend-store-db-2026-11-30.go §maxOpenConns L24-27 — "maxOpenConns bounds the SQLite connection pool." ... "const maxOpenConns = 4"
@@ -122,3 +130,4 @@ Store считает соединения по пользователю и по 
 [^13]: raw/backend-store-store-2026-11-30.go §Store L24-26 — "offlineSince is when a user lost the last connection." ... "the call domain needs the time and not only"
 [^14]: raw/backend-store-store-2026-11-30.go §SetPresence L163-165 — "SetPresence marks a bot online or offline." ... "so the caller only broadcasts a"
 [^15]: raw/backend-store-store-2026-11-30.go §Store L30-32 — "refreshMu guards lastRotations" ... "mint two different tokens and kill each other."
+[^16]: raw/backend-store-group_calls-2026-12-02.go §CreateGroupCall L32-70 — транзакция звонка и карточки; partial index — `backend/store/migrations.go`.

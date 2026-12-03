@@ -3,10 +3,29 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-02 (live-сообщения: форма `new_message`; шапка и last seen).
+- Обновлено: 2026-12-02 (live-сообщения; шапка и last seen; E2EE group calls в worktree).
 - База: `master` @ `185b856` (шапка, last seen, боты).
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
+
+## Worktree group-calls: E2EE групповые звонки на LiveKit
+
+Ветка/worktree `group-calls`, коммитов нет.
+
+Сделано: backend (config/deploy, модели `group_calls`/`group_call_keys`,
+карточка-сообщение, store, join/JWT, key envelopes, webhook, reconcile, SSE/push,
+ChatView/Sync active call), frontend (типы/API, карточка, chat-list badge, SSE,
+`useGroupCall`, key manager, GroupCallManager, полноэкранный overlay и плашка),
+deploy (`deploy/livekit`, compose profile), спека/план, вики
+`mod-group-calls`. Тесты: `make test` (backend race + vitest + SDK) и `make lint`
+зелёные; LiveKit config проверен реальным образом `v1.13.11`.
+
+Opt-in group-call e2e — 3/3 зелёные на реальном LiveKit
+(`docs/superpowers/notes/2026-12-02-group-calls-e2e.md`).
+
+Осталось: ручная проверка desktop/mobile/Safari/16 участников; коммит/пуш
+(нужно явное разрешение). `make lint` останавливается только на отсутствующем
+`uvx` для `python:lint`.
 
 ## Текущая сессия: критический фикс live-сообщений
 

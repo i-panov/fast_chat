@@ -387,6 +387,8 @@ func (s *Service) EnrichMessagesWithStatuses(
 		return nil
 	}
 
+	s.attachGroupCallViews(ctx, messages)
+
 	ids := make([]string, len(messages))
 	for i := range messages {
 		ids[i] = messages[i].ID

@@ -154,7 +154,22 @@ func createIndexes(db *gorm.DB) error {
 		}
 	}
 
-	return nil
+	return createGroupCallIndexes(db)
+}
+
+// createGroupCallIndexes enforces one active call per chat. The partial unique
+// index makes the invariant hold under concurrent joins, while ended rows keep
+// their history and do not collide. The same index serves the active-call
+// lookup by chat_id.
+const groupCallActiveIndexName = "idx_group_calls_active_chat"
+
+func createGroupCallIndexes(db *gorm.DB) error {
+	statement := fmt.Sprintf(
+		"CREATE UNIQUE INDEX IF NOT EXISTS %s ON group_calls(chat_id) WHERE status = '%s'",
+		groupCallActiveIndexName, model.GroupCallStatusActive,
+	)
+
+	return db.Exec(statement).Error
 }
 
 // backfillMessageThreadID splits the overloaded messages.chat_id into the real
@@ -265,6 +280,10 @@ var utcTimestampColumns = map[string][]string{
 	// both columns are compared in SQL like the ones above. The cursor of
 	// the catch-up is only compared in Go and stays out of the list.
 	"federation_ops": {fieldCreatedAt, "next_attempt_at"},
+	// Group-call timestamps are not compared in SQL yet, but they are stored
+	// instants like the others; the pass keeps the invariant future-proof.
+	"group_calls":     {"started_at", fieldEndedAt},
+	"group_call_keys": {fieldCreatedAt},
 }
 
 // normalizeTimestampsToUTC rewrites stored timestamps that carry a non-zero

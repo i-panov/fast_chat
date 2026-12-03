@@ -16,6 +16,7 @@ import {
 	type LucideIcon,
 	MapPin,
 	Mic,
+	Phone,
 	Pin,
 	Star,
 	Trash2,
@@ -380,6 +381,24 @@ interface ChatRowProps {
 
 // ChatRow is memoized: the list re-sorts and re-renders on every sync, but a
 // row only changes when its own chat, the active chat or the pin state does.
+function ChatCallBadge({ call }: { call: Chat["activeGroupCall"] }) {
+	const { t } = useTranslation();
+	if (call === undefined) return null;
+
+	return (
+		<Badge
+			size="xs"
+			variant="light"
+			color="green"
+			leftSection={<Phone size={10} />}
+			data-testid="chat-call-badge"
+			style={{ flexShrink: 0 }}
+		>
+			{t("call.inProgress")}
+		</Badge>
+	);
+}
+
 const ChatRow = memo(function ChatRow({
 	chat,
 	activeChatId,
@@ -490,6 +509,7 @@ const ChatRow = memo(function ChatRow({
 											style={{ flexShrink: 0 }}
 										/>
 									)}
+									<ChatCallBadge call={chat.activeGroupCall} />
 								</Group>
 								<Text size="xs" c="dimmed" style={{ flexShrink: 0 }}>
 									{time}

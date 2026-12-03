@@ -1,0 +1,24 @@
+# LiveKit SFU for the group-call end-to-end suite.
+#
+# The regular development compose file (deploy/livekit/docker-compose.dev.yml)
+# does not send webhooks, but the suite asserts that a finished call ends the
+# card, so the test needs a webhook target. The webhook points at the backend
+# on the host through host.containers.internal, the name podman adds for the
+# host gateway (10.255.255.254). The backend therefore binds 0.0.0.0 in
+# playwright.groupcalls.config.ts.
+#
+# Start with: docker compose -f frontend/e2e/group-calls.compose.yml up -d
+services:
+  livekit:
+    image: docker.io/livekit/livekit-server:v1.13.11
+    command: --config /etc/livekit/e2e.yaml --node-ip 127.0.0.1 --dev
+    environment:
+      # The backend passes the same pair in playwright.groupcalls.config.ts.
+      # This is a development-only value, not a deployed secret.
+      LIVEKIT_KEYS: "devkey: e2e-group-calls-secret-0123456789abcdef"
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+    volumes:
+      - ./group-calls.livekit.yaml:/etc/livekit/e2e.yaml:ro

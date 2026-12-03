@@ -167,6 +167,13 @@ func (f *File) ToFileInfo() FileInfo {
 	}
 }
 
+// Message kinds. The database stores "text" for ordinary user content; cards
+// are system messages attached to another row (for example a group call).
+const (
+	MessageKindText      = "text"
+	MessageKindGroupCall = "group_call"
+)
+
 // Message is a single chat message.
 //
 // CreatedAt and UpdatedAt deliberately carry no column default. GORM resolves
@@ -190,20 +197,28 @@ type Message struct {
 	// that exist at that moment. Queries therefore use threadIDIsEmpty, which
 	// treats NULL as chat level. No index tag is needed because
 	// idx_messages_thread_created already leads with this column.
-	ThreadID         string                `json:"threadId,omitempty"`
-	FromID           string                `gorm:"not null"               json:"fromId"`
-	FromNick         string                `gorm:"not null"               json:"fromNick"`
-	Text             string                `gorm:"not null"               json:"text"`
-	Encrypted        bool                  `gorm:"not null;default:false" json:"encrypted"`
-	EncryptedPayload string                `gorm:"not null;default:''"    json:"encryptedPayload"`
-	CreatedAt        time.Time             `gorm:"not null"               json:"createdAt"`
-	UpdatedAt        time.Time             `gorm:"not null"               json:"-"`
-	EditedAt         *time.Time            `json:"editedAt,omitempty"`
-	ReplyTo          *ReplyToInfo          `gorm:"serializer:json"        json:"replyTo,omitempty"`
-	Location         *Location             `gorm:"serializer:json"        json:"location,omitempty"`
-	ReplyMarkup      *InlineKeyboardMarkup `gorm:"serializer:json"        json:"replyMarkup,omitempty"`
-	Files            []FileInfo            `gorm:"-"                      json:"files,omitempty"`
-	Reactions        []ReactionSummary     `gorm:"-"                      json:"reactions,omitempty"`
+	ThreadID         string `json:"threadId,omitempty"`
+	FromID           string `gorm:"not null"               json:"fromId"`
+	FromNick         string `gorm:"not null"               json:"fromNick"`
+	Text             string `gorm:"not null"               json:"text"`
+	Encrypted        bool   `gorm:"not null;default:false" json:"encrypted"`
+	EncryptedPayload string `gorm:"not null;default:''"    json:"encryptedPayload"`
+	// Kind separates user content from system cards. The column default is
+	// text, so writers leave the zero value empty and the database stores
+	// "text" even for rows that predate the column.
+	Kind   string `gorm:"not null;default:'text'" json:"kind,omitempty"`
+	CallID string `gorm:"index"                   json:"callId,omitempty"`
+	// GroupCall is the card's view, filled by the service on read and never
+	// persisted: the authoritative row is group_calls.
+	GroupCall   *GroupCallView        `gorm:"-"                  json:"groupCall,omitempty"`
+	CreatedAt   time.Time             `gorm:"not null"           json:"createdAt"`
+	UpdatedAt   time.Time             `gorm:"not null"           json:"-"`
+	EditedAt    *time.Time            `json:"editedAt,omitempty"`
+	ReplyTo     *ReplyToInfo          `gorm:"serializer:json"    json:"replyTo,omitempty"`
+	Location    *Location             `gorm:"serializer:json"    json:"location,omitempty"`
+	ReplyMarkup *InlineKeyboardMarkup `gorm:"serializer:json"    json:"replyMarkup,omitempty"`
+	Files       []FileInfo            `gorm:"-"                  json:"files,omitempty"`
+	Reactions   []ReactionSummary     `gorm:"-"                  json:"reactions,omitempty"`
 }
 
 // ReactionSummary is the aggregate of one emoji on a message. Me tells the

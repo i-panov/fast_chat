@@ -70,5 +70,17 @@
   "coturn-entrypoint-2026-12-02.sh": "deploy/coturn/entrypoint.sh",
   "session-state-2026-12-02f.md": "docs/SESSION-STATE.md",
   "prod-yaml-example-2026-12-02.yaml": "config/prod.yaml.example",
-  "docker-prod-yaml-example-2026-12-02.yaml": "config/docker.prod.yaml.example"
+  "docker-prod-yaml-example-2026-12-02.yaml": "config/docker.prod.yaml.example",
+  "backend-model-group_calls-2026-12-02.go": "backend/model/group_calls.go",
+  "backend-store-group_calls-2026-12-02.go": "backend/store/group_calls.go",
+  "backend-service-group_calls-2026-12-02.go": "backend/service/group_calls.go",
+  "backend-service-group_calls_webhook-2026-12-02.go": "backend/service/group_calls_webhook.go",
+  "frontend-groupCallKeys-2026-12-02.ts": "frontend/src/calls/groupCallKeys.ts",
+  "frontend-groupCallManager-2026-12-02.ts": "frontend/src/calls/groupCallManager.ts",
+  "frontend-useGroupCall-2026-12-02.ts": "frontend/src/hooks/useGroupCall.ts",
+  "livekit-config-2026-12-02.yaml": "deploy/livekit/config.yaml",
+  "group-calls-spec-2026-12-02.md": "docs/superpowers/specs/2026-12-02-group-calls-design.md",
+  "backend-service-group_calls-2026-12-03.go": "backend/service/group_calls.go",
+  "backend-service-group_calls_webhook-2026-12-03.go": "backend/service/group_calls_webhook.go",
+  "frontend-useGroupCall-2026-12-03.ts": "frontend/src/hooks/useGroupCall.ts"
 }

@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the timeline owns rows, separators, virtual scrolling and the group-call card branch. */
 import { Loader, Text } from "@mantine/core";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,6 +10,7 @@ import type { FileInfo, Message, Thread } from "../../types/api.ts";
 import { formatDateLabel, formatTime } from "../../utils/chat.ts";
 import { collectVisibleUnreadIds } from "../../utils/messageRead.ts";
 import { resolveReplyTo } from "./bubble/MessageReplyPreview.tsx";
+import { GroupCallCard } from "./GroupCallCard.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 
 function DateSeparator({ dateStr }: { dateStr: string }) {
@@ -81,6 +83,7 @@ interface Props {
 		threadId?: string,
 	) => void;
 	onReply?: (chatId: string, messageId: string) => void;
+	onJoinGroupCall?: (callId: string) => void;
 	editTTL: number;
 	deleteTTL: number;
 	hasMore?: boolean;
@@ -254,6 +257,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 	onStartEdit: Props["onStartEdit"];
 	onDelete: Props["onDelete"];
 	onReply?: Props["onReply"];
+	onJoinGroupCall?: Props["onJoinGroupCall"];
 	editTTL: number;
 	deleteTTL: number;
 	onCreateThread?: Props["onCreateThread"];
@@ -278,6 +282,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 		onStartEdit,
 		onDelete,
 		onReply,
+		onJoinGroupCall,
 		editTTL,
 		deleteTTL,
 		onCreateThread,
@@ -302,6 +307,17 @@ const MessageEntry = memo(function MessageEntry(props: {
 		);
 	}
 	const msg = entry.msg;
+	if (msg.kind === "group_call" && msg.groupCall !== undefined) {
+		return (
+			<div style={{ padding: "4px 0" }}>
+				<GroupCallCard
+					call={msg.groupCall}
+					starterNick={authorNames?.[msg.fromId] ?? msg.fromNick}
+					onJoin={onJoinGroupCall}
+				/>
+			</div>
+		);
+	}
 	const isOwn = msg.fromId === userId;
 	const linkThreadId = messageToThread?.[msg.id];
 	// A reply preview carries the nick of the parent (the username for
@@ -370,6 +386,7 @@ export function MessageList({
 	onDelete,
 	onStartEdit,
 	onReply,
+	onJoinGroupCall,
 	editTTL,
 	deleteTTL,
 	hasMore,
@@ -479,6 +496,7 @@ export function MessageList({
 				onStartEdit={onStartEdit}
 				onDelete={onDelete}
 				onReply={onReply}
+				onJoinGroupCall={onJoinGroupCall}
 				editTTL={editTTL}
 				deleteTTL={deleteTTL}
 				onCreateThread={onCreateThread}
@@ -503,6 +521,7 @@ export function MessageList({
 			handleReplyClick,
 			onDelete,
 			onReply,
+			onJoinGroupCall,
 			editTTL,
 			deleteTTL,
 			onCreateThread,

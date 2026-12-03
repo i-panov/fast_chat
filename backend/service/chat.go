@@ -106,6 +106,9 @@ type ChatView struct {
 	LastMessage       *model.LastMessage `json:"lastMessage,omitempty"`
 	UnreadCount       int                `json:"unreadCount"`
 	PinnedAt          *time.Time         `json:"pinnedAt,omitempty"`
+	// ActiveGroupCall renders the "call in progress" badge and lets a page
+	// load resume the call screen without waiting for an SSE event.
+	ActiveGroupCall *GroupCallView `json:"activeGroupCall,omitempty"`
 }
 
 // chatListState carries the per-user fields of a chat list. The fields are
@@ -113,6 +116,7 @@ type ChatView struct {
 type chatListState struct {
 	lastMessages map[string]*model.LastMessage
 	unreadCounts map[string]int
+	activeCalls  map[string]*model.GroupCall
 	pinnedAt     map[string]time.Time
 }
 
@@ -124,6 +128,7 @@ func (s *Service) loadChatListState(ctx context.Context, userID string, chatIDs 
 		lastMessages: make(map[string]*model.LastMessage, len(chatIDs)),
 		unreadCounts: make(map[string]int, len(chatIDs)),
 		pinnedAt:     make(map[string]time.Time, len(chatIDs)),
+		activeCalls:  make(map[string]*model.GroupCall, len(chatIDs)),
 	}
 	if len(chatIDs) == 0 {
 		return state, nil
@@ -147,6 +152,12 @@ func (s *Service) loadChatListState(ctx context.Context, userID string, chatIDs 
 	for _, msg := range raw {
 		state.lastMessages[msg.ChatID] = lastMessageView(msg, files[msg.ID])
 	}
+
+	activeCalls, err := s.store.ActiveGroupCallsByChats(ctx, chatIDs)
+	if err != nil {
+		return state, err
+	}
+	state.activeCalls = activeCalls
 
 	if userID == "" {
 		return state, nil
@@ -255,6 +266,10 @@ func applyChatListState(view *ChatView, chatID string, state chatListState) {
 	if at, ok := state.pinnedAt[chatID]; ok {
 		pinnedAt := at
 		view.PinnedAt = &pinnedAt
+	}
+	if call, ok := state.activeCalls[chatID]; ok {
+		callView := groupCallView(call)
+		view.ActiveGroupCall = &callView
 	}
 }
 
@@ -828,6 +843,7 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 			keyChat:   eventView,
 		}})
 	}
+	s.groupCallMembershipChanged(ctx, chatID)
 
 	if s.fed != nil {
 		if updated.RemoteServer != "" {
@@ -878,6 +894,16 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 		return ChatView{}, ErrChatNotFound
 	}
 
+	// A removed member must leave the SFU immediately, not when the token
+	// expires. The participant_left webhook updates the count afterwards.
+	if s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
+		if call, ok := s.store.GetActiveGroupCall(ctx, chatID); ok {
+			if err := s.livekit.RemoveParticipant(ctx, call.Room, targetUserID); err != nil {
+				log().Warn("failed to remove the member from the group call", "room", call.Room, "user", targetUserID, "err", err)
+			}
+		}
+	}
+
 	view := s.ChatViewFor(ctx, updated, actorID)
 	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
@@ -890,6 +916,7 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 	}
 
 	s.sendEvent(targetUserID, sse.Event{Event: eventChatDeleted, Data: map[string]string{keyChatID: chatID}})
+	s.groupCallMembershipChanged(ctx, chatID)
 
 	if s.fed != nil && before != nil {
 		if before.RemoteServer != "" {

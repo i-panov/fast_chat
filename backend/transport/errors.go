@@ -427,6 +427,72 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: "the answer of a call is empty", code: http.StatusBadRequest},
 	},
 
+	// Group calls.
+	{
+		sentinel: service.ErrGroupCallNotLocal,
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallNotLocal.Error(),
+			ErrorCode:    "group-call-not-local",
+			code:         http.StatusForbidden,
+		},
+	},
+	{
+		sentinel: service.ErrGroupCallFull,
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallFull.Error(),
+			ErrorCode:    "group-call-full",
+			code:         http.StatusConflict,
+		},
+	},
+	{
+		sentinel: service.ErrGroupCallNotGroup,
+		target:   &statusError{ErrorMessage: service.ErrGroupCallNotGroup.Error(), code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrGroupCallUnavailable,
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallUnavailable.Error(),
+			ErrorCode:    "group-call-unavailable",
+			code:         http.StatusServiceUnavailable,
+		},
+	},
+	{
+		sentinel: service.ErrGroupCallNotFound,
+		target:   &statusError{ErrorMessage: service.ErrGroupCallNotFound.Error(), code: http.StatusNotFound},
+	},
+	{
+		sentinel: service.ErrGroupCallEnded,
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallEnded.Error(),
+			ErrorCode:    "group-call-ended",
+			code:         http.StatusConflict,
+		},
+	},
+	{
+		sentinel: service.ErrGroupCallNotActive,
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallNotActive.Error(),
+			ErrorCode:    "group-call-ended",
+			code:         http.StatusConflict,
+		},
+	},
+	{
+		sentinel: service.ErrGroupCallKeyStale,
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallKeyStale.Error(),
+			ErrorCode:    "group-call-key-stale",
+			code:         http.StatusConflict,
+		},
+	},
+	{
+		sentinel: service.ErrGroupCallKeyNotFound,
+		target:   &statusError{ErrorMessage: service.ErrGroupCallKeyNotFound.Error(), code: http.StatusNotFound},
+	},
+	{
+		sentinel: service.ErrInvalidGroupCallEnvelopes,
+		target:   &statusError{ErrorMessage: service.ErrInvalidGroupCallEnvelopes.Error(), code: http.StatusBadRequest},
+	},
+
 	// Call registry.
 	{
 		sentinel: calls.ErrBusyCaller,

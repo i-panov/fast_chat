@@ -649,3 +649,77 @@ describe("useSseEvents", () => {
 		await h("something_else", {});
 	});
 });
+
+describe("group call events", () => {
+	function call(status: "active" | "ended") {
+		return {
+			id: "gc1",
+			chatId: "c1",
+			room: "chat:c1",
+			status,
+			startedBy: "bob:test",
+			startedAt: "2026-01-01T00:00:00Z",
+			endedAt: status === "ended" ? "2026-01-01T00:05:00Z" : undefined,
+			participantCount: 2,
+			peakParticipants: 3,
+		};
+	}
+
+	async function seedCard() {
+		await chatsRepo.upsert(chat());
+		await messagesRepo.upsert({
+			...msg("card"),
+			kind: "group_call",
+			callId: "gc1",
+		});
+	}
+
+	it("patches the chat badge and the card on start and end", async () => {
+		await seedCard();
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("group_call_started", {
+			call: call("active"),
+			cardMessageId: "card",
+		});
+		expect((await chatsRepo.getById("c1"))?.activeGroupCall?.id).toBe("gc1");
+		expect((await messagesRepo.getById("c1", "card"))?.groupCall?.status).toBe(
+			"active",
+		);
+
+		await h("group_call_updated", call("active"));
+		await h("group_call_ended", call("ended"));
+
+		expect((await chatsRepo.getById("c1"))?.activeGroupCall).toBeUndefined();
+		expect((await messagesRepo.getById("c1", "card"))?.groupCall?.status).toBe(
+			"ended",
+		);
+	});
+
+	it("forwards key versions without storing them", async () => {
+		const onGroupCallKey = vi.fn();
+		renderHook(() => useSseEvents(baseParams({ onGroupCallKey })));
+		const h = handler();
+
+		const payload = {
+			callId: "gc1",
+			version: 3,
+			envelopes: [{ deviceId: "d1", ciphertext: "x" }],
+		};
+		await h("group_call_key", payload);
+
+		expect(onGroupCallKey).toHaveBeenCalledWith(payload);
+		expect(JSON.stringify(await messagesRepo.getAll())).not.toContain(
+			"ciphertext",
+		);
+	});
+
+	it("ignores malformed payloads", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("group_call_updated", { call: { id: "gc1" } });
+		expect(await chatsRepo.getById("c1")).toBeUndefined();
+	});
+});

@@ -125,6 +125,8 @@ func InitDB(dsn string) (*gorm.DB, error) {
 		&model.Chat{},
 		&ChatMember{},
 		&model.Message{},
+		&model.GroupCall{},
+		&model.GroupCallKey{},
 		&model.MessageReaction{},
 		&model.ReactionDeletion{},
 		&model.ChatPin{},

@@ -24,6 +24,14 @@ func (s *Store) AddMessageReaction(ctx context.Context, messageID, userID, emoji
 func (s *Store) AddMessageReactionAt(ctx context.Context, messageID, userID, emoji string, at time.Time) error {
 	at = at.UTC()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var kind string
+		if err := tx.Model(&model.Message{}).Select("kind").Where("id = ?", messageID).Scan(&kind).Error; err != nil {
+			return err
+		}
+		if kind == model.MessageKindGroupCall {
+			return ErrSystemMessageReadOnly
+		}
+
 		var tombstone model.ReactionDeletion
 		err := tx.First(&tombstone,
 			"message_id = ? AND user_id = ? AND emoji = ?", messageID, userID, emoji).Error

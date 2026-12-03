@@ -3,9 +3,9 @@ title: Build, CI and deployment
 category: Modules
 summary: Модель сборки и эксплуатации — Makefile с порт-производными путями, CI-матрица по таймзонам, статический анализ (CodeQL, ruff, biome, actionlint), e2e, Docker, bare metal и федеративный стенд.
 tags: [module, build, ci, deployment, docker, baremetal, ops]
-sources: [raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh]
+sources: [raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/livekit-config-2026-12-02.yaml, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh]
 created: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Build, CI and deployment
@@ -120,6 +120,13 @@ Chat получает `ice.turn` с `fastchat-turn.example.com:3480` и выда
 короткоживущие TURN REST credentials через `/api/ice`; Matrix-coturn на
 3478/5349 не изменяется. Установка, порты и TLS — в `deploy/coturn/README.md`.[^30]
 
+Групповые звонки добавляют в compose профиль `livekit`: сервис
+`livekit/livekit-server` монтирует `deploy/livekit/config.yaml` read-only,
+получает пары ключей из `LIVEKIT_KEYS` и не стартует без `--profile livekit`.
+Конфиг задаёт `empty_timeout`, `departure_timeout=60`, `max_participants=16`,
+RTC-порты 7881/50000-60000 и webhook на `http://fastchat:8080/api/livekit/webhook`;
+`webhook.api_key` — имя ключа, не секрет.[^31]
+
 ## Bare metal
 
 `deploy/baremetal/` — второй поддерживаемый путь: unit, Caddyfile и установка.
@@ -176,6 +183,7 @@ Chat получает `ice.turn` с `fastchat-turn.example.com:3480` и выда
 [^28]: raw/dependabot-2026-12-01b.yml L4-9,L14-155 — политика monthly/grouped/ignore-major, экосистемы `gomod`, `uv`, `npm`, `docker`, `github-actions`.
 [^29]: raw/dockerfile-2026-12-01 L7-17 — `WORKDIR /src/frontend` и `/src/sdk/typescript` вместо `cd` внутри `RUN`.
 [^30]: raw/coturn-2026-12-02.conf L4-37 — `listening-port=3480`, `tls-listening-port=5350`, `denied-peer-ip`, relay `49300-49340`; raw/coturn-entrypoint-2026-12-02.sh L1-53 — секрет из `.env` дописывается в приватную копию конфига, только публичная часть `external-ip`, `--relay-ip`/`--listening-ip`; raw/coturn-compose-2026-12-02.yml L8-28 — `network_mode: host`, entrypoint, healthcheck; raw/coturn-readme-2026-12-02.md L11-96 — `.env`, порты, TLS, проброс и `ice`-пример.
+[^31]: raw/livekit-config-2026-12-02.yaml L9-39 — таймауты, cap и webhook LiveKit.
 [^19]: raw/baremetal-service-2026-11-30 [synthesis] L1-26 — unit: `fastchat`, `/opt/fastchat`, `/etc/fastchat/prod.yaml`, `EnvironmentFile`, hardening.
 [^20]: raw/baremetal-caddyfile-2026-11-30 L1-7 — `chat.example.com { reverse_proxy 127.0.0.1:8085 }`.
 [^21]: raw/baremetal-readme-2026-11-30.md [synthesis] L1-191 — установка, конфиг, systemd/Caddy, бэкапы и переезд на Docker.

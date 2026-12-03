@@ -14,7 +14,7 @@ import {
 } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { CheckSquare, Pin, Trash2, X } from "lucide-react";
+import { CheckSquare, Phone, Pin, Trash2, X } from "lucide-react";
 import type * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -41,6 +41,8 @@ import { ChatList } from "../components/chat/ChatList.tsx";
 import { CreateGroupModal } from "../components/chat/CreateGroupModal.tsx";
 import { EndedCallNotice } from "../components/chat/EndedCallNotice.tsx";
 import { ForwardModal } from "../components/chat/ForwardModal.tsx";
+import { GroupCallBanner } from "../components/chat/GroupCallBanner.tsx";
+import { GroupCallOverlay } from "../components/chat/GroupCallOverlay.tsx";
 import { GroupSettingsModal } from "../components/chat/GroupSettingsModal.tsx";
 import { IncomingCallSection } from "../components/chat/IncomingCallOverlay.tsx";
 import { InputBar } from "../components/chat/InputBar.tsx";
@@ -63,7 +65,7 @@ import { outboxRepo } from "../db/outboxRepo.ts";
 import { useChatPage } from "../hooks/useChatInteraction.ts";
 import { usePushNotifications } from "../hooks/usePushNotifications.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
-import type { Chat, Message } from "../types/api.ts";
+import type { Chat, MemberInfo, Message } from "../types/api.ts";
 import { chatFromPath, chatTitle, privateChatRef } from "../utils/chat.ts";
 import { emitNotification } from "../utils/notify.ts";
 
@@ -107,6 +109,62 @@ function callPeerNick(s: ChatPageState): string {
 	const peer = chat?.members.find((m) => m.id !== s.user?.id);
 
 	return peer?.nick ?? "";
+}
+
+function HeaderCallButton({
+	s,
+	userId,
+	isGroup,
+	isBotChat,
+	peer,
+	callBusy,
+}: {
+	s: ChatPageState;
+	userId: string;
+	isGroup: boolean;
+	isBotChat: boolean;
+	peer: MemberInfo | undefined;
+	callBusy: boolean;
+}) {
+	const { t } = useTranslation();
+	if (isBotChat) return null;
+
+	if (!isGroup) {
+		return (
+			<CallButton
+				peer={peer}
+				localUserId={userId}
+				disabled={callBusy}
+				onCall={() => {
+					if (s.activeChatId !== null) {
+						void s.startCall(s.activeChatId);
+					}
+				}}
+			/>
+		);
+	}
+
+	const domainOf = (id: string) => id.slice(id.indexOf(":") + 1);
+	const local = s.activeChat?.members.every(
+		(member) => domainOf(member.id) === domainOf(userId),
+	);
+	const active = s.activeChat?.activeGroupCall?.status === "active";
+
+	return (
+		<ActionIcon
+			variant="subtle"
+			color={active ? "green" : "gray"}
+			size="lg"
+			disabled={!local || s.groupCall === undefined}
+			aria-label={local ? t("call.join") : t("call.groupLocalOnly")}
+			title={local ? t("call.join") : t("call.groupLocalOnly")}
+			onClick={() => {
+				void s.groupCall?.join();
+			}}
+		>
+			<Phone size={18} />
+		</ActionIcon>
+	);
 }
 
 function ChatHeaderSlot({
@@ -208,18 +266,14 @@ function ChatHeaderSlot({
 				) : undefined
 			}
 			callButton={
-				isBotChat ? undefined : (
-					<CallButton
-						peer={otherMember}
-						localUserId={userId}
-						disabled={callBusy}
-						onCall={() => {
-							if (s.activeChatId !== null) {
-								void s.startCall(s.activeChatId);
-							}
-						}}
-					/>
-				)
+				<HeaderCallButton
+					s={s}
+					userId={userId}
+					isGroup={isGroup}
+					isBotChat={isBotChat}
+					peer={otherMember}
+					callBusy={callBusy}
+				/>
 			}
 			onOpenSettings={
 				isGroup
@@ -371,12 +425,14 @@ function ActiveChatView({
 	onBack,
 	scrollToMessageId,
 	scrollToMessageNonce,
+	groupCallMinimized,
 }: {
 	s: ChatPageState;
 	userId: string;
 	onBack?: () => void;
 	scrollToMessageId?: string | null;
 	scrollToMessageNonce?: number;
+	groupCallMinimized: boolean;
 }) {
 	const { t } = useTranslation();
 	const showAuthorForGroup = s.activeChat?.type === "group";
@@ -579,6 +635,9 @@ function ActiveChatView({
 					onDelete={s.handleDeleteMessage}
 					onStartEdit={s.handleStartEdit}
 					onReply={s.handleReply}
+					onJoinGroupCall={() => {
+						void s.groupCall?.join();
+					}}
 					scrollToMessageId={scrollToMessageId}
 					scrollToMessageNonce={scrollToMessageNonce}
 					editTTL={s.config?.messageEditTTL ?? 0}
@@ -693,6 +752,14 @@ function ActiveChatView({
 					void togglePin(s.activeChatId ?? "", messageId);
 				}}
 			/>
+			{s.activeChat?.type === "group" &&
+				s.groupCall !== undefined &&
+				(s.groupCall.phase !== "active" || groupCallMinimized) && (
+					<GroupCallBanner
+						state={s.groupCall}
+						activeCall={s.activeChat.activeGroupCall}
+					/>
+				)}
 			<ChatInputBar s={s} withTyping authorNames={authorNames} />
 		</>
 	);
@@ -715,6 +782,7 @@ export function ChatPage() {
 	const scrollNonceRef = useRef(0);
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [deletingChat, setDeletingChat] = useState(false);
+	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
 
 	usePushNotifications(s.activeAccount?.token ?? "");
 
@@ -1021,6 +1089,7 @@ export function ChatPage() {
 										<ActiveChatView
 											s={s}
 											userId={s.user.id}
+											groupCallMinimized={groupCallMinimized}
 											scrollToMessageId={scrollTargetId(scrollTarget)}
 											scrollToMessageNonce={scrollTargetNonce(scrollTarget)}
 											onBack={isMobile ? closeMobileChat : undefined}
@@ -1072,6 +1141,26 @@ export function ChatPage() {
 					)}
 				</div>
 				<IncomingCallSection s={s} peerNick={callPeerNick(s)} />
+				{s.groupCall !== undefined && (
+					<GroupCallOverlay
+						open={s.groupCall.phase === "active" && !groupCallMinimized}
+						participants={s.groupCall.participants}
+						encrypted
+						micEnabled={s.groupCall.micEnabled}
+						cameraEnabled={s.groupCall.cameraEnabled}
+						onToggleMic={() => {
+							void s.groupCall?.setMicEnabled(!s.groupCall.micEnabled);
+						}}
+						onToggleCamera={() => {
+							void s.groupCall?.setCameraEnabled(!s.groupCall.cameraEnabled);
+						}}
+						onMinimize={() => setGroupCallMinimized(true)}
+						onLeave={() => {
+							setGroupCallMinimized(false);
+							void s.groupCall?.leave();
+						}}
+					/>
+				)}
 				{s.call.phase === "ended" && (
 					<div style={{ padding: "8px 16px" }}>
 						<EndedCallNotice

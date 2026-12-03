@@ -68,6 +68,9 @@ export interface Chat {
 	lastMessage?: ChatLastMessage;
 	unreadCount?: number;
 	pinnedAt?: string | null;
+	// Set while a group call is running, including for a page load that
+	// missed the start event.
+	activeGroupCall?: GroupCall;
 }
 
 export interface ReactionSummary {
@@ -135,6 +138,31 @@ export interface InlineKeyboardMarkup {
 	inline_keyboard: InlineKeyboardButton[][];
 }
 
+export interface GroupCall {
+	id: string;
+	chatId: string;
+	room: string;
+	status: "active" | "ended";
+	startedBy: string;
+	startedAt: string;
+	endedAt?: string;
+	endReason?: string;
+	participantCount: number;
+	peakParticipants: number;
+	rekeyBy?: string;
+}
+
+// GroupCallEnvelopes is opaque to the server: one sealed key per device. The
+// client knows the concrete shape, the transport only checks that it is an
+// array, so the type stays open here.
+export type GroupCallEnvelopes = unknown[];
+
+export interface GroupCallKeyEvent {
+	callId: string;
+	version: number;
+	envelopes: GroupCallEnvelopes;
+}
+
 export interface Message {
 	id: string;
 	chatId: string;
@@ -145,6 +173,11 @@ export interface Message {
 	fromId: string;
 	fromNick: string;
 	text: string;
+	// System cards are messages too: the group-call card carries kind and the
+	// id of its call, and the transport embeds the current call view.
+	kind?: "text" | "group_call";
+	callId?: string;
+	groupCall?: GroupCall;
 	encrypted?: boolean;
 	encryptedPayload?: string;
 	// Set when the client could not decrypt this message (missing key,

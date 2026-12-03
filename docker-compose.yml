@@ -26,6 +26,36 @@ services:
       TZ: ${TZ:-Europe/Moscow}
       FASTCHAT_SMTP_PASSWORD: ${FASTCHAT_SMTP_PASSWORD:-}
       FASTCHAT_TURN_SECRET: ${FASTCHAT_TURN_SECRET:-}
+      # The same values that configure the livekit service, passed to the
+      # backend so its API secret stays in .env instead of a mounted file.
+      FASTCHAT_LIVEKIT_URL: ${LIVEKIT_URL:-}
+      FASTCHAT_LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
+      FASTCHAT_LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
     user: "1000:1000"
     restart: unless-stopped
     stop_grace_period: 30s
+
+  # Group-calls SFU. Media ports must be reachable directly; 7880 stays on the
+  # loopback interface and the TLS reverse proxy publishes it as
+  # wss://livekit.<domain>. The server config is the mounted file; only the
+  # API key/secret pair comes from .env, through LIVEKIT_KEYS. The profile keeps
+  # the SFU out of a plain `docker compose up` until the secret is set:
+  #   docker compose --profile livekit up -d
+  livekit:
+    profiles: ["livekit"]
+    image: livekit/livekit-server:${LIVEKIT_VERSION:-v1.13.11}
+    command: ["--config", "/etc/livekit/config.yaml"]
+    restart: unless-stopped
+    volumes:
+      - ./deploy/livekit/config.yaml:/etc/livekit/config.yaml:ro
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "7881:7881"
+      - "50000-60000:50000-60000/udp"
+    environment:
+      # LIVEKIT_KEYS is a YAML mapping, so the secret must not contain spaces,
+      # "#" or ": ". Starting this profile without LIVEKIT_API_SECRET makes
+      # LiveKit fail at boot with ErrKeysNotSet and restart until the secret is
+      # set. The fallback keeps `docker compose config` working for deployments
+      # that never enable the profile.
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-fastchat}: ${LIVEKIT_API_SECRET:-}"

@@ -85,6 +85,7 @@ keys и закрытием SSE).
 - [[mod-e2ee-crypto](pages/mod-e2ee-crypto.md)] — конверты, sender-binding, XChaCha20-контейнер сообщения.
 - [[mod-e2ee-keystore](pages/mod-e2ee-keystore.md)] — мета-ключи IDB, Web Locks, состояния бэкапа, локальный PIN.
 - [[mod-call-registry](pages/mod-call-registry.md)] — состояния, таймеры, кэпы сигналинга и тени федеративных звонков.
+- [[mod-group-calls](pages/mod-group-calls.md)] — E2EE групповые звонки на LiveKit: карточка, конверты ключа, webhook/reconcile и локальные группы.
 - [[flow-call-setup](pages/flow-call-setup.md)] — путь звонка: ringing, accept, ICE/TURN, завершение, федеративная ветка.
 - [[mod-sdk](pages/mod-sdk.md)] — официальные TypeScript/Python SDK для авторов ботов.
 - [[mod-build-deploy](pages/mod-build-deploy.md)] — сборка, CI-матрица, e2e, Docker, bare metal и production-конфиг.

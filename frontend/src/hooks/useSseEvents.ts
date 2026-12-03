@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- one handler owns the whole SSE contract; splitting it would scatter the event ordering. */
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useRef } from "react";
 import type { CallManager } from "../calls/callManager.ts";
@@ -14,9 +15,12 @@ import {
 	isLocalLockUnlocked,
 } from "../e2ee/keys.ts";
 import { decryptMessageContent } from "../e2ee/message.ts";
+import i18n from "../i18n.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type {
 	Chat,
+	GroupCall,
+	GroupCallKeyEvent,
 	Message,
 	ReactionSummary,
 	Thread,
@@ -35,6 +39,12 @@ interface UseSseEventsParams {
 	// callManager receives the signaling events of the call domain. It may be
 	// undefined when the calls are not available.
 	callManager?: CallManager;
+	// onGroupCallKey forwards a new E2EE key version to the in-memory key
+	// manager. It is optional: the key never reaches IndexedDB.
+	onGroupCallKey?: (payload: GroupCallKeyEvent) => void;
+	// onGroupCallUpdated lets the call hook follow participant counts and
+	// publish the next key when it becomes the rekey owner.
+	onGroupCallUpdated?: (call: GroupCall, event: string) => void;
 }
 
 // applyReadEvent marks a message as read by a reader. The readers are
@@ -112,6 +122,101 @@ async function applyChatPinEvent(data: {
 			: [data.messageId, ...current]
 		: current.filter((id) => id !== data.messageId);
 	await chatsRepo.upsert({ ...chat, pinnedMessageIds: ids });
+}
+
+// groupCallFromEvent normalizes the two payload shapes: started wraps the
+// call, updated/ended send the view directly.
+function groupCallFromEvent(data: unknown): GroupCall | null {
+	const payload = data as { call?: GroupCall } & Partial<GroupCall>;
+	const call = payload.call ?? (data as GroupCall | null);
+	if (
+		call === null ||
+		typeof call !== "object" ||
+		typeof call.id !== "string" ||
+		typeof call.chatId !== "string" ||
+		typeof call.status !== "string"
+	) {
+		return null;
+	}
+
+	return call;
+}
+
+// applyGroupCallEvent patches the chat badge and every card of the call. The
+// card message itself arrives through new_message; this only refreshes state.
+async function applyGroupCallEvent(
+	event: string,
+	data: unknown,
+	currentUserId: string | undefined,
+): Promise<boolean> {
+	if (!event.startsWith("group_call_") || event === "group_call_key") {
+		return false;
+	}
+
+	const call = groupCallFromEvent(data);
+	if (call === null) {
+		console.warn("ignored malformed group-call event", event);
+		return true;
+	}
+
+	const chat = await chatsRepo.getById(call.chatId);
+	if (chat !== undefined) {
+		await chatsRepo.upsert({
+			...chat,
+			activeGroupCall: call.status === "active" ? call : undefined,
+		});
+	}
+
+	// In-app notice without a ringtone: group calls are not "incoming", the
+	// member decides whether to join. The starter does not notify themself.
+	if (
+		event === "group_call_started" &&
+		call.startedBy !== currentUserId &&
+		chat !== undefined
+	) {
+		const starter =
+			chat.members.find((member) => member.id === call.startedBy)?.nick ??
+			call.startedBy;
+		notifications.show({
+			message: i18n.t("call.startedNotification", {
+				nick: starter,
+				chat: chat.name,
+			}),
+		});
+	}
+
+	const messages = await messagesRepo.getByChat(call.chatId);
+	for (const message of messages) {
+		if (message.kind !== "group_call" || message.callId !== call.id) continue;
+		const { status, ...stored } = message;
+		if (status === "deleted") continue;
+		await messagesRepo.upsert({ ...stored, status, groupCall: call });
+	}
+
+	notify();
+
+	return true;
+}
+
+// handleGroupCallSse keeps the group-call branches out of the main handler:
+// a key event goes straight to the in-memory manager, the rest patches state.
+async function handleGroupCallSse(
+	event: string,
+	data: unknown,
+	userId: string | undefined,
+	onKey: ((payload: GroupCallKeyEvent) => void) | undefined,
+	onUpdated: ((call: GroupCall, event: string) => void) | undefined,
+): Promise<boolean> {
+	if (event === "group_call_key") {
+		onKey?.(data as GroupCallKeyEvent);
+		return true;
+	}
+	if (!(await applyGroupCallEvent(event, data, userId))) return false;
+
+	const call = groupCallFromEvent(data);
+	if (call !== null) onUpdated?.(call, event);
+
+	return true;
 }
 
 // routeCallEvent hands a call event to the manager, if there is one.
@@ -325,6 +430,8 @@ export function useSseEvents({
 	onTokenExpiring,
 	onTokenExpired,
 	callManager,
+	onGroupCallKey,
+	onGroupCallUpdated,
 }: UseSseEventsParams) {
 	const tokenRef = useRef(token);
 	const userIdRef = useRef(userId);
@@ -371,6 +478,17 @@ export function useSseEvents({
 
 			if (isCallEvent(event)) {
 				routeCallEvent(callManager, event, data);
+				return;
+			}
+			if (
+				await handleGroupCallSse(
+					event,
+					data,
+					userIdRef.current,
+					onGroupCallKey,
+					onGroupCallUpdated,
+				)
+			) {
 				return;
 			}
 			if (event === "bot_callback_answer") {
@@ -493,6 +611,8 @@ export function useSseEvents({
 			onTokenExpired,
 			callManager,
 			updateAccountUser,
+			onGroupCallKey,
+			onGroupCallUpdated,
 		],
 	);
 

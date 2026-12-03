@@ -19,7 +19,7 @@ Go + React + SQLite.
 - **Federated like email.** Users are `nick:domain`. Your server talks to other servers through signed requests, so people on different instances can chat without an account on yours.
 - **Bots are first-class.** A long-polling Bot API, TypeScript and Python SDKs, and ready-made Hermes/DSH plugins.
 - **Works offline.** A PWA with IndexedDB, an outbox, background sync and Web Push.
-- **Calls included.** WebRTC audio/video with configurable STUN/TURN, including federated signalling.
+- **Calls included.** 1-1 WebRTC and E2EE group calls on a self-hosted LiveKit SFU, with configurable STUN/TURN and federated 1-1 signalling.
 - **Familiar where it matters.** Slack-style threads («Обсуждения»), GFM Markdown with copyable code blocks, forwarding, reactions and read receipts.
 
 ## Features
@@ -44,12 +44,12 @@ federation. The short version:
 | E2EE | Default for messages and files | Secret Chats only | No | Per-room; client-dependent | No for text |
 | Federation | Native | No | Slack Connect (cross-org, not open) | Native | No |
 | Bots | Bot API + TypeScript/Python SDKs | Large bot platform | Apps and marketplace | Appservices and widgets | Large bot platform |
-| Calls | 1-1 WebRTC; group calls planned | 1-1 + group video chats | Huddles + screen sharing | 1-1/group via Element Call | Voice channels + screen sharing |
+| Calls | 1-1 WebRTC + E2EE group calls (LiveKit) | 1-1 + group video chats | Huddles + screen sharing | 1-1/group via Element Call | Voice channels + screen sharing |
 | Native apps | PWA; mobile apps planned | All major platforms | All major platforms | Element on all major platforms | All major platforms |
 | Channels | Planned; groups today | Channels | Channels | Rooms and spaces | Servers and channels |
 | Scale model | Federation across instances; SQLite per instance | Central cloud | SaaS | Federation of homeservers | Central cloud |
 
-**Planned, not shipped:** group calls/SFU, native mobile apps and channels.
+**Planned, not shipped:** federated group calls, screen sharing/recording, native mobile apps and channels.
 The [full comparison](docs/COMPARISON.md) covers the details, the honest gaps and
 the storage/scaling caveats (SQLite single writer, no published load tests yet).
 
@@ -99,6 +99,7 @@ Both paths run the same binary and the same configuration model. Pick one:
 | Upgrade | `docker compose pull` | rebuild the binary |
 | TLS | Caddy on the host (or a container) | Caddy on the host |
 | TURN (optional) | `deploy/coturn` | `deploy/coturn` or native coturn |
+| Group calls (optional) | `deploy/livekit` profile | external LiveKit + `livekit` config |
 
 ### Docker
 
@@ -112,6 +113,21 @@ docker compose up -d --build
 The container listens on `127.0.0.1:8080`, keeps state in `./data`, and reads the configuration from `./config/docker.prod.yaml`; the Docker example already points the database, uploads and keys at `/data`. It runs as UID 1000, so `./data` must be writable by that user (`chown 1000:1000 data` if needed). Put a TLS reverse proxy in front of it; the image's default config is `config/docker.yaml`, which is only a starting point. If you mount an existing `prod.yaml`, update `server.trusted_proxies` for the Docker network; the bundled `config/docker.yaml` trusts the default bridge (`172.16.0.0/12`). Back up `./data` with `sqlite3 .backup` (or stop the container) instead of copying a live WAL database. Published multi-arch images live at `ghcr.io/i-panov/fast_chat`.
 
 For calls behind a symmetric NAT, start the optional coturn from [`deploy/coturn`](deploy/coturn/README.md) and configure `ice.turn` with the same secret as `FASTCHAT_TURN_SECRET`.
+
+Group calls need the optional LiveKit SFU. The compose service sits behind the
+`livekit` profile, so the default stack does not start it:
+
+```bash
+# .env: LIVEKIT_API_KEY, LIVEKIT_API_SECRET (32+ random hex chars), LIVEKIT_URL=wss://livekit.example.com
+docker compose --profile livekit up -d
+```
+
+`deploy/livekit/config.yaml` is mounted read-only and is the source of truth for
+the room cap/timeouts and the webhook; it must be reachable at
+`LIVEKIT_URL` over TLS in production. Set `FASTCHAT_LIVEKIT_ENABLED=true` (or
+`livekit.enabled: true` in the config) and keep `livekit.enabled: false` until
+the SFU and its certificate work. See [`deploy/livekit/README.md`](deploy/livekit/README.md)
+for ports, firewall/NAT and the manual checklist.
 
 ### Bare metal
 
@@ -180,7 +196,7 @@ Two servers can serve one conversation without either client trusting the other 
 
 Fast Chat is **pre-1.0**. The core is in production on a self-hosted instance, but APIs, storage details and the federation protocol may still change.
 
-Next: public English documentation, release packaging, and a stable federation compatibility policy. Longer term: native mobile apps, group calls/SFU, channels and load testing.
+Next: public English documentation, release packaging, and a stable federation compatibility policy. Longer term: native mobile apps, federated group calls, screen sharing/recording, channels and load testing.
 
 ## Contributing
 

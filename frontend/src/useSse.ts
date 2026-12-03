@@ -173,6 +173,10 @@ export function useSse(token: string, onEvent: EventHandler) {
 				"call_accepted",
 				"call_ended",
 				"call_ice",
+				"group_call_started",
+				"group_call_updated",
+				"group_call_ended",
+				"group_call_key",
 				"token_expiring",
 				"token_expired",
 			];

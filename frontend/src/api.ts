@@ -9,6 +9,8 @@ import type {
 	CreateChatOptions,
 	EditMessageOptions,
 	FileInfo,
+	GroupCall,
+	GroupCallEnvelopes,
 	ICEConfig,
 	Message,
 	ReactionSummary,
@@ -713,6 +715,46 @@ export function sendCallIce(
 
 export function getCurrentCall(token: string) {
 	return request<CallInfo>("/api/calls/current", token);
+}
+
+// --- Group calls ----------------------------------------------------------
+
+export function joinGroupCall(token: string, chatId: string) {
+	return request<{ call: GroupCall; token: string; livekitUrl: string }>(
+		`/api/chats/${chatId}/group-call/join`,
+		token,
+		{ method: "POST" },
+	);
+}
+
+export function getChatGroupCall(token: string, chatId: string) {
+	return request<{ call?: GroupCall }>(
+		`/api/chats/${chatId}/group-call`,
+		token,
+	);
+}
+
+export function getGroupCall(token: string, callId: string) {
+	return request<{ call: GroupCall }>(`/api/group-calls/${callId}`, token);
+}
+
+export function putGroupCallKey(
+	token: string,
+	callId: string,
+	version: number,
+	envelopes: GroupCallEnvelopes,
+) {
+	return request<{ status: string }>(`/api/group-calls/${callId}/key`, token, {
+		method: "PUT",
+		body: JSON.stringify({ version, envelopes }),
+	});
+}
+
+export function getGroupCallKey(token: string, callId: string) {
+	return request<{ version: number; envelopes: GroupCallEnvelopes }>(
+		`/api/group-calls/${callId}/key`,
+		token,
+	);
 }
 
 export function getIceServers(token: string) {
