@@ -9,7 +9,7 @@ vi.mock("../api.ts", () => ({
 	getMessages: vi.fn(),
 }));
 
-vi.mock("../useAuth.tsx", () => ({
+vi.mock("./useAuth.tsx", () => ({
 	useAuth: () => ({
 		activeAccount: {
 			user: { id: "alice:test", nick: "alice" },

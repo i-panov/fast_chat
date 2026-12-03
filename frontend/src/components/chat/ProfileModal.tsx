@@ -18,8 +18,8 @@ import {
 	uploadFile,
 	uploadUserAvatar,
 } from "../../api.ts";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import { useFileUrl } from "../../hooks/useFileUrl.ts";
-import { useAuth } from "../../useAuth.tsx";
 import { emitNotification } from "../../utils/notify.ts";
 
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
@@ -238,7 +238,6 @@ export function ProfileModal({ open, onClose, token, user }: Props) {
 					<Stack gap="xs">
 						<TextInput
 							label={t("profile.displayName")}
-							placeholder={t("profile.displayNamePlaceholder")}
 							description={t("profile.displayNameHint")}
 							value={displayNameValue}
 							disabled={busy !== null}

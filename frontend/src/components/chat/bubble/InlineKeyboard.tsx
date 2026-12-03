@@ -3,11 +3,11 @@ import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { pressBotCallback } from "../../../api.ts";
+import { useAuth } from "../../../hooks/useAuth.tsx";
 import type {
 	InlineKeyboardButton,
 	InlineKeyboardMarkup,
 } from "../../../types/api.ts";
-import { useAuth } from "../../../useAuth.tsx";
 
 interface Props {
 	chatId: string;

@@ -5,6 +5,8 @@ import { CheckCircle2, Circle } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { useMessageSelection } from "../../context/MessageSelectionContext.tsx";
 import type { FileKey } from "../../e2ee/file-crypto.ts";
+import { copyImageToClipboard } from "../../files/clipboardImage.ts";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import { useFileUrl } from "../../hooks/useFileUrl.ts";
 import { getCurrentLocale } from "../../i18n.ts";
 import type {
@@ -15,8 +17,6 @@ import type {
 	ReactionSummary,
 	ReplyToInfo,
 } from "../../types/api.ts";
-import { useAuth } from "../../useAuth.tsx";
-import { copyImageToClipboard } from "../../utils/clipboardImage.ts";
 import { InlineKeyboard } from "./bubble/InlineKeyboard.tsx";
 import { MessageAttachments } from "./bubble/MessageAttachments.tsx";
 import { MessageAuthor } from "./bubble/MessageAuthor.tsx";

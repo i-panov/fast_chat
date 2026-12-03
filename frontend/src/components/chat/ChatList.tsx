@@ -16,7 +16,6 @@ import {
 	type LucideIcon,
 	MapPin,
 	Mic,
-	Phone,
 	Pin,
 	Star,
 	Trash2,
@@ -43,11 +42,11 @@ import {
 	isLocalLockUnlocked,
 } from "../../e2ee/keys.ts";
 import { decryptMessage } from "../../e2ee/message.ts";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import { useFileUrl } from "../../hooks/useFileUrl.ts";
 import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
 import { getCurrentLocale } from "../../i18n.ts";
 import type { Chat, ChatLastMessageKind } from "../../types/api.ts";
-import { useAuth } from "../../useAuth.tsx";
 import { chatTitle, compareChats, formatChatTime } from "../../utils/chat.ts";
 import { emitNotification } from "../../utils/notify.ts";
 
@@ -390,7 +389,6 @@ function ChatCallBadge({ call }: { call: Chat["activeGroupCall"] }) {
 			size="xs"
 			variant="light"
 			color="green"
-			leftSection={<Phone size={10} />}
 			data-testid="chat-call-badge"
 			style={{ flexShrink: 0 }}
 		>

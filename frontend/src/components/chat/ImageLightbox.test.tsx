@@ -6,8 +6,8 @@ import {
 	type FileKey,
 	generateFileKey,
 } from "../../e2ee/file-crypto.ts";
+import { AuthProvider } from "../../hooks/useAuth.tsx";
 import type { FileInfo } from "../../types/api.ts";
-import { AuthProvider } from "../../useAuth.tsx";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 
 const LOAD_FAILED = /Failed to load image|media\.loadImageFailed/;

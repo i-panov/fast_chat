@@ -14,16 +14,19 @@ import {
 	logoutAllSessions,
 	refreshToken,
 	revokeSession,
-} from "./api.ts";
-import { setActiveAccountKey, setActiveAccountKeySilently } from "./db/init.ts";
-import { notify } from "./db/notify.ts";
-import { clearLocalKeys, lockLocalKeys } from "./e2ee/keys.ts";
-import { useSessionRefresh } from "./hooks/useSessionRefresh.ts";
-import { getRouter } from "./router.tsx";
+} from "../api.ts";
+import { clearAccountSwitchState, deleteAccountDB } from "../clearAllData.ts";
 import {
 	clearBackgroundSession,
 	setBackgroundSession,
-} from "./sync/backgroundSession.ts";
+} from "../db/backgroundSession.ts";
+import {
+	setActiveAccountKey,
+	setActiveAccountKeySilently,
+} from "../db/init.ts";
+import { notify } from "../db/notify.ts";
+import { clearLocalKeys, lockLocalKeys } from "../e2ee/keys.ts";
+import { getRouter } from "../router.tsx";
 import {
 	ACCOUNTS_KEY,
 	readAccounts,
@@ -37,21 +40,18 @@ import {
 	writeAccounts,
 	writeActiveToken,
 	writeLastActiveToken,
-} from "./utils/activeToken.ts";
+} from "../utils/activeToken.ts";
 import {
 	broadcastTokenRotation,
 	onTokenRotation,
-} from "./utils/authChannel.ts";
+} from "../utils/authChannel.ts";
 import {
 	onUnauthorized,
 	registerTokenReplacement,
 	replacementToken,
-} from "./utils/authEvents.ts";
-import {
-	clearAccountSwitchState,
-	deleteAccountDB,
-} from "./utils/clearAllData.ts";
-import { getDeviceId, getDeviceName } from "./utils/device.ts";
+} from "../utils/authEvents.ts";
+import { getDeviceId, getDeviceName } from "../utils/device.ts";
+import { useSessionRefresh } from "./useSessionRefresh.ts";
 
 type StoredUserPatch = Pick<StoredUser, "id"> & Partial<Omit<StoredUser, "id">>;
 

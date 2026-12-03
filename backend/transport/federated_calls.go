@@ -160,25 +160,20 @@ func federatedCallSender(svc *service.Service, callID, server string) (string, e
 		return "", &statusError{ErrorMessage: msgRemoteServerMismatch, code: http.StatusForbidden}
 	}
 
-	mgr := svc.CallManager()
-	if mgr == nil {
-		return "", nil
-	}
-
-	if shadow, ok := mgr.GetFederated(callID); ok {
-		if shadow.Owner != server {
+	if owner, callerID, ok := svc.FederatedCallOwner(callID); ok {
+		if owner != server {
 			return "", &statusError{ErrorMessage: msgRemoteServerMismatch, code: http.StatusForbidden}
 		}
 
-		return shadow.CallerID, nil
+		return callerID, nil
 	}
 
-	if call, ok := mgr.Get(callID); ok {
-		if !service.UserIDBelongsToServer(call.CallerID, server) && !service.UserIDBelongsToServer(call.CalleeID, server) {
+	if callerID, calleeID, ok := svc.CallParticipants(callID); ok {
+		if !service.UserIDBelongsToServer(callerID, server) && !service.UserIDBelongsToServer(calleeID, server) {
 			return "", &statusError{ErrorMessage: msgRemoteServerMismatch, code: http.StatusForbidden}
 		}
 
-		return call.CalleeID, nil
+		return calleeID, nil
 	}
 
 	return "", nil

@@ -53,7 +53,7 @@ vi.mock("../sync/syncEngine.ts", () => ({
 	scheduleSync: vi.fn(),
 }));
 
-vi.mock("../useAuth", () => ({
+vi.mock("./useAuth", () => ({
 	useAuth: () => ({
 		activeAccount: {
 			user: { id: "alice:test", nick: "alice" },

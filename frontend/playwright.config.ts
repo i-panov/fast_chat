@@ -79,6 +79,10 @@ export default defineConfig({
 				FASTCHAT_VERIFY_CODE_LIMIT: "1000",
 				FASTCHAT_REGISTER_LIMIT: "1000",
 				FASTCHAT_GENERAL_RATE_LIMIT: "10000",
+				// Match the production TTL: a 24h token is inside the
+				// three-day refresh window, so every test page would rotate
+				// its token on open and race the key/sync setup.
+				FASTCHAT_TOKEN_EXPIRY: "168h",
 			},
 		},
 		{

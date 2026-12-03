@@ -1,6 +1,6 @@
 import sodium from "libsodium-wrappers";
 
-import type { FileKey } from "./file-crypto.ts";
+import type { FileKey } from "../types/api.ts";
 
 function stripBase64Padding(value: string): string {
 	// Linear instead of /=+$/: the regex is flagged for polynomial

@@ -6,7 +6,7 @@ import { outboxRepo } from "../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import { extractRetryAfterMs } from "../sync/outboxProcessor.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
-import { useAuth } from "../useAuth.tsx";
+import { useAuth } from "./useAuth.tsx";
 
 const DEBOUNCE_MS = 300;
 const CLIENT_ERROR_RE = /http 4\d\d/i;

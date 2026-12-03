@@ -69,7 +69,7 @@ vi.mock("../api.ts", () => ({
 	deleteKeyBackup: vi.fn(),
 }));
 
-vi.mock("../useAuth.tsx", () => ({
+vi.mock("./useAuth.tsx", () => ({
 	useAuth: () => ({
 		activeAccount: {
 			user: { id: "alice:test", nick: "alice" },

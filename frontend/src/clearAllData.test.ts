@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { LANGUAGE_PREFERENCE_KEY } from "../languagePreference.ts";
 import { clearAllData } from "./clearAllData.ts";
+import { LANGUAGE_PREFERENCE_KEY } from "./languagePreference.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("./api.ts", () => ({
 	revokeSession: vi.fn(() => Promise.resolve()),
 }));
 
-const { revokeSession } = await import("../api.ts");
+const { revokeSession } = await import("./api.ts");
 
 beforeEach(() => {
 	localStorage.clear();

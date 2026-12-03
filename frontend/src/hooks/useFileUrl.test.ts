@@ -1,6 +1,6 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { clearFileCache } from "../utils/fileCache.ts";
+import { clearFileCache } from "../e2ee/fileCache.ts";
 import { useFileUrl } from "./useFileUrl.ts";
 
 let urlCounter = 0;

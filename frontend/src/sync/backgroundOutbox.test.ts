@@ -8,16 +8,16 @@ import {
 	vi,
 } from "vitest";
 import { sendMessage } from "../api.ts";
+import {
+	clearBackgroundSession,
+	readBackgroundSession,
+	setBackgroundSession,
+} from "../db/backgroundSession.ts";
 import { setActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import type { OutboxOpSend } from "../db/schema.ts";
 import { runBackgroundOutbox } from "./backgroundOutbox.ts";
-import {
-	clearBackgroundSession,
-	readBackgroundSession,
-	setBackgroundSession,
-} from "./backgroundSession.ts";
 
 vi.mock("../api.ts", () => ({
 	sendMessage: vi.fn(),

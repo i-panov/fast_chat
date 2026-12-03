@@ -8,7 +8,6 @@ import {
 } from "../api.ts";
 import { getActiveAccountKey, getDBFor } from "../db/init.ts";
 import { metaRepo } from "../db/metaRepo.ts";
-import { clearDecryptedFileCache } from "../utils/fileCache.ts";
 import type { IdentityRotation, KeyHistoryEntry } from "./backup.ts";
 import {
 	type BackupData,
@@ -27,6 +26,7 @@ import {
 	samePublicKey,
 	signSenderBinding,
 } from "./crypto.ts";
+import { clearDecryptedFileCache } from "./fileCache.ts";
 
 export const PRIVATE_KEY_META = "e2ee.privateKey";
 export const PUBLIC_KEY_META = "e2ee.publicKey";
@@ -498,13 +498,19 @@ export function ensureIdentityKeys(
 			throw new LocalLockRequiredError();
 		}
 		const existing = await getIdentityKeyPair(scope);
-		if (existing !== null) return existing;
+		if (existing !== null) {
+			clearPendingIdentityReplacement(scope);
+			return existing;
+		}
 
 		return withIdentityLock(scope, async () => {
 			const epoch = lockEpoch(scope);
 			identityCacheByAccount.delete(scope);
 			const raced = await getIdentityKeyPair(scope);
-			if (raced !== null) return raced;
+			if (raced !== null) {
+				clearPendingIdentityReplacement(scope);
+				return raced;
+			}
 			if (accountScope() !== scope) throw new Error(ACCOUNT_CHANGED);
 			const generated = await generateIdentityKeyPair();
 			if (accountScope() !== scope) throw new Error(ACCOUNT_CHANGED);
@@ -536,6 +542,7 @@ async function storeIdentityKeyPair(
 	// The server needs the identity half too; force the next upload to carry it.
 	await metaRepo.setNoNotifyFor(scope, PUBLIC_KEY_UPLOADED_META, false);
 	identityCacheByAccount.set(scope, kp);
+	clearPendingIdentityReplacement(scope);
 }
 
 // --- Server key backup (recovery) ---------------------------------------
@@ -614,47 +621,101 @@ export function onRecoveryNeeded(fn: (token: string) => void): () => void {
 	return () => window.removeEventListener(RECOVERY_NEEDED_EVENT, handler);
 }
 
-function emitNewKeyConfirmation(token: string) {
+// The confirmation can be requested before the modal mounts (the key check
+// runs from a hook, the modal subscribes from the render tree). Keep the last
+// request so a late subscriber still sees it instead of losing the prompt.
+interface KeyConfirmation {
+	token: string;
+	scope: string;
+}
+
+let pendingNewKey: KeyConfirmation | null = null;
+let pendingIdentityReplacement: KeyConfirmation | null = null;
+
+function emitNewKeyConfirmation(token: string, scope: string) {
+	pendingNewKey = { token, scope };
 	window.dispatchEvent(
-		new CustomEvent<string>(NEW_KEY_EVENT, { detail: token }),
+		new CustomEvent<KeyConfirmation>(NEW_KEY_EVENT, { detail: pendingNewKey }),
 	);
 }
 
 export function onNewKeyConfirmationNeeded(
-	fn: (token: string) => void,
+	fn: (token: string, scope?: string) => void,
 ): () => void {
 	const handler = (e: Event) => {
-		fn((e as CustomEvent<string>).detail);
+		const detail = (e as CustomEvent<KeyConfirmation>).detail;
+		fn(detail.token, detail.scope);
 	};
 	window.addEventListener(NEW_KEY_EVENT, handler);
+	if (pendingNewKey !== null) fn(pendingNewKey.token, pendingNewKey.scope);
+
 	return () => window.removeEventListener(NEW_KEY_EVENT, handler);
+}
+
+function clearPendingNewKey(scope: string): void {
+	if (pendingNewKey !== null && pendingNewKey.scope === scope) {
+		pendingNewKey = null;
+	}
+}
+
+function clearPendingIdentityReplacement(scope: string): void {
+	if (
+		pendingIdentityReplacement !== null &&
+		pendingIdentityReplacement.scope === scope
+	) {
+		pendingIdentityReplacement = null;
+	}
+}
+
+// clearPendingKeyConfirmations drops replayable prompts and their tokens.
+// With no scope it clears the currently shown modal's prompt.
+export function clearPendingKeyConfirmations(scope?: string): void {
+	if (scope === undefined) {
+		pendingNewKey = null;
+		pendingIdentityReplacement = null;
+		return;
+	}
+	clearPendingNewKey(scope);
+	clearPendingIdentityReplacement(scope);
 }
 
 // confirmNewKey records the user's explicit choice for the active account.
 // The next ensureAccountKeys call may generate the pair.
 export function confirmNewKey() {
-	confirmedNewKey.add(accountScope());
+	const scope = accountScope();
+	confirmedNewKey.add(scope);
+	clearPendingNewKey(scope);
 }
 
 // confirmIdentityReplacement records a second, explicit confirmation for the
 // destructive case where a new key also replaces the published identity.
 export function confirmIdentityReplacement() {
-	confirmedIdentityReplacement.add(accountScope());
+	const scope = accountScope();
+	confirmedIdentityReplacement.add(scope);
+	clearPendingIdentityReplacement(scope);
 }
 
 export function onIdentityReplacementNeeded(
-	fn: (token: string) => void,
+	fn: (token: string, scope?: string) => void,
 ): () => void {
 	const handler = (e: Event) => {
-		fn((e as CustomEvent<string>).detail);
+		const detail = (e as CustomEvent<KeyConfirmation>).detail;
+		fn(detail.token, detail.scope);
 	};
 	window.addEventListener(IDENTITY_REPLACEMENT_EVENT, handler);
+	if (pendingIdentityReplacement !== null) {
+		fn(pendingIdentityReplacement.token, pendingIdentityReplacement.scope);
+	}
+
 	return () => window.removeEventListener(IDENTITY_REPLACEMENT_EVENT, handler);
 }
 
-function emitIdentityReplacementNeeded(token: string) {
+function emitIdentityReplacementNeeded(token: string, scope: string) {
+	pendingIdentityReplacement = { token, scope };
 	window.dispatchEvent(
-		new CustomEvent<string>(IDENTITY_REPLACEMENT_EVENT, { detail: token }),
+		new CustomEvent<KeyConfirmation>(IDENTITY_REPLACEMENT_EVENT, {
+			detail: pendingIdentityReplacement,
+		}),
 	);
 }
 
@@ -1570,6 +1631,7 @@ export function ensureAccountKeys(token: string | undefined): Promise<KeyPair> {
 				if (token !== undefined) {
 					await uploadPublicKeyIfNeeded(scope, token);
 				}
+				clearPendingKeyConfirmations(scope);
 				return existing;
 			}
 
@@ -1620,7 +1682,7 @@ export function ensureAccountKeys(token: string | undefined): Promise<KeyPair> {
 			// confirm, because old messages addressed to the account key (or
 			// to another device) will stay unreadable here.
 			if (!confirmedNewKey.has(scope)) {
-				emitNewKeyConfirmation(token);
+				emitNewKeyConfirmation(token, scope);
 				throw new NewKeyConfirmationRequiredError();
 			}
 
@@ -1633,7 +1695,7 @@ export function ensureAccountKeys(token: string | undefined): Promise<KeyPair> {
 				(await getIdentityKeyPair(scope)) === null &&
 				!confirmedIdentityReplacement.has(scope)
 			) {
-				emitIdentityReplacementNeeded(token);
+				emitIdentityReplacementNeeded(token, scope);
 				throw new IdentityReplacementRequiredError();
 			}
 			confirmedIdentityReplacement.delete(scope);
@@ -1683,6 +1745,7 @@ export function ensureAccountKeys(token: string | undefined): Promise<KeyPair> {
 				await uploadPublicKeyIfNeeded(scope, token);
 				return generated;
 			});
+			clearPendingKeyConfirmations(scope);
 			return kp;
 		} finally {
 			if (inFlightIdByAccount.get(scope) === flightId) {
@@ -1880,6 +1943,7 @@ async function clearLocalKeysLocked(
 	confirmedNewKey.delete(scope);
 	confirmedIdentityReplacement.delete(scope);
 	discardingRecovery.delete(scope);
+	clearPendingKeyConfirmations(scope);
 	const db = await getDBFor(scope);
 	const wipe = Promise.all([
 		db.delete("meta", PUBLIC_KEY_META),

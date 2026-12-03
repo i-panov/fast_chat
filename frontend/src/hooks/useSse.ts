@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { sseAuth } from "./api.ts";
+import { sseAuth } from "../api.ts";
 
 type EventHandler = (event: string, data: unknown) => void | Promise<void>;
 

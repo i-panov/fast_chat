@@ -1,6 +1,5 @@
 import { getKeyBackup, setKeyBackup } from "../api.ts";
 import { metaRepo } from "../db/metaRepo.ts";
-import { clearDecryptedFileCache } from "../utils/fileCache.ts";
 import {
 	decodeServerBackup,
 	decryptBackupData,
@@ -9,6 +8,7 @@ import {
 	encryptBackupData,
 } from "./backup.ts";
 import { samePublicKey } from "./crypto.ts";
+import { clearDecryptedFileCache } from "./fileCache.ts";
 
 import {
 	assertLocalKeyMatchesServer,

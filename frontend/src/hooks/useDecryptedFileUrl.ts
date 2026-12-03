@@ -3,18 +3,18 @@ import { getActiveAccountKey } from "../db/init.ts";
 import type { FileKey } from "../e2ee/file-crypto.ts";
 import { decryptFileStream } from "../e2ee/file-crypto.ts";
 import {
+	cacheDecryptedFile,
+	decryptedCacheKey,
+	getCachedDecryptedFile,
+	removeCachedDecryptedFile,
+} from "../e2ee/fileCache.ts";
+import {
 	getLockEpoch,
 	isLocalLockConfigured,
 	isLocalLockUnlocked,
 } from "../e2ee/keys.ts";
 import type { FileInfo } from "../types/api.ts";
 import { registerBlobUrl, releaseBlobUrl } from "../utils/blobUrlRefs.ts";
-import {
-	cacheDecryptedFile,
-	decryptedCacheKey,
-	getCachedDecryptedFile,
-	removeCachedDecryptedFile,
-} from "../utils/fileCache.ts";
 import { useFileUrl } from "./useFileUrl.ts";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
 

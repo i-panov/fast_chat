@@ -268,7 +268,7 @@ func TestHangupAcceptsOnlyPeerLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stored, ok := s.CallManager().Get(call.ID)
+	stored, ok := s.calls.Get(call.ID)
 	if !ok {
 		t.Fatal("the call is gone")
 	}
@@ -293,7 +293,7 @@ func TestHangupKeepsPeerLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stored, _ := s.CallManager().Get(call.ID)
+	stored, _ := s.calls.Get(call.ID)
 	if stored.Reason != calls.ReasonPeerLeft {
 		t.Fatalf("reason = %q, want %q", stored.Reason, calls.ReasonPeerLeft)
 	}

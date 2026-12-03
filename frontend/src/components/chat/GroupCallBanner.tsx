@@ -1,8 +1,8 @@
 import { Alert, Badge, Button, Group, Paper, Text } from "@mantine/core";
 import { Phone, PhoneOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { UseGroupCallResult } from "../../hooks/useGroupCall.ts";
 import type { GroupCall } from "../../types/api.ts";
+import type { UseGroupCallResult } from "../../types/groupCall.ts";
 
 interface Props {
 	state: UseGroupCallResult;
@@ -72,7 +72,6 @@ export function GroupCallBanner({
 		<Paper p="xs" withBorder radius={0}>
 			<Group justify="space-between" wrap="nowrap" gap="sm">
 				<Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-					<Phone size={16} />
 					<Text size="sm" fw={500} truncate>
 						{t("call.inProgress")}
 					</Text>

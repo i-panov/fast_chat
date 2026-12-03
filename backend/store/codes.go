@@ -42,6 +42,37 @@ func NewCodeStore() *CodeStore {
 	}
 }
 
+// Code verification lives behind Store so callers do not hold the in-memory
+// map directly. The CodeStore stays an implementation detail of the store.
+
+func (s *Store) StoreCode(email, code string, ttl time.Duration) {
+	s.codes.StoreCode(email, code, ttl)
+}
+
+func (s *Store) VerifyCode(email, code string) bool {
+	return s.codes.VerifyCode(email, code)
+}
+
+func (s *Store) CreateSetupToken(email string, ttl time.Duration) string {
+	return s.codes.CreateSetupToken(email, ttl)
+}
+
+func (s *Store) CreateSetupTokenE(email string, ttl time.Duration) (string, error) {
+	return s.codes.CreateSetupTokenE(email, ttl)
+}
+
+func (s *Store) PeekSetupToken(token string) (string, bool) {
+	return s.codes.PeekSetupToken(token)
+}
+
+func (s *Store) VerifySetupToken(token string) (string, bool) {
+	return s.codes.VerifySetupToken(token)
+}
+
+func (s *Store) StartCodeCleanup(ctx context.Context, interval time.Duration) {
+	s.codes.StartCleanup(ctx, interval)
+}
+
 func (s *CodeStore) StoreCode(email, code string, ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

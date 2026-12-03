@@ -9,7 +9,7 @@ import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import { threadsRepo } from "../db/threadsRepo.ts";
 import type { Chat, Message } from "../types/api.ts";
 
-vi.mock("../useSse.ts", () => ({
+vi.mock("./useSse.ts", () => ({
 	useSse: vi.fn(),
 }));
 
@@ -20,7 +20,7 @@ vi.mock("../sync/syncEngine.ts", () => ({
 // A rename of the active account has to reach the stored account too; the
 // rest of the auth context is not touched by the event handler.
 const updateAccountUser = vi.fn();
-vi.mock("../useAuth.tsx", () => ({
+vi.mock("./useAuth.tsx", () => ({
 	useAuth: () => ({ updateAccountUser }),
 }));
 
@@ -35,7 +35,7 @@ vi.mock("../e2ee/keys.ts", async (importOriginal) => {
 	};
 });
 
-const { useSse } = await import("../useSse.ts");
+const { useSse } = await import("./useSse.ts");
 const { scheduleSync } = await import("../sync/syncEngine.ts");
 const { hasLocalLock, isLocalLockUnlocked } = await import("../e2ee/keys.ts");
 const { useSseEvents } = await import("./useSseEvents.ts");

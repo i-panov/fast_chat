@@ -1045,7 +1045,10 @@ export function ChatPage() {
 				gap={0}
 				style={{ minHeight: 0, overflow: "hidden" }}
 			>
-				<MultiDeviceKeyModal activeToken={s.activeAccount?.token ?? null} />
+				<MultiDeviceKeyModal
+					activeToken={s.activeAccount?.token ?? null}
+					activeScope={s.user.id}
+				/>
 				<MessageSearchModal
 					open={messageSearchOpen}
 					onClose={() => setMessageSearchOpen(false)}

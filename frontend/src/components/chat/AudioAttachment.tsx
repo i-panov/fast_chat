@@ -3,10 +3,10 @@ import { FileAudio } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { FileKey } from "../../e2ee/file-crypto.ts";
 import { useAudioWaveform } from "../../hooks/useAudioWaveform.ts";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import { useDecryptedFileUrl } from "../../hooks/useDecryptedFileUrl.ts";
 import type { FileInfo } from "../../types/api.ts";
 import { useAudioPlayer } from "../../useAudioPlayer.tsx";
-import { useAuth } from "../../useAuth.tsx";
 import { BORDER_RADIUS_SM } from "../../utils/constants.ts";
 
 const VOICE_NAME_RE = /^voice-(\d+)s\./;

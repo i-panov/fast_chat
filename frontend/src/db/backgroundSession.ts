@@ -1,5 +1,5 @@
 import { type DBSchema, type IDBPDatabase, openDB } from "idb";
-import { DB_NAME } from "../db/schema.ts";
+import { DB_NAME } from "./schema.ts";
 
 // The Service Worker cannot read localStorage, where the application keeps
 // the session, so the active token is mirrored into IndexedDB for the

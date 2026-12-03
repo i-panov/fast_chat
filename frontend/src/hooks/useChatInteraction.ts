@@ -18,8 +18,8 @@ import {
 } from "../sync/syncEngine.ts";
 import type { Message, PendingFile, TypingPayload } from "../types/api.ts";
 import type { ChatPageState } from "../types/chat.ts";
-import { useAuth } from "../useAuth";
 import { emitNotification } from "../utils/notify.ts";
+import { useAuth } from "./useAuth";
 import { useCall } from "./useCall.ts";
 import { useChatList } from "./useChatList";
 import { useChatSubmit } from "./useChatSubmit";

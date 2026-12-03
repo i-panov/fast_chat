@@ -1,5 +1,5 @@
 import { type IDBPDatabase, openDB } from "idb";
-import { closeBackgroundSessionDB } from "../sync/backgroundSession.ts";
+import { closeBackgroundSessionDB } from "./backgroundSession.ts";
 import { notify } from "./notify.ts";
 import { DB_NAME, DB_VERSION, type FCSchema } from "./schema.ts";
 

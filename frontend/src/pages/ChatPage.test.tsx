@@ -13,9 +13,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { setActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
+import { AuthProvider } from "../hooks/useAuth.tsx";
 import i18n from "../i18n.ts";
 import type { Chat } from "../types/api.ts";
-import { AuthProvider } from "../useAuth.tsx";
 import { ChatPage } from "./ChatPage.tsx";
 
 const navigate = vi.hoisted(() => vi.fn());
@@ -86,7 +86,7 @@ vi.mock("../api.ts", async (importOriginal) => {
 	};
 });
 
-vi.mock("../useSse.ts", () => ({
+vi.mock("../hooks/useSse.ts", () => ({
 	useSse: vi.fn(),
 }));
 
@@ -129,7 +129,7 @@ vi.mock("../components/chat/AudioPlayerBar.tsx", () => ({
 	AudioPlayerBar: () => null,
 }));
 
-const { useSse } = await import("../useSse.ts");
+const { useSse } = await import("../hooks/useSse.ts");
 const { refreshToken } = await import("../api.ts");
 const { retryFailedOps, setTokenProvider } = await import(
 	"../sync/syncEngine.ts"
@@ -401,9 +401,6 @@ describe("chat page", () => {
 		});
 		expect(header.textContent).toContain(i18n.t("chat.botBadge"));
 		expect(header.textContent).not.toContain("@root_bot");
-		expect(
-			within(header as HTMLElement).queryByText(i18n.t("chat.botStatus")),
-		).toBeNull();
 		expect(
 			within(header as HTMLElement).getByTestId("chat-lock-open"),
 		).toBeTruthy();

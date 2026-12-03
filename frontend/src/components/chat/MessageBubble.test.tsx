@@ -5,7 +5,7 @@ import {
 	type MessageSelection,
 	MessageSelectionProvider,
 } from "../../context/MessageSelectionContext.tsx";
-import { AuthProvider } from "../../useAuth.tsx";
+import { AuthProvider } from "../../hooks/useAuth.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 
 vi.mock("react-i18next", () => ({
@@ -17,7 +17,7 @@ vi.mock("../../i18n.ts", () => ({
 	getCurrentLocale: () => "en-US",
 }));
 
-vi.mock("../../useAuth.tsx", () => ({
+vi.mock("../../hooks/useAuth.tsx", () => ({
 	AuthProvider: ({ children }: { children: React.ReactNode }) => (
 		<>{children}</>
 	),

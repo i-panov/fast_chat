@@ -23,9 +23,9 @@ import {
 import type React from "react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import { useFileUrl } from "../../hooks/useFileUrl.ts";
 import type { FileInfo, Location, PendingFile } from "../../types/api.ts";
-import { useAuth } from "../../useAuth.tsx";
 import { ExistingFilePreview } from "./input/ExistingFilePreview.tsx";
 import { LocationPreview } from "./input/LocationPreview.tsx";
 import { PendingFilePreview } from "./input/PendingFilePreview.tsx";

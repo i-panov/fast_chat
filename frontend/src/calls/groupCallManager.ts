@@ -9,6 +9,7 @@ import {
 	RoomEvent,
 	Track,
 } from "livekit-client";
+import type { MediaWarning } from "../types/groupCall.ts";
 
 export type GroupCallPhase =
 	| "idle"
@@ -16,8 +17,6 @@ export type GroupCallPhase =
 	| "connected"
 	| "reconnecting"
 	| "disconnected";
-
-export type MediaWarning = "microphone" | "camera" | "both" | null;
 
 export interface GroupCallMediaState {
 	micEnabled: boolean;

@@ -3,6 +3,7 @@ import { notifications } from "@mantine/notifications";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { E2EBackupError } from "../../e2ee/backup.ts";
+import { clearDecryptedFileCache } from "../../e2ee/fileCache.ts";
 import {
 	getAccountScope,
 	getServerBackupState,
@@ -38,7 +39,6 @@ import {
 	PasskeyPrfUnsupportedError,
 	unlockWithPasskey,
 } from "../../e2ee/passkeyLock.ts";
-import { clearDecryptedFileCache } from "../../utils/fileCache.ts";
 
 // LocalLockModal keeps the master key out of the running session until the
 // user enters the PIN. Auto-lock clears the in-memory copy again.

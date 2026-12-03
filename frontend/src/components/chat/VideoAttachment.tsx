@@ -3,13 +3,13 @@ import { Button, Loader, Text } from "@mantine/core";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { FileKey } from "../../e2ee/file-crypto.ts";
+import { isFileCached, saveFileOffline } from "../../e2ee/fileCache.ts";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import { useDecryptedFileUrl } from "../../hooks/useDecryptedFileUrl.ts";
 import { useMediaUrl } from "../../hooks/useMediaUrl.ts";
 import { useVideoThumbnail } from "../../hooks/useVideoThumbnail.ts";
 import type { FileInfo } from "../../types/api.ts";
-import { useAuth } from "../../useAuth.tsx";
 import { BORDER_RADIUS_SM } from "../../utils/constants.ts";
-import { isFileCached, saveFileOffline } from "../../utils/fileCache.ts";
 import { emitNotification } from "../../utils/notify.ts";
 
 const FILE_ATTACHMENT_MAX_SIZE = 300;

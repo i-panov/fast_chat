@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { acquireFileBlobUrl, releaseFileBlobUrl } from "../utils/fileCache.ts";
+import { acquireFileBlobUrl, releaseFileBlobUrl } from "../e2ee/fileCache.ts";
 
 // The URL is stored with the request it belongs to. After a source switch the
 // old blob has already been revoked by the cleanup, and the first render of

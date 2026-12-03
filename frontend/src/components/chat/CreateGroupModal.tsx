@@ -14,8 +14,8 @@ import { Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, searchUsers } from "../../api.ts";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import type { User } from "../../types/api.ts";
-import { useAuth } from "../../useAuth.tsx";
 
 // Mirrors the server limit in runes, not UTF-16 units.
 const MAX_GROUP_NAME_RUNES = 60;

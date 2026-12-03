@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { MediaWarning } from "../../calls/groupCallManager.ts";
+import type { MediaWarning } from "../../types/groupCall.ts";
 
 interface Props {
 	open: boolean;
@@ -119,7 +119,6 @@ function ParticipantTile({
 				}}
 			>
 				{name}
-				{participant.isLocal ? " ·" : ""}
 			</Text>
 		</Box>
 	);

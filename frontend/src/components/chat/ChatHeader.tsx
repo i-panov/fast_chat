@@ -8,7 +8,7 @@ import {
 	Text,
 	UnstyledButton,
 } from "@mantine/core";
-import { ArrowLeft, Bot, Lock, LockOpen, Settings } from "lucide-react";
+import { ArrowLeft, Lock, LockOpen, Settings } from "lucide-react";
 import type * as React from "react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -161,7 +161,6 @@ export function ChatHeader({
 						size="xs"
 						variant="light"
 						color="grape"
-						leftSection={<Bot size={10} aria-hidden />}
 						style={{ flexShrink: 0 }}
 					>
 						{t("chat.botBadge")}
@@ -242,21 +241,14 @@ export function ChatHeader({
 										</Text>
 									)}
 									{isBot && (
-										<>
-											<Text size="xs" c="dimmed">
-												{t("chat.botStatus")}
-											</Text>
-											<Text
-												size="xs"
-												c={
-													identity?.encryptionMode === "e2ee"
-														? "teal"
-														: "yellow"
-												}
-											>
-												{warning}
-											</Text>
-										</>
+										<Text
+											size="xs"
+											c={
+												identity?.encryptionMode === "e2ee" ? "teal" : "yellow"
+											}
+										>
+											{warning}
+										</Text>
 									)}
 								</Stack>
 							</Popover.Dropdown>

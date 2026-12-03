@@ -26,8 +26,8 @@ import type {
 	Thread,
 	TypingPayload,
 } from "../types/api.ts";
-import { useAuth } from "../useAuth.tsx";
-import { useSse } from "../useSse.ts";
+import { useAuth } from "./useAuth.tsx";
+import { useSse } from "./useSse.ts";
 
 interface UseSseEventsParams {
 	token: string;

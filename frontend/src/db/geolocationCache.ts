@@ -1,5 +1,5 @@
-import { getActiveAccountKey } from "../db/init.ts";
 import type { Location } from "../types/api.ts";
+import { getActiveAccountKey } from "./init.ts";
 
 // Kept in memory only: coordinates are sensitive and must not survive the
 // session or be readable by another script on the origin. The entry is bound

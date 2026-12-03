@@ -27,7 +27,7 @@ import type {
 	MessageStatus,
 	PendingFile,
 } from "../types/api.ts";
-import { useAuth } from "../useAuth";
+import { useAuth } from "./useAuth";
 
 interface UseMessageSenderParams {
 	token?: string;

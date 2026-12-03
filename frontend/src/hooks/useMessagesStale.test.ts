@@ -27,7 +27,7 @@ vi.mock("../api.ts", () => ({
 	getMessages: vi.fn(() => Promise.resolve({ messages: [] })),
 }));
 
-vi.mock("../useAuth.tsx", () => ({
+vi.mock("./useAuth.tsx", () => ({
 	useAuth: () => ({
 		activeAccount: {
 			user: { id: "alice:test", nick: "alice" },

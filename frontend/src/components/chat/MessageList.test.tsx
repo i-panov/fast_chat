@@ -58,7 +58,7 @@ vi.mock("../../i18n.ts", () => ({
 	getCurrentLocale: () => "ru",
 }));
 
-vi.mock("../../useAuth.tsx", () => ({
+vi.mock("../../hooks/useAuth.tsx", () => ({
 	useAuth: () => ({
 		activeAccount: {
 			token: "test-token",

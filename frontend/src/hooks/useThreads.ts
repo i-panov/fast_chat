@@ -19,9 +19,9 @@ import {
 import { decryptMessage, decryptMessageContent } from "../e2ee/message.ts";
 import i18n from "../i18n.ts";
 import type { Message, Thread } from "../types/api.ts";
-import { useAuth } from "../useAuth.tsx";
 import { stripMeta } from "../utils/helpers.ts";
 import { emitNotification } from "../utils/notify.ts";
+import { useAuth } from "./useAuth.tsx";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
 
 interface UseThreadsParams {

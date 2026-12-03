@@ -2,7 +2,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { emitUnauthorized } from "./utils/authEvents.ts";
+import { emitUnauthorized } from "../utils/authEvents.ts";
 
 const navigate = vi.hoisted(() => vi.fn());
 
@@ -26,9 +26,9 @@ const api = vi.hoisted(() => ({
 	logoutAllSessions: vi.fn(() => Promise.resolve({ status: "ok" })),
 }));
 
-vi.mock("./api.ts", () => api);
+vi.mock("../api.ts", () => api);
 
-vi.mock("./router.tsx", () => ({
+vi.mock("../router.tsx", () => ({
 	getRouter: () => ({ navigate }),
 }));
 

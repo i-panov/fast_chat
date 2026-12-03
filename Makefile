@@ -24,6 +24,10 @@ CORS_ORIGIN ?= http://localhost:$(FRONTEND_PORT)
 GOLANGCI_LINT_VERSION ?= v2.14.0
 GOLANGCI_LINT := $(shell go env GOPATH)/bin/golangci-lint
 
+# Architectural lint. It is a separate opt-in check because the binary is not
+# part of the regular toolchain; install it with `cargo install deslop-please`.
+DESLOP ?= deslop-please
+
 # Конфигурация живёт в файле, а значения ниже перекрывают его через
 # окружение: так второй инстанс запускается из того же файла.
 backend\:run:
@@ -157,6 +161,10 @@ lint:
 	make sdk:lint
 	make python:lint
 	make python:typecheck
+
+deslop:
+	cd backend && $(DESLOP) --lang go --allow ../.deslop-please.allow
+	cd frontend && $(DESLOP) --lang typescript --allow ../.deslop-please.allow
 
 dead-code:
 	make frontend:lint:deadcode

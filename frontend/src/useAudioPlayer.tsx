@@ -7,13 +7,13 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { FILE_CACHE_CLEARED_EVENT } from "./e2ee/fileCache.ts";
 import {
 	hasLocalLock,
 	isLocalLockUnlocked,
 	LOCAL_LOCK_CHANGED_EVENT,
 } from "./e2ee/keys.ts";
 import { releaseBlobUrl, retainBlobUrl } from "./utils/blobUrlRefs.ts";
-import { FILE_CACHE_CLEARED_EVENT } from "./utils/fileCache.ts";
 
 export interface AudioTrack {
 	fileId: string;

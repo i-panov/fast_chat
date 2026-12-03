@@ -10,8 +10,8 @@ import {
 import { Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import type { User } from "../../types/api.ts";
-import { useAuth } from "../../useAuth.tsx";
 import { memberDisplayName } from "../../utils/chat.ts";
 import { UserAvatar } from "../shared/UserAvatar.tsx";
 

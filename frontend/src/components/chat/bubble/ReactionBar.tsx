@@ -6,9 +6,9 @@ import { addMessageReaction, removeMessageReaction } from "../../../api.ts";
 import { messagesRepo } from "../../../db/messagesRepo.ts";
 import { outboxRepo } from "../../../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../../../db/threadMessagesRepo.ts";
+import { useAuth } from "../../../hooks/useAuth.tsx";
 import { scheduleSync } from "../../../sync/syncEngine.ts";
 import type { ReactionSummary } from "../../../types/api.ts";
-import { useAuth } from "../../../useAuth.tsx";
 
 const EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🎉"];
 

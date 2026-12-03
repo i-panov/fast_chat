@@ -2,8 +2,8 @@ import { MantineProvider } from "@mantine/core";
 import { render } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
+import { AuthProvider } from "../../hooks/useAuth.tsx";
 import type { FileInfo } from "../../types/api.ts";
-import { AuthProvider } from "../../useAuth.tsx";
 
 export function seedAccount() {
 	localStorage.setItem(

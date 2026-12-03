@@ -618,7 +618,7 @@ func TestSendCodeStoredOnlyAfterSuccessfulSend(t *testing.T) {
 		t.Fatal("sender did not receive a code")
 	}
 
-	if s.store.Codes().VerifyCode("alice@example.com", failing.code) {
+	if s.store.VerifyCode("alice@example.com", failing.code) {
 		t.Fatal("code from a failed send must not be stored")
 	}
 
@@ -634,7 +634,7 @@ func TestSendCodeStoredOnlyAfterSuccessfulSend(t *testing.T) {
 		t.Fatalf("debug code mismatch: %+v captured %q", res, ok.code)
 	}
 
-	if !s.store.Codes().VerifyCode("alice@example.com", res.DebugCode) {
+	if !s.store.VerifyCode("alice@example.com", res.DebugCode) {
 		t.Fatal("code from a successful send must verify")
 	}
 }

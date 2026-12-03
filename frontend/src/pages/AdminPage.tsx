@@ -21,7 +21,7 @@ import {
 	type ConfirmState,
 } from "../components/admin/shared.tsx";
 import { UsersTab } from "../components/admin/UsersTab.tsx";
-import { useAuth } from "../useAuth.tsx";
+import { useAuth } from "../hooks/useAuth.tsx";
 
 export function AdminPage() {
 	const { t } = useTranslation();

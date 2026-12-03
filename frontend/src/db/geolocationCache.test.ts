@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { setActiveAccountKey } from "../db/init.ts";
 import {
 	clearLastCachedLocation,
 	getLastCachedLocation,
 	requestGeolocation,
 } from "./geolocationCache.ts";
+import { setActiveAccountKey } from "./init.ts";
 
 function mockPositions(getCurrentPosition: Geolocation["getCurrentPosition"]) {
 	Object.defineProperty(navigator, "geolocation", {

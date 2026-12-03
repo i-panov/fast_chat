@@ -15,7 +15,7 @@ import (
 func loginDevice(t *testing.T, s *Service, email, deviceID string) *VerifyCodeResult {
 	t.Helper()
 
-	s.store.Codes().StoreCode(email, "123456", time.Minute)
+	s.store.StoreCode(email, "123456", time.Minute)
 
 	res, err := s.VerifyCode(context.Background(), email, "123456", DeviceInfo{ID: deviceID, Name: deviceID})
 	if err != nil {
@@ -189,7 +189,7 @@ func TestCompleteRegistrationCreatesSession(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	s.store.Codes().StoreCode("alice@test.local", "123456", time.Minute)
+	s.store.StoreCode("alice@test.local", "123456", time.Minute)
 
 	verified, err := s.VerifyCode(ctx, "alice@test.local", "123456", DeviceInfo{})
 	if err != nil {

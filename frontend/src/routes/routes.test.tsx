@@ -53,7 +53,7 @@ vi.mock("../api.ts", async (importOriginal) => {
 	};
 });
 
-vi.mock("../useSse.ts", () => ({
+vi.mock("../hooks/useSse.ts", () => ({
 	useSse: vi.fn(),
 }));
 

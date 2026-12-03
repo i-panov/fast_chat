@@ -1,14 +1,14 @@
 import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AuthProvider } from "../useAuth.tsx";
+import { AuthProvider } from "../hooks/useAuth.tsx";
 import { LoginPage } from "./LoginPage.tsx";
 
 const navigate = vi.hoisted(() => vi.fn());
 
 const DEBUG_CODE_TEXT = /123456/;
 const BACK_TO_CHAT = /backToChat|Back to chat/;
-const NICK_PLACEHOLDER = /Nickname|Никнейм/;
+const NICK_LABEL = /Nickname|Никнейм/;
 const LOCALIZED_CODE_ERROR =
 	/Invalid or expired code|Неверный или истёкший код/;
 const RESEND_WITH_COOLDOWN = /Send Code \(\d+\)/;
@@ -151,7 +151,7 @@ describe("login page", () => {
 		fireEvent.change(code, { target: { value: "654321" } });
 		fireEvent.click(submit());
 
-		const nick = await screen.findByPlaceholderText(NICK_PLACEHOLDER);
+		const nick = await screen.findByLabelText(NICK_LABEL);
 		fireEvent.change(nick, { target: { value: "bob" } });
 		fireEvent.click(submit());
 
@@ -217,7 +217,7 @@ describe("login page", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: EMAIL_LABEL }));
 
-		expect(await screen.findByPlaceholderText(EMAIL_LABEL)).toBeTruthy();
+		expect(await screen.findByLabelText(EMAIL_LABEL)).toBeTruthy();
 	});
 
 	it("marks the code field as a one-time code", async () => {

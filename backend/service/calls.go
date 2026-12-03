@@ -60,9 +60,33 @@ func (s *Service) SetCallManager(manager *calls.Manager) {
 	})
 }
 
-// CallManager returns the call registry.
-func (s *Service) CallManager() *calls.Manager {
-	return s.calls
+// FederatedCallOwner returns the server that owns an inbound federated call
+// shadow and the caller it belongs to. It keeps the registry inside the
+// service; the transport only needs the routing decision.
+func (s *Service) FederatedCallOwner(callID string) (string, string, bool) {
+	if s.calls == nil {
+		return "", "", false
+	}
+	shadow, ok := s.calls.GetFederated(callID)
+	if !ok {
+		return "", "", false
+	}
+
+	return shadow.Owner, shadow.CallerID, true
+}
+
+// CallParticipants returns the two sides of an active call so the transport
+// can verify that a federated request belongs to the named server.
+func (s *Service) CallParticipants(callID string) (string, string, bool) {
+	if s.calls == nil {
+		return "", "", false
+	}
+	call, ok := s.calls.Get(callID)
+	if !ok {
+		return "", "", false
+	}
+
+	return call.CallerID, call.CalleeID, true
 }
 
 // StartCall registers a call in a private chat and notifies the callee.

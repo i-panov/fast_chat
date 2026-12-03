@@ -171,7 +171,7 @@ func TestRegistrationDoesNotGrantAConfiguredAdmin(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 	s.cfg.Server.Admins = []string{"alice@example.test"}
-	setup := s.store.Codes().CreateSetupToken("alice@example.test", time.Minute)
+	setup := s.store.CreateSetupToken("alice@example.test", time.Minute)
 
 	res, err := s.CompleteRegistration(ctx, setup, "alice", "", DeviceInfo{})
 	if err != nil {
@@ -208,7 +208,7 @@ func TestBannedAccountCannotLogInAgain(t *testing.T) {
 	if err := s.store.AdminSetUserBanned(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	s.store.Codes().StoreCode("alice@example.test", "123456", time.Minute)
+	s.store.StoreCode("alice@example.test", "123456", time.Minute)
 
 	_, err := s.VerifyCode(ctx, "alice@example.test", "123456", DeviceInfo{})
 	if !errors.Is(err, ErrUserBanned) {

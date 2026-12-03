@@ -1,9 +1,9 @@
 import { Loader, Text, UnstyledButton } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { FileKey } from "../../e2ee/file-crypto.ts";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import { useDecryptedFileUrl } from "../../hooks/useDecryptedFileUrl.ts";
 import type { FileInfo } from "../../types/api.ts";
-import { useAuth } from "../../useAuth.tsx";
 import { BORDER_RADIUS_SM } from "../../utils/constants.ts";
 
 const FILE_ATTACHMENT_MAX_SIZE = 300;

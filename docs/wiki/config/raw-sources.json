@@ -27,6 +27,7 @@
   "service-calls_federated-2026-11-30.go": "backend/service/calls_federated.go",
   "frontend-e2ee-crypto-2026-11-30.ts": "frontend/src/e2ee/crypto.ts",
   "frontend-e2ee-keys-2026-11-30.ts": "frontend/src/e2ee/keys.ts",
+  "frontend-e2ee-keys-2026-12-03.ts": "frontend/src/e2ee/keys.ts",
   "frontend-e2ee-localLock-2026-11-30.ts": "frontend/src/e2ee/localLock.ts",
   "session-state-2026-11-30b.md": "docs/SESSION-STATE.md",
   "dockerfile-2026-11-30": "Dockerfile",
@@ -57,7 +58,8 @@
   "readme-2026-12-02.md": "README.md",
   "session-state-2026-12-02.md": "docs/SESSION-STATE.md",
   "backend-transport-users-2026-12-02.go": "backend/transport/users.go",
-  "frontend-useAuth-2026-12-02.tsx": "frontend/src/useAuth.tsx",
+  "frontend-useAuth-2026-12-02.tsx": "frontend/src/hooks/useAuth.tsx",
+  "frontend-useAuth-2026-12-03.tsx": "frontend/src/hooks/useAuth.tsx",
   "session-state-2026-12-02b.md": "docs/SESSION-STATE.md",
   "backend-service-admin-2026-12-02.go": "backend/service/admin.go",
   "frontend-useSseEvents-2026-12-02.ts": "frontend/src/hooks/useSseEvents.ts",
@@ -91,5 +93,7 @@
   "livekit-readme-2026-12-03.md": "deploy/livekit/README.md",
   "deploy-ru-2026-12-03.md": "docs/DEPLOY.ru.md",
   "session-state-2026-12-03.md": "docs/SESSION-STATE.md",
-  "frontend-useSessionRefresh-2026-12-03.ts": "frontend/src/hooks/useSessionRefresh.ts"
+  "frontend-useSessionRefresh-2026-12-03.ts": "frontend/src/hooks/useSessionRefresh.ts",
+  "Makefile-2026-12-03.mk": "Makefile",
+  "deslop-allow-2026-12-03.txt": ".deslop-please.allow"
 }

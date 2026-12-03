@@ -1,8 +1,8 @@
 import { MantineProvider } from "@mantine/core";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AuthProvider } from "../../../hooks/useAuth.tsx";
 import type { FileInfo } from "../../../types/api.ts";
-import { AuthProvider } from "../../../useAuth.tsx";
 import { MessageAttachments } from "./MessageAttachments.tsx";
 
 const playerHolder = vi.hoisted(() => ({

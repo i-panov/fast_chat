@@ -1,11 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./api.ts", () => ({
+vi.mock("../api.ts", () => ({
 	sseAuth: vi.fn(),
 }));
 
-const { sseAuth } = await import("./api.ts");
+const { sseAuth } = await import("../api.ts");
 const { useSse } = await import("./useSse.ts");
 
 type Listener = (e: { data: string }) => void;

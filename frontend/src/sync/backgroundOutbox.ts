@@ -1,8 +1,8 @@
-import { getActiveAccountKey, setActiveAccountKey } from "../db/init.ts";
 import {
 	clearBackgroundSession,
 	readBackgroundSession,
-} from "./backgroundSession.ts";
+} from "../db/backgroundSession.ts";
+import { getActiveAccountKey, setActiveAccountKey } from "../db/init.ts";
 import { processOutbox } from "./outboxProcessor.ts";
 
 function isUnauthorized(error: unknown): boolean {

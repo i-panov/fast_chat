@@ -66,10 +66,6 @@ func (s *Store) Ping(ctx context.Context) error {
 	return sqlDB.PingContext(ctx)
 }
 
-func (s *Store) Codes() *CodeStore {
-	return s.codes
-}
-
 // AddConnectionForSession records a connection of a session. It reports
 // whether this connection made the user go online. An empty sessionID is a
 // legacy connection that only tracks the user presence.

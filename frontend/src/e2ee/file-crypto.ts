@@ -1,13 +1,8 @@
 import sodium from "libsodium-wrappers";
+import type { FileKey } from "../types/api.ts";
 import { decodeBase64, ensureSodium } from "./crypto.ts";
 
-// FileKey wraps the per-file encryption key together with the nonce used
-// for the streaming cipher. It is sealed to each recipient's public key and
-// stored inside the message's encrypted content.
-export interface FileKey {
-	nonce: string; // base64, 24 bytes for XChaCha20
-	key: string; // base64, 32 bytes
-}
+export type { FileKey } from "../types/api.ts";
 
 const FILE_KEY_BYTES = 32;
 const FILE_NONCE_BYTES = 24; // crypto_aead_xchacha20poly1305_ietf_NPUBBYTES

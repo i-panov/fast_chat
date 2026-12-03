@@ -4,12 +4,12 @@ import { Crosshair, Loader, MapPin } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MapContainer, Marker, TileLayer, useMap } from "react-leaflet";
-import type { Location } from "../../types/api.ts";
-import { formatCoords, isValidLocation } from "../../utils/chat.ts";
 import {
 	getLastCachedLocation,
 	requestGeolocation,
-} from "../../utils/geolocationCache.ts";
+} from "../../db/geolocationCache.ts";
+import type { Location } from "../../types/api.ts";
+import { formatCoords, isValidLocation } from "../../utils/chat.ts";
 import "../../utils/leafletIconFix.ts";
 import { MapAutoSize, MapClickHandler } from "./MapHelpers.tsx";
 

@@ -169,7 +169,7 @@ describe("useDecryptedFileUrl", () => {
 
 		// A restart has no in-memory ciphertext and no network: only the
 		// persisted plaintext can satisfy the view.
-		const { clearFileCache } = await import("../utils/fileCache.ts");
+		const { clearFileCache } = await import("../e2ee/fileCache.ts");
 		clearFileCache();
 		await fileCacheRepo.remove("https://srv/f/1");
 		vi.stubGlobal(

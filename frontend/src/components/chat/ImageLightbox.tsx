@@ -3,9 +3,9 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { FileKey } from "../../e2ee/file-crypto.ts";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import { useDecryptedFileUrl } from "../../hooks/useDecryptedFileUrl.ts";
 import type { FileInfo } from "../../types/api.ts";
-import { useAuth } from "../../useAuth.tsx";
 
 interface Props {
 	images: FileInfo[];

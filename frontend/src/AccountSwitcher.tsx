@@ -11,6 +11,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getConfig } from "./api.ts";
+import { clearAllData } from "./clearAllData.ts";
 import { BackupSettingsModal } from "./components/chat/BackupSettingsModal.tsx";
 import { BlockedUsersModal } from "./components/chat/BlockedUsersModal.tsx";
 import { ProfileModal } from "./components/chat/ProfileModal.tsx";
@@ -19,9 +20,8 @@ import { LanguageSelect } from "./components/LanguageSelect.tsx";
 import { UserAvatar } from "./components/shared/UserAvatar.tsx";
 import type { KeyPair } from "./e2ee/crypto.ts";
 import { getMyKeyPair, hasServerKeyBackup } from "./e2ee/keys.ts";
+import { useAuth } from "./hooks/useAuth.tsx";
 import type { AppConfig } from "./types/api.ts";
-import { useAuth } from "./useAuth.tsx";
-import { clearAllData } from "./utils/clearAllData.ts";
 import { emitNotification } from "./utils/notify.ts";
 
 const dividerBorder = "1px solid var(--mantine-color-dark-4)";

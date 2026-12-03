@@ -3,9 +3,9 @@ title: E2EE keystore (client)
 category: Modules
 summary: Хранилище ключей на клиенте — мета-ключи IndexedDB на аккаунт, Web Locks с fallback-лизом, epoch лока, состояние серверного бэкапа и правила локального PIN.
 tags: [module, e2ee, keystore, indexeddb, web-locks, backup]
-sources: [raw/frontend-e2ee-keys-2026-11-30.ts, raw/frontend-e2ee-localLock-2026-11-30.ts]
+sources: [raw/frontend-e2ee-keys-2026-11-30.ts, raw/frontend-e2ee-keys-2026-12-03.ts, raw/frontend-e2ee-localLock-2026-11-30.ts]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-03
 ---
 
 # E2EE keystore (client)
@@ -57,6 +57,13 @@ device-ключа уже занят.[^8]
 требует явного подтверждения пользователя; замена опубликованной identity —
 второго, отдельного подтверждения.[^14]
 
+Запросы подтверждения запоминаются вместе со scope аккаунта до подписки UI:
+поздний подписчик получает сохранённый prompt, а ротация токена того же
+аккаунта не теряет его. Событие чужого scope отклоняется, хотя содержит
+активный токен. Закрытие диалога, выход из аккаунта и фактическое появление
+ключа или identity очищают pending, чтобы prompt не всплыл повторно и не держал
+старый bearer-токен в памяти.[^19]
+
 ## Local PIN
 
 PIN — ровно 6 цифр; слабые и монотонные последовательности отклоняются до
@@ -102,3 +109,4 @@ unlock.[^17] Включение и выключение лока идут под
 [^16]: raw/frontend-e2ee-localLock-2026-11-30.ts §throttle L77-82 — "Repeated wrong PINs are throttled in the local store." ... "THROTTLE_MAX_MS = 5 * 60_000;"
 [^17]: raw/frontend-e2ee-localLock-2026-11-30.ts §removePlaintextKeys L137-142 — "async function removePlaintextKeys(scope: string): Promise<void> {" ... "metaRepo.setNoNotifyFor(scope, IDENTITY_PRIVATE_KEY_META, null),"
 [^18]: raw/frontend-e2ee-keys-2026-11-30.ts §withAccountKeyLock L419-425 — "Lock operations (PIN/passkey enable/disable/unlock) share this lock with" ... "return withKeyLock(scope, callback);"
+[^19]: raw/frontend-e2ee-keys-2026-12-03.ts §clearPendingKeyConfirmations L632-676 — "pendingNewKey" и "pendingIdentityReplacement" несут scope; §onNewKeyConfirmationNeeded L641-651 — replay позднему подписчику; §ensureIdentityKeys L500-545 — pending identity очищается после появления; §ensureAccountKeys L1630-1750 — pending new key очищается после появления; §clearLocalKeysLocked L1943-1947 — pending очищается при выходе.

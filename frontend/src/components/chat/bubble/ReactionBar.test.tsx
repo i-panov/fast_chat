@@ -8,7 +8,7 @@ vi.mock("../../../api.ts", () => ({
 	removeMessageReaction: vi.fn(),
 }));
 
-vi.mock("../../../useAuth.tsx", () => ({
+vi.mock("../../../hooks/useAuth.tsx", () => ({
 	useAuth: () => ({ activeAccount: { token: "tok" } }),
 }));
 

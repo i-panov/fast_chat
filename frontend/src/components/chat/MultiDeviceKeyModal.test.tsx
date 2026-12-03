@@ -11,22 +11,28 @@ import { MultiDeviceKeyModal } from "./MultiDeviceKeyModal.tsx";
 
 const createNewKey = vi.fn();
 const confirmIdentityReplacement = vi.fn();
+const clearPendingKeyConfirmations = vi.fn();
 const showNotification = vi.fn();
-let newKeyHandler: ((token: string) => void) | null = null;
-let identityHandler: ((token: string) => void) | null = null;
+let newKeyHandler: ((token: string, scope?: string) => void) | null = null;
+let identityHandler: ((token: string, scope?: string) => void) | null = null;
 
 vi.mock("../../e2ee/keys.ts", () => ({
 	// eslint-disable-next-line @typescript-eslint/no-unsafe-return
 	createNewKey: (...args: unknown[]) => createNewKey(...args),
 	// eslint-disable-next-line @typescript-eslint/no-unsafe-return
 	confirmIdentityReplacement: () => confirmIdentityReplacement(),
-	onNewKeyConfirmationNeeded: (fn: (token: string) => void) => {
+	clearPendingKeyConfirmations: () => {
+		clearPendingKeyConfirmations();
+	},
+	onNewKeyConfirmationNeeded: (fn: (token: string, scope?: string) => void) => {
 		newKeyHandler = fn;
 		return () => {
 			newKeyHandler = null;
 		};
 	},
-	onIdentityReplacementNeeded: (fn: (token: string) => void) => {
+	onIdentityReplacementNeeded: (
+		fn: (token: string, scope?: string) => void,
+	) => {
 		identityHandler = fn;
 		return () => {
 			identityHandler = null;
@@ -71,6 +77,49 @@ describe("MultiDeviceKeyModal", () => {
 		// No dialog for a token that belongs to another account. The role
 		// check is real: the first test proves the dialog does appear for
 		// the active token.
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("ignores a confirmation event for another scope with the active token", () => {
+		render(
+			<MantineProvider>
+				<MultiDeviceKeyModal activeToken="token-a" activeScope="user-a" />
+			</MantineProvider>,
+		);
+		act(() => newKeyHandler?.("token-a", "user-b"));
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("accepts a rotated token with a stale token id from the same scope", async () => {
+		createNewKey.mockResolvedValue({ publicKey: "p", privateKey: "s" });
+		const { rerender } = render(
+			<MantineProvider>
+				<MultiDeviceKeyModal activeToken="token-a" activeScope="user-a" />
+			</MantineProvider>,
+		);
+		rerender(
+			<MantineProvider>
+				<MultiDeviceKeyModal activeToken="token-b" activeScope="user-a" />
+			</MantineProvider>,
+		);
+		act(() => newKeyHandler?.("token-a", "user-a"));
+		await screen.findByRole("dialog");
+		const buttons = await screen.findAllByRole("button");
+		fireEvent.click(buttons[buttons.length - 1]);
+		await waitFor(() => expect(createNewKey).toHaveBeenCalledTimes(1));
+		expect(createNewKey).toHaveBeenCalledWith("token-b");
+	});
+
+	it("clears a pending prompt when closed", async () => {
+		render(
+			<MantineProvider>
+				<MultiDeviceKeyModal activeToken="token-a" activeScope="user-a" />
+			</MantineProvider>,
+		);
+		act(() => newKeyHandler?.("token-a", "user-a"));
+		await screen.findByRole("dialog");
+		fireEvent.click(screen.getByRole("button", { name: "backup.close" }));
+		expect(clearPendingKeyConfirmations).toHaveBeenCalledTimes(1);
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 

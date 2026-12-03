@@ -1,0 +1,28 @@
+# Existing architectural debt suppressed by `deslop-please --allow`.
+# Fixing an entry here never fails CI; new issues not listed here fail.
+#
+# Backend DI seams. The constructors and setters are the composition root:
+# passing a store, a federation client or the LiveKit admin from main is the
+# intended wiring, not a domain leak. Replacing them with constructor options
+# does not change the linter's view because a Go constructor is "outside" the
+# type as well.
+field-leak fast_chat/federation/Client::outbox
+field-leak fast_chat/service/Service::events
+field-leak fast_chat/service/Service::fed
+field-leak fast_chat/service/Service::livekit
+field-leak fast_chat/service/Service::push
+#
+# Layout debt: the Go packages and the large frontend feature directories are
+# split by domain only when that split does not introduce package cycles.
+# This is tracked as a separate refactor; the linter threshold is not a bug.
+wide-directory service/
+wide-directory store/
+wide-directory transport/
+shallow-module fast_chat_frontend/src/utils
+wide-directory src/
+wide-directory src/calls/
+wide-directory src/components/chat/
+wide-directory src/db/
+wide-directory src/e2ee/
+wide-directory src/hooks/
+wide-directory src/utils/

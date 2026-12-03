@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { completeRegistration, sendCode, verifyCode } from "../api.ts";
 import { LanguageSelect } from "../components/LanguageSelect.tsx";
-import { useAuth } from "../useAuth.tsx";
+import { useAuth } from "../hooks/useAuth.tsx";
 import { getDeviceInfo } from "../utils/device.ts";
 
 type Step = "email" | "code" | "nick";
@@ -191,15 +191,10 @@ export function LoginPage() {
 					<Title order={1} ta="center" c="blue">
 						{t("login.title")}
 					</Title>
-					<Text ta="center" size="sm" c="dimmed">
-						{t("login.subtitle")}
-					</Text>
-
 					{step === "email" && (
 						<>
 							<TextInput
-								placeholder={t(EMAIL_LABEL_KEY)}
-								aria-label={t(EMAIL_LABEL_KEY)}
+								label={t(EMAIL_LABEL_KEY)}
 								type="email"
 								inputMode="email"
 								autoComplete="email"
@@ -240,8 +235,7 @@ export function LoginPage() {
 								</Text>
 							)}
 							<TextInput
-								placeholder={t("login.code")}
-								aria-label={t("login.code")}
+								label={t("login.code")}
 								inputMode="numeric"
 								autoComplete="one-time-code"
 								maxLength={6}
@@ -302,8 +296,7 @@ export function LoginPage() {
 								{t("login.chooseNick")}
 							</Text>
 							<TextInput
-								placeholder={t("login.nick")}
-								aria-label={t("login.nick")}
+								label={t("login.nick")}
 								autoComplete="username"
 								maxLength={32}
 								value={nick}
@@ -316,8 +309,7 @@ export function LoginPage() {
 								autoFocus
 							/>
 							<TextInput
-								placeholder={t("login.displayName")}
-								aria-label={t("login.displayName")}
+								label={t("login.displayName")}
 								autoComplete="name"
 								maxLength={64}
 								value={displayName}

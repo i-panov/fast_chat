@@ -3,7 +3,7 @@ title: Frontend (React SPA)
 category: Modules
 summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очередью, IndexedDB на аккаунт, локализация ru/en, клиентская расшифровка и поиск.
 tags: [module, frontend, react, pwa, indexeddb]
-sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-02.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts]
+sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts]
 created: 2026-11-30
 updated: 2026-12-03
 ---
@@ -114,7 +114,7 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 [^18]: raw/frontend-chat-list-2026-12-02c.md §Row L7-18 — "Phone … avatar 44 … Desktop avatar 40 … Presence is a dot on the avatar's bottom-right corner … no 'N members' line"; §Recovery modal L20-23 — "the action buttons stack … `fullScreen`"
 [^19]: raw/backend-chat-list-2026-12-02.md §Read marker L9-16 — "`chat_members.last_read_at`… `backfillChatLastReadAt`"; §View fields L18-32 — "`lastMessage`… `unreadCount`… `pinnedAt`"; §Pins L34-44 — "`pinned_chats`… `MaxPinnedChats = 5`… `PUT/DELETE /api/chats/{id}/pin`"; raw/frontend-chat-list-2026-12-02c.md §Row L7-18 — "Pinned chats show a pin icon… sort first by `pinnedAt`… unread badge"
 [^20]: raw/chat-list-review-fixes-2026-12-02.md §Read marker and unread L8-24 — "a successful read calls `chatsRepo.setUnread(chatId, 0)` and `scheduleSync()`… `useMarkLoadedAsRead`… `mergeServerChat`"
-[^21]: raw/frontend-useAuth-2026-12-02.tsx §useProfileRefresh L285-335 — "Refresh only the authorization-relevant fields on load" … "updateAccountUser({ id: userId, isAdmin: …, isBot: … })"; raw/backend-transport-users-2026-12-02.go §get-me L39-80 — "Get the caller's profile" … "pub.IsAdmin = auth.User.IsAdmin"
+[^21]: raw/frontend-useAuth-2026-12-03.tsx §useProfileRefresh L281-338 — "Refresh only the authorization-relevant fields on load" … "updateAccountUser({ id: userId, isAdmin: …, isBot: … })"; raw/backend-transport-users-2026-12-02.go §get-me L39-80 — "Get the caller's profile" … "pub.IsAdmin = auth.User.IsAdmin"
 [^22]: raw/backend-service-admin-2026-12-02.go §AdminSetUserAdmin L208-250 — "eventUserRoleUpdated = \"user_role_updated\"" … "s.sendEvent(targetID, …)"; raw/frontend-useSseEvents-2026-12-02.ts §applyUserEvent L235-260 — "if (event === \"user_role_updated\") … updateAccountUser({ id, isAdmin: … })"
 [^23]: raw/chat-header-2026-12-02.md §Header layout L9-24 — "display name (`displayName` when it is non-empty, then the username, then `nick`…", "A bot chat carries a compact `BOT` badge…", "The username is not printed in the header"; §Display names elsewhere L44-49 — "`chatTitle()` now prefers the display name"
 

@@ -1,4 +1,10 @@
-import type { FileKey } from "../e2ee/file-crypto.ts";
+// FileKey wraps the per-file encryption key together with the nonce used for
+// the streaming cipher. It is sealed to each recipient's public key and stored
+// inside the message's encrypted content.
+export interface FileKey {
+	nonce: string; // base64, 24 bytes for XChaCha20
+	key: string; // base64, 32 bytes
+}
 
 export interface BlockedUser {
 	id: string;

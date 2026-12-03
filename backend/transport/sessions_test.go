@@ -19,7 +19,7 @@ import (
 func loginTestDevice(t *testing.T, api huma.API, st *store.Store, email, deviceID string) string {
 	t.Helper()
 
-	st.Codes().StoreCode(email, "123456", time.Minute)
+	st.StoreCode(email, "123456", time.Minute)
 
 	body := `{"email":"` + email + `","code":"123456","deviceId":"` + deviceID + `","deviceName":"` + deviceID + `"}`
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/auth/verify-code", strings.NewReader(body))
@@ -254,7 +254,7 @@ func TestCompleteRegistrationReturnsSession(t *testing.T) {
 	api, st := newAuthTestServer(t, &APIConfig{DebugEmail: true})
 	ctx := context.Background()
 
-	st.Codes().StoreCode("bob@test.local", "123456", time.Minute)
+	st.StoreCode("bob@test.local", "123456", time.Minute)
 
 	verifyBody := `{"email":"bob@test.local","code":"123456"}`
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/auth/verify-code", strings.NewReader(verifyBody))

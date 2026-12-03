@@ -1,5 +1,3 @@
-import type { CallView } from "../calls/callTypes.ts";
-import type { UseGroupCallResult } from "../hooks/useGroupCall.ts";
 import type {
 	Chat,
 	FileInfo,
@@ -10,6 +8,8 @@ import type {
 	TypingPayload,
 	User,
 } from "./api.ts";
+import type { CallView } from "./call.ts";
+import type { UseGroupCallResult } from "./groupCall.ts";
 
 export interface EditingMessage {
 	chatId: string;

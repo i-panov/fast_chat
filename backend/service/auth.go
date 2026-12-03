@@ -73,7 +73,7 @@ func (s *Service) SendCode(input string) (*SendCodeResult, error) {
 		return nil, ErrEmailSendFailed
 	}
 
-	s.store.Codes().StoreCode(email, code, emailCodeTTL)
+	s.store.StoreCode(email, code, emailCodeTTL)
 
 	return &SendCodeResult{DebugCode: code}, nil
 }
@@ -95,7 +95,7 @@ func (s *Service) VerifyCode(ctx context.Context, input, code string, device Dev
 	email := normalizeEmail(input)
 	code = strings.TrimSpace(code)
 
-	if !s.store.Codes().VerifyCode(email, code) {
+	if !s.store.VerifyCode(email, code) {
 		return nil, ErrInvalidCode
 	}
 
@@ -135,7 +135,7 @@ func (s *Service) VerifyCode(ctx context.Context, input, code string, device Dev
 		return &VerifyCodeResult{User: user, Session: session, Token: token}, nil
 	}
 
-	setupToken, err := s.store.Codes().CreateSetupTokenE(email, emailCodeTTL)
+	setupToken, err := s.store.CreateSetupTokenE(email, emailCodeTTL)
 	if err != nil {
 		// An empty token would be answered as isNew with a blank setupToken:
 		// the client cannot complete the registration and has no way to tell
@@ -174,7 +174,7 @@ func (s *Service) CompleteRegistration(
 		displayName = username
 	}
 
-	email, ok := s.store.Codes().PeekSetupToken(setupToken)
+	email, ok := s.store.PeekSetupToken(setupToken)
 	if !ok {
 		return nil, ErrInvalidSetupToken
 	}
@@ -199,7 +199,7 @@ func (s *Service) CompleteRegistration(
 
 	// The account exists now; the token's job is done. Consuming it earlier
 	// would strand a registration whose nickname was rejected.
-	_, _ = s.store.Codes().VerifySetupToken(setupToken)
+	_, _ = s.store.VerifySetupToken(setupToken)
 
 	if _, err := s.store.EnsureSelfChat(ctx, user.ID); err != nil {
 		log().Error("failed to ensure self-chat", "err", err)

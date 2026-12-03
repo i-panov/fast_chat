@@ -2,11 +2,11 @@ import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Location } from "../../types/api.ts";
 import {
 	clearLastCachedLocation,
 	requestGeolocation,
-} from "../../utils/geolocationCache.ts";
+} from "../../db/geolocationCache.ts";
+import type { Location } from "../../types/api.ts";
 import { LocationPickerModal } from "./LocationPickerModal.tsx";
 
 type MapClickEvent = { latlng: { lat: number; lng: number } };

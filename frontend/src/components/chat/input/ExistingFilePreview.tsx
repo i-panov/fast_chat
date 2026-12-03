@@ -1,8 +1,8 @@
 import { ActionIcon, Loader, Paper, Text } from "@mantine/core";
 import { FileIcon, X } from "lucide-react";
+import { useAuth } from "../../../hooks/useAuth.tsx";
 import { useFileUrl } from "../../../hooks/useFileUrl.ts";
 import type { FileInfo } from "../../../types/api.ts";
-import { useAuth } from "../../../useAuth.tsx";
 import { BORDER_RADIUS_XS } from "../../../utils/constants.ts";
 import { formatSize } from "../../../utils/files.ts";
 

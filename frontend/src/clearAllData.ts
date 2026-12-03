@@ -1,16 +1,16 @@
-import { revokeSession } from "../api.ts";
+import { revokeSession } from "./api.ts";
+import { deleteBackgroundSessionDB } from "./db/backgroundSession.ts";
 import {
 	closeAndDeleteAccountDB,
 	listKnownDatabases,
 	resetAllDBs,
 	setActiveAccountKey,
-} from "../db/init.ts";
-import { DB_NAME } from "../db/schema.ts";
-import { LANGUAGE_PREFERENCE_KEY } from "../languagePreference.ts";
-import { deleteBackgroundSessionDB } from "../sync/backgroundSession.ts";
-import { setTokenProvider } from "../sync/syncEngine.ts";
-import { readActiveToken } from "./activeToken.ts";
-import { clearFileCache } from "./fileCache.ts";
+} from "./db/init.ts";
+import { DB_NAME } from "./db/schema.ts";
+import { clearFileCache } from "./e2ee/fileCache.ts";
+import { LANGUAGE_PREFERENCE_KEY } from "./languagePreference.ts";
+import { setTokenProvider } from "./sync/syncEngine.ts";
+import { readActiveToken } from "./utils/activeToken.ts";
 
 async function browserUnsubscribePush(): Promise<void> {
 	try {

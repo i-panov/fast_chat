@@ -1,5 +1,5 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
-import { useAuth } from "../useAuth.tsx";
+import { useAuth } from "../hooks/useAuth.tsx";
 
 function IndexPage() {
 	const { activeAccount } = useAuth();

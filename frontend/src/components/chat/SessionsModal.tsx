@@ -122,9 +122,6 @@ export function SessionsModal({ open, onClose, token, onLogoutAll }: Props) {
 			centered
 		>
 			<Stack gap="md">
-				<Text size="xs" c="dimmed">
-					{t("sessions.hint")}
-				</Text>
 				{hasOtherSessions && (
 					<Text size="xs" c="dimmed">
 						{t("sessions.clearedHint")}

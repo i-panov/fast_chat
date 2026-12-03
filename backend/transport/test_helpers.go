@@ -47,7 +47,7 @@ func newTestStore(t *testing.T) *store.Store {
 	t.Helper()
 
 	st := store.New(newTestDB(t))
-	st.Codes().StartCleanup(context.Background(), time.Minute)
+	st.StartCodeCleanup(context.Background(), time.Minute)
 
 	return st
 }

@@ -36,7 +36,6 @@ describe("ChatHeader", () => {
 		expect(screen.getByText(i18n.t("chat.botBadge"))).toBeTruthy();
 		expect(screen.getByTestId("chat-lock-open")).toBeTruthy();
 		expect(screen.queryByText("@fast_chat_bot")).toBeNull();
-		expect(screen.queryByText(i18n.t("chat.botStatus"))).toBeNull();
 		// The handle lives in the popover; the accessible name must not leak
 		// it back into the header.
 		expect(

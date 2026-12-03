@@ -32,7 +32,7 @@ vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigate,
 }));
 
-vi.mock("../useAuth.tsx", () => ({
+vi.mock("../hooks/useAuth.tsx", () => ({
 	useAuth: () => ({ activeAccount: account, profileRefreshing: false }),
 }));
 
@@ -171,7 +171,7 @@ describe("AdminPage", () => {
 	});
 
 	it("waits for the role refresh before showing forbidden to a regular account", async () => {
-		const auth = await import("../useAuth.tsx");
+		const auth = await import("../hooks/useAuth.tsx");
 		const spy = vi.spyOn(auth, "useAuth").mockReturnValue({
 			activeAccount: {
 				token: "tok",
@@ -192,7 +192,7 @@ describe("AdminPage", () => {
 	});
 
 	it("renders immediately for a cached admin while the role refreshes", async () => {
-		const auth = await import("../useAuth.tsx");
+		const auth = await import("../hooks/useAuth.tsx");
 		const spy = vi.spyOn(auth, "useAuth").mockReturnValue({
 			activeAccount: account,
 			profileRefreshing: true,
@@ -212,7 +212,7 @@ describe("AdminPage", () => {
 	});
 
 	it("does not offer the admin panel to a regular account", async () => {
-		const auth = await import("../useAuth.tsx");
+		const auth = await import("../hooks/useAuth.tsx");
 		const spy = vi.spyOn(auth, "useAuth").mockReturnValue({
 			activeAccount: {
 				token: "tok",

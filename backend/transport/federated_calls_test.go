@@ -115,7 +115,7 @@ func TestFederatedInviteOkAndIdempotent(t *testing.T) {
 	}
 
 	// The invite reserves the callee: the service handler ran.
-	if _, ok := svc.CallManager().GetFederated("call-1"); !ok {
+	if _, _, ok := svc.FederatedCallOwner("call-1"); !ok {
 		t.Fatal("the shadow is missing: HandleFederatedInvite did not run")
 	}
 

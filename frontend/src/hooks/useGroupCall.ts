@@ -15,7 +15,6 @@ import {
 import {
 	GroupCallManager,
 	type GroupCallMediaState,
-	type MediaWarning,
 } from "../calls/groupCallManager.ts";
 import {
 	accountOwner,
@@ -25,14 +24,11 @@ import {
 } from "../calls/groupCallSession.ts";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import type { GroupCall, GroupCallKeyEvent } from "../types/api.ts";
-
-export type GroupCallPhaseState =
-	| "idle"
-	| "joining"
-	| "active"
-	| "moved"
-	| "ended"
-	| "error";
+import type {
+	GroupCallPhaseState,
+	MediaWarning,
+	UseGroupCallResult,
+} from "../types/groupCall.ts";
 
 export interface UseGroupCallOptions {
 	token: string | undefined;
@@ -46,28 +42,6 @@ export interface UseGroupCallOptions {
 	managerFactory?: () => GroupCallManager;
 	// supported overrides the browser capability probe in tests.
 	supported?: boolean;
-}
-
-export interface UseGroupCallResult {
-	phase: GroupCallPhaseState;
-	call: GroupCall | null;
-	error: string | null;
-	participants: Participant[];
-	micEnabled: boolean;
-	cameraEnabled: boolean;
-	encrypted: boolean;
-	mediaWarning: MediaWarning;
-	audioOnly: boolean;
-	activeSpeakerIds: string[];
-	videoCap: number;
-	videoParticipantIds: string[];
-	toggleAudioOnly: () => Promise<void>;
-	join: () => Promise<void>;
-	leave: () => Promise<void>;
-	setMicEnabled: (enabled: boolean) => Promise<void>;
-	setCameraEnabled: (enabled: boolean) => Promise<void>;
-	handleCallUpdate: (call: GroupCall, event: string) => Promise<void>;
-	handleKeyEvent: (payload: GroupCallKeyEvent) => Promise<void>;
 }
 
 // useGroupCall drives one group-call session: it joins through the backend,

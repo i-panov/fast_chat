@@ -12,8 +12,8 @@ import { useMediaQuery } from "@mantine/hooks";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ApiError, searchUsers } from "../../api.ts";
+import { useAuth } from "../../hooks/useAuth.tsx";
 import type { Chat, User } from "../../types/api.ts";
-import { useAuth } from "../../useAuth.tsx";
 import { GroupAvatarSection } from "./GroupAvatarSection.tsx";
 import { GroupMembersList } from "./GroupMembersList.tsx";
 

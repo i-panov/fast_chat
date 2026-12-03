@@ -19,7 +19,7 @@ vi.mock("../../hooks/useFileUrl.ts", () => ({
 }));
 
 const updateAccountUser = vi.fn();
-vi.mock("../../useAuth.tsx", () => ({
+vi.mock("../../hooks/useAuth.tsx", () => ({
 	useAuth: () => ({ updateAccountUser }),
 }));
 

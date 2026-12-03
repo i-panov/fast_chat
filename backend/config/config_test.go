@@ -44,6 +44,7 @@ func clearConfigEnv(t *testing.T) {
 		"FASTCHAT_REGISTER_LIMIT",
 		"FASTCHAT_GENERAL_RATE_LIMIT",
 		"FASTCHAT_ADMINS",
+		"FASTCHAT_TOKEN_EXPIRY",
 		"FASTCHAT_CORS_ORIGIN",
 		"FASTCHAT_FEDERATION_SCHEME",
 		"FASTCHAT_SMTP_PASSWORD",
@@ -486,6 +487,83 @@ database:
 
 	if cfg.Server.Domain != "chat.example.org" {
 		t.Errorf("expected Domain=chat.example.org from env, got %s", cfg.Server.Domain)
+	}
+}
+
+func TestLoadTokenExpiryFromEnv(t *testing.T) {
+	yaml := `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+`
+	t.Setenv("FASTCHAT_TOKEN_EXPIRY", "168h")
+
+	cfg, err := Load(writeTestConfig(t, yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.Auth.TokenExpiry != 168*time.Hour {
+		t.Errorf("expected 168h, got %s", cfg.Auth.TokenExpiry)
+	}
+}
+
+func TestLoadTokenExpiryFromEnvTrimsSpace(t *testing.T) {
+	yaml := `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+`
+	t.Setenv("FASTCHAT_TOKEN_EXPIRY", " 168h ")
+
+	cfg, err := Load(writeTestConfig(t, yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.Auth.TokenExpiry != 168*time.Hour {
+		t.Errorf("expected 168h, got %s", cfg.Auth.TokenExpiry)
+	}
+}
+
+func TestLoadRejectsBadTokenExpiry(t *testing.T) {
+	yaml := `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+`
+	t.Setenv("FASTCHAT_TOKEN_EXPIRY", "soon")
+
+	_, err := Load(writeTestConfig(t, yaml))
+	if !errors.Is(err, ErrInvalidTokenExpiry) {
+		t.Fatalf("expected ErrInvalidTokenExpiry, got %v", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "FASTCHAT_TOKEN_EXPIRY") {
+		t.Fatalf("error should name FASTCHAT_TOKEN_EXPIRY, got %v", err)
+	}
+}
+
+func TestLoadRejectsNonPositiveTokenExpiry(t *testing.T) {
+	yaml := `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+`
+	for _, value := range []string{"0s", "-1h"} {
+		t.Run(value, func(t *testing.T) {
+			t.Setenv("FASTCHAT_TOKEN_EXPIRY", value)
+			if _, err := Load(writeTestConfig(t, yaml)); !errors.Is(err, ErrInvalidTokenExpiry) {
+				t.Fatalf("expected ErrInvalidTokenExpiry, got %v", err)
+			}
+		})
 	}
 }
 

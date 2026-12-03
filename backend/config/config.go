@@ -389,6 +389,22 @@ func splitList(value string) []string {
 	return out
 }
 
+// applyTokenExpiryEnv applies FASTCHAT_TOKEN_EXPIRY, used by the e2e harness
+// to keep the test sessions outside the refresh window.
+func applyTokenExpiryEnv(cfg *Config) error {
+	raw := strings.TrimSpace(os.Getenv("FASTCHAT_TOKEN_EXPIRY"))
+	if raw == "" {
+		return nil
+	}
+	expiry, err := time.ParseDuration(raw)
+	if err != nil || expiry <= 0 {
+		return fmt.Errorf("%w: FASTCHAT_TOKEN_EXPIRY=%q", ErrInvalidTokenExpiry, raw)
+	}
+	cfg.Auth.TokenExpiry = expiry
+
+	return nil
+}
+
 // applyEnvOverrides applies the environment variables on top of the values
 // read from the file. The variables exist so a second local instance can run
 // from the same configuration file: the port, the database and the uploads
@@ -464,6 +480,10 @@ func applyEnvOverrides(cfg *Config) error {
 
 	if admins := os.Getenv("FASTCHAT_ADMINS"); admins != "" {
 		cfg.Server.Admins = splitList(admins)
+	}
+
+	if err := applyTokenExpiryEnv(cfg); err != nil {
+		return err
 	}
 
 	if origin := os.Getenv("FASTCHAT_CORS_ORIGIN"); origin != "" {

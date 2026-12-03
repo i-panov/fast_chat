@@ -1,4 +1,4 @@
-import type { CallRole, ICEConfig } from "../types/api.ts";
+import type { ICEConfig } from "../types/api.ts";
 import {
 	endRemoteCall,
 	releaseMedia,
@@ -8,7 +8,7 @@ import {
 import { createPeer } from "./callPeer.ts";
 import {
 	type CallApi,
-	type CallPhase,
+	type CallContext,
 	type CallView,
 	isAcceptedCallPayload,
 	isEndedCallPayload,
@@ -64,60 +64,6 @@ export interface CallManager {
 	dismiss(): void;
 	state(): CallView;
 	subscribe(listener: () => void): () => void;
-}
-
-// CallContext is the state of the call the manager keeps: the connection, the
-// media and the phase.
-export interface CallContext {
-	phase: CallPhase;
-	// role tells which side of the call the user is on. It survives the end
-	// of the call: the two sides report the end differently.
-	role?: CallRole;
-	callId?: string;
-	chatId?: string;
-	peerId?: string;
-	peerNick?: string;
-	// pendingOffer is the description of the incoming call. It waits for the
-	// user to accept it.
-	pendingOffer?: string;
-	// accepting tells that this tab is the one that accepted the call: the
-	// server tells the other tabs of the same user too, and they must not
-	// take the call for themselves.
-	accepting: boolean;
-	// reason is why the last call ended. It survives the end of the call, so
-	// the interface can report it.
-	reason?: string;
-	// lastEndedCallId deduplicates terminal events: the server keeps an
-	// ended call for a while, and its ending is news only once.
-	lastEndedCallId?: string;
-	localStream?: MediaStream;
-	remoteStream?: MediaStream;
-	peer?: RTCPeerConnection;
-	// remoteReady tells whether the connection knows the description of the
-	// other side: a candidate that arrives earlier waits for it.
-	remoteReady: boolean;
-	pendingCandidates: RTCIceCandidateInit[];
-	// pendingAnswer is the answer of the other side. It can arrive before
-	// the client knows the identifier of the call, so it waits for it.
-	pendingAnswer?: { callId: string; sdp: string };
-	// outgoingCandidates are the candidates of the caller, collected before
-	// the server answered with the identifier of the call.
-	outgoingCandidates: RTCIceCandidateInit[];
-	muted: boolean;
-	cameraOn: boolean;
-	iceServers: RTCIceServer[];
-	// remoteIce are the servers of the peer of a federated call. The
-	// connection is built with the union of both sides: each side only
-	// reaches its own relay.
-	remoteIce?: ICEConfig;
-	// generation invalidates the running operations: every start and every
-	// incoming call begins a new one, so a late answer does not touch the
-	// call that replaced it.
-	generation: number;
-	// disconnectTimer is the grace period after a transient "disconnected"
-	// state: the connection often recovers on its own, so the call ends
-	// locally (and on the server) only if it is still down when it fires.
-	disconnectTimer?: ReturnType<typeof setTimeout>;
 }
 
 export function createCallManager(

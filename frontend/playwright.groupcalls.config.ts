@@ -93,6 +93,9 @@ export default defineConfig({
 				FASTCHAT_VERIFY_CODE_LIMIT: "1000",
 				FASTCHAT_REGISTER_LIMIT: "1000",
 				FASTCHAT_GENERAL_RATE_LIMIT: "10000",
+				// Match the production TTL so opening a test page does not
+				// rotate the token inside the three-day refresh window.
+				FASTCHAT_TOKEN_EXPIRY: "168h",
 				// The SFU of e2e/group-calls.compose.yml. max_participants is
 				// not an environment override; the config default (16) applies.
 				FASTCHAT_LIVEKIT_ENABLED: "true",

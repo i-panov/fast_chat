@@ -3,6 +3,7 @@ import { notifications } from "@mantine/notifications";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	clearPendingKeyConfirmations,
 	confirmIdentityReplacement,
 	createNewKey,
 	onIdentityReplacementNeeded,
@@ -11,6 +12,10 @@ import {
 
 interface Props {
 	activeToken: string | null;
+	// activeScope is the account the token belongs to. A token rotation
+	// changes activeToken while the key prompt still belongs to the same
+	// account; the scope keeps the prompt visible across that rotation.
+	activeScope?: string;
 }
 
 type AskMode = "new" | "replace-identity";
@@ -19,7 +24,7 @@ type AskMode = "new" | "replace-identity";
 // old messages cannot be read with it, so the choice must be explicit. When
 // the server still publishes an identity, a new key also replaces it and a
 // second, stronger warning is required.
-export function MultiDeviceKeyModal({ activeToken }: Props) {
+export function MultiDeviceKeyModal({ activeToken, activeScope }: Props) {
 	const { t } = useTranslation();
 	const [modalToken, setModalToken] = useState<string | null>(null);
 	const [mode, setMode] = useState<AskMode>("new");
@@ -29,20 +34,38 @@ export function MultiDeviceKeyModal({ activeToken }: Props) {
 		setModalToken(null);
 		setMode("new");
 		setBusy(false);
-		const offNew = onNewKeyConfirmationNeeded((token) => {
-			if (token === activeToken) setModalToken(token);
+		// A rotated token still belongs to the same account. Use the current
+		// token for the action, but let the event through by its scope.
+		const acceptedToken = (token: string, scope?: string): string | null => {
+			if (activeToken === null) return null;
+			if (activeScope !== undefined) {
+				return scope === activeScope ? activeToken : null;
+			}
+
+			return token === activeToken ? activeToken : null;
+		};
+		const offNew = onNewKeyConfirmationNeeded((token, scope) => {
+			const accepted = acceptedToken(token, scope);
+			if (accepted !== null) setModalToken(accepted);
 		});
-		const offIdentity = onIdentityReplacementNeeded((token) => {
-			if (token === activeToken) {
+		const offIdentity = onIdentityReplacementNeeded((token, scope) => {
+			const accepted = acceptedToken(token, scope);
+			if (accepted !== null) {
 				setMode("replace-identity");
-				setModalToken(token);
+				setModalToken(accepted);
 			}
 		});
 		return () => {
 			offNew();
 			offIdentity();
 		};
-	}, [activeToken]);
+	}, [activeToken, activeScope]);
+
+	const close = () => {
+		clearPendingKeyConfirmations(activeScope);
+		setModalToken(null);
+		setMode("new");
+	};
 
 	if (modalToken === null) return null;
 
@@ -51,7 +74,7 @@ export function MultiDeviceKeyModal({ activeToken }: Props) {
 	return (
 		<Modal
 			opened
-			onClose={() => setModalToken(null)}
+			onClose={close}
 			title={t(
 				replacing ? "backup.identityReplaceTitle" : "backup.newKeyTitle",
 			)}
@@ -88,7 +111,7 @@ export function MultiDeviceKeyModal({ activeToken }: Props) {
 					)}
 				</Text>
 				<Group justify="flex-end" gap="xs">
-					<Button variant="default" onClick={() => setModalToken(null)}>
+					<Button variant="default" onClick={close}>
 						{t("backup.close")}
 					</Button>
 					<Button

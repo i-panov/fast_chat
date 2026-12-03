@@ -3,10 +3,51 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-03 (переезд прода на Docker Compose + LiveKit).
-- База: `master` @ `6ef3819` (групповые звонки, deploy-инструкция).
-- Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`.
+- Обновлено: 2026-12-03 (архитектурный линт deslop-please; прод на Docker Compose + LiveKit).
+- База: `master` @ `e96cdad` (сессии 7 дней; до этого — групповые звонки и deploy-инструкция).
+- Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
+
+## Текущая сессия: архитектурный линт deslop-please
+
+`deslop-please 0.2.0` прогнан по workspace'ам (`backend`, `frontend`, SDK и
+интеграции). Реальные архитектурные находки исправлены:
+
+- разорваны три frontend-цикла: `types` больше не зависит от `calls`/`hooks`/
+  `e2ee` (`CallView`/`CallPhase` → `types/call.ts`, `UseGroupCallResult`/
+  `MediaWarning` → `types/groupCall.ts`, `FileKey` → `types/api.ts`);
+- `CallContext` перенесён в `calls/callTypes.ts`;
+- `useAuth.tsx` и `useSse.ts` переехали в `hooks/`, фоновая сессия и геокэш — в
+  `db/`, файловый кэш — в `e2ee/`, `clearAllData` — в корень `src/`, загрузки —
+  в `files/`;
+- backend: `Store.Codes()` заменён методами `Store`, `Service.CallManager()` —
+  узкими `FederatedCallOwner`/`CallParticipants`;
+- попутно закрыта гонка prompt'а нового ключа при ротации токена (событие несёт
+  scope аккаунта, а не только токен) и добавлен `FASTCHAT_TOKEN_EXPIRY` для e2e.
+
+Осталось осознанно в `.deslop-please.allow`: `wide-directory` для крупных Go-
+пакетов и frontend-директорий и `field-leak` для DI-конструкторов/сеттеров
+(`Client::outbox`, `Service::events/fed/livekit/push`). Это layout/DI-долг, а не
+функциональные ошибки; новые находки вне allow-файла по-прежнему валят
+`make deslop`.
+
+Проверки: `make lint`, `make test` (vitest 1122), default e2e 15/15, opt-in
+group e2e 3/3, `make deslop` — зелёные.
+
+Прошёл `unslop-ui` по всему фронтенду: убраны декоративные иконки в плашке и
+карточке звонка, локальная точка в плитке, edge-stripe у цитаты, дубль
+длительности в карточке; ботовые статусы без `·`; три русских em dash заменены;
+в логине появились видимые labels вместо placeholder-only. `chat.botStatus`,
+`sessions.hint`, `profile.displayNamePlaceholder`, `login.subtitle` удалены.
+
+Пост-ревью незакоммиченных изменений исправлены все валидные замечания:
+pending prompt нового ключа и замены identity теперь несёт scope, очищается при
+закрытии диалога, logout и появлении ключа/identity; добавлены регрессионные
+тесты replay, фильтра ротации токена и очистки. `FASTCHAT_TOKEN_EXPIRY`
+trim'ится, ошибка называет переменную, покрыты `0s`/`-1h`; исправлен doc-
+комментарий `applyEnvOverrides`; удалены мёртвые реэкспорты `CallPhase` и
+`UseGroupCallResult`; обновлён raw-снимок `useAuth` после переноса в `hooks/`.
+Коммита пока нет.
 
 ## Текущая сессия: прод переведён на Docker Compose + LiveKit
 

@@ -68,7 +68,6 @@ export function MessageReplyPreview({
 				textAlign: "left",
 				marginBottom: 6,
 				padding: "2px 6px",
-				borderLeft: "3px solid var(--mantine-color-blue-5)",
 				background: "var(--mantine-color-dark-6)",
 				borderRadius: BORDER_RADIUS_XS,
 				overflow: "hidden",

@@ -599,7 +599,7 @@ func main() {
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	// The in-memory verification codes are cleaned by a worker too: its loop
 	// must stop before the store is closed like every other background loop.
-	st.Codes().StartCleanup(workerCtx, time.Minute)
+	st.StartCodeCleanup(workerCtx, time.Minute)
 	workers := startWorkers(workerCtx, fedClient, svc, callManager)
 	workers.Go(func() {
 		svc.RunBotPresence(workerCtx, time.Minute)

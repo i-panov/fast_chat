@@ -1,7 +1,7 @@
 import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AuthProvider } from "../../useAuth.tsx";
+import { AuthProvider } from "../../hooks/useAuth.tsx";
 import { CreateGroupModal } from "./CreateGroupModal.tsx";
 
 vi.mock("../../api.ts", async (importOriginal) => {

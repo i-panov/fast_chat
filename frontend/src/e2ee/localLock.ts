@@ -1,7 +1,7 @@
 import { metaRepo } from "../db/metaRepo.ts";
-import { clearDecryptedFileCache } from "../utils/fileCache.ts";
 import { decryptBackupData, encryptBackupData } from "./backup.ts";
 import { samePublicKey } from "./crypto.ts";
+import { clearDecryptedFileCache } from "./fileCache.ts";
 import {
 	getAccountScope,
 	getIdentityChain,
