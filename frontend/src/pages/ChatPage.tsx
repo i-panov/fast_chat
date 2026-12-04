@@ -26,8 +26,16 @@ import {
 	pinMessage,
 	unpinMessage,
 } from "../api.ts";
+import { directCallSession, groupCallSession } from "../calls/callUi.ts";
 import { GroupCallManager } from "../calls/groupCallManager.ts";
-import { ActiveCallOverlay } from "../components/chat/ActiveCallOverlay.tsx";
+import {
+	CallOverlays,
+	DirectCallPanel,
+} from "../components/call/CallSurfaces.tsx";
+import {
+	PANEL_BACKGROUND,
+	PANEL_BORDER,
+} from "../components/call/callPanelStyles.ts";
 import { AppHeader } from "../components/chat/AppHeader.tsx";
 import { AudioPlayerBar } from "../components/chat/AudioPlayerBar.tsx";
 import { BackupSetupGate } from "../components/chat/BackupSetupGate.tsx";
@@ -40,15 +48,9 @@ import {
 } from "../components/chat/ChatHeader.tsx";
 import { ChatList } from "../components/chat/ChatList.tsx";
 import { CreateGroupModal } from "../components/chat/CreateGroupModal.tsx";
-import { EndedCallNotice } from "../components/chat/EndedCallNotice.tsx";
 import { ForwardModal } from "../components/chat/ForwardModal.tsx";
 import { GroupCallBanner } from "../components/chat/GroupCallBanner.tsx";
-import {
-	GroupCallAudio,
-	GroupCallOverlay,
-} from "../components/chat/GroupCallOverlay.tsx";
 import { GroupSettingsModal } from "../components/chat/GroupSettingsModal.tsx";
-import { IncomingCallSection } from "../components/chat/IncomingCallOverlay.tsx";
 import { InputBar } from "../components/chat/InputBar.tsx";
 import { LocationPickerModal } from "../components/chat/LocationPickerModal.tsx";
 import { MessageList } from "../components/chat/MessageList.tsx";
@@ -89,30 +91,20 @@ function scrollTargetNonce(
 	return target?.nonce;
 }
 
-// The columns of the page share the same colors.
-const PANEL_BACKGROUND = "var(--mantine-color-dark-8)";
-const PANEL_BORDER = "1px solid var(--mantine-color-dark-4)";
+// groupCallAvailability mirrors the server rules of a group call: every
+// member must be local (a federated identity has no key route) and no member
+// may be a bot (a bot cannot hold a media session). The server refuses the
+// same chats, so the button must not promise a call it will reject.
+function groupCallAvailability(s: ChatPageState, userId: string) {
+	const chat = s.activeChat;
+	if (chat === undefined) return { local: false, active: false };
 
-// callPanelOpen tells whether the panel of the call is shown: the call is
-// going on, either way round.
-function callPanelOpen(s: ChatPageState): boolean {
-	return s.call.phase === "outgoing" || s.call.phase === "active";
-}
+	const domainOf = (id: string) => id.slice(id.indexOf(":") + 1);
+	const local = chat.members.every(
+		(member) => !member.isBot && domainOf(member.id) === domainOf(userId),
+	);
 
-// callPeerNick returns the nick of the other side of the call. The manager
-// knows it for an incoming call; the chat of the call knows it for an
-// outgoing one.
-function callPeerNick(s: ChatPageState): string {
-	if (s.call.peerNick) return s.call.peerNick;
-
-	// The chat of the call knows the other side: the caller knows the chat
-	// of the call, the callee knows the peer of it.
-	const chat =
-		s.chats.find((c) => c.id === s.call.chatId) ??
-		s.chats.find((c) => c.members.some((m) => m.id === s.call.peerId));
-	const peer = chat?.members.find((m) => m.id !== s.user?.id);
-
-	return peer?.nick ?? "";
+	return { local, active: chat.activeGroupCall?.status === "active" };
 }
 
 function HeaderCallButton({
@@ -121,16 +113,22 @@ function HeaderCallButton({
 	isGroup,
 	isBotChat,
 	peer,
-	callBusy,
+	directBusy,
 	supported,
+	enabled,
+	onRequestDirectCall,
+	onRequestGroupJoin,
 }: {
 	s: ChatPageState;
 	userId: string;
 	isGroup: boolean;
 	isBotChat: boolean;
 	peer: MemberInfo | undefined;
-	callBusy: boolean;
+	directBusy: boolean;
 	supported: boolean;
+	enabled: boolean;
+	onRequestDirectCall: (chatId: string) => void;
+	onRequestGroupJoin: () => void;
 }) {
 	const { t } = useTranslation();
 	if (isBotChat) return null;
@@ -140,49 +138,90 @@ function HeaderCallButton({
 			<CallButton
 				peer={peer}
 				localUserId={userId}
-				disabled={callBusy}
+				disabled={directBusy}
 				onCall={() => {
 					if (s.activeChatId !== null) {
-						void s.startCall(s.activeChatId);
+						onRequestDirectCall(s.activeChatId);
 					}
 				}}
 			/>
 		);
 	}
 
-	const domainOf = (id: string) => id.slice(id.indexOf(":") + 1);
-	const local = s.activeChat?.members.every(
-		(member) => domainOf(member.id) === domainOf(userId),
-	);
-	const active = s.activeChat?.activeGroupCall?.status === "active";
+	const { local, active } = groupCallAvailability(s, userId);
+	const disabled =
+		!supported || !enabled || !local || s.groupCall === undefined;
+	const label = supported
+		? enabled
+			? local
+				? t("call.join")
+				: t("call.groupLocalOnly")
+			: t("call.error.livekitDown")
+		: t("call.error.e2eeUnsupported");
 
 	return (
 		<ActionIcon
 			variant="subtle"
 			color={active ? "green" : "gray"}
 			size="lg"
-			disabled={!supported || !local || s.groupCall === undefined}
-			aria-label={
-				supported
-					? local
-						? t("call.join")
-						: t("call.groupLocalOnly")
-					: t("call.error.e2eeUnsupported")
-			}
-			title={
-				supported
-					? local
-						? t("call.join")
-						: t("call.groupLocalOnly")
-					: t("call.error.e2eeUnsupported")
-			}
-			onClick={() => {
-				void s.groupCall?.join();
-			}}
+			disabled={disabled}
+			aria-label={label}
+			title={label}
+			onClick={onRequestGroupJoin}
 		>
 			<Phone size={18} />
 		</ActionIcon>
 	);
+}
+
+// callAvailability applies the exclusive media rule: one direct call or one
+// group call per device. The header disables the button of the other
+// transport; the server enforces the same rule on start, join and accept.
+function callAvailability(s: ChatPageState) {
+	const direct = directCallSession(s.call);
+	const group =
+		s.groupCall === undefined ? null : groupCallSession(s.groupCall);
+	// A join in progress has no call object yet. During that window the
+	// active chat is the one being joined, so it must not look like a call
+	// in another chat.
+	const groupChatId =
+		s.groupCall?.call?.chatId ??
+		(s.groupCall?.phase === "joining" ? s.activeChatId : undefined);
+	const groupBusyElsewhere =
+		group?.busy === true && groupChatId !== s.activeChatId;
+	const otherCall: "none" | "direct" | "group" = direct.busy
+		? "direct"
+		: groupBusyElsewhere
+			? "group"
+			: "none";
+
+	return { directBusy: direct.busy, otherCall };
+}
+
+// chatHeaderIdentity builds the identity popover of a direct chat. A group
+// has the member list instead, and a peer without a handle or a bot flag has
+// nothing to show.
+function chatHeaderIdentity(
+	s: ChatPageState,
+	isGroup: boolean,
+	isSelf: boolean,
+	isBotChat: boolean,
+	otherMember: MemberInfo | undefined,
+): ChatIdentity | undefined {
+	if (
+		isGroup ||
+		isSelf ||
+		otherMember === undefined ||
+		(!isBotChat && otherMember.username === undefined)
+	) {
+		return;
+	}
+
+	return {
+		username: otherMember.username,
+		isBot: isBotChat,
+		encryptionMode: s.activeChat?.botEncryptionMode,
+	};
 }
 
 function ChatHeaderSlot({
@@ -192,6 +231,9 @@ function ChatHeaderSlot({
 	onBack,
 	onStartSelection,
 	groupCallsSupported,
+	groupCallsEnabled,
+	onRequestDirectCall,
+	onRequestGroupJoin,
 }: {
 	s: ChatPageState;
 	userId: string;
@@ -199,6 +241,9 @@ function ChatHeaderSlot({
 	onBack?: () => void;
 	onStartSelection?: () => void;
 	groupCallsSupported: boolean;
+	groupCallsEnabled: boolean;
+	onRequestDirectCall: (chatId: string) => void;
+	onRequestGroupJoin: () => void;
 }): React.ReactElement | null {
 	const { t } = useTranslation();
 
@@ -248,20 +293,14 @@ function ChatHeaderSlot({
 	// The identity popover carries the handle and the bot warning. It is
 	// useless for a group (the members list has the names) and for a peer
 	// without either a username or a bot flag.
-	const identity: ChatIdentity | undefined =
-		isGroup ||
-		isSelf ||
-		otherMember === undefined ||
-		(!isBotChat && otherMember.username === undefined)
-			? undefined
-			: {
-					username: otherMember.username,
-					isBot: isBotChat,
-					encryptionMode: s.activeChat.botEncryptionMode,
-				};
-	// A call that is going on keeps the button out of reach: the manager
-	// refuses a second call anyway.
-	const callBusy = s.call.phase !== "idle" && s.call.phase !== "ended";
+	const identity = chatHeaderIdentity(
+		s,
+		isGroup,
+		isSelf,
+		isBotChat,
+		otherMember,
+	);
+	const { directBusy } = callAvailability(s);
 
 	return (
 		<ChatHeader
@@ -292,8 +331,11 @@ function ChatHeaderSlot({
 					isGroup={isGroup}
 					isBotChat={isBotChat}
 					peer={otherMember}
-					callBusy={callBusy}
+					directBusy={directBusy}
 					supported={groupCallsSupported}
+					enabled={groupCallsEnabled}
+					onRequestDirectCall={onRequestDirectCall}
+					onRequestGroupJoin={onRequestGroupJoin}
 				/>
 			}
 			onOpenSettings={
@@ -426,6 +468,9 @@ function PendingChatView({
 				userId={userId}
 				onBack={onBack}
 				groupCallsSupported={false}
+				groupCallsEnabled={false}
+				onRequestDirectCall={() => undefined}
+				onRequestGroupJoin={() => undefined}
 			/>
 			<div
 				style={{
@@ -454,6 +499,9 @@ function ActiveChatView({
 	groupCallMinimized,
 	onRestoreGroupCall,
 	groupCallsSupported,
+	groupCallsEnabled,
+	onRequestGroupJoin,
+	onRequestDirectCall,
 }: {
 	s: ChatPageState;
 	userId: string;
@@ -463,6 +511,9 @@ function ActiveChatView({
 	groupCallMinimized: boolean;
 	onRestoreGroupCall: () => void;
 	groupCallsSupported: boolean;
+	groupCallsEnabled: boolean;
+	onRequestGroupJoin: () => void;
+	onRequestDirectCall: (chatId: string) => void;
 }) {
 	const { t } = useTranslation();
 	const showAuthorForGroup = s.activeChat?.type === "group";
@@ -635,6 +686,9 @@ function ActiveChatView({
 					userId={userId}
 					onBack={onBack}
 					groupCallsSupported={groupCallsSupported}
+					groupCallsEnabled={groupCallsEnabled}
+					onRequestDirectCall={onRequestDirectCall}
+					onRequestGroupJoin={onRequestGroupJoin}
 					onStartSelection={() => setSelectionMode(true)}
 					pinnedButton={
 						canPin ? (
@@ -666,10 +720,8 @@ function ActiveChatView({
 					onDelete={s.handleDeleteMessage}
 					onStartEdit={s.handleStartEdit}
 					onReply={s.handleReply}
-					groupCallsSupported={groupCallsSupported}
-					onJoinGroupCall={() => {
-						void s.groupCall?.join();
-					}}
+					groupCallsSupported={groupCallsSupported && groupCallsEnabled}
+					onJoinGroupCall={onRequestGroupJoin}
 					scrollToMessageId={scrollToMessageId}
 					scrollToMessageNonce={scrollToMessageNonce}
 					editTTL={s.config?.messageEditTTL ?? 0}
@@ -786,12 +838,16 @@ function ActiveChatView({
 			/>
 			{s.activeChat?.type === "group" &&
 				s.groupCall !== undefined &&
+				(s.groupCall.call === null ||
+					s.groupCall.call.chatId === s.activeChat.id) &&
 				(s.groupCall.phase !== "active" || groupCallMinimized) && (
 					<GroupCallBanner
 						state={s.groupCall}
 						activeCall={s.activeChat.activeGroupCall}
 						onRestore={onRestoreGroupCall}
 						supported={groupCallsSupported}
+						enabled={groupCallsEnabled}
+						onJoin={onRequestGroupJoin}
 					/>
 				)}
 			<ChatInputBar s={s} withTyping authorNames={authorNames} />
@@ -817,7 +873,50 @@ export function ChatPage() {
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [deletingChat, setDeletingChat] = useState(false);
 	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
+	const [switchTarget, setSwitchTarget] = useState<{
+		kind: "group" | "direct";
+		chatId: string | null;
+	} | null>(null);
 	const groupCallsSupported = GroupCallManager.isSupported();
+	// Fail closed: until /api/config confirms an SFU, the group-call button
+	// stays disabled. A failed config request must not promise a call the
+	// server cannot serve.
+	const groupCallsEnabled = s.config?.livekitEnabled === true;
+
+	const requestGroupJoin = () => {
+		if (callAvailability(s).otherCall !== "none") {
+			setSwitchTarget({ kind: "group", chatId: s.activeChatId });
+			return;
+		}
+		void s.groupCall?.join();
+	};
+
+	const requestDirectCall = (chatId: string) => {
+		if (callAvailability(s).otherCall !== "none") {
+			setSwitchTarget({ kind: "direct", chatId });
+			return;
+		}
+		void s.startCall(chatId);
+	};
+
+	const confirmSwitch = async () => {
+		const target = switchTarget;
+		setSwitchTarget(null);
+		if (target === null) return;
+
+		const other = callAvailability(s).otherCall;
+		if (other === "direct") {
+			await s.hangupCall();
+		} else if (other === "group") {
+			await s.groupCall?.leave();
+		}
+
+		if (target.kind === "group") {
+			await s.groupCall?.join();
+			return;
+		}
+		if (target.chatId !== null) await s.startCall(target.chatId);
+	};
 	useEffect(() => {
 		if (s.groupCall?.phase !== "active") setGroupCallMinimized(false);
 	}, [s.groupCall?.phase]);
@@ -1133,6 +1232,9 @@ export function ChatPage() {
 											groupCallMinimized={groupCallMinimized}
 											onRestoreGroupCall={() => setGroupCallMinimized(false)}
 											groupCallsSupported={groupCallsSupported}
+											groupCallsEnabled={groupCallsEnabled}
+											onRequestGroupJoin={requestGroupJoin}
+											onRequestDirectCall={requestDirectCall}
 											scrollToMessageId={scrollTargetId(scrollTarget)}
 											scrollToMessageNonce={scrollTargetNonce(scrollTarget)}
 											onBack={isMobile ? closeMobileChat : undefined}
@@ -1142,88 +1244,45 @@ export function ChatPage() {
 							)}
 						</Paper>
 					)}
-					{callPanelOpen(s) && (
-						<Paper
-							component="aside"
-							style={
-								isMobile
-									? {
-											position: "fixed",
-											inset: "48px 0 0",
-											zIndex: 300,
-											borderRadius: 0,
-											background: PANEL_BACKGROUND,
-											padding: 8,
-											overflowY: "auto",
-										}
-									: {
-											width: "300px",
-											minWidth: "300px",
-											borderRadius: 0,
-											borderLeft: PANEL_BORDER,
-											background: PANEL_BACKGROUND,
-											padding: 8,
-											overflowY: "auto",
-										}
-							}
-						>
-							<ActiveCallOverlay
-								open={true}
-								peerNick={callPeerNick(s)}
-								localStream={s.call.localStream}
-								remoteStream={s.call.remoteStream}
-								muted={s.call.muted}
-								cameraOn={s.call.cameraOn}
-								onToggleMute={s.toggleCallMute}
-								onToggleCamera={s.toggleCallCamera}
-								onHangup={() => {
-									void s.hangupCall();
-								}}
-							/>
-						</Paper>
-					)}
+					<DirectCallPanel s={s} isMobile={isMobile} />
 				</div>
-				<IncomingCallSection s={s} peerNick={callPeerNick(s)} />
-				{s.groupCall !== undefined && (
-					<GroupCallAudio participants={s.groupCall.participants} />
-				)}
-				{s.groupCall !== undefined && (
-					<GroupCallOverlay
-						open={s.groupCall.phase === "active" && !groupCallMinimized}
-						participants={s.groupCall.participants}
-						encrypted={s.groupCall.encrypted}
-						micEnabled={s.groupCall.micEnabled}
-						cameraEnabled={s.groupCall.cameraEnabled}
-						mediaWarning={s.groupCall.mediaWarning}
-						audioOnly={s.groupCall.audioOnly}
-						activeSpeakerIds={s.groupCall.activeSpeakerIds}
-						videoParticipantIds={s.groupCall.videoParticipantIds}
-						onToggleAudioOnly={() => {
-							void s.groupCall?.toggleAudioOnly();
-						}}
-						onToggleMic={() => {
-							void s.groupCall?.setMicEnabled(!s.groupCall.micEnabled);
-						}}
-						onToggleCamera={() => {
-							void s.groupCall?.setCameraEnabled(!s.groupCall.cameraEnabled);
-						}}
-						onMinimize={() => setGroupCallMinimized(true)}
-						onLeave={() => {
-							setGroupCallMinimized(false);
-							void s.groupCall?.leave();
-						}}
-					/>
-				)}
-				{s.call.phase === "ended" && (
-					<div style={{ padding: "8px 16px" }}>
-						<EndedCallNotice
-							reason={s.call.reason}
-							callRole={s.call.role}
-							peerNick={callPeerNick(s)}
-							onDismiss={s.dismissCall}
-						/>
-					</div>
-				)}
+				<CallOverlays
+					s={s}
+					groupCallsSupported={groupCallsSupported}
+					groupCallsEnabled={groupCallsEnabled}
+					isMobile={isMobile}
+					groupCallMinimized={groupCallMinimized}
+					onMinimizeGroupCall={() => setGroupCallMinimized(true)}
+					onRestoreGroupCall={() => setGroupCallMinimized(false)}
+					onLeaveGroupCall={() => {
+						setGroupCallMinimized(false);
+						void s.groupCall?.leave();
+					}}
+				/>
+				<Modal
+					opened={switchTarget !== null}
+					onClose={() => setSwitchTarget(null)}
+					title={t("call.switchTitle")}
+					centered
+				>
+					<Stack>
+						<Text size="sm">
+							{switchTarget?.kind === "direct"
+								? t("call.switchToDirectConfirm")
+								: t("call.switchConfirm")}
+						</Text>
+						<Group justify="flex-end">
+							<Button variant="default" onClick={() => setSwitchTarget(null)}>
+								{t("call.cancel")}
+							</Button>
+							<Button color="red" onClick={() => void confirmSwitch()}>
+								{switchTarget?.kind === "direct"
+									? t("call.switchToDirectAction")
+									: t("call.switchConfirmAction")}
+							</Button>
+						</Group>
+					</Stack>
+				</Modal>
 				<Modal
 					opened={chatToDelete !== null}
 					onClose={() => {

@@ -115,6 +115,35 @@ if (typeof window !== "undefined") {
 			void i18n.changeLanguage(systemLanguage());
 		}
 	});
+
+	syncServiceWorkerLanguage();
+	i18n.on("languageChanged", syncServiceWorkerLanguage);
+}
+
+// syncServiceWorkerLanguage tells the service worker which language the
+// interface actually uses: the worker cannot read the app's localStorage, and
+// push notifications must not ignore an explicit language choice.
+function syncServiceWorkerLanguage(): void {
+	if (
+		typeof navigator === "undefined" ||
+		navigator.serviceWorker === undefined
+	) {
+		return;
+	}
+
+	const send = () => {
+		void navigator.serviceWorker.ready
+			.then((registration) => {
+				registration.active?.postMessage({
+					type: "FASTCHAT_LANGUAGE",
+					language: getCurrentLocale(),
+				});
+			})
+			.catch(() => undefined);
+	};
+
+	send();
+	navigator.serviceWorker.addEventListener("controllerchange", send);
 }
 
 export default i18n;

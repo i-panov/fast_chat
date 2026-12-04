@@ -226,6 +226,22 @@ export function useGroupCall({
 	const join = useCallback(async () => {
 		if (token === undefined || chatId === null || userId === undefined) return;
 		if (joinInFlightRef.current || phaseRef.current === "joining") return;
+		// A device is in one call at a time. Switching chats used to detach
+		// the previous room silently; the header disables this button while
+		// another call is live, and this guard keeps the programmatic path
+		// honest.
+		const currentCall = callRef.current;
+		if (
+			currentCall !== null &&
+			currentCall.chatId !== chatId &&
+			phaseRef.current === "active"
+		) {
+			// The page asks for confirmation before calling join; this is the
+			// defensive path for any other caller. Never detach the running
+			// room silently: keep it and report why the new join was refused.
+			setError("selfBusy");
+			return;
+		}
 		if (supported === false || GroupCallManager.isSupported() === false) {
 			setError("e2eeUnsupported");
 			setPhase("error");

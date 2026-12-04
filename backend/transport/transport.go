@@ -138,6 +138,17 @@ type RateLimiters struct {
 	// GroupCall limits join and key publication: both hit the SFU admin API
 	// and fan out SSE to the whole chat.
 	GroupCall *ratelimit.RateLimiter
+	// CallSignal limits the 1-1 signaling writes: start, accept, reject,
+	// hangup and every ICE candidate. A candidate is fanned out over SSE to
+	// the peer, so a cheap request can amplify. The limiter is keyed by the
+	// bearer token when one is present, so devices behind one NAT do not
+	// share a budget.
+	CallSignal *ratelimit.RateLimiter
+	// CallSignalIP is the coarse per-IP budget of the same routes. The
+	// middleware runs before authentication, so a client can rotate the
+	// Authorization header; this limiter keeps the total bounded regardless
+	// of how many token buckets are invented.
+	CallSignalIP *ratelimit.RateLimiter
 }
 
 // rateLimitMiddleware applies route-specific rate limits before the request
@@ -154,8 +165,18 @@ func rateLimitMiddleware(rl *RateLimiters) func(http.Handler) http.Handler {
 				return
 			}
 
+			// The token key cannot be trusted before authentication: a
+			// client can send a fresh Authorization on every request. The
+			// per-IP budget keeps the total bounded regardless.
+			ipLimited := isCallSignalMutation(r) && rl.CallSignalIP != nil &&
+				!rl.CallSignalIP.Allow(rl.Extractor.ClientIP(r))
+			if ipLimited {
+				httputil.WriteRateLimited(w, rl.CallSignalIP.Window())
+				return
+			}
+
 			limiter := rl.limiterFor(r)
-			if limiter != nil && !limiter.Allow(rl.Extractor.ClientIP(r)) {
+			if limiter != nil && !limiter.Allow(rl.limitKey(r)) {
 				httputil.WriteRateLimited(w, limiter.Window())
 				return
 			}
@@ -171,17 +192,40 @@ func rejectBotAPI(rl *RateLimiters, w http.ResponseWriter, r *http.Request) bool
 	if rl.BotAPI == nil || !strings.HasPrefix(r.URL.Path, "/api/bot-api/") {
 		return false
 	}
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	token := bearerToken(r)
 	if token == "" {
 		return false
 	}
-	sum := sha256.Sum256([]byte(token))
-	if rl.BotAPI.Allow(hex.EncodeToString(sum[:])) {
+	if rl.BotAPI.Allow(tokenHash(token)) {
 		return false
 	}
 	httputil.WriteRateLimited(w, rl.BotAPI.Window())
 
 	return true
+}
+
+// limitKey returns the budget key of a request. The call signaling routes are
+// authenticated, so they use the token instead of the IP: several devices
+// behind one NAT must not share one budget. A request without a token falls
+// back to the IP and is rejected later by the handler.
+func (rl *RateLimiters) limitKey(r *http.Request) string {
+	if isCallSignalMutation(r) {
+		if token := bearerToken(r); token != "" {
+			return "call:" + tokenHash(token)
+		}
+	}
+
+	return rl.Extractor.ClientIP(r)
+}
+
+func bearerToken(r *http.Request) string {
+	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+}
+
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+
+	return hex.EncodeToString(sum[:])
 }
 
 // limiterFor picks the first matching limiter for the route. Later categories
@@ -198,6 +242,9 @@ func (rl *RateLimiters) limiterFor(r *http.Request) *ratelimit.RateLimiter {
 	}
 	if isGroupCallMutation(r) {
 		return rl.GroupCall
+	}
+	if isCallSignalMutation(r) {
+		return rl.CallSignal
 	}
 
 	return nil
@@ -232,6 +279,18 @@ func isGroupCallMutation(r *http.Request) bool {
 		strings.HasSuffix(r.URL.Path, "/key")
 
 	return isJoin || isKey
+}
+
+// isCallSignalMutation matches the 1-1 signaling writes. A start creates a
+// call, and an ICE candidate is another SSE write to the peer; both need
+// their own budget. The current-call read stays unlimited.
+func isCallSignalMutation(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+
+	return r.URL.Path == "/api/calls" ||
+		strings.HasPrefix(r.URL.Path, "/api/calls/")
 }
 
 // isBotManagementMutation reports the owner-facing bot writes: create,

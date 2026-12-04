@@ -45,6 +45,7 @@ export function settleEnded(
 	if (typeof ending.callId === "string") {
 		ctx.lastEndedCallId = ending.callId;
 	}
+	if (typeof ending.chatId === "string") ctx.chatId = ending.chatId;
 	if (typeof ending.peerId === "string") ctx.peerId = ending.peerId;
 	if (typeof ending.peerNick === "string") ctx.peerNick = ending.peerNick;
 	if (ending.role === "caller" || ending.role === "callee") {

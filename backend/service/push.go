@@ -57,7 +57,19 @@ type PushPayloadData struct {
 	ChatID    string `json:"chatId"`
 	MessageID string `json:"messageId"`
 	ThreadID  string `json:"threadId,omitempty"`
+	// CallID, CallKind and FromID let the service worker and the app name a
+	// call push as a call, not as a message, and open the right surface.
+	CallID   string `json:"callId,omitempty"`
+	CallKind string `json:"callKind,omitempty"`
+	ChatName string `json:"chatName,omitempty"`
+	FromID   string `json:"fromId,omitempty"`
+	FromNick string `json:"fromNick,omitempty"`
 }
+
+const (
+	pushCallKindDirect = "direct"
+	pushCallKindGroup  = "group"
+)
 
 // pushEndpointHosts are the push services a browser subscription may point
 // at.

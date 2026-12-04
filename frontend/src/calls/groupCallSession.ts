@@ -20,6 +20,10 @@ export function errorCode(error: unknown): string {
 			if (code === "group-call-unavailable") return "livekitDown";
 			if (code === "group-call-ended") return "ended";
 			if (code === "group-call-not-group") return "notGroup";
+			// The mutual-exclusion refusals reuse the direct-call codes, so
+			// the banner shows the same "already in a call" message.
+			if (code === "busy-caller") return "selfBusy";
+			if (code === "busy-callee") return "busy";
 		}
 	}
 	if (error instanceof Error) {

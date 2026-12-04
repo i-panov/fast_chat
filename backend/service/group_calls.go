@@ -40,6 +40,10 @@ var (
 // stays in a long call calls join again before the token expires.
 const groupCallTokenTTL = 2 * time.Hour
 
+// groupCallAdminTimeout bounds one SFU admin round trip. Without it a slow
+// SFU holds the join and the busy check for the whole request deadline.
+const groupCallAdminTimeout = 5 * time.Second
+
 // GroupCallView is the card and join payload. The type lives in model because
 // a message card embeds it; the service fills the live fields.
 type GroupCallView = model.GroupCallView
@@ -111,10 +115,6 @@ func groupCallView(call *model.GroupCall) GroupCallView {
 // declared here so tests can supply a fake without an SFU.
 type liveKitAdmin = calls.LiveKitAdmin
 
-// groupCallMaxParticipants mirrors config.maxLiveKitParticipants for tests and
-// for a service built without Load. The validated config value always wins.
-const groupCallMaxParticipants = 16
-
 // SetLiveKitAdmin attaches the SFU room control. A nil admin disables group
 // calls, like a nil call manager disables 1-1 calls.
 func (s *Service) SetLiveKitAdmin(admin liveKitAdmin) {
@@ -134,6 +134,15 @@ func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (Gro
 	if !IsMember(chat, userID) {
 		return GroupCallJoin{}, ErrNotParticipant
 	}
+	// A device in a direct call must not open a second media session: the
+	// microphone and camera are already in use, and the user would have two
+	// call interfaces. CurrentCall includes a federated shadow, so a callee
+	// whose call is owned by another server is busy here too.
+	if s.calls != nil {
+		if current, ok := s.CurrentCall(ctx, userID); ok && current.State != calls.StateEnded {
+			return GroupCallJoin{}, calls.ErrBusyCaller
+		}
+	}
 	if err := s.ensureLocalGroupCall(ctx, chat); err != nil {
 		return GroupCallJoin{}, err
 	}
@@ -145,7 +154,9 @@ func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (Gro
 
 	_, hadCall := s.store.GetActiveGroupCall(ctx, chatID)
 
-	participants, err := s.groupCallLiveParticipants(ctx, chat, room)
+	adminCtx, cancel := context.WithTimeout(ctx, groupCallAdminTimeout)
+	participants, err := s.groupCallLiveParticipants(adminCtx, chat, room)
+	cancel()
 	if err != nil {
 		return GroupCallJoin{}, fmt.Errorf("%w: %w", ErrGroupCallSFUUnavailable, err)
 	}
@@ -196,6 +207,51 @@ func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (Gro
 	}, nil
 }
 
+// userInGroupCall tells whether the user is connected to any live SFU room.
+// The database does not track membership: the SFU does. A live call whose
+// room the SFU cannot describe is skipped, so a broken SFU never blocks a
+// direct call that would otherwise work.
+func (s *Service) userInGroupCall(ctx context.Context, userID string) bool {
+	if s.livekit == nil || s.cfg == nil || !s.cfg.LiveKit.Enabled {
+		return false
+	}
+
+	callsList, err := s.store.ActiveGroupCalls(ctx)
+	if err != nil {
+		log().Warn("failed to list group calls for the busy check", "err", err)
+
+		return false
+	}
+
+	adminCtx, cancel := context.WithTimeout(ctx, groupCallAdminTimeout)
+	defer cancel()
+
+	for callIndex := range callsList {
+		groupCall := &callsList[callIndex]
+
+		chat, ok := s.store.GetChat(ctx, groupCall.ChatID)
+		if !ok || !IsMember(chat, userID) {
+			continue
+		}
+
+		participants, err := s.groupCallLiveParticipants(adminCtx, chat, groupCall.Room)
+		if err != nil {
+			log().Warn("failed to read group call participants for the busy check", "room", groupCall.Room, "err", err)
+
+			continue
+		}
+
+		connected := slices.ContainsFunc(participants, func(p calls.LiveKitParticipant) bool {
+			return p.Identity == userID
+		})
+		if connected {
+			return true
+		}
+	}
+
+	return false
+}
+
 // ensureLocalGroupCall rejects bots and federated members. Their devices have
 // no envelope key path and their presence would break the local-only scope.
 func (s *Service) ensureLocalGroupCall(ctx context.Context, chat *model.Chat) error {
@@ -214,7 +270,7 @@ func (s *Service) groupCallCap() int {
 		return s.cfg.LiveKit.MaxParticipants
 	}
 
-	return groupCallMaxParticipants
+	return config.MaxLiveKitParticipants
 }
 
 // groupCallParticipants treats a room that does not exist yet as empty: the

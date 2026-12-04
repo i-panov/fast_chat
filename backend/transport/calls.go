@@ -150,6 +150,7 @@ func registerCurrentCall(api huma.API, svc *service.Service) {
 
 		out := &currentCallOutput{}
 		out.Body.CallID = call.ID
+		out.Body.ChatID = call.ChatID
 		out.Body.Peer = call.Peer(user.ID)
 		out.Body.State = string(call.State)
 		out.Body.Reason = call.Reason
@@ -213,6 +214,7 @@ type callOutput struct {
 type currentCallOutput struct {
 	Body struct {
 		CallID  string `json:"callId"`
+		ChatID  string `json:"chatId,omitempty"`
 		Peer    string `json:"peer"`
 		State   string `json:"state"`
 		Reason  string `json:"reason,omitempty"`

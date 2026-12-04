@@ -203,6 +203,13 @@ func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chat
 		return calls.ErrBusyCallee
 	}
 
+	// A federated call is a media session too. The callee may already sit
+	// in a group call: the owner must hear the same busy-callee refusal a
+	// local caller would get.
+	if s.userInGroupCall(ctx, calleeID) {
+		return calls.ErrBusyCallee
+	}
+
 	if err := s.calls.TryReserveFederated(callID, owner, chatID, callerID, calleeID, offer); err != nil {
 		return err
 	}
@@ -432,6 +439,7 @@ func (s *Service) HandleFederatedEnded(_ context.Context, callID, reason string)
 
 	s.sendEvent(shadow.CalleeID, sse.Event{Event: eventCallEnded, Data: map[string]any{
 		callIDKey: callID,
+		keyChatID: shadow.ChatID,
 		keyReason: reason,
 	}})
 
@@ -498,6 +506,12 @@ func (s *Service) acceptFederatedCall(ctx context.Context, callID, userID, answe
 	shadow, err := s.proxyShadow(callID, userID)
 	if err != nil {
 		return nil, err
+	}
+
+	// The local callee may have entered a group call after the invite was
+	// sent. Accepting the federated call would start a second media session.
+	if s.userInGroupCall(ctx, userID) {
+		return nil, calls.ErrBusyCaller
 	}
 
 	if err := calls.ValidateAnswer(answer); err != nil {

@@ -20,32 +20,17 @@ import {
 import { type CallManager, createCallManager } from "../calls/callManager.ts";
 import { createCallStore } from "../calls/callState.ts";
 import type { CallApi, CallView } from "../calls/callTypes.ts";
+import { callErrorKey } from "../calls/callUi.ts";
 import { startRingtone } from "../calls/ringtone.ts";
 import { emitNotification } from "../utils/notify.ts";
 
 const IDLE_STATE: CallView = { phase: "idle", muted: false, cameraOn: true };
 
-const HTTP_FORBIDDEN = 403;
 const HTTP_NOT_FOUND = 404;
 const HTTP_CONFLICT = 409;
 
-// FAILED_MESSAGE is shown when the server refuses the call.
+// FAILED_MESSAGE is shown when the server refuses an action on a call.
 const FAILED_MESSAGE = "call.failed";
-
-// BUSY_MESSAGE is shown when the peer is already on the phone.
-const BUSY_MESSAGE = "call.busy";
-
-// SELF_BUSY_MESSAGE is shown when the user is on the phone themselves:
-// another tab or another device holds the call this page does not know about.
-const SELF_BUSY_MESSAGE = "call.selfBusy";
-
-// CALLER_BUSY_CODE is the reason the server names when the user is the busy
-// side: the 409 status is shared with a busy peer, so the code decides.
-const CALLER_BUSY_CODE = "busy-caller";
-
-// REMOTE_MESSAGE is shown when the peer lives on another server: the
-// signaling has no route there.
-const REMOTE_MESSAGE = "call.remote";
 
 // CALL_STORAGE_KEY is the key of the identifier of the call in the session
 // storage of the tab. A reloaded page ends the call it had.
@@ -70,33 +55,6 @@ const RING_TIMEOUT_MS = 60_000;
 // is still there. A break in the event stream can lose the terminal event
 // and the client cannot subscribe to "connected"/"sse_closed" here.
 const RING_RECONCILE_MS = 5_000;
-
-// FEDERATION_UNAVAILABLE_CODE is the reason the server names when it cannot
-// reach the other server: only then a 403 means "another server".
-const FEDERATION_UNAVAILABLE_CODE = "federation-unavailable";
-
-// startFailureMessage tells what to report when the server refused to start
-// the call: a peer that is busy or lives on another server is not a broken
-// call, and the user can act on it. The 409 status covers both sides of a
-// busy call, so the reason decides: a call of the user's own device is not a
-// call of the peer. A 403 is another server only with the federation reason:
-// other 403 answers (for example, not a participant) are broken calls.
-function startFailureMessage(error: unknown): string {
-	if (!(error instanceof ApiError)) return FAILED_MESSAGE;
-
-	if (error.code === CALLER_BUSY_CODE) return SELF_BUSY_MESSAGE;
-
-	switch (error.status) {
-		case HTTP_CONFLICT:
-			return BUSY_MESSAGE;
-		case HTTP_FORBIDDEN:
-			return error.code === FEDERATION_UNAVAILABLE_CODE
-				? REMOTE_MESSAGE
-				: FAILED_MESSAGE;
-		default:
-			return FAILED_MESSAGE;
-	}
-}
 
 // isCallGone tells whether the call an action concerned is over: the ringing
 // window ran out, or another tab took it. The events of the server tell the
@@ -137,6 +95,7 @@ async function reconcileCall(
 		if (current.state === "ended") {
 			manager.handleEnded({
 				callId: current.callId,
+				chatId: current.chatId,
 				reason: current.reason,
 				peerId: current.peer,
 				peerNick: nickOf(current.peer),
@@ -223,6 +182,7 @@ async function reconcileCall(
 	) {
 		manager.handleEnded({
 			callId: current.callId,
+			chatId: current.chatId,
 			reason: current.reason,
 			peerId: current.peer,
 			peerNick: nickOf(current.peer),
@@ -242,6 +202,7 @@ function nickOf(peer: string): string {
 function endLocalRinging(manager: CallManager, local: CallView): void {
 	manager.handleEnded({
 		callId: local.callId,
+		chatId: local.chatId,
 		reason: local.phase === "incoming" ? "taken-elsewhere" : "hangup",
 		peerId: local.peerId,
 		peerNick: local.peerNick,
@@ -482,7 +443,7 @@ export function useCall(
 			try {
 				await manager.start(chatId);
 			} catch (error) {
-				emitNotification(t(startFailureMessage(error)), "error");
+				emitNotification(t(callErrorKey(error)), "error");
 			}
 		},
 		[manager, t],

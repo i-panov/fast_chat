@@ -7,6 +7,7 @@ import { CacheFirst, NetworkOnly } from "workbox-strategies";
 import { handleNavigation } from "./sw/navigation";
 import { classifyRequest, type RouteKind } from "./sw/routing";
 import { runBackgroundOutbox } from "./sync/backgroundOutbox";
+import { callPushBody, callPushTitle, pushLanguage } from "./utils/pushText.ts";
 
 declare let self: ServiceWorkerGlobalScope & {
 	__WB_MANIFEST: Array<{ url: string; revision?: string }>;
@@ -14,12 +15,17 @@ declare let self: ServiceWorkerGlobalScope & {
 
 interface PushPayload {
 	title: string;
-	body: string;
+	body?: string;
 	tag: string;
 	data: {
 		chatId: string;
 		messageId: string;
 		threadId?: string;
+		callId?: string;
+		callKind?: "direct" | "group";
+		chatName?: string;
+		fromId?: string;
+		fromNick?: string;
 	};
 }
 
@@ -29,6 +35,27 @@ setCacheNameDetails({
 });
 
 const runtimeCacheName = cacheNames.runtime;
+
+// The app stores its selected language for push notifications: the service
+// worker cannot read localStorage. A dedicated cache survives restarts and
+// does not touch the precache or runtime caches.
+const LANGUAGE_CACHE = "fastchat-prefs";
+const LANGUAGE_KEY = "/__language";
+
+async function storePushLanguage(language: string): Promise<void> {
+	const cache = await caches.open(LANGUAGE_CACHE);
+	await cache.put(LANGUAGE_KEY, new Response(language));
+}
+
+async function readPushLanguage(): Promise<string | undefined> {
+	try {
+		const cache = await caches.open(LANGUAGE_CACHE);
+		const response = await cache.match(LANGUAGE_KEY);
+		return await response?.text();
+	} catch {
+		return;
+	}
+}
 
 const manifest = self.__WB_MANIFEST;
 
@@ -102,7 +129,13 @@ registerRoute(matchesKind("navigation"), async ({ request }) => {
 // with the window context (clearAllData already deletes it), this handles
 // the worker side when it is the only live context.
 self.addEventListener("message", (event: ExtendableMessageEvent) => {
-	const data = event.data as { type?: string } | null;
+	const data = event.data as { type?: string; language?: string } | null;
+
+	if (data?.type === "FASTCHAT_LANGUAGE" && data.language !== undefined) {
+		event.waitUntil(storePushLanguage(data.language));
+		return;
+	}
+
 	if (data?.type !== "CLEAR_SW_CACHES") return;
 	event.waitUntil(
 		caches
@@ -136,13 +169,29 @@ self.addEventListener("push", (event: PushEvent) => {
 	}
 
 	event.waitUntil(
-		self.registration.showNotification(payload.title, {
-			body: payload.body,
-			tag: payload.tag,
-			data: payload.data,
-			icon: "/logo192.png",
-			badge: "/logo192.png",
-		}),
+		(async () => {
+			const stored = await readPushLanguage();
+			const language = pushLanguage(stored, self.navigator.language);
+			const body =
+				payload.data.callKind === undefined
+					? (payload.body ?? "")
+					: callPushBody(
+							payload.data.callKind,
+							payload.data.chatName,
+							language,
+						);
+
+			await self.registration.showNotification(
+				callPushTitle(payload.title, payload.data.callKind, language),
+				{
+					body,
+					tag: payload.tag,
+					data: payload.data,
+					icon: "/logo192.png",
+					badge: "/logo192.png",
+				},
+			);
+		})(),
 	);
 });
 

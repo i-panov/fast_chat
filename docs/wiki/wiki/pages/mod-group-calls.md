@@ -5,7 +5,7 @@ summary: Групповые E2EE аудио/видеозвонки на LiveKit 
 tags: [module, calls, livekit, e2ee, sfu, group-calls]
 sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-03.yaml, raw/frontend-groupCallKeys-2026-12-03.ts, raw/frontend-groupCallManager-2026-12-03.ts, raw/frontend-useGroupCall-2026-12-03.ts, raw/frontend-groupCallOverlay-2026-12-03.tsx]
 created: 2026-12-02
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Group calls (LiveKit)
@@ -27,6 +27,11 @@ updated: 2026-12-03
   `idx_group_calls_active_chat` держит инвариант под конкурентными join.[^4]
 - Одно устройство на пользователя: identity JWT — `userID`, повторный вход
   вытесняет старое соединение.
+- Прямой и групповой звонок не сосуществуют: `JoinGroupCall` отклоняет попытку
+  при не-`ended` локальном или федеративном звонке, а `StartCall`/`AcceptCall`
+  проверяют присутствие в живой SFU-комнате, включая федеративные ветки. Клиент
+  при занятости открывает подтверждение «Выйти и присоединиться» вместо
+  молчаливого дизейбла, а сервер проверяет те же правила.[^26]
 - Screen share, запись и федеративные групповые звонки — вне scope v1.
 
 ## Lifecycle
@@ -102,13 +107,23 @@ Reconcile раз в минуту завершает звонки, у котор�
 
 На старт всем членам уходит SSE `group_call_started` с карточкой и `cardMessageId`,
 а офлайн-подпискам всех участников, кроме стартера, — push без unread и без
-рингтона. В приложении показывается обычное in-app уведомление без звука.
-Карточка в таймлайне показывает стартера, число участников и join; в списке чатов
-есть badge «Идёт звонок».[^16]
+рингтона. Push несёт `chatId`, `callId`, `callKind=group`, `chatName` и `fromId`,
+тело оставляет пустым: service worker локализует его по языку, выбранному в
+приложении, и называет чат. В приложении показывается обычное in-app уведомление
+без звука. Карточка в таймлайне показывает стартера, число участников и join; в
+списке чатов есть badge «Идёт звонок».[^16]
 
 Полноэкранный overlay показывает до 9 видео в сетке, остальных — аудио-аватарами,
-E2EE badge и управление микрофоном/камерой/выходом; сворачивается в плашку.
-При отсутствии encoded transforms клиент отказывается входить в звонок с
+E2EE/DTLS badge и управление микрофоном/камерой/выходом; сворачивается в плашку.
+Кнопка выхода подписана «Выйти», а не «Завершить»: участник не может завершить
+звонок для всех. Если звонок идёт в другом чате, плашка остаётся видимой
+глобально, а звук продолжается вне overlay. Кнопка Join при уже идущем звонке
+открывает подтверждение «Выйти и присоединиться»: устройство не может держать
+две медиасессии, но пользователь может переключиться осознанно. Активный
+говорящий, кроме цветного outline, объявляется скринридеру. Escape сворачивает
+overlay (у кнопки minimize есть tooltip), фокус остаётся внутри Modal; сама
+композиция call-слоя вынесена в `components/call/CallSurfaces.tsx`. При
+отсутствии encoded transforms клиент отказывается входить в звонок с
 `e2eeUnsupported`.[^17]
 
 ## UI and degradation
@@ -185,3 +200,4 @@ LiveKit запускается отдельным compose-профилем `live
 [^23]: raw/frontend-groupCallKeys-2026-12-03.ts §openGroupCallKey L77-116 — проверка `senderId`, подписи и пиннинг identity.
 [^24]: raw/frontend-useGroupCall-2026-12-03.ts §attachManager L107-127; raw/frontend-groupCallOverlay-2026-12-03.tsx §GroupCallOverlay L177-207 — обновление `videoParticipantIds` и фильтр плиток.
 [^25]: raw/frontend-useGroupCall-2026-12-03.ts §openRoom L254-283 — один повтор транспортной ошибки, кроме `e2eeUnsupported`.
+[^26]: backend/service/group_calls.go §JoinGroupCall/userInGroupCall; backend/service/calls.go §StartCall/AcceptCall; frontend/src/calls/callUi.ts §directCallSession/groupCallSession.

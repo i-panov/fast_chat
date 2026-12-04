@@ -3,10 +3,52 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-03 (архитектурный линт deslop-please; прод на Docker Compose + LiveKit).
+- Обновлено: 2026-12-04 (унификация звонков 1-1 и групповых).
 - База: `master` @ `e96cdad` (сессии 7 дней; до этого — групповые звонки и deploy-инструкция).
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
+
+## Текущая сессия: унификация звонков (1-1 и групповые)
+
+Сделано:
+
+- UI-примитивы: `calls/callUi.ts` (`CallUiState`, `CallSession`, `callErrorKey`),
+  `components/call/` (`CallControls`, `VideoSurface`, `useAttachedTrack`,
+  `CallBar`, `CallStatusBadge`). `ActiveCallOverlay`, `GroupCallOverlay` и
+  `GroupCallBanner` переведены на них; группа выходит по «Выйти», 1-1 показывает
+  `DTLS-SRTP` вместо ложного E2EE.
+- Взаимоисключение: сервер (`StartCall`, `AcceptCall`, `JoinGroupCall`) и клиент
+  (`callBusy`/`groupBusy`, guard в `useGroupCall.join`) не дают держать прямой и
+  групповой звонок одновременно. Входящий 1-1 во время группы отклоняется с
+  `busy`.
+- Глобальная плашка группового звонка вне его чата; бот-группы больше не
+  предлагают звонок; snooze входящего получил «Отклонить».
+- Переключение звонков осознанное: Join при уже идущем звонке открывает
+  подтверждение «Выйти и присоединиться» (и для активного 1-1 тоже).
+- `EndedCallNotice` привязан к чату звонка и не показывает пустое имя;
+  активный говорящий объявляется скринридеру; Escape сворачивает групповой
+  overlay, у minimize есть tooltip, фокус остаётся в Modal.
+- Композиция call-слоя вынесена из `ChatPage` в `components/call/CallSurfaces.tsx`
+  (`DirectCallPanel` + `CallOverlays`), константы панелей — в
+  `callPanelStyles.ts`.
+- После независимого ревью: единый `requestJoinGroupCall` для шапки, плашки и
+  карточки; подтверждение работает в обе стороны (группа ↔ прямой); федеративные
+  звонки участвуют во взаимоисключении; лимитер сигналинга получил per-IP
+  бюджет поверх per-token; `call_ended`/`CallInfo` несут `chatId`; push
+  локализуется по выбранному языку и называет групповой чат; active speaker
+  объявляется с именем; `livekitEnabled` fail-closed; один дедлайн на весь
+  busy-check; Escape и вложенный список участников не конфликтуют.
+- Контракты: единый push (`callId`, `callKind`, `fromId`), локализация тела и
+  fallback заголовка в service worker, display name в `nickOf` (неизвестный
+  пользователь больше не даёт сырой ID в push), `livekitEnabled` в `/api/config`,
+  общий cap 16, отдельный `CallSignal` лимитер (по токену) для 1-1 сигналинга,
+  таймаут admin-вызовов SFU, код `group-call-not-group` в ответе.
+- Вики: `mod-call-registry`, `mod-group-calls`, `flow-call-setup`.
+
+Проверки: `make lint` и `make test` зелёные, `make frontend:e2e` — 15/15.
+Opt-in group e2e не запускался: нужен `e2e/group-calls.compose.yml` с LiveKit.
+Осталось: ручная проверка на реальных устройствах/деплое; opt-in group e2e;
+коммит/пуш.
 
 ## Текущая сессия: архитектурный линт deslop-please
 

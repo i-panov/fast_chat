@@ -4,6 +4,7 @@ import { getConfig } from "../api.ts";
 interface ServerConfig {
 	messageEditTTL: number;
 	messageDeleteTTL: number;
+	livekitEnabled?: boolean;
 }
 
 export function useServerConfig(token: string | null | undefined): {

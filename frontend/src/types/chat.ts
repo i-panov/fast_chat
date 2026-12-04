@@ -70,7 +70,11 @@ export interface ChatPageState {
 	handleAttachFiles: (files: File[]) => void | Promise<void>;
 	handleRemoveFile: (id: string) => void;
 
-	config: { messageEditTTL: number; messageDeleteTTL: number } | null;
+	config: {
+		messageEditTTL: number;
+		messageDeleteTTL: number;
+		livekitEnabled?: boolean;
+	} | null;
 
 	searchQuery: string;
 	searchResults: User[];

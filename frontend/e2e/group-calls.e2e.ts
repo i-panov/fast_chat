@@ -396,7 +396,7 @@ test("two members join, one leaves, and the last leave ends the card", async ({
 
 		// Bob leaves; the overlay is driven by the LiveKit participant list and
 		// the card by the participant_left webhook.
-		await bobSession.page.getByRole("button", { name: "End call" }).click();
+		await bobSession.page.getByRole("button", { name: "Leave call" }).click();
 		await expect(bobSession.page.getByTestId("local-video")).toBeHidden();
 		await expect(
 			aliceSession.page.getByText("1 in call", { exact: true }).first(),
@@ -410,7 +410,7 @@ test("two members join, one leaves, and the last leave ends the card", async ({
 		// Alice is the last participant. The room finishes after the
 		// departure grace, LiveKit sends room_finished, and the card shows the
 		// ended state with a non-zero duration.
-		await aliceSession.page.getByRole("button", { name: "End call" }).click();
+		await aliceSession.page.getByRole("button", { name: "Leave call" }).click();
 		await expect(aliceSession.page.getByTestId("local-video")).toBeHidden();
 
 		for (const page of [aliceSession.page, bobSession.page]) {

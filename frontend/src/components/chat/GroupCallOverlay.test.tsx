@@ -1,5 +1,5 @@
 import { MantineProvider } from "@mantine/core";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Participant } from "livekit-client";
 import { describe, expect, it, vi } from "vitest";
 import { GroupCallAudio, GroupCallOverlay } from "./GroupCallOverlay.tsx";
@@ -7,7 +7,9 @@ import { GroupCallAudio, GroupCallOverlay } from "./GroupCallOverlay.tsx";
 const MUTE_RE = /call.mute/;
 const UNMUTE_RE = /call.unmute/;
 const CAMERA_OFF_RE = /call.cameraOff/;
-const HANGUP_RE = /call.hangup/;
+const HANGUP_RE = /call.leave/;
+const SPEAKING_RE = /call\.speaking/;
+const SPEAKER_NAME_RE = /bob: call\.speaking/;
 
 function renderOverlay(overrides: Record<string, unknown> = {}) {
 	return render(
@@ -102,6 +104,46 @@ describe("GroupCallOverlay grid", () => {
 
 		expect(screen.getByTestId("local-video")).toBeTruthy();
 		expect(screen.getAllByTestId("remote-video")).toHaveLength(1);
+	});
+
+	it("announces the active speaker to screen readers", () => {
+		renderOverlay({
+			participants: [fakeParticipant("me", true), fakeParticipant("bob")],
+			videoParticipantIds: ["bob"],
+			activeSpeakerIds: ["bob"],
+		});
+
+		expect(screen.getAllByText(SPEAKING_RE)).toHaveLength(1);
+		expect(screen.getByText(SPEAKER_NAME_RE)).toBeTruthy();
+	});
+
+	it("minimizes on Escape and explains the hint", () => {
+		const onMinimize = vi.fn();
+		renderOverlay({ onMinimize });
+
+		expect(screen.getByText("call.escapeHint")).toBeTruthy();
+
+		fireEvent.keyDown(document.body, { key: "Escape", code: "Escape" });
+
+		expect(onMinimize).toHaveBeenCalledTimes(1);
+	});
+
+	it("closes the participant list on Escape without minimizing the call", async () => {
+		const onMinimize = vi.fn();
+		renderOverlay({
+			participants: [fakeParticipant("me", true), fakeParticipant("bob")],
+			onMinimize,
+		});
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "call.participantsList" }),
+		);
+		await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(2));
+
+		fireEvent.keyDown(document.body, { key: "Escape", code: "Escape" });
+
+		await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+		expect(onMinimize).not.toHaveBeenCalled();
 	});
 
 	it("keeps remote audio participants as avatars in audio-only mode", () => {

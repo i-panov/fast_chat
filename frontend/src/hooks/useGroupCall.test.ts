@@ -184,6 +184,29 @@ describe("useGroupCall", () => {
 		expect(putGroupCallKey).toHaveBeenCalled();
 	});
 
+	it("does not leave the current room when another chat asks to join", async () => {
+		const { result, rerender } = renderHook(
+			({ chatId }: { chatId: string }) => useGroupCall(options({ chatId })),
+			{ initialProps: { chatId: "chat-1" } },
+		);
+
+		await act(async () => {
+			await result.current.join();
+		});
+		await waitFor(() => expect(result.current.phase).toBe("active"));
+
+		rerender({ chatId: "chat-2" });
+
+		await act(async () => {
+			await result.current.join();
+		});
+
+		expect(joinGroupCall).toHaveBeenCalledTimes(1);
+		expect(disconnect).not.toHaveBeenCalled();
+		expect(result.current.call?.chatId).toBe("chat-1");
+		expect(result.current.error).toBe("selfBusy");
+	});
+
 	it("retries the room once after a transient signaling failure", async () => {
 		connect.mockRejectedValueOnce(
 			new Error("could not establish signal connection"),
@@ -224,6 +247,18 @@ describe("useGroupCall", () => {
 		});
 
 		expect(result.current.videoParticipantIds).toEqual(["bob:test"]);
+	});
+
+	it("maps a direct-call busy refusal to the self-busy code", async () => {
+		joinGroupCall.mockRejectedValue(new ApiError(409, "busy", "busy-caller"));
+
+		const { result } = renderHook(() => useGroupCall(options()));
+		await act(async () => {
+			await result.current.join();
+		});
+
+		await waitFor(() => expect(result.current.phase).toBe("error"));
+		expect(result.current.error).toBe("selfBusy");
 	});
 
 	it("maps a full room to the full error", async () => {

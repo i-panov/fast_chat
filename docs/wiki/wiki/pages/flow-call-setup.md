@@ -5,7 +5,7 @@ summary: Путь звонка — ringing через SSE и push, accept, об�
 tags: [flow, calls, webrtc, federation, signaling]
 sources: [raw/service-calls_federated-2026-11-30.go, raw/calls-calls-2026-11-30.go, raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-04
 ---
 
 # Flow: call setup (local and federated)
@@ -14,7 +14,10 @@ updated: 2026-11-30
 
 `StartCall` требует приватного чата и проверяет, что callee не сам вызывающий и не
 в блокировке. Конфиг ICE не раздаётся в публичном `/api/config`: он выдаётся
-только авторизованным.[^1]
+только авторизованным.[^1] Перед созданием звонка сервис проверяет, что ни
+вызывающий, ни локальный callee не сидят в активной групповой комнате: групповой
+и прямой звонок взаимоисключающие, и отказ приходит теми же `busy-caller` /
+`busy-callee`.[^17]
 
 Исходящий федеративный звонок сначала регистрируется в локальном реестре, а затем
 уходит подписанным `POST /api/federated/calls/invite` с offer, `iceServers` и
@@ -25,6 +28,10 @@ updated: 2026-11-30
 ## 2. Ringing
 
 На стороне callee приходит `call_incoming`; офлайн-сессиям — push.[^4]
+Push 1-1 и группового звонка используют общий контракт `PushPayloadData`:
+`callId`, `callKind`, `fromId`, `chatId`; имя берётся из display name с
+fallback на username, а тело группового push пустое — его локализует service
+worker по языку устройства.[^18]
 Федеративный invite на сервере callee резервирует получателя в реестре теней и
 отправляет `call_incoming` с признаком `federated` и доменом владельца.[^5]
 Повторный invite того же звонка не ошибка: владелец ретраит до 200, поэтому
@@ -33,7 +40,9 @@ updated: 2026-11-30
 Invite принимается только от того сервера, который в нём назван: вызывающий
 обязан принадлежать домену отправителя, callee — быть локальным, оба — состоять в
 приватном чате. Иначе подписанный пир мог бы звонить пользователю третьего
-сервера или подделывать вызывающего.[^7]
+сервера или подделывать вызывающего.[^7] Если callee уже в групповом звонке,
+invite получает `busy-callee`; обратная проверка не пускает в группу при
+ringing/active федеративной тени.[^21]
 
 ## 3. Accept
 
@@ -53,6 +62,11 @@ ICE-конфиги передаются в `invite` и `accept`. `localICE` от
 остаётся отсутствующим и не превращается в явный `null`, иначе строгая проверка
 клиента отбросила бы входящий звонок.[^11]
 
+Все сигнальные записи 1-1 (`/api/calls`, `accept`, `reject`, `hangup`, `ice`)
+проходят через отдельный лимитер, ключ которого — bearer-токен, поэтому
+устройства за одним NAT не делят бюджет. ICE-кандидат — это SSE-запись
+собеседнику, и поток ограничен, но с запасом на trickle ICE.[^19]
+
 **Известное ограничение:** вызывающий создаёт `RTCPeerConnection` до получения
 конфига callee, поэтому union STUN/TURN применяется только у callee; у
 вызывающего остаётся конфиг своего сервера.[^12]
@@ -63,7 +77,10 @@ ICE-конфиги передаются в `invite` и `accept`. `localICE` от
 ровно одно событие `call_ended` на обе стороны, кто бы ни завершил первым.[^13]
 Страница, которая уходит (закрыли вкладку, перезагрузили), отдаёт `peer-left`,
 чтобы вторая сторона не ждала таймаута; исчезнувший навсегда участник
-завершает звонок после `OfflineGrace`.[^14]
+завершает звонок после `OfflineGrace`.[^14] Итоговая плашка `EndedCallNotice`
+показывается только в чате, где был звонок: переключение чатов не оставляет
+уведомление о чужом разговоре. Если имя собеседника неизвестно, показывается
+локализованный generic, а не пустая строка.[^20]
 
 ## 6. Отличие федеративного звонка
 
@@ -102,3 +119,8 @@ accept/ice/hangup владельцу; после отчёта владельца
 [^14]: raw/calls-calls-2026-11-30.go §Sweep L394-403 — "A participant that is gone for good cannot be on the line." ... "if _, err := m.EndCall(id, ReasonPeerLeft); err != nil {"
 [^15]: raw/calls-federated-2026-11-30.go §FederatedInbound L5-9 — "owner's ended report removes it."
 [^16]: raw/service-calls_federated-2026-11-30.go §startFederatedCall L59-67 — "The callee's server refused because the callee blocked the" ... "return nil, ErrUserBlocked"
+[^17]: backend/service/calls.go §StartCall/AcceptCall — `userInGroupCall` перед созданием/принятием; backend/service/group_calls.go §JoinGroupCall — проверка `s.calls.Current`.
+[^18]: backend/service/push.go §PushPayloadData; backend/service/calls.go §sendCallPush; backend/service/group_calls_webhook.go §pushGroupCallStarted; frontend/src/sw.ts §callPushBody.
+[^19]: backend/transport/transport.go §isCallSignalMutation/limitKey; backend/main.go §newLimiters — `callSignal` 120/мин.
+[^20]: frontend/src/pages/ChatPage.tsx §EndedCallNotice — плашка привязана к `call.chatId`; frontend/src/sw.ts §callPushTitle — generic для неизвестного имени.
+[^21]: backend/service/calls_federated.go §HandleFederatedInvite/acceptFederatedCall — `userInGroupCall`; backend/service/group_calls.go §JoinGroupCall — `CurrentCall` включает федеративную тень.

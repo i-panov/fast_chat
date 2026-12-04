@@ -346,3 +346,45 @@ func TestSendIceGoesToThePeer(t *testing.T) {
 
 	t.Fatalf("the candidate did not reach the peer: %+v", recorder.all())
 }
+
+func TestStartCallPushCarriesTheCallData(t *testing.T) {
+	s, _ := newCallService(t)
+	ctx := context.Background()
+
+	chatID := createPrivateChat(t, s, "alice:localhost:8080", "bob:localhost:8080")
+
+	push := &mockPushService{sent: make(chan []byte, 1)}
+	s.push = push
+
+	if _, err := s.store.AddPushSubscriptionForSession(ctx, "bob:localhost:8080", "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
+		t.Fatal(err)
+	}
+
+	call, err := s.StartCall(ctx, "alice:localhost:8080", chatID, "offer")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case payload := <-push.sent:
+		var body struct {
+			Title string `json:"title"`
+			Data  struct {
+				CallID   string `json:"callId"`
+				CallKind string `json:"callKind"`
+				FromID   string `json:"fromId"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(payload, &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Title != "alice" {
+			t.Fatalf("push title = %q, want alice", body.Title)
+		}
+		if body.Data.CallID != call.ID || body.Data.CallKind != pushCallKindDirect || body.Data.FromID != "alice:localhost:8080" {
+			t.Fatalf("push data = %+v", body.Data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no push for the offline callee")
+	}
+}

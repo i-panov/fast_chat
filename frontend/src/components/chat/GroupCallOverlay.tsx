@@ -2,30 +2,25 @@ import {
 	ActionIcon,
 	Alert,
 	Avatar,
-	Badge,
 	Box,
-	Button,
 	Group,
 	Modal,
 	SimpleGrid,
 	Stack,
 	Text,
 	ThemeIcon,
+	VisuallyHidden,
 } from "@mantine/core";
 import { type Participant, Track } from "livekit-client";
-import {
-	Headphones,
-	Mic,
-	MicOff,
-	Minimize2,
-	PhoneOff,
-	Users,
-	Video,
-	VideoOff,
-} from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Headphones, Minimize2, Users } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { fromGroupCall } from "../../calls/callUi.ts";
 import type { MediaWarning } from "../../types/groupCall.ts";
+import { CallControls } from "../call/CallControls.tsx";
+import { CallEncryptionBadge } from "../call/CallStatusBadge.tsx";
+import { useAttachedTrack } from "../call/useAttachedTrack.ts";
+import { VideoSurface } from "../call/VideoSurface.tsx";
 
 interface Props {
 	open: boolean;
@@ -54,21 +49,9 @@ function ParticipantTile({
 	participant: Participant;
 	active: boolean;
 }) {
-	const videoRef = useRef<HTMLVideoElement>(null);
-
 	const videoTrack = participant.getTrackPublication(
 		Track.Source.Camera,
 	)?.videoTrack;
-	useEffect(() => {
-		const element = videoRef.current;
-		if (element === null || videoTrack === undefined) return;
-		videoTrack.attach(element);
-
-		return () => {
-			videoTrack.detach(element);
-		};
-	}, [videoTrack]);
-
 	const name = participant.name || participant.identity;
 
 	return (
@@ -82,14 +65,12 @@ function ParticipantTile({
 				outline: active ? "2px solid var(--mantine-color-green-5)" : undefined,
 			}}
 		>
-			<video
-				ref={videoRef}
-				autoPlay
-				playsInline
+			<VideoSurface
+				track={videoTrack}
 				muted={participant.isLocal}
-				data-testid={participant.isLocal ? "local-video" : "remote-video"}
-				data-encrypted={participant.isEncrypted}
-				style={{ width: "100%", height: "100%", objectFit: "cover" }}
+				label={name}
+				testId={participant.isLocal ? "local-video" : "remote-video"}
+				encrypted={participant.isEncrypted}
 			/>
 			{videoTrack === undefined && (
 				<ThemeIcon
@@ -128,24 +109,14 @@ function ParticipantTile({
 // element. It lives outside the full-screen modal, so audio survives
 // minimization, the 9-video cap and audio-only mode.
 function AudioParticipant({ participant }: { participant: Participant }) {
-	const audioRef = useRef<HTMLAudioElement>(null);
 	const track = participant.getTrackPublication(
 		Track.Source.Microphone,
 	)?.audioTrack;
-
-	useEffect(() => {
-		const element = audioRef.current;
-		if (element === null || track === undefined) return;
-		track.attach(element);
-
-		return () => {
-			track.detach(element);
-		};
-	}, [track]);
+	const ref = useAttachedTrack<HTMLAudioElement>(track);
 
 	return (
 		// biome-ignore lint/a11y/useMediaCaption: live call audio has no caption track
-		<audio ref={audioRef} autoPlay />
+		<audio ref={ref} autoPlay />
 	);
 }
 
@@ -193,6 +164,14 @@ export function GroupCallOverlay({
 	const { t } = useTranslation();
 	const [listOpen, setListOpen] = useState(false);
 	const participantsLabel = t("call.participantsList");
+	const ui = fromGroupCall({
+		phase: "active",
+		call: null,
+		participants,
+		micEnabled,
+		cameraEnabled,
+		encrypted,
+	});
 	const visible = new Set(audioOnly ? [] : videoParticipantIds);
 	const localParticipant = participants.find(
 		(participant) => participant.isLocal,
@@ -208,32 +187,42 @@ export function GroupCallOverlay({
 		(participant) => !participant.isLocal && !visible.has(participant.identity),
 	);
 	const active = new Set(activeSpeakerIds);
+	const speaking = participants
+		.filter((participant) => active.has(participant.identity))
+		.map(
+			(participant) =>
+				`${participant.name || participant.identity}: ${t("call.speaking")}`,
+		)
+		.join(", ");
+	const minimize = () => {
+		setListOpen(false);
+		onMinimize();
+	};
+	const leave = () => {
+		setListOpen(false);
+		onLeave();
+	};
 
 	return (
 		<Modal
 			opened={open}
-			onClose={onMinimize}
+			onClose={minimize}
 			fullScreen
 			withCloseButton={false}
 			closeOnClickOutside={false}
-			closeOnEscape={false}
+			closeOnEscape={!listOpen}
+			trapFocus
 			padding={0}
 			styles={{ body: { height: "100%" }, content: { background: "#0b0d10" } }}
 		>
+			<VisuallyHidden>{t("call.escapeHint")}</VisuallyHidden>
+			<VisuallyHidden aria-live="polite">{speaking}</VisuallyHidden>
 			<Stack h="100%" gap="sm" p="sm">
 				<Group justify="space-between">
 					<Group gap="xs">
-						{encrypted ? (
-							<Badge color="green" variant="light">
-								E2EE
-							</Badge>
-						) : (
-							<Badge color="red" variant="light">
-								{t("call.notEncrypted")}
-							</Badge>
-						)}
+						<CallEncryptionBadge encryption={ui.encryption} />
 						<Text size="sm" c="dimmed">
-							{t("call.participants", { count: participants.length })}
+							{t("call.participants", { count: ui.participantCount })}
 						</Text>
 					</Group>
 					<Group gap={4}>
@@ -259,7 +248,8 @@ export function GroupCallOverlay({
 							variant="subtle"
 							color="gray"
 							aria-label={t("call.minimize")}
-							onClick={onMinimize}
+							title={t("call.minimize")}
+							onClick={minimize}
 						>
 							<Minimize2 size={18} />
 						</ActionIcon>
@@ -299,31 +289,15 @@ export function GroupCallOverlay({
 				)}
 
 				<Group justify="center" gap="sm" pb="md">
-					<Button
-						variant={micEnabled ? "light" : "filled"}
-						color={micEnabled ? "gray" : "red"}
-						leftSection={micEnabled ? <Mic size={16} /> : <MicOff size={16} />}
-						onClick={onToggleMic}
-					>
-						{micEnabled ? t("call.mute") : t("call.unmute")}
-					</Button>
-					<Button
-						variant={cameraEnabled ? "light" : "filled"}
-						color={cameraEnabled ? "gray" : "red"}
-						leftSection={
-							cameraEnabled ? <Video size={16} /> : <VideoOff size={16} />
-						}
-						onClick={onToggleCamera}
-					>
-						{cameraEnabled ? t("call.cameraOff") : t("call.cameraOn")}
-					</Button>
-					<Button
-						color="red"
-						leftSection={<PhoneOff size={16} />}
-						onClick={onLeave}
-					>
-						{t("call.hangup")}
-					</Button>
+					<CallControls
+						micEnabled={ui.micEnabled}
+						cameraEnabled={ui.cameraEnabled}
+						onToggleMic={onToggleMic}
+						onToggleCamera={onToggleCamera}
+						onEnd={leave}
+						endKind="leave"
+						justify="center"
+					/>
 				</Group>
 
 				<Modal

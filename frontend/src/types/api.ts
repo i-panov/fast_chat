@@ -217,6 +217,9 @@ export interface Thread {
 export interface AppConfig {
 	messageEditTTL: number;
 	messageDeleteTTL: number;
+	// livekitEnabled is false when the server has no SFU: the UI disables
+	// the group-call buttons instead of failing after the click.
+	livekitEnabled?: boolean;
 	version?: string;
 	commit?: string;
 }
@@ -293,6 +296,7 @@ export type CallRole = "caller" | "callee";
 // CallInfo is the call of the user: the one it is in, or the last one.
 export interface CallInfo {
 	callId: string;
+	chatId?: string;
 	peer: string;
 	state: CallState;
 	role: CallRole;

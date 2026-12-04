@@ -446,7 +446,11 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrGroupCallNotGroup,
-		target:   &statusError{ErrorMessage: service.ErrGroupCallNotGroup.Error(), code: http.StatusBadRequest},
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallNotGroup.Error(),
+			ErrorCode:    "group-call-not-group",
+			code:         http.StatusBadRequest,
+		},
 	},
 	{
 		sentinel: service.ErrGroupCallSFUUnavailable,

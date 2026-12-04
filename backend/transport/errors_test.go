@@ -11,6 +11,37 @@ import (
 	"fast_chat/service"
 )
 
+func TestMapError_GroupCallCodes(t *testing.T) {
+	cases := []struct {
+		err    error
+		code   string
+		status int
+	}{
+		{service.ErrGroupCallNotGroup, "group-call-not-group", http.StatusBadRequest},
+		{service.ErrGroupCallNotLocal, "group-call-not-local", http.StatusForbidden},
+		{service.ErrGroupCallFull, "group-call-full", http.StatusConflict},
+		{service.ErrGroupCallUnavailable, "group-call-unavailable", http.StatusServiceUnavailable},
+		{service.ErrGroupCallSFUUnavailable, "group-call-unavailable", http.StatusServiceUnavailable},
+		{service.ErrGroupCallEnded, "group-call-ended", http.StatusConflict},
+		{service.ErrGroupCallKeyStale, "group-call-key-stale", http.StatusConflict},
+	}
+
+	for _, c := range cases {
+		got, ok := MapError(c.err).(*statusError)
+		if !ok {
+			t.Errorf("MapError(%v) is not a statusError", c.err)
+
+			continue
+		}
+		if got.ErrorCode != c.code {
+			t.Errorf("MapError(%v) code = %q, want %q", c.err, got.ErrorCode, c.code)
+		}
+		if got.GetStatus() != c.status {
+			t.Errorf("MapError(%v) status = %d, want %d", c.err, got.GetStatus(), c.status)
+		}
+	}
+}
+
 func TestMapError_KnownSentinels(t *testing.T) {
 	cases := []struct {
 		err      error

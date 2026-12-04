@@ -35,6 +35,19 @@ describe("callManager endings", () => {
 		expect(manager.state().phase).toBe("ended");
 	});
 
+	it("keeps the chat of the ending", async () => {
+		const manager = createCallManager(fakeApi());
+
+		await manager.start("chat-1");
+		manager.handleEnded({
+			callId: "c-1",
+			chatId: "chat-9",
+			reason: "timeout",
+		});
+
+		expect(manager.state().chatId).toBe("chat-9");
+	});
+
 	it("reports the call that ended while the client was away", () => {
 		const manager = createCallManager(fakeApi());
 

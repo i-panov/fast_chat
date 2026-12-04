@@ -141,16 +141,23 @@ func (s *Service) pushGroupCallStarted(ctx context.Context, chat *model.Chat, ca
 		return
 	}
 
-	body := "started a group call"
-	if chat.Name != "" {
-		body += " in " + chat.Name
-	}
+	fromNick, _ := s.displayNameOf(ctx, call.StartedBy)
 
+	// The body is left to the service worker: it is the only place that
+	// knows the language of the device, and a hardcoded English sentence
+	// would reach every locale.
 	raw, err := json.Marshal(PushPayload{
-		Title: s.nickOf(ctx, call.StartedBy),
-		Body:  body,
+		Title: fromNick,
 		Tag:   "group-call-" + call.ID,
-		Data:  PushPayloadData{ChatID: chat.ID, MessageID: card.ID},
+		Data: PushPayloadData{
+			ChatID:    chat.ID,
+			MessageID: card.ID,
+			CallID:    call.ID,
+			CallKind:  pushCallKindGroup,
+			ChatName:  chat.Name,
+			FromID:    call.StartedBy,
+			FromNick:  fromNick,
+		},
 	})
 	if err != nil {
 		return

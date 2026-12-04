@@ -182,8 +182,13 @@ func TestGroupCallStartNotificationSkipsStarter(t *testing.T) {
 	case payload := <-push.sent:
 		var body struct {
 			Title string `json:"title"`
+			Body  string `json:"body"`
 			Data  struct {
-				ChatID string `json:"chatId"`
+				ChatID   string `json:"chatId"`
+				CallID   string `json:"callId"`
+				CallKind string `json:"callKind"`
+				ChatName string `json:"chatName"`
+				FromID   string `json:"fromId"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(payload, &body); err != nil {
@@ -192,8 +197,19 @@ func TestGroupCallStartNotificationSkipsStarter(t *testing.T) {
 		if body.Title != alice.Username {
 			t.Fatalf("push title = %q, want %q", body.Title, alice.Username)
 		}
+		// The body is localized by the service worker, so the server must
+		// leave it empty.
+		if body.Body != "" {
+			t.Fatalf("push body = %q, want empty", body.Body)
+		}
 		if body.Data.ChatID != chatID {
 			t.Fatalf("push chat = %q", body.Data.ChatID)
+		}
+		if body.Data.CallID == "" || body.Data.CallKind != pushCallKindGroup || body.Data.FromID != alice.ID {
+			t.Fatalf("push call data = %+v", body.Data)
+		}
+		if body.Data.ChatName != "team" {
+			t.Fatalf("push chat name = %q, want team", body.Data.ChatName)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("no push for the offline member")

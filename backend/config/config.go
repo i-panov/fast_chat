@@ -61,10 +61,10 @@ const federationSchemeHTTPS = "https"
 // limit, so a misconfigured path to a large file fails instead of loading it.
 const maxSecretFileBytes = 64 * 1024
 
-// maxLiveKitParticipants is the product cap for one group call. A larger
+// MaxLiveKitParticipants is the product cap for one group call. A larger
 // configured value must fail instead of silently promising a call size the
 // client and the SFU budget were not designed for.
-const maxLiveKitParticipants = 16
+const MaxLiveKitParticipants = 16
 
 // maxHostLen is the DNS name limit (RFC 1035). Ids embed the domain, so an
 // overlong value would grow every row that stores a user id.
@@ -238,7 +238,7 @@ func applyICEDefaults(cfg *Config) {
 // gives the section a sane participant cap.
 func applyLiveKitDefaults(cfg *Config) {
 	if cfg.LiveKit.MaxParticipants == 0 {
-		cfg.LiveKit.MaxParticipants = maxLiveKitParticipants
+		cfg.LiveKit.MaxParticipants = MaxLiveKitParticipants
 	}
 }
 
@@ -985,7 +985,7 @@ func validateTURN(servers []TURNServer) error {
 // there: the join token and the media signalling would travel in clear text.
 // ws:// stays valid for the local setup without a public domain.
 func validateLiveKit(lk *LiveKitConfig, publicDomain string) error {
-	if lk.MaxParticipants < 1 || lk.MaxParticipants > maxLiveKitParticipants {
+	if lk.MaxParticipants < 1 || lk.MaxParticipants > MaxLiveKitParticipants {
 		return fmt.Errorf("%w: got %d", ErrInvalidLiveKitMaxParticipants, lk.MaxParticipants)
 	}
 

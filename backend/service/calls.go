@@ -134,6 +134,14 @@ func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string)
 		return nil, ErrUserBlocked
 	}
 
+	// A group call is a media session too: the same device cannot hold a
+	// direct call next to it. The caller is checked before the federation
+	// branch because the registry is always local; the callee is checked
+	// only when it is local.
+	if s.userInGroupCall(ctx, callerID) {
+		return nil, calls.ErrBusyCaller
+	}
+
 	// A callee from another server cannot be reached: the signaling has no
 	// route to that server. The domain is taken from the identifier itself:
 	// RemoteServerFromID returns an empty string for a domain the server does
@@ -141,6 +149,10 @@ func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string)
 	// legacy identifier without a domain is local, like in CreatePrivateChat.
 	if domain := domainOfUserID(calleeID); domain != "" && domain != s.cfg.Server.Domain {
 		return s.startFederatedCall(ctx, callerID, chatID, offer, calleeID, domain)
+	}
+
+	if s.userInGroupCall(ctx, calleeID) {
+		return nil, calls.ErrBusyCallee
 	}
 
 	call, err := s.calls.CreateCall(callerID, calleeID, chatID, offer)
@@ -177,6 +189,10 @@ func (s *Service) AcceptCall(ctx context.Context, userID, callID, answer string)
 
 	if call.CalleeID != userID {
 		return nil, ErrNotParticipant
+	}
+
+	if s.userInGroupCall(ctx, userID) {
+		return nil, calls.ErrBusyCaller
 	}
 
 	accepted, err := s.calls.AcceptCall(callID, answer)
@@ -300,24 +316,32 @@ func (s *Service) CurrentCall(_ context.Context, userID string) (*calls.Call, bo
 		return nil, false
 	}
 
-	if call, ok := s.calls.Current(userID); ok {
-		return call, true
+	// A running local call wins over everything. An ended one is only a
+	// fallback: a federated shadow that started afterwards is live and must
+	// not be hidden by the notice of the previous call.
+	local, localOK := s.calls.Current(userID)
+	if localOK && local.State != calls.StateEnded {
+		return local, true
 	}
 
 	shadow, ok := s.calls.CurrentFederated(userID)
-	if !ok {
-		return nil, false
+	if ok {
+		return &calls.Call{
+			ID:        shadow.CallID,
+			CallerID:  shadow.CallerID,
+			CalleeID:  shadow.CalleeID,
+			ChatID:    shadow.ChatID,
+			State:     shadow.State,
+			Offer:     shadow.Offer,
+			ExpiresAt: shadow.ExpiresAt,
+		}, true
 	}
 
-	return &calls.Call{
-		ID:        shadow.CallID,
-		CallerID:  shadow.CallerID,
-		CalleeID:  shadow.CalleeID,
-		ChatID:    shadow.ChatID,
-		State:     shadow.State,
-		Offer:     shadow.Offer,
-		ExpiresAt: shadow.ExpiresAt,
-	}, true
+	if localOK {
+		return local, true
+	}
+
+	return nil, false
 }
 
 // participantCall loads a call and checks that the user takes part in it.
@@ -343,7 +367,7 @@ func (s *Service) participantCall(callID, userID string) (*calls.Call, error) {
 // ends by timeout or ActiveTTL has no client hangup to forward, so without
 // this the proxy side would ring until its own expiry.
 func (s *Service) notifyEnded(call *calls.Call, reason string) {
-	data := map[string]any{callIDKey: call.ID, keyReason: reason}
+	data := map[string]any{callIDKey: call.ID, keyChatID: call.ChatID, keyReason: reason}
 
 	s.sendEvent(call.CallerID, sse.Event{Event: eventCallEnded, Data: data})
 	s.sendEvent(call.CalleeID, sse.Event{Event: eventCallEnded, Data: data})
@@ -401,29 +425,33 @@ func domainOfUserID(userID string) string {
 	return domain
 }
 
-// nickOf returns the display name of a user, or the identifier when the user
-// is unknown.
-func (s *Service) nickOf(ctx context.Context, userID string) string {
+// displayNameOf returns the display name of a known user and whether the
+// store knows the user at all. A push needs the distinction: a raw identifier
+// in the notification title is not a name, while an in-app event can still
+// fall back to it.
+func (s *Service) displayNameOf(ctx context.Context, userID string) (string, bool) {
 	user, ok := s.store.GetUserByID(ctx, userID)
 	if !ok {
-		return userID
+		return "", false
 	}
 
-	return user.Username
+	if user.DisplayName != "" {
+		return user.DisplayName, true
+	}
+
+	return user.Username, true
 }
 
-// callPushPayload is the notification body for an incoming call.
-type callPushPayload struct {
-	Title string       `json:"title"`
-	Tag   string       `json:"tag"`
-	Data  callPushData `json:"data"`
-}
+// nickOf returns the display name of a user, or the identifier when the user
+// is unknown. The display name is what the chat members list and the call
+// panel show; a push must not name the same person differently by their
+// handle.
+func (s *Service) nickOf(ctx context.Context, userID string) string {
+	if name, ok := s.displayNameOf(ctx, userID); ok {
+		return name
+	}
 
-type callPushData struct {
-	CallID   string `json:"callId"`
-	ChatID   string `json:"chatId"`
-	FromID   string `json:"fromId"`
-	FromNick string `json:"fromNick"`
+	return userID
 }
 
 // sendCallPush notifies the offline sessions of the callee. Every call gets
@@ -438,14 +466,15 @@ func (s *Service) sendCallPush(ctx context.Context, call *calls.Call) {
 		return
 	}
 
-	fromNick := s.nickOf(ctx, call.CallerID)
+	fromNick, _ := s.displayNameOf(ctx, call.CallerID)
 
-	payload, err := json.Marshal(callPushPayload{
+	payload, err := json.Marshal(PushPayload{
 		Title: fromNick,
 		Tag:   "call-" + call.ID,
-		Data: callPushData{
-			CallID:   call.ID,
+		Data: PushPayloadData{
 			ChatID:   call.ChatID,
+			CallID:   call.ID,
+			CallKind: pushCallKindDirect,
 			FromID:   call.CallerID,
 			FromNick: fromNick,
 		},

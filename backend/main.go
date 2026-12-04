@@ -385,15 +385,17 @@ func newTransport(
 		Version:       version,
 		Commit:        commit,
 		RateLimiters: &transport.RateLimiters{
-			Extractor:  ipExtractor,
-			SendCode:   rl.sendCode,
-			VerifyCode: rl.verifyCode,
-			Register:   rl.register,
-			SSEAuth:    rl.sseAuth,
-			BotAPI:     rl.botAPI,
-			BotManage:  rl.botManage,
-			Profile:    rl.profile,
-			GroupCall:  rl.groupCall,
+			Extractor:    ipExtractor,
+			SendCode:     rl.sendCode,
+			VerifyCode:   rl.verifyCode,
+			Register:     rl.register,
+			SSEAuth:      rl.sseAuth,
+			BotAPI:       rl.botAPI,
+			BotManage:    rl.botManage,
+			Profile:      rl.profile,
+			GroupCall:    rl.groupCall,
+			CallSignal:   rl.callSignal,
+			CallSignalIP: rl.callSignalIP,
 		},
 	})
 
@@ -795,15 +797,17 @@ func warnAboutICE(cfg *config.Config) {
 // together and five of the entries share one type, so passing them as a
 // positional list would let a misordering compile and close the wrong limiter.
 type limiters struct {
-	general    *ratelimit.RateLimiter
-	sendCode   *ratelimit.RateLimiter
-	verifyCode *ratelimit.RateLimiter
-	register   *ratelimit.RateLimiter
-	sseAuth    *ratelimit.RateLimiter
-	botAPI     *ratelimit.RateLimiter
-	botManage  *ratelimit.RateLimiter
-	profile    *ratelimit.RateLimiter
-	groupCall  *ratelimit.RateLimiter
+	general      *ratelimit.RateLimiter
+	sendCode     *ratelimit.RateLimiter
+	verifyCode   *ratelimit.RateLimiter
+	register     *ratelimit.RateLimiter
+	sseAuth      *ratelimit.RateLimiter
+	botAPI       *ratelimit.RateLimiter
+	botManage    *ratelimit.RateLimiter
+	profile      *ratelimit.RateLimiter
+	groupCall    *ratelimit.RateLimiter
+	callSignal   *ratelimit.RateLimiter
+	callSignalIP *ratelimit.RateLimiter
 }
 
 func newLimiters(cfg *config.Config) *limiters {
@@ -822,6 +826,14 @@ func newLimiters(cfg *config.Config) *limiters {
 		profile: ratelimit.New(10, time.Minute, 10000),
 		// Join/key hit the SFU admin API and fan out to the whole chat.
 		groupCall: ratelimit.New(30, time.Minute, 10000),
+		// Signaling fans out to one peer and is keyed per token. A call
+		// trickles dozens of ICE candidates, so the budget is wider than
+		// the mutation one but still bounds a runaway client.
+		callSignal: ratelimit.New(120, time.Minute, 10000),
+		// The per-IP cap of the same routes. It is wider than the token
+		// budget because several devices behind one NAT may share it, but
+		// it still bounds a client that rotates Authorization headers.
+		callSignalIP: ratelimit.New(600, time.Minute, 10000),
 	}
 }
 

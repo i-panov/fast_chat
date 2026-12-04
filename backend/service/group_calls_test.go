@@ -616,3 +616,163 @@ func TestChatViewCarriesActiveGroupCall(t *testing.T) {
 		t.Fatalf("ended call still in view = %+v", view.ActiveGroupCall)
 	}
 }
+
+// markGroupParticipant puts one user into the live SFU room of the test.
+func markGroupParticipant(admin *fakeLiveKitAdmin, chatID, userID string) {
+	room := liveKitRoom(chatID)
+	admin.rooms[room] = append(admin.rooms[room], calls.LiveKitParticipant{Identity: userID})
+}
+
+func TestStartCallRejectsUserInGroupCall(t *testing.T) {
+	s, admin, alice, bob, groupChatID := newGroupCallService(t)
+	s.SetCallManager(calls.NewManager(nil))
+	ctx := context.Background()
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, groupChatID); err != nil {
+		t.Fatal(err)
+	}
+	markGroupParticipant(admin, groupChatID, alice.ID)
+
+	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.StartCall(ctx, alice.ID, privateChat.ID, "offer"); !errors.Is(err, calls.ErrBusyCaller) {
+		t.Fatalf("error = %v, want ErrBusyCaller", err)
+	}
+}
+
+func TestStartCallRejectsCalleeInGroupCall(t *testing.T) {
+	s, admin, alice, bob, groupChatID := newGroupCallService(t)
+	s.SetCallManager(calls.NewManager(nil))
+	ctx := context.Background()
+
+	if _, err := s.JoinGroupCall(ctx, bob.ID, groupChatID); err != nil {
+		t.Fatal(err)
+	}
+	markGroupParticipant(admin, groupChatID, bob.ID)
+
+	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.StartCall(ctx, alice.ID, privateChat.ID, "offer"); !errors.Is(err, calls.ErrBusyCallee) {
+		t.Fatalf("error = %v, want ErrBusyCallee", err)
+	}
+}
+
+func TestJoinGroupCallRejectsUserInDirectCall(t *testing.T) {
+	s, _, alice, bob, groupChatID := newGroupCallService(t)
+	s.SetCallManager(calls.NewManager(nil))
+	ctx := context.Background()
+
+	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartCall(ctx, alice.ID, privateChat.ID, "offer"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, groupChatID); !errors.Is(err, calls.ErrBusyCaller) {
+		t.Fatalf("error = %v, want ErrBusyCaller", err)
+	}
+}
+
+// A call that was created while the callee was free can still ring when the
+// callee joins a group call: accepting it must be refused.
+func TestAcceptCallRejectsUserInGroupCall(t *testing.T) {
+	s, admin, alice, bob, groupChatID := newGroupCallService(t)
+	s.SetCallManager(calls.NewManager(nil))
+	ctx := context.Background()
+
+	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, err := s.calls.CreateCall(alice.ID, bob.ID, privateChat.ID, "offer")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// JoinGroupCall itself refuses a user with a ringing call, so the race
+	// is simulated by creating the group call row and the SFU participant
+	// directly.
+	if _, _, err := s.store.CreateGroupCall(ctx, groupChatID, bob.ID, "group-call", "card"); err != nil {
+		t.Fatal(err)
+	}
+	markGroupParticipant(admin, groupChatID, bob.ID)
+
+	if _, err := s.AcceptCall(ctx, bob.ID, call.ID, "answer"); !errors.Is(err, calls.ErrBusyCaller) {
+		t.Fatalf("error = %v, want ErrBusyCaller", err)
+	}
+}
+
+func TestFederatedInviteRejectsCalleeInGroupCall(t *testing.T) {
+	s, admin, _, bob, groupChatID := newGroupCallService(t)
+	s.SetCallManager(calls.NewManager(nil))
+	s.SetFederationClient(&fakeFed{})
+	ctx := context.Background()
+
+	if _, err := s.JoinGroupCall(ctx, bob.ID, groupChatID); err != nil {
+		t.Fatal(err)
+	}
+	markGroupParticipant(admin, groupChatID, bob.ID)
+
+	privateChat, err := s.store.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = s.HandleFederatedInvite(ctx, "remote.test", "fed-1", privateChat.ID, "carol:remote.test", bob.ID, "offer", nil)
+	if !errors.Is(err, calls.ErrBusyCallee) {
+		t.Fatalf("error = %v, want ErrBusyCallee", err)
+	}
+}
+
+func TestJoinGroupCallRejectsRingingFederatedCall(t *testing.T) {
+	s, _, _, bob, groupChatID := newGroupCallService(t)
+	s.SetCallManager(calls.NewManager(nil))
+	s.SetFederationClient(&fakeFed{})
+	ctx := context.Background()
+
+	privateChat, err := s.store.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.HandleFederatedInvite(ctx, "remote.test", "fed-2", privateChat.ID, "carol:remote.test", bob.ID, "offer", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.JoinGroupCall(ctx, bob.ID, groupChatID); !errors.Is(err, calls.ErrBusyCaller) {
+		t.Fatalf("error = %v, want ErrBusyCaller", err)
+	}
+}
+
+func TestAcceptFederatedCallRejectsUserInGroupCall(t *testing.T) {
+	s, admin, _, bob, groupChatID := newGroupCallService(t)
+	s.SetCallManager(calls.NewManager(nil))
+	s.SetFederationClient(&fakeFed{})
+	ctx := context.Background()
+
+	privateChat, err := s.store.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.HandleFederatedInvite(ctx, "remote.test", "fed-3", privateChat.ID, "carol:remote.test", bob.ID, "offer", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// The callee enters a group call after the invite was sent; simulating
+	// the membership directly keeps the invite path itself out of the way.
+	if _, _, err := s.store.CreateGroupCall(ctx, groupChatID, bob.ID, "group-fed", "card"); err != nil {
+		t.Fatal(err)
+	}
+	markGroupParticipant(admin, groupChatID, bob.ID)
+
+	if _, err := s.AcceptCall(ctx, bob.ID, "fed-3", "answer"); !errors.Is(err, calls.ErrBusyCaller) {
+		t.Fatalf("error = %v, want ErrBusyCaller", err)
+	}
+}

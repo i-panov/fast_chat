@@ -5,7 +5,7 @@ summary: In-memory реестр звонков — состояния ringing/ac
 tags: [module, calls, webrtc, state-machine, federation]
 sources: [raw/calls-calls-2026-11-30.go, raw/calls-federated-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-04
 ---
 
 # Call registry
@@ -63,6 +63,50 @@ SDP и ICE-кандидаты складываются в реестр и раз
 `CreateCall` различает занятость сторон: `ErrBusyCaller` и `ErrBusyCallee`
 называют роль, потому что пользователь не может быть занят в обеих ролях
 одновременно и клиент должен отличать свой звонок от чужого.[^11]
+
+## Cross-transport exclusivity
+
+Прямой и групповой звонок взаимоисключающие: одно устройство не должно держать
+две медиасессии. `Service.StartCall` проверяет через SFU, не сидит ли вызывающий
+или локальный callee в активной групповой комнате, и отвечает теми же
+`ErrBusyCaller`/`ErrBusyCallee`; `AcceptCall` повторяет проверку для входящего,
+который начали звонить до вступления в группу. В обратную сторону
+`JoinGroupCall` смотрит в реестр 1-1 (`Current`, только не-`ended`) и отказывает
+с `busy-caller`. Проверка читает живые комнаты через admin API, а не отдельную
+копию членства: источник правды о присутствии — SFU. Недоступный SFU не
+блокирует прямой звонок. Источник: `backend/service/calls.go`,
+`backend/service/group_calls.go`.
+
+## Signaling rate limit
+
+Сигналинг 1-1 (`POST /api/calls` и `/accept`, `/reject`, `/hangup`, `/ice`)
+идёт через отдельный `CallSignal` лимитер в `transport.RateLimiters`. Ключ
+бюджета — hash bearer-токена, а не IP: несколько устройств за одним NAT не
+делят один бюджет; без токена остаётся IP. ICE-кандидат — это запись в SSE
+собеседника, поэтому поток ограничен, но достаточно широк (120/мин), чтобы
+trickle ICE не упирался в лимит. Источник:
+`backend/transport/transport.go`, `backend/main.go`.
+
+## Error codes
+
+Один список кодов, которые видит клиент. HTTP-статус и код вместе решают, что
+показать: 409 без кода — занятость, 409 `busy-caller` — занят сам пользователь,
+403 `federation-unavailable` — звонок на другой сервер.
+
+| Код | HTTP | Значение |
+|---|---|---|
+| `busy-caller` | 409 | на устройстве уже идёт звонок |
+| `busy-callee` | 409 | занят собеседник |
+| `federation-unavailable` | 403 | федеративный звонок недоступен |
+| `group-call-full` | 409 | в комнате уже максимум участников |
+| `group-call-not-local` | 403 | в группе есть бот или федеративный участник |
+| `group-call-not-group` | 400 | звонок запрошен не для группового чата |
+| `group-call-unavailable` | 503 | SFU не настроен или недоступен |
+| `group-call-ended` | 409 | звонок уже завершён |
+| `group-call-key-stale` | 409 | версия ключа устарела, нужно принять новую |
+
+Источник: `backend/transport/errors.go`; клиентский маппер —
+`frontend/src/calls/callUi.ts` и `frontend/src/calls/groupCallSession.ts`.
 
 ## Federated shadows
 

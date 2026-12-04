@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -920,4 +921,80 @@ func (r *signallingRecorder) Write(p []byte) (int, error) {
 	r.once.Do(func() { close(r.wrote) })
 
 	return r.ResponseRecorder.Write(p)
+}
+
+func TestIsCallSignalMutation(t *testing.T) {
+	cases := []struct {
+		method string
+		path   string
+		want   bool
+	}{
+		{http.MethodPost, "/api/calls", true},
+		{http.MethodPost, "/api/calls/c1/accept", true},
+		{http.MethodPost, "/api/calls/c1/reject", true},
+		{http.MethodPost, "/api/calls/c1/hangup", true},
+		{http.MethodPost, "/api/calls/c1/ice", true},
+		{http.MethodGet, "/api/calls/current", false},
+		{http.MethodPost, "/api/callsettings", false},
+		{http.MethodGet, "/api/calls/c1/ice", false},
+	}
+
+	for _, tc := range cases {
+		req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.path, http.NoBody)
+		if got := isCallSignalMutation(req); got != tc.want {
+			t.Errorf("isCallSignalMutation(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestCallSignalLimitKeyUsesTheToken(t *testing.T) {
+	rl := &RateLimiters{Extractor: ratelimit.NewClientIPExtractor(nil)}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/calls/c1/ice", http.NoBody)
+	req.RemoteAddr = "192.0.2.1:1234"
+	req.Header.Set("Authorization", "Bearer aaa")
+
+	key := rl.limitKey(req)
+	if key == rl.Extractor.ClientIP(req) {
+		t.Fatalf("call signal key = %q, want a token key", key)
+	}
+
+	req.Header.Set("Authorization", "Bearer bbb")
+	if rl.limitKey(req) == key {
+		t.Fatal("different tokens must not share a budget")
+	}
+
+	other := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/calls/current", http.NoBody)
+	other.RemoteAddr = req.RemoteAddr
+	if got := rl.limitKey(other); got != rl.Extractor.ClientIP(other) {
+		t.Fatalf("current-call read key = %q, want the IP", got)
+	}
+}
+
+func TestCallSignalPerIPLimitSurvivesTokenRotation(t *testing.T) {
+	rl := &RateLimiters{
+		Extractor:    ratelimit.NewClientIPExtractor(nil),
+		CallSignal:   ratelimit.New(100, time.Minute, 10000),
+		CallSignalIP: ratelimit.New(1, time.Minute, 10000),
+	}
+	transport := newTransportTestServerWithRL(t, rl)
+	t.Cleanup(func() {
+		rl.CallSignal.Close()
+		rl.CallSignalIP.Close()
+	})
+
+	for i := range 2 {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/calls/c1/ice", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer token-"+strconv.Itoa(i))
+		rec := httptest.NewRecorder()
+
+		transport.Handler().ServeHTTP(rec, req)
+
+		if i == 0 && rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("first request was limited: %s", rec.Body.String())
+		}
+		if i == 1 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("second request = %d, want 429 despite a fresh token: %s", rec.Code, rec.Body.String())
+		}
+	}
 }
