@@ -628,9 +628,9 @@ func endChatGroupCallsTx(tx *gorm.DB, chatID string, now time.Time) error {
 	if err := tx.Model(&model.GroupCall{}).
 		Where("chat_id = ? AND status = ?", chatID, model.GroupCallStatusActive).
 		Updates(map[string]any{
-			"status":     model.GroupCallStatusEnded,
-			fieldEndedAt: now,
-			"end_reason": "chat_deleted",
+			colStatus:      model.GroupCallStatusEnded,
+			fieldEndedAt:   now,
+			fieldEndReason: "chat_deleted",
 		}).Error; err != nil {
 		return err
 	}

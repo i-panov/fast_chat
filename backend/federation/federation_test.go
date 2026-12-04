@@ -271,7 +271,7 @@ func TestWellKnownHandler(t *testing.T) {
 	if body.PublicKeyPem != pemStr {
 		t.Errorf("publicKeyPem mismatch")
 	}
-	if len(body.ProtocolVersions) != 1 || body.ProtocolVersions[0] != CurrentProtocolVersion {
+	if len(body.ProtocolVersions) != 1 || body.ProtocolVersions[0] != 3 {
 		t.Errorf("protocolVersions = %v", body.ProtocolVersions)
 	}
 }

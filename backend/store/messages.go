@@ -20,6 +20,7 @@ const (
 	fieldEditedAt  = "edited_at"
 	fieldUpdatedAt = "updated_at"
 	fieldEndedAt   = "ended_at"
+	fieldEndReason = "end_reason"
 )
 
 var (

@@ -21,6 +21,12 @@ type GroupCall struct {
 	Status           string     `gorm:"not null;index"      json:"status"`
 	PeakParticipants int        `gorm:"not null;default:0"  json:"peakParticipants"`
 	EndReason        string     `gorm:"not null;default:''" json:"endReason,omitempty"`
+	// OwnerServer is empty on the owner server and carries the owner domain
+	// on a replica.
+	OwnerServer string `gorm:"not null;default:''" json:"-"`
+	// ParticipantIDs is the last SFU snapshot, persisted so catch-up and the
+	// remote busy check do not need an SFU round trip.
+	ParticipantIDs []string `gorm:"serializer:json" json:"-"`
 }
 
 // GroupCallKey is one version of the call's E2EE key wrapped for every
@@ -49,4 +55,5 @@ type GroupCallView struct {
 	ParticipantCount int        `json:"participantCount"`
 	PeakParticipants int        `json:"peakParticipants"`
 	RekeyBy          string     `json:"rekeyBy,omitempty"`
+	ParticipantIDs   []string   `json:"participantIds,omitempty"` //nolint:tagliatelle // the API uses lower-case Id
 }

@@ -49,11 +49,10 @@ const (
 
 	wellKnownPath  = "/.well-known/fast-chat"
 	ProtocolHeader = "X-Federation-Protocol"
-	// CurrentProtocolVersion is the version this server speaks. Version 2
-	// marks the E2EE v3 break: encrypted messages from a v1 peer cannot be
-	// read, so plain v1 federation is refused explicitly instead of silently
-	// dropping ciphertext.
-	CurrentProtocolVersion = 2
+	// CurrentProtocolVersion is the version this server speaks. Version 3
+	// adds federated group calls; a peer that does not speak it is refused
+	// explicitly instead of receiving a route it cannot serve.
+	CurrentProtocolVersion = 3
 	privFileName           = "federation.priv"
 	pubFileName            = "federation.pub"
 	cacheTTL               = 1 * time.Hour
