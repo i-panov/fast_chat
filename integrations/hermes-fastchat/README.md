@@ -130,6 +130,8 @@ hermes gateway
 - text messages in both directions;
 - typing indicators (`send_chat_action`);
 - chat lookup;
+- dangerous-command approvals as inline buttons, with the same
+  `once` / `session` / `always` / `deny` choices as the text flow;
 - optional rename on connect from `FASTCHAT_BOT_DISPLAY_NAME`;
 - incoming files are downloaded to temporary local paths and exposed to Hermes
   as `media_urls` / `media_types`; image/video/audio/document message types are
@@ -165,3 +167,6 @@ block the gateway event loop during long polling or file upload.
   removed on disconnect.
 - Hermes renders Markdown; Fast Chat bot chats are plain text, so platform_hint
   tells the model to keep formatting simple.
+- Approval buttons stay valid for the Hermes approval window
+  (`approvals.timeout`). After a press the card is edited with the result and
+  its keyboard is removed; an expired tap gets an `Approval expired` answer.

@@ -3,9 +3,9 @@ title: Bots (root bot and external bots)
 category: Modules
 summary: Бот-платформа fast_chat — root-бот как единственный интерфейс управления, soft delete, смена display name, bot-чаты 1-1, presence по Bot API и федеративные бот-чаты.
 tags: [module, bots, bot-api, root-bot, federation]
-sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md, raw/backend-service-bots-2026-11-30.go, raw/hermes-fastchat-readme-2026-12-02.md, raw/hermes-fastchat-adapter-2026-12-02.py]
+sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md, raw/backend-service-bots-2026-11-30.go, raw/hermes-fastchat-readme-2026-12-02.md, raw/hermes-fastchat-adapter-2026-12-02.py, raw/hermes-fastchat-adapter-2026-12-04.py]
 created: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-04
 ---
 
 # Bots (root bot and external bots)
@@ -55,7 +55,12 @@ soft delete: профиль и токен скрываются из списка
 
 Bot-чаты — это чаты 1-1 с ботом: в шапке показывается `@username`, кнопка звонка
 скрыта, а при пустом username используется display name.[^5] Бан владельца
-выключает его ботов.[^6]
+выключает его ботов.[^6] Hermes-адаптер рисует exec approval опасной команды
+inline-кнопками `once` / `session` / `always` / `deny`: callback `ea:<choice>:<id>`
+проверяет чат и сообщение, вызывает `resolve_gateway_approval_card`, отвечает на
+callback и редактирует карточку, убирая клавиатуру. Срок задаёт
+`approvals.timeout` Hermes, локальный pending ограничен 64 записями; истёкшее
+нажатие получает `Approval expired`.[^15]
 
 ## Identity and E2EE
 
@@ -115,3 +120,4 @@ Hermes home (`~/.hermes` по умолчанию) с режимом 0600 и вы
 [^12]: raw/bots-profile-2026-12-01.md §Root bot menu L34-42 — "`/mybots` … one inline button per bot … `New token` … `Delete bot` … Owner-facing enable/disable was removed"; §One-time token L26-32 — "replaces the message text with `rootTokenExpiredText`"; §Bot profile and display name L11-24 — "soft-deleted bot … invisible … username is never changed"
 [^13]: raw/bots-profile-2026-12-01b.md §Soft-deleted bot L11-22 — "the chat keeps the history but is read-only … `CountBotsByOwner` counts soft-deleted rows too … writes a `bot.deleted` audit entry"
 [^14]: raw/hermes-fastchat-readme-2026-12-02.md §E2EE and key backup L91-110 — "E2EE is enabled by default" … "`~/.hermes/fastchat/keys/`" … "`e2ee_key_missing`"; raw/hermes-fastchat-adapter-2026-12-02.py §connect L286-330 — "keys = _load_bot_keys(me.id)" … "client.enable_e2ee"
+[^15]: raw/hermes-fastchat-adapter-2026-12-04.py §_send_exec_approval_prompt L805-844 — "inline_keyboard" с `ea:<choice>:<id>`; §_dispatch_callback L873-929 — проверка `chat_id`/`message_id`/offered choice, `resolve_gateway_approval_card`, `answer_callback_query`, `edit_message_text` и возврат typing; §_poll_loop L949-953 — callback_query обрабатывается до message.

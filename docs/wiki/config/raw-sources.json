@@ -65,6 +65,8 @@
   "frontend-useSseEvents-2026-12-02.ts": "frontend/src/hooks/useSseEvents.ts",
   "hermes-fastchat-readme-2026-12-02.md": "integrations/hermes-fastchat/README.md",
   "hermes-fastchat-adapter-2026-12-02.py": "integrations/hermes-fastchat/adapter.py",
+  "hermes-fastchat-adapter-2026-12-04.py": "integrations/hermes-fastchat/adapter.py",
+  "frontend-inline-keyboard-2026-12-04.tsx": "frontend/src/components/chat/bubble/InlineKeyboard.tsx",
   "session-state-2026-12-02c.md": "docs/SESSION-STATE.md",
   "coturn-2026-12-02.conf": "deploy/coturn/turnserver.conf",
   "coturn-compose-2026-12-02.yml": "deploy/coturn/docker-compose.yml",
@@ -93,6 +95,7 @@
   "livekit-readme-2026-12-03.md": "deploy/livekit/README.md",
   "deploy-ru-2026-12-03.md": "docs/DEPLOY.ru.md",
   "session-state-2026-12-03.md": "docs/SESSION-STATE.md",
+  "session-state-2026-12-04.md": "docs/SESSION-STATE.md",
   "frontend-useSessionRefresh-2026-12-03.ts": "frontend/src/hooks/useSessionRefresh.ts",
   "Makefile-2026-12-03.mk": "Makefile",
   "deslop-allow-2026-12-03.txt": ".deslop-please.allow"

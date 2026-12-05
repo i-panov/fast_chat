@@ -346,7 +346,6 @@
 	"media.saveOffline": "Сохранить офлайн",
 	"media.saveOfflineFailed": "Не удалось сохранить файл офлайн",
 	"media.savedOffline": "Сохранено офлайн",
-	"bot.callbackSent": "Нажатие отправлено боту",
 	"search.bot": "бот",
 	"login.usernameInvalid": "Никнейм: 3–32 символа, только латиница, цифры и _",
 	"login.displayName": "Отображаемое имя (необязательно)",

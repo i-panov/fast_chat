@@ -3,9 +3,9 @@ title: Frontend (React SPA)
 category: Modules
 summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очередью, IndexedDB на аккаунт, локализация ru/en, клиентская расшифровка и поиск.
 tags: [module, frontend, react, pwa, indexeddb]
-sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts]
+sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx]
 created: 2026-11-30
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Frontend (React SPA)
@@ -70,6 +70,10 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
   `chat_*` не затирает `unreadCount`/`pinnedAt`.[^20]
 - **Пересылка:** текст и вложения расшифровываются на клиенте и заново шифруются
   для целевого чата.[^10]
+- **Inline-кнопки ботов:** `url` и `callback_data` рисуются одинаковыми кнопками,
+  а не ссылкой и кнопкой. Пока callback не завершился, вся клавиатура disabled;
+  технического toast «Callback sent» нет — ответ бота приходит отдельным
+  SSE-уведомлением.[^25]
 - **Файловый кэш:** до 200 записей и 200 МБ, LRU по последнему доступу; файлы
   крупнее 50 МБ не кэшируются автоматически, для видео есть «Сохранить офлайн».[^11]
 - **Офлайн-отправка:** outbox с возможностью отменить отправку (cancel-send) и
@@ -119,3 +123,4 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 [^23]: raw/chat-header-2026-12-02.md §Header layout L9-24 — "display name (`displayName` when it is non-empty, then the username, then `nick`…", "A bot chat carries a compact `BOT` badge…", "The username is not printed in the header"; §Display names elsewhere L44-49 — "`chatTitle()` now prefers the display name"
 
 [^24]: raw/frontend-useSessionRefresh-2026-12-03.ts L1-50 — `refreshDue` и `useSessionRefresh`: окно 3 дня, проверка при монтировании, `visibilitychange` и `focus`; ошибки refresh не удаляют токен.
+[^25]: raw/frontend-inline-keyboard-2026-12-04.tsx §InlineKeyboard L41-89 — `aria-busy`, `component="a"` для URL с `href=undefined` во время busy, `disabled` на всей клавиатуре и `loading` только на нажатой кнопке; общего `callbackSent`-toast в компоненте нет.

@@ -8,6 +8,27 @@
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
 
+## Текущая сессия: inline-кнопки и exec approvals Hermes
+
+Сделано в отдельном worktree `hermes-fastchat-approval-buttons`:
+
+- `InlineKeyboard`: URL-действия рендерятся той же кнопкой, что и callback;
+  технический toast «Callback sent» убран; на время callback вся клавиатура
+  disabled, `aria-busy` на контейнере. Ответ бота по-прежнему приходит через
+  `bot_callback_answer` и показывается уведомлением.
+- Hermes Fast Chat adapter: `_send_exec_approval_prompt` отправляет
+  `once/session/always/deny` inline-кнопками; `_poll_loop` обрабатывает
+  `callback_query`; callback проверяет чат/сообщение и пользователя, вызывает
+  `resolve_gateway_approval_card`, отвечает на callback и редактирует карточку,
+  убирая клавиатуру. Срок задаёт `approvals.timeout` Hermes; локальный pending
+  ограничен 64 записями.
+- Тесты: `InlineKeyboard` (callback без toast, URL-кнопка, disabled-состояние);
+  Hermes adapter (отправка клавиатуры, resolve, чужой чат, неизвестный callback).
+- Документация плагина и версия 0.3.0; вики `mod-frontend`/`mod-bots`.
+
+Проверки: `make lint`, `make test` (1165), `make frontend:e2e` (15/15),
+`make hermes:test` (19), `make deslop` — зелёные. Коммита нет.
+
 ## Текущая сессия: унификация звонков (1-1 и групповые)
 
 Сделано:

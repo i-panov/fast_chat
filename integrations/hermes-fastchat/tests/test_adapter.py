@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastchat_bot import (
+    BotCallbackQuery,
     BotFile,
     BotMessage,
     BotUser,
@@ -48,16 +49,19 @@ def _load_adapter() -> types.ModuleType:
 
     class BasePlatformAdapter:
         def __init__(self, *args: object, **kwargs: object) -> None:
-            pass
+            self.config = kwargs.get("config")
 
         def build_source(self, **kwargs: object) -> SimpleNamespace:
             return SimpleNamespace(**kwargs)
 
     class SendResult:
         def __init__(self, *args: object, **kwargs: object) -> None:
-            pass
+            self.success = bool(kwargs.get("success", False))
+            self.message_id = kwargs.get("message_id")
+            self.error = kwargs.get("error")
 
     base.BasePlatformAdapter = BasePlatformAdapter
+    base.ExecApprovalPrompt = SimpleNamespace
     base.SendResult = SendResult
 
     event = types.ModuleType("gateway.platforms.event")
@@ -104,6 +108,38 @@ def _load_adapter() -> types.ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class ApprovalClient:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str, object]] = []
+        self.answered: list[tuple[str, str | None]] = []
+        self.edited: list[tuple[str, str, str]] = []
+
+    def send_message(
+        self, chat_id: str, text: str, *, reply_markup: object = None
+    ) -> SimpleNamespace:
+        self.sent.append((chat_id, text, reply_markup))
+        return SimpleNamespace(message_id="m-approval")
+
+    def answer_callback_query(
+        self,
+        callback_query_id: str,
+        text: str | None = None,
+        show_alert: bool = False,
+    ) -> None:
+        self.answered.append((callback_query_id, text))
+
+    def edit_message_text(
+        self,
+        chat_id: str,
+        message_id: str,
+        text: str,
+        *,
+        reply_markup: object = None,
+    ) -> SimpleNamespace:
+        self.edited.append((chat_id, message_id, text))
+        return SimpleNamespace(message_id=message_id)
 
 
 class AdapterHelpersTest(unittest.TestCase):
@@ -284,6 +320,384 @@ class AdapterHelpersTest(unittest.TestCase):
         self.assertEqual(
             FakeClient.last.encryption_key.public_key, encryption_key.public_key
         )
+
+    def _approval_prompt(self) -> SimpleNamespace:
+        return SimpleNamespace(
+            chat_id="c1",
+            session_key="s1",
+            text="Dangerous command",
+            actions=[
+                ("Approve", "once", "primary"),
+                ("Deny", "deny", "danger"),
+            ],
+            request_id="req-1",
+            metadata=None,
+        )
+
+    def _install_approval_stub(self, result: int = 1) -> list[dict[str, object]]:
+        calls: list[dict[str, object]] = []
+        previous = {
+            name: sys.modules.get(name)
+            for name in ("approval", "approval.gate")
+        }
+
+        def restore() -> None:
+            for name, value in previous.items():
+                if value is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = value
+
+        self.addCleanup(restore)
+        approval = types.ModuleType("approval")
+        approval.__path__ = []
+        gate = types.ModuleType("approval.gate")
+
+        def resolve(
+            session_key: str,
+            choice: str,
+            request_id: str,
+            *,
+            actor_id: str = "",
+            extra: object = None,
+        ) -> int:
+            calls.append(
+                {
+                    "session_key": session_key,
+                    "choice": choice,
+                    "request_id": request_id,
+                    "actor_id": actor_id,
+                    "extra": extra,
+                }
+            )
+            return result
+
+        gate.resolve_gateway_approval_card = resolve
+        approval.gate = gate
+        sys.modules["approval"] = approval
+        sys.modules["approval.gate"] = gate
+        return calls
+
+    def _approval_setup(self) -> tuple[object, ApprovalClient, str]:
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        client = ApprovalClient()
+        adapter._client = client
+        asyncio.run(adapter._send_exec_approval_prompt(self._approval_prompt()))
+        return adapter, client, next(iter(adapter._approval_prompts))
+
+    def test_approval_callback_rejects_unknown_choice(self) -> None:
+        adapter, client, approval_id = self._approval_setup()
+        calls = self._install_approval_stub()
+
+        callback = BotCallbackQuery(
+            id="cb-unknown",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            message_id="m-approval",
+            chat_id="c1",
+            data=f"ea:delete:{approval_id}",
+        )
+        asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(calls, [])
+        self.assertEqual(client.answered, [("cb-unknown", "Invalid approval action")])
+        self.assertIn(approval_id, adapter._approval_prompts)
+
+    def test_approval_callback_rejects_message_id_mismatch(self) -> None:
+        adapter, client, approval_id = self._approval_setup()
+        calls = self._install_approval_stub()
+
+        callback = BotCallbackQuery(
+            id="cb-wrong-message",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            message_id="another-message",
+            chat_id="c1",
+            data=f"ea:once:{approval_id}",
+        )
+        asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            client.answered,
+            [("cb-wrong-message", "Approval belongs to another chat or message")],
+        )
+        self.assertIn(approval_id, adapter._approval_prompts)
+
+    def test_approval_callback_rejects_unauthorized_sender(self) -> None:
+        adapter, client, approval_id = self._approval_setup()
+        adapter._is_sender_authorized = lambda *_args, **_kwargs: False
+        calls = self._install_approval_stub()
+
+        callback = BotCallbackQuery(
+            id="cb-forbidden",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            message_id="m-approval",
+            chat_id="c1",
+            data=f"ea:once:{approval_id}",
+        )
+        asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            client.answered, [("cb-forbidden", "Not allowed to approve")]
+        )
+        self.assertIn(approval_id, adapter._approval_prompts)
+
+    def test_undecryptable_callback_is_acknowledged(self) -> None:
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        client = ApprovalClient()
+        adapter._client = client
+        calls = self._install_approval_stub()
+        callback = BotCallbackQuery(
+            id="cb-secret",
+            from_user=BotUser("user:test", "user", "User", False, "e2ee"),
+            message_id="m-approval",
+            chat_id="c1",
+            data="fcbenc:broken",
+            undecryptable=True,
+        )
+
+        asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(calls, [])
+        self.assertEqual(client.answered, [("cb-secret", None)])
+
+    def test_approval_resolution_error_is_reported(self) -> None:
+        adapter, client, approval_id = self._approval_setup()
+        gate = types.ModuleType("approval.gate")
+
+        def fail(*_args: object, **_kwargs: object) -> int:
+            raise RuntimeError("gate down")
+
+        gate.resolve_gateway_approval_card = fail
+        approval = types.ModuleType("approval")
+        approval.__path__ = []
+        approval.gate = gate
+        sys.modules["approval"] = approval
+        sys.modules["approval.gate"] = gate
+        self.addCleanup(sys.modules.pop, "approval.gate", None)
+        self.addCleanup(sys.modules.pop, "approval", None)
+
+        callback = BotCallbackQuery(
+            id="cb-fail",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            message_id="m-approval",
+            chat_id="c1",
+            data=f"ea:once:{approval_id}",
+        )
+        asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(client.answered, [("cb-fail", "Approval failed")])
+        self.assertNotIn(approval_id, adapter._approval_prompts)
+
+    def test_approval_pending_is_capped(self) -> None:
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._client = ApprovalClient()
+
+        for _ in range(self.adapter._APPROVAL_MAX_PENDING + 1):
+            asyncio.run(
+                adapter._send_exec_approval_prompt(self._approval_prompt())
+            )
+
+        self.assertEqual(
+            len(adapter._approval_prompts),
+            self.adapter._APPROVAL_MAX_PENDING,
+        )
+
+    def test_exec_approval_card_limits(self) -> None:
+        self.assertEqual(self.adapter.FastChatAdapter.MAX_MESSAGE_LENGTH, 4096)
+        self.assertEqual(self.adapter.FastChatAdapter._EA_CARD_CAP, 4096)
+        self.assertEqual(self.adapter.FastChatAdapter._EA_REASON_BUDGET, 500)
+
+    def test_approval_result_can_be_localized(self) -> None:
+        adapter, client, approval_id = self._approval_setup()
+        self._install_approval_stub()
+
+        callback = BotCallbackQuery(
+            id="cb-ru",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            message_id="m-approval",
+            chat_id="c1",
+            data=f"ea:once:{approval_id}",
+        )
+        with patch.object(
+            self.adapter, "_approval_language", return_value="ru"
+        ):
+            asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(adapter._approval_prompts, {})
+        self.assertTrue(
+            client.answered[0][1].startswith(
+                "\u041e\u0434\u043e\u0431\u0440\u0435\u043d\u043e"
+            )
+        )
+
+    def test_exec_approval_sends_inline_keyboard(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.sent: tuple[str, str, object] | None = None
+
+            def send_message(
+                self,
+                chat_id: str,
+                text: str,
+                *,
+                reply_markup: object = None,
+            ) -> SimpleNamespace:
+                self.sent = (chat_id, text, reply_markup)
+                return SimpleNamespace(message_id="m-approval")
+
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        client = FakeClient()
+        adapter._client = client
+
+        result = asyncio.run(
+            adapter._send_exec_approval_prompt(self._approval_prompt())
+        )
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.message_id, "m-approval")
+        self.assertIsNotNone(client.sent)
+        markup = client.sent[2]
+        rows = markup["inline_keyboard"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(
+            [button["callback_data"].split(":")[1] for button in rows[0]],
+            ["once", "deny"],
+        )
+        self.assertEqual(len(adapter._approval_prompts), 1)
+
+    def test_exec_approval_callback_resolves_and_edits_the_card(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.answered: list[tuple[str, str | None]] = []
+                self.edited: tuple[str, str, str] | None = None
+
+            def send_message(
+                self,
+                chat_id: str,
+                text: str,
+                *,
+                reply_markup: object = None,
+            ) -> SimpleNamespace:
+                return SimpleNamespace(message_id="m-approval")
+
+            def answer_callback_query(
+                self,
+                callback_query_id: str,
+                text: str | None = None,
+                show_alert: bool = False,
+            ) -> None:
+                self.answered.append((callback_query_id, text))
+
+            def edit_message_text(
+                self,
+                chat_id: str,
+                message_id: str,
+                text: str,
+                *,
+                reply_markup: object = None,
+            ) -> SimpleNamespace:
+                self.edited = (chat_id, message_id, text)
+                return SimpleNamespace(message_id=message_id)
+
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        client = FakeClient()
+        adapter._client = client
+        asyncio.run(adapter._send_exec_approval_prompt(self._approval_prompt()))
+        approval_id = next(iter(adapter._approval_prompts))
+        calls = self._install_approval_stub()
+        callback = BotCallbackQuery(
+            id="cb-1",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            message_id="m-approval",
+            chat_id="c1",
+            data=f"ea:once:{approval_id}",
+        )
+
+        asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["session_key"], "s1")
+        self.assertEqual(calls[0]["choice"], "once")
+        self.assertEqual(calls[0]["request_id"], "req-1")
+        self.assertEqual(calls[0]["actor_id"], "user:test")
+        self.assertIs(calls[0]["extra"], adapter.config.extra)
+        self.assertEqual(client.answered[0][0], "cb-1")
+        self.assertIsNotNone(client.edited)
+        self.assertIn("Approve", client.edited[2])
+        self.assertEqual(adapter._approval_prompts, {})
+
+    def test_approval_callback_from_another_chat_does_not_resolve(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.answered: list[str] = []
+
+            def send_message(
+                self,
+                chat_id: str,
+                text: str,
+                *,
+                reply_markup: object = None,
+            ) -> SimpleNamespace:
+                return SimpleNamespace(message_id="m-approval")
+
+            def answer_callback_query(
+                self,
+                callback_query_id: str,
+                text: str | None = None,
+                show_alert: bool = False,
+            ) -> None:
+                self.answered.append(callback_query_id)
+
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        client = FakeClient()
+        adapter._client = client
+        asyncio.run(adapter._send_exec_approval_prompt(self._approval_prompt()))
+        approval_id = next(iter(adapter._approval_prompts))
+        calls = self._install_approval_stub()
+        callback = BotCallbackQuery(
+            id="cb-2",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            message_id="m-approval",
+            chat_id="c2",
+            data=f"ea:deny:{approval_id}",
+        )
+
+        asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(calls, [])
+        self.assertEqual(client.answered, ["cb-2"])
+        self.assertIn(approval_id, adapter._approval_prompts)
+
+    def test_unknown_approval_callback_is_acknowledged(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.answered: list[tuple[str, str | None]] = []
+
+            def answer_callback_query(
+                self,
+                callback_query_id: str,
+                text: str | None = None,
+                show_alert: bool = False,
+            ) -> None:
+                self.answered.append((callback_query_id, text))
+
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        client = FakeClient()
+        adapter._client = client
+        calls = self._install_approval_stub()
+        callback = BotCallbackQuery(
+            id="cb-3",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            message_id="m-approval",
+            chat_id="c1",
+            data="ea:once:404",
+        )
+
+        asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(calls, [])
+        self.assertEqual(client.answered, [("cb-3", "Approval expired")])
 
 
 if __name__ == "__main__":

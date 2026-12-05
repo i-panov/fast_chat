@@ -344,7 +344,6 @@
 	"media.saveOffline": "Save offline",
 	"media.savedOffline": "Saved offline",
 	"media.saveOfflineFailed": "Could not save the file offline",
-	"bot.callbackSent": "Callback sent to the bot",
 	"search.bot": "bot",
 	"login.usernameInvalid": "Username: 3–32 lowercase letters, digits and _",
 	"login.displayName": "Display name (optional)",

@@ -46,6 +46,7 @@ if (_SDK_PATH / "fastchat_bot").is_dir() and str(_SDK_PATH) not in sys.path:
 
 from fastchat_bot import (
     BotAPIError,
+    BotCallbackQuery,
     BotClient,
     BotMessage,
     EncryptionKeyPair,
@@ -54,7 +55,11 @@ from fastchat_bot import (
 )
 from fastchat_bot.crypto import generate_signing_key_pair
 from gateway.config import Platform, PlatformConfig
-from gateway.platforms.base import BasePlatformAdapter, SendResult
+from gateway.platforms.base import (
+    BasePlatformAdapter,
+    ExecApprovalPrompt,
+    SendResult,
+)
 from gateway.platforms.event import MessageEvent, MessageType
 
 try:  # pragma: no cover - Hermes >= 0.7 exposes scoped profile secrets.
@@ -92,6 +97,80 @@ _CHAT_CREDENTIALS_MAX = 256
 _CURRENT_CHAT: contextvars.ContextVar[str] = contextvars.ContextVar(
     "fastchat_current_chat", default=""
 )
+
+_APPROVAL_PREFIX = "ea"
+_APPROVAL_MAX_PENDING = 64
+_APPROVAL_TEXTS = {
+    "en": {
+        "once": "Approved for this request",
+        "session": "Approved for this session",
+        "always": "Approved permanently",
+        "deny": "Denied",
+        "expired": "Approval expired",
+        "invalid": "Invalid approval action",
+        "wrong_card": "Approval belongs to another chat or message",
+        "forbidden": "Not allowed to approve",
+        "failed": "Approval failed",
+    },
+    "ru": {
+        "once": "Одобрено для этого запроса",
+        "session": "Одобрено для этой сессии",
+        "always": "Одобрено навсегда",
+        "deny": "Отклонено",
+        "expired": "Срок подтверждения истёк",
+        "invalid": "Неизвестное действие подтверждения",
+        "wrong_card": "Подтверждение относится к другому чату или сообщению",
+        "forbidden": "Недостаточно прав для подтверждения",
+        "failed": "Не удалось применить подтверждение",  # noqa: RUF001 - Russian UI text
+    },
+}
+
+
+def _approval_language() -> str:
+    try:
+        from agent.i18n import get_language
+
+        return str(get_language() or "en").lower()
+    except Exception:  # noqa: BLE001 - Hermes may expose a different i18n surface
+        return "en"
+
+
+def _approval_text(key: str) -> str:
+    language = _approval_language()
+    table = _APPROVAL_TEXTS["ru" if language.startswith("ru") else "en"]
+    return table.get(key, _APPROVAL_TEXTS["en"].get(key, key))
+
+
+def _approval_result_text(choice: str, count: int) -> str:
+    return _approval_text("expired" if not count else choice)
+
+
+class _PendingApproval:
+    __slots__ = (
+        "chat_id",
+        "choices",
+        "message_id",
+        "request_id",
+        "session_key",
+        "text",
+    )
+
+    def __init__(
+        self,
+        *,
+        chat_id: str,
+        choices: tuple[str, ...],
+        message_id: str,
+        session_key: str,
+        request_id: Optional[str],
+        text: str,
+    ) -> None:
+        self.chat_id = chat_id
+        self.choices = choices
+        self.message_id = message_id
+        self.session_key = session_key
+        self.request_id = request_id
+        self.text = text
 
 
 def _remember_chat_credentials(
@@ -335,6 +414,10 @@ def _bool_env_or_extra(
 class FastChatAdapter(BasePlatformAdapter):
     """Hermes gateway adapter backed by the Fast Chat Python Bot SDK."""
 
+    MAX_MESSAGE_LENGTH = 4096
+    _EA_CARD_CAP = MAX_MESSAGE_LENGTH
+    _EA_REASON_BUDGET = 500
+
     def __init__(self, config: PlatformConfig):
         super().__init__(config=config, platform=Platform("fastchat"))
         self._token = _env_or_extra(config, "FASTCHAT_BOT_TOKEN", "token")
@@ -355,6 +438,8 @@ class FastChatAdapter(BasePlatformAdapter):
         self._dispatch_failures = 0
         self._bot_id = ""
         self._offset_file: Optional[Path] = None
+        self._approval_prompts: dict[str, _PendingApproval] = {}
+        self._approval_seq = 0
 
     @property
     def name(self) -> str:
@@ -462,6 +547,8 @@ class FastChatAdapter(BasePlatformAdapter):
         await self._apply_display_name(client, me.display_name)
 
         self._offset = self._load_offset()
+        # A reconnect invalidates cards sent by the previous connection.
+        self._approval_prompts.clear()
         # Token rotation must not leave credentials of the old bot in the
         # process-wide tool registry.
         _forget_chat_credentials(self._bot_id)
@@ -508,6 +595,7 @@ class FastChatAdapter(BasePlatformAdapter):
         self._stop.set()
         await self._stop_poll_task()
         _forget_chat_credentials(self._bot_id)
+        self._approval_prompts.clear()
         self._client = None
         for path in self._temp_files:
             with contextlib.suppress(OSError):
@@ -706,6 +794,142 @@ class FastChatAdapter(BasePlatformAdapter):
         except OSError:
             return
 
+    def _prune_approval_prompts(self) -> None:
+        while len(self._approval_prompts) >= _APPROVAL_MAX_PENDING:
+            self._approval_prompts.pop(next(iter(self._approval_prompts)), None)
+
+    def _next_approval_id(self) -> str:
+        self._approval_seq += 1
+        return str(self._approval_seq)
+
+    async def _send_exec_approval_prompt(
+        self, prompt: ExecApprovalPrompt
+    ) -> SendResult:
+        if self._client is None:
+            return SendResult(success=False, error="Fast Chat is not connected")
+        self._prune_approval_prompts()
+        approval_id = self._next_approval_id()
+        buttons = [
+            {
+                "text": label,
+                "callback_data": f"{_APPROVAL_PREFIX}:{choice}:{approval_id}",
+            }
+            for label, choice, _style in prompt.actions
+        ]
+        markup = (
+            {"inline_keyboard": [buttons[i : i + 2] for i in range(0, len(buttons), 2)]}
+            if buttons
+            else None
+        )
+        pending = _PendingApproval(
+            chat_id=prompt.chat_id,
+            choices=tuple(choice for _label, choice, _style in prompt.actions),
+            message_id="",
+            session_key=prompt.session_key,
+            request_id=prompt.request_id,
+            text=prompt.text,
+        )
+        self._approval_prompts[approval_id] = pending
+        try:
+            message = await asyncio.to_thread(
+                self._client.send_message,
+                prompt.chat_id,
+                prompt.text,
+                reply_markup=markup,
+            )
+        except Exception as exc:  # noqa: BLE001 - approval transport failure
+            self._approval_prompts.pop(approval_id, None)
+            return SendResult(success=False, error=str(exc))
+        pending.message_id = message.message_id or ""
+        return SendResult(success=True, message_id=message.message_id)
+
+    async def _answer_callback(
+        self, query: BotCallbackQuery, text: str | None = None
+    ) -> None:
+        if self._client is None:
+            return
+        try:
+            await asyncio.to_thread(
+                self._client.answer_callback_query, query.id, text
+            )
+        except Exception:  # noqa: BLE001 - a stale callback is best-effort
+            logger.debug("Fast Chat callback answer failed", exc_info=True)
+
+    async def _edit_approval_card(
+        self, pending: _PendingApproval, text: str
+    ) -> None:
+        if self._client is None or not pending.message_id:
+            return
+        try:
+            await asyncio.to_thread(
+                self._client.edit_message_text,
+                pending.chat_id,
+                pending.message_id,
+                text,
+            )
+        except Exception:  # noqa: BLE001 - the approval is already resolved
+            logger.warning("Fast Chat approval card update failed", exc_info=True)
+
+    async def _dispatch_callback(self, query: BotCallbackQuery) -> None:
+        if query.undecryptable:
+            logger.warning("Fast Chat callback could not be decrypted; dropping it")
+            await self._answer_callback(query)
+            return
+
+        data = str(query.data or "")
+        if not data.startswith(f"{_APPROVAL_PREFIX}:"):
+            logger.debug("Fast Chat unhandled callback data")
+            await self._answer_callback(query)
+            return
+        parts = data.split(":", 2)
+        if len(parts) != 3:
+            await self._answer_callback(query, _approval_text("invalid"))
+            return
+        _prefix, choice, approval_id = parts
+        self._prune_approval_prompts()
+        pending = self._approval_prompts.get(approval_id)
+        if pending is None:
+            await self._answer_callback(query, _approval_text("expired"))
+            return
+        if query.chat_id != pending.chat_id or (
+            pending.message_id and query.message_id != pending.message_id
+        ):
+            logger.warning("Fast Chat approval callback came from another chat")
+            await self._answer_callback(query, _approval_text("wrong_card"))
+            return
+        if choice not in pending.choices:
+            await self._answer_callback(query, _approval_text("invalid"))
+            return
+        authorized = getattr(self, "_is_sender_authorized", None)
+        if authorized is not None and authorized(
+            query.from_user.id, "dm", query.chat_id
+        ) is False:
+            await self._answer_callback(query, _approval_text("forbidden"))
+            return
+
+        self._approval_prompts.pop(approval_id, None)
+        try:
+            from approval.gate import resolve_gateway_approval_card
+
+            count = resolve_gateway_approval_card(
+                pending.session_key,
+                choice,
+                pending.request_id,
+                actor_id=query.from_user.id,
+                extra=self.config.extra,
+            )
+        except Exception as exc:  # noqa: BLE001 - approval backend failure
+            logger.error("Fast Chat approval resolution failed: %s", exc)
+            await self._answer_callback(query, _approval_text("failed"))
+            return
+
+        label = _approval_result_text(choice, count)
+        await self._answer_callback(query, label)
+        await self._edit_approval_card(pending, f"{pending.text}\n\n{label}")
+        resume_typing = getattr(self, "resume_typing_for_chat", None)
+        if count and callable(resume_typing):
+            resume_typing(pending.chat_id)
+
     async def _poll_loop(self) -> None:
         client = self._client
         if client is None:
@@ -722,6 +946,11 @@ class FastChatAdapter(BasePlatformAdapter):
                 await asyncio.sleep(5)
                 continue
             for update in updates:
+                if update.callback_query is not None:
+                    try:
+                        await self._dispatch_callback(update.callback_query)
+                    except Exception as exc:  # noqa: BLE001 - keep polling
+                        logger.warning("Fast Chat callback dispatch failed: %s", exc)
                 if update.message is not None:
                     try:
                         await self._dispatch_message(update.message)

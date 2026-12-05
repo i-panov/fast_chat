@@ -1,0 +1,114 @@
+import { MantineProvider } from "@mantine/core";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { InlineKeyboard } from "./bubble/InlineKeyboard.tsx";
+
+vi.mock("../../api.ts", () => ({
+	pressBotCallback: vi.fn(),
+}));
+
+vi.mock("../../hooks/useAuth.tsx", () => ({
+	useAuth: () => ({ activeAccount: { token: "tok" } }),
+}));
+
+const showNotification = vi.fn();
+
+vi.mock("@mantine/notifications", () => ({
+	notifications: {
+		show: (...args: unknown[]) => {
+			showNotification(...args);
+		},
+	},
+}));
+
+const { pressBotCallback } = await import("../../api.ts");
+
+const MARKUP = {
+	inline_keyboard: [
+		[{ text: "Approve", callback_data: "approve" }],
+		[{ text: "Docs", url: "https://example.com/docs" }],
+	],
+};
+
+beforeEach(() => {
+	vi.clearAllMocks();
+});
+
+function renderKeyboard() {
+	return render(
+		<MantineProvider>
+			<InlineKeyboard chatId="c1" messageId="m1" markup={MARKUP} />
+		</MantineProvider>,
+	);
+}
+
+describe("InlineKeyboard", () => {
+	it("sends a callback without showing a transport-level toast", async () => {
+		vi.mocked(pressBotCallback).mockResolvedValue({
+			ok: true,
+			result: { callback_query_id: "cb-1" },
+		});
+
+		renderKeyboard();
+		fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+
+		await waitFor(() => {
+			expect(pressBotCallback).toHaveBeenCalledWith(
+				"tok",
+				"c1",
+				"m1",
+				"approve",
+			);
+		});
+		expect(showNotification).not.toHaveBeenCalled();
+	});
+
+	it("renders URL actions with the same keyboard button surface", () => {
+		renderKeyboard();
+
+		const link = screen.getByRole("link", { name: "Docs" });
+		expect(link.getAttribute("href")).toBe("https://example.com/docs");
+		expect(link.className).toContain("mantine-Button-root");
+	});
+
+	it("disables the whole keyboard until the callback settles", async () => {
+		type PressResult = Awaited<ReturnType<typeof pressBotCallback>>;
+		let finish: ((value: PressResult) => void) | undefined;
+		vi.mocked(pressBotCallback).mockReturnValue(
+			new Promise<PressResult>((resolve) => {
+				finish = resolve;
+			}),
+		);
+
+		renderKeyboard();
+		const approve = screen.getByRole("button", { name: "Approve" });
+		const docs = screen.getByRole("link", { name: "Docs" });
+		fireEvent.click(approve);
+
+		await waitFor(() => expect(approve).toBeDisabled());
+		expect(docs.getAttribute("aria-disabled")).toBe("true");
+		expect(docs.getAttribute("href")).toBeNull();
+		fireEvent.click(approve);
+		expect(pressBotCallback).toHaveBeenCalledTimes(1);
+
+		finish?.({ ok: true, result: { callback_query_id: "cb-1" } });
+		await waitFor(() => expect(approve).not.toBeDisabled());
+		expect(docs.getAttribute("href")).toBe("https://example.com/docs");
+	});
+
+	it("reports a failed callback and unlocks the keyboard", async () => {
+		vi.mocked(pressBotCallback).mockRejectedValue(new Error("network down"));
+
+		renderKeyboard();
+		const approve = screen.getByRole("button", { name: "Approve" });
+		fireEvent.click(approve);
+
+		await waitFor(() => {
+			expect(showNotification).toHaveBeenCalledWith({
+				message: "network down",
+				color: "red",
+			});
+		});
+		expect(approve).not.toBeDisabled();
+	});
+});
