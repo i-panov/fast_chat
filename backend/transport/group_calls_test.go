@@ -160,7 +160,7 @@ func TestGroupCallJoinAndKeyRoutes(t *testing.T) {
 	}
 }
 
-func TestGroupCallRoutesRejectNonMemberAndRemoteGroup(t *testing.T) {
+func TestGroupCallRoutesRejectNonMemberAndUnavailableRemoteJoin(t *testing.T) {
 	api, st, alice, _, chatID := newGroupCallsTestServer(t)
 	ctx := context.Background()
 
@@ -169,15 +169,21 @@ func TestGroupCallRoutesRejectNonMemberAndRemoteGroup(t *testing.T) {
 		t.Fatalf("non-member join = %d: %s", resp.Code, resp.Body.String())
 	}
 
-	remote, err := st.CreateGroupChat(ctx, "remote", alice.ID, []string{"bob:other.test"}, "")
-	if err != nil {
+	// A remote chat is proxied to its owner. This test server has no
+	// federation client, so the proxy cannot be built and reports that the
+	// owner is unreachable instead of the old local-only rejection.
+	remote := &model.Chat{
+		ID: "remote", Type: "group", Members: []string{alice.ID, "bob:other.test"},
+		RemoteServer: "other.test", CreatedAt: time.Now().UTC(),
+	}
+	if err := st.CreateRemoteChat(ctx, remote); err != nil {
 		t.Fatal(err)
 	}
 	resp := doJSON(t, api, alice.Token, http.MethodPost, "/api/chats/"+remote.ID+"/group-call/join", "")
-	if resp.Code != http.StatusForbidden {
+	if resp.Code != http.StatusServiceUnavailable {
 		t.Fatalf("remote join = %d: %s", resp.Code, resp.Body.String())
 	}
-	if code := errorCode(t, resp.Body.Bytes()); code != "group-call-not-local" {
+	if code := errorCode(t, resp.Body.Bytes()); code != "group-call-not-federated" {
 		t.Fatalf("remote code = %q", code)
 	}
 }

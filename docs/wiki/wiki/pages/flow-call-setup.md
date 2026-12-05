@@ -1,11 +1,11 @@
 ---
 title: Flow: call setup (local and federated)
 category: Flows
-summary: Путь звонка — ringing через SSE и push, accept, обмен ICE, завершение одним событием; федеративный вариант с владельцем-сервером и тенью у callee.
-tags: [flow, calls, webrtc, federation, signaling]
-sources: [raw/service-calls_federated-2026-11-30.go, raw/calls-calls-2026-11-30.go, raw/readme-2026-11-30.md]
+summary: Путь звонка — ringing через SSE и push, accept, обмен ICE, завершение одним событием; федеративный 1-1 с владельцем-сервером и тенью у callee, федеративный групповой с owner-hosted SFU, прокси join и ключей.
+tags: [flow, calls, webrtc, federation, signaling, group-calls]
+sources: [raw/service-calls_federated-2026-11-30.go, raw/calls-calls-2026-11-30.go, raw/readme-2026-11-30.md, backend/service/group_calls_federated.go]
 created: 2026-11-30
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # Flow: call setup (local and federated)
@@ -90,12 +90,47 @@ accept/ice/hangup владельцу; после отчёта владельца
 не федеративны, поэтому отказ callee по блокировке приходит владельцу как 403 —
 единственный сигнал, по которому тот понимает причину.[^16]
 
+## 7. Федеративный групповой звонок
+
+Здесь владелец — не сервер звонящего, а сервер, который владеет групповым чатом;
+он же хостит комнату LiveKit и хранит конверты ключа.
+
+1. Клиент на сервере B нажимает Join в группе сервера A. Сервер B видит
+   `Chat.RemoteServer = A`, проверяет busy и подписанным
+   `POST /api/federated/groups/{chatId}/call/join` просит A о join. A проверяет,
+   что чат — его локальная группа, `userId` принадлежит B и состоит в чате,
+   затем выдаёт JWT своей комнаты. B кэширует view как реплику с
+   `OwnerServer = A` и отдаёт клиенту `{call, token, livekitUrl}`.[^22]
+2. Клиент B подключается к SFU A напрямую; камера/микрофон идут через комнату A,
+   а сервер A видит участника с identity `bob:B`.[^23]
+3. Старт и конец A рассылает durable-outbox на каждый сервер, где есть участник:
+   `started` несёт карточку и `startedByName`, `updated` — эфемерно, `ended` —
+   durable. B раздаёт своим клиентам обычные `group_call_*`, поэтому UI не знает,
+   что звонок чужой.[^24]
+4. Ключ звонка публикует участник B: его сервер проксирует `PUT .../key`
+   владельцу A, A сохраняет конверты и рассылает версию репликам через
+   `key-event`, а B отдаёт её локальным устройствам как `group_call_key`. На
+   чтении B проксирует `GET .../key` к A; своей истории ключей у реплики нет.[^25]
+5. Если B перезапустился во время звонка, catch-up приносит `activeGroupCall` в
+   `FederatedChatDTO`; при отсутствии звонка реплика завершается с
+   `replica_stale`. Плашка и badge восстанавливаются без ручного reload.[^26]
+6. Busy: пока B видит пользователя в `ParticipantIDs` реплики, прямой звонок
+   этому пользователю получает `busy-caller`/`busy-callee`; в обратную сторону
+   Join в чужую группу проверяет только локальный реестр 1-1 и свои реплики.[^27]
+
+Ограничения: без доступного A новый join и новые версии ключа невозможны,
+каскада SFU нет, аватар удалённого участника не проксируется (клиент рисует
+инициалы), а снимок реплики может отставать до следующего события или
+catch-up.[^28]
+
 ## Appearances in Sources
 
 - `raw/service-calls_federated-2026-11-30.go` L17-118 — старт, invite, ICE.
 - `raw/service-calls_federated-2026-11-30.go` L161-260 — приём invite и accept.
 - `raw/calls-calls-2026-11-30.go` L34-60 — таймауты и кэпы.
 - `raw/readme-2026-11-30.md` §Звонки L398-430 — клиентское поведение и TURN.
+- `backend/service/group_calls_federated.go` — owner-hosted групповой звонок, прокси join/read и ключей.
+- `backend/transport/federated_group_calls.go` — маршруты `/api/federated/groups/*/call/*` и `/api/federated/group-calls/*/key`.
 
 ## Related Concepts
 
@@ -124,3 +159,10 @@ accept/ice/hangup владельцу; после отчёта владельца
 [^19]: backend/transport/transport.go §isCallSignalMutation/limitKey; backend/main.go §newLimiters — `callSignal` 120/мин.
 [^20]: frontend/src/pages/ChatPage.tsx §EndedCallNotice — плашка привязана к `call.chatId`; frontend/src/sw.ts §callPushTitle — generic для неизвестного имени.
 [^21]: backend/service/calls_federated.go §HandleFederatedInvite/acceptFederatedCall — `userInGroupCall`; backend/service/group_calls.go §JoinGroupCall — `CurrentCall` включает федеративную тень.
+[^22]: backend/service/group_calls.go §JoinGroupCall L145-181 — ветка `RemoteServer` и `joinFederatedGroupCall`; backend/service/group_calls_federated.go §joinFederatedGroupCall L169-204; backend/transport/federated_group_calls.go §federated-group-call-join L26-52.
+[^23]: backend/service/group_calls_federated.go §JoinFederatedGroupCall L146-167 — owner mint; backend/service/group_calls.go §newGroupCallToken — identity `userID` и metadata.
+[^24]: backend/service/group_calls_federated.go §federateGroupCallStarted/federateGroupCallEvent L380-449 — durable `started`/`ended`, ephemeral `updated`; §applyFederatedGroupCallEvent L488-524.
+[^25]: backend/service/group_calls.go §PutGroupCallKey/LatestGroupCallKey L485-565 — прокси реплики; backend/service/group_calls_federated.go §ApplyFederatedGroupCallKeyEvent L720-748 и §putFederatedGroupCallKey/getFederatedGroupCallKey L750-791.
+[^26]: backend/service/federation.go §FederatedChatDTO и §federatedChats L820-875; backend/service/group_calls_federated.go §applyFederatedChatGroupCall L24-94.
+[^27]: backend/service/group_calls.go §userInGroupCallExcept L299-357 — реплика по `ParticipantIDs`, owned-звонок по SFU; §checkGroupCallCallerBusy — прямой звонок и текущий чат.
+[^28]: backend/service/group_calls_federated.go §joinFederatedGroupCall L172-197 — недоступный владелец; backend/service/group_calls.go §chatHasRemoteMembers L262-271 — пустой аватар; backend/service/federation.go — 30-секундный catch-up в `main.go`.

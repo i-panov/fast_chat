@@ -36,6 +36,8 @@ describe("callErrorKey", () => {
 		expect(callErrorKey("full")).toBe("call.error.full");
 		expect(callErrorKey("livekitDown")).toBe("call.error.livekitDown");
 		expect(callErrorKey("keyUnavailable")).toBe("call.error.keyUnavailable");
+		expect(callErrorKey("notFederated")).toBe("call.error.notFederated");
+		expect(callErrorKey("botMember")).toBe("call.error.botMember");
 	});
 
 	it("maps the shared busy codes to the direct-call messages", () => {

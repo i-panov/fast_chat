@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +50,68 @@ func newFedTestService(t *testing.T) *Service {
 	}
 
 	return New(store.New(db), cfg, sse.NewHub(time.Minute), nil)
+}
+
+func TestDeleteFederatedGroupDropsGroupCalls(t *testing.T) {
+	s := newFedTestService(t)
+	recorder := &eventRecorder{}
+	s.events = recorder
+	ctx := context.Background()
+	started := time.Now().UTC()
+
+	chat := &model.Chat{
+		ID: "chat-1", Type: chatTypeGroup, Members: []string{"alice:localhost:8080", "bob:remote.test"},
+		RemoteServer: "remote.test", CreatedAt: started,
+	}
+	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+		ID: "call-1", ChatID: chat.ID, Room: "chat:" + chat.ID,
+		StartedBy: "bob:remote.test", StartedAt: started,
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.DB().Create(&model.GroupCallKey{
+		CallID: "call-1", Version: 1, Envelopes: "[]",
+		CreatedBy: "bob:remote.test", CreatedAt: started,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteFederatedGroup(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.store.GetGroupCall(ctx, "call-1"); ok {
+		t.Fatal("the group-call replica survived chat deletion")
+	}
+	if _, ok := s.store.GetChat(ctx, chat.ID); ok {
+		t.Fatal("the chat replica survived deletion")
+	}
+	var keys int64
+	if err := s.store.DB().Model(&model.GroupCallKey{}).
+		Where("call_id = ?", "call-1").Count(&keys).Error; err != nil {
+		t.Fatal(err)
+	}
+	if keys != 0 {
+		t.Fatalf("keys = %d, want none", keys)
+	}
+
+	var deleted int
+	for _, event := range recorder.all() {
+		if event.Event.Event != eventChatDeleted {
+			continue
+		}
+		deleted++
+		payload, ok := event.Event.Data.(map[string]string)
+		if !ok || payload[keyChatID] != chat.ID {
+			t.Fatalf("chat_deleted payload = %#v", event.Event.Data)
+		}
+	}
+	if deleted != len(chat.Members) {
+		t.Fatalf("chat_deleted events = %d, want one per member", deleted)
+	}
 }
 
 func TestUserIDBelongsToServer(t *testing.T) {
@@ -819,5 +883,60 @@ func TestSendFederatedMessageReusesAFileOfAMember(t *testing.T) {
 
 	if len(files) != 1 || files[0].ID != "f-member" {
 		t.Fatalf("files = %+v, want the member file", files)
+	}
+}
+
+func TestFederatedChatDTOMarshalsActiveGroupCall(t *testing.T) {
+	started := time.Now().UTC()
+	dto := FederatedChatDTO{
+		ID: "chat-1", Type: "group", CreatedAt: started,
+		ActiveGroupCall: &GroupCallView{
+			ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
+			StartedBy: "alice:remote.test", StartedAt: started,
+			Status:         model.GroupCallStatusActive,
+			ParticipantIDs: []string{"alice:remote.test"},
+		},
+	}
+
+	raw, err := json.Marshal(dto)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	callRaw, ok := body["activeGroupCall"]
+	if !ok {
+		t.Fatalf("activeGroupCall is missing from %s", raw)
+	}
+
+	var view GroupCallView
+	if err := json.Unmarshal(callRaw, &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.ID != "call-1" || view.ChatID != "chat-1" || view.Status != model.GroupCallStatusActive {
+		t.Fatalf("activeGroupCall = %+v", view)
+	}
+	if !slices.Equal(view.ParticipantIDs, []string{"alice:remote.test"}) {
+		t.Fatalf("participant ids = %v", view.ParticipantIDs)
+	}
+}
+
+func TestFederatedChatDTOOmitsNilActiveGroupCall(t *testing.T) {
+	raw, err := json.Marshal(FederatedChatDTO{
+		ID: "chat-1", Type: "private", CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["activeGroupCall"]; ok {
+		t.Fatalf("activeGroupCall must be omitted when nil: %s", raw)
 	}
 }

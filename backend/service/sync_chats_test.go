@@ -350,3 +350,31 @@ func TestUnreadDoesNotCountOwnMessages(t *testing.T) {
 		t.Fatalf("unread of the recipient = %d, want 1", view.UnreadCount)
 	}
 }
+
+func TestSyncMarksReplicaChatHostedRemotely(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	alice := createChatListUser(t, s, "alice")
+	chat := &model.Chat{
+		ID: "chat-replica", Type: chatTypeGroup, Name: "remote team",
+		Members:      []string{alice.ID, "bob:remote.test"},
+		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
+	}
+	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+
+	view := syncChatByID(t, s, alice.ID, chat.ID)
+	if !view.HostedRemotely {
+		t.Fatalf("hostedRemotely = false: %+v", view)
+	}
+
+	local, err := s.store.CreateGroupChat(ctx, "local team", alice.ID, []string{"bob:localhost:8080"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view := syncChatByID(t, s, alice.ID, local.ID); view.HostedRemotely {
+		t.Fatalf("hostedRemotely = true for a local chat: %+v", view)
+	}
+}

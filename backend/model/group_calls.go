@@ -27,6 +27,13 @@ type GroupCall struct {
 	// ParticipantIDs is the last SFU snapshot, persisted so catch-up and the
 	// remote busy check do not need an SFU round trip.
 	ParticipantIDs []string `gorm:"serializer:json" json:"-"`
+	// RekeyBy is the rekey owner reported by the chat owner. A replica keeps it
+	// so a client that missed the live SSE still knows who publishes the key.
+	RekeyBy string `gorm:"not null;default:''" json:"-"`
+	// StartAnnounced marks a replica that already sent group_call_started and
+	// push. It survives snapshot updates so a later started event does not
+	// notify the members again.
+	StartAnnounced bool `gorm:"not null;default:false" json:"-"`
 }
 
 // GroupCallKey is one version of the call's E2EE key wrapped for every
@@ -40,9 +47,12 @@ type GroupCallKey struct {
 	CreatedAt time.Time `gorm:"not null"   json:"createdAt"`
 }
 
-// GroupCallView is the call state a client renders. ParticipantCount and
-// RekeyBy come from the live SFU and are never persisted; the zero values mean
-// "unknown" (an ended call or an unreachable SFU).
+// GroupCallView is the call state a client renders. On the owner,
+// ParticipantCount reflects the live SFU and ParticipantIDs may lag until the
+// next webhook or update; on a replica both come from the authoritative
+// snapshot the owner stored. RekeyBy is refreshed from the live SFU on the
+// owner and persisted there, so a replica and catch-up carry the last known
+// value; its zero value means "unknown" (an ended call or an unreachable SFU).
 type GroupCallView struct {
 	ID               string     `json:"id"`
 	ChatID           string     `json:"chatId"`

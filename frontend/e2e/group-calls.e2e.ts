@@ -434,7 +434,7 @@ test("two members join, one leaves, and the last leave ends the card", async ({
 	}
 });
 
-test("a group with a remote member disables the call button", async ({
+test("a group with a remote member keeps the call button enabled", async ({
 	browser,
 	request,
 }) => {
@@ -451,11 +451,13 @@ test("a group with a remote member disables the call button", async ({
 		await enableEncryption(session.page);
 		await openGroup(session.page, group);
 
+		// A remote member no longer blocks the call: the owner's server hosts
+		// the room and remote members join through their own server.
 		const button = header(session.page).getByRole("button", {
-			name: "Group calls are only available when every member is on this server",
+			name: "Join",
 		});
 		await expect(button).toBeVisible();
-		await expect(button).toBeDisabled();
+		await expect(button).toBeEnabled();
 	} finally {
 		await session.context.close();
 	}

@@ -134,7 +134,7 @@ func TestUpdateGroupCallParticipantsAndCardUpsert(t *testing.T) {
 	call := &model.GroupCall{
 		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: testAlice, StartedAt: started,
-		Status: model.GroupCallStatusActive,
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
 	}
 	if err := s.UpsertFederatedGroupCall(ctx, call); err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ Add `slices` to the store test imports.
 - [ ] **Step 2: Run tests to verify they fail**
 
 ```bash
-cd backend && go test ./federation/ ./store/ -run 'TestWellKnownAdvertisesProtocolV3|TestUpsertFederatedGroupCall|TestUpdateGroupCallParticipants' -count=1
+cd backend && go test ./federation/ ./store/ -run 'TestWellKnownHandler|TestUpsertFederatedGroupCall|TestUpdateGroupCallParticipants' -count=1
 ```
 
 Expected: `protocolVersions = [2]` and `s.UpsertFederatedGroupCall undefined`.
@@ -280,9 +280,21 @@ func (s *Store) UpsertGroupCallCard(ctx context.Context, card *model.Message) (b
 	return result.RowsAffected > 0, result.Error
 }
 
-// DeleteGroupCall removes a replica row when its chat disappeared.
-func (s *Store) DeleteGroupCall(ctx context.Context, callID string) error {
-	return s.db.WithContext(ctx).Where("id = ?", callID).Delete(&model.GroupCall{}).Error
+// DeleteFederatedGroupCall removes a replica row and its keys.
+func (s *Store) DeleteFederatedGroupCall(ctx context.Context, callID string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var call model.GroupCall
+		if err := tx.First(&call, "id = ? AND owner_server <> ''", callID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrGroupCallNotFound
+			}
+			return err
+		}
+		if err := tx.Where("call_id = ?", callID).Delete(&model.GroupCallKey{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&call).Error
+	})
 }
 ```
 
@@ -300,7 +312,7 @@ In `backend/federation/federation.go`:
 - [ ] **Step 6: Run the tests**
 
 ```bash
-cd backend && go test ./federation/ ./store/ -run 'TestWellKnownAdvertisesProtocolV3|TestUpsertFederatedGroupCall|TestUpdateGroupCallParticipants' -count=1
+cd backend && go test ./federation/ ./store/ -run 'TestWellKnownHandler|TestUpsertFederatedGroupCall|TestUpdateGroupCallParticipants' -count=1
 ```
 
 Expected: PASS.
@@ -320,8 +332,10 @@ git commit -m "feat(federation): protocol v3 and group-call replica primitives"
 **Files:**
 - Modify: `backend/service/chat.go:94-112`, `:312-390`
 - Modify: `backend/service/group_calls.go:100-112`, `:214-253`, `:510-530`
+- Modify: `backend/service/sync.go`
 - Test: `backend/service/chat_test.go`
 - Test: `backend/service/group_calls_test.go`
+- Test: `backend/service/sync_chats_test.go`
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -351,11 +365,55 @@ Add to `backend/service/group_calls_test.go`:
 
 ```go
 func TestReplicaCallUsesStoredParticipantsAndBusyCheck(t *testing.T) {
-	s := newGroupCallService(t)
 	ctx := context.Background()
+	s, replica := newReplicaCallService(t, ctx)
+
+	view := s.groupCallViewWithLive(ctx, replica)
+	if view.ParticipantCount != 1 || !slices.Equal(view.ParticipantIDs, []string{"bob:remote.test"}) {
+		t.Fatalf("view = %+v", view)
+	}
+	if !s.userInGroupCall(ctx, "bob:remote.test") {
+		t.Fatal("replica participant must count as busy")
+	}
+	if s.userInGroupCall(ctx, "carol:remote.test") {
+		t.Fatal("an SFU participant missing from the replica snapshot must not be busy")
+	}
+}
+
+// newReplicaCallService builds a chat whose call is owned by remote.test. The
+// local SFU knows two participants the replica snapshot does not list, so a
+// test can tell whether a read went to the SFU or to the stored snapshot.
+//
+//nolint:revive // test helpers keep *testing.T first, matching the other fixtures.
+func newReplicaCallService(t *testing.T, ctx context.Context) (*Service, *model.GroupCall) {
+	t.Helper()
+
+	s := newTestService(t)
+	s.cfg.LiveKit = config.LiveKitConfig{
+		Enabled: true, URL: "wss://livekit.example.com",
+		APIKey: "k", APISecret: "0123456789abcdef0123456789abcdef",
+	}
+	s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{
+		"chat:chat-replica": {
+			{Identity: "carol:remote.test"},
+			{Identity: "dave:remote.test"},
+		},
+	}})
+
+	chat := &model.Chat{
+		ID: "chat-replica", Type: chatTypeGroup, Name: "team",
+		Members: []string{
+			"alice:localhost:8080", "bob:remote.test",
+			"carol:remote.test", "dave:remote.test",
+		},
+		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
+	}
+	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
 
 	replica := &model.GroupCall{
-		ID: "call-replica", ChatID: "chat-replica", Room: "chat:chat-replica",
+		ID: "call-replica", ChatID: chat.ID, Room: "chat:" + chat.ID,
 		StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
 		ParticipantIDs: []string{"bob:remote.test"},
@@ -364,16 +422,7 @@ func TestReplicaCallUsesStoredParticipantsAndBusyCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	view := s.groupCallViewWithLive(ctx, replica)
-	if view.ParticipantCount != 1 || len(view.ParticipantIDs) != 1 {
-		t.Fatalf("view = %+v", view)
-	}
-	if !s.userInGroupCall(ctx, "bob:remote.test") {
-		t.Fatal("replica participant must count as busy")
-	}
-	if s.userInGroupCall(ctx, "carol:remote.test") {
-		t.Fatal("non-participant must not be busy")
-	}
+	return s, replica
 }
 ```
 
@@ -400,6 +449,10 @@ Set it in the `ChatView` literal inside `enrichChatFromNicks`:
 ```go
 		HostedRemotely: chat.RemoteServer != "",
 ```
+
+`SyncChatDTO` is converted directly from `ChatView`, so add the same field in
+`backend/service/sync.go` and set it in `enrichSyncChat`; otherwise the package
+does not compile and sync would omit the flag.
 
 - [ ] **Step 4: Branch the group-call view and busy check**
 
@@ -458,6 +511,10 @@ In `userInGroupCall`, before the SFU branch:
 
 ```go
 		if s.groupCallIsReplica(groupCall) {
+			chat, ok := s.store.GetChat(ctx, groupCall.ChatID)
+			if !ok || !IsMember(chat, userID) {
+				continue
+			}
 			if slices.Contains(groupCall.ParticipantIDs, userID) {
 				return true
 			}
@@ -490,6 +547,7 @@ git commit -m "feat(calls): read federated group-call replicas without the SFU"
 - Modify: `backend/service/federation_catchup.go:161-220`, `:418-470`
 - Add: `backend/service/group_calls_federated.go`
 - Test: `backend/service/federation_catchup_test.go`
+- Test: `backend/service/federation_test.go`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -587,6 +645,31 @@ func TestFederatedChatsIncludesActiveGroupCallOnlyForOwner(t *testing.T) {
 }
 ```
 
+Additional regression tests (all in `federation_catchup_test.go`, except the DTO
+serialization test in `federation_test.go`):
+
+- `TestApplyFederatedChatGroupCallIgnoresOtherOwner` — a chat owned by another peer stores nothing and sends no event.
+- `TestApplyFederatedChatGroupCallSkipsUnchangedSnapshot` — an identical snapshot is neither written nor broadcast.
+- `TestApplyFederatedChatGroupCallIgnoresParticipantOrder` — an order-only difference is not a change.
+- `TestCatchupEndsReplicaCallOnce` — the missing call ends the replica with `replica_stale`, exactly one `group_call_ended` per member, and no repeat on the next catch-up.
+- `TestCatchupAppliesChangedSnapshot` — a changed id/peak/participant snapshot is stored and broadcast.
+- `TestCatchupAppliesParticipantChangeWithSamePeak` — participants changed, peak unchanged: still stored and broadcast.
+- `TestCatchupAppliesPeakChangeWithSameParticipants` — peak changed, participants unchanged: still stored and broadcast.
+- `TestCatchupSkipsPermanentReplicaErrors` — `ErrGroupCallIDConflict` and `ErrGroupCallInvalidReplica` are skips, not cursor-pinning failures.
+- `TestCatchupReplacingCallBroadcastsEndedThenUpdated` — a new call id ends the old replica before the update is broadcast.
+- `TestApplyFederatedChatGroupCallReportsTransientStoreError` — a transient store failure stays retryable.
+- `TestApplyFederatedChatGroupCallRejectsInvalidView` — empty id, zero start, chat-id mismatch and a non-member starter are permanent skips.
+- `TestApplyFederatedChatGroupCallUsesLocalChatIdentity` — the local chat id and `liveKitRoom(chat.ID)` win over the wire values.
+- `TestCatchupDoesNotCallLocalSFU` — catch-up never queries `Participants`/`RoomExists` on the local SFU.
+- `TestFederatedChatDTOMarshalsActiveGroupCall` — the JSON field is `activeGroupCall` and carries the view.
+- `TestFederatedChatDTOOmitsNilActiveGroupCall` — a nil view is omitted from the JSON.
+- `TestSyncFederatedPropagatesChatListError` — a chat-list store failure fails the whole sync instead of returning a DTO without the call.
+- `TestChatAfterMemberSyncReloadsMembers` — the reload helper returns the updated membership.
+- `TestAnnounceRemoteChatSendsCreated` — the post-create helper announces `chat_created` for every member.
+- `TestCatchupKeepsExistingCallAfterStarterLeaves` — the same live call survives the starter's removal, a new call from a non-member does not.
+- `TestCatchupDoesNotApplyCallWhenMembershipSyncFails` — a failed membership sync returns a retry before the call snapshot is validated.
+- `TestCatchupReloadsMembersBeforeValidatingNewCall` — membership and a new call in one DTO are validated against the reloaded list.
+
 - [ ] **Step 2: Run the test to verify it fails**
 
 ```bash
@@ -613,13 +696,53 @@ type FederatedChatDTO struct {
 }
 ```
 
-Change `federatedChats` to fill the field only for locally owned chats:
+Change `federatedChats` to return an error and to query/fill the field only for
+locally owned group chats. `SyncFederated` must propagate that error instead of
+returning a DTO without `activeGroupCall`, otherwise peers end live calls:
 
 ```go
-	activeCalls, err := s.store.ActiveGroupCallsByChats(ctx, chatIDs)
+	chats, err := s.federatedChats(ctx, fedChatIDs)
 	if err != nil {
-		log().Warn("federated active group calls could not be loaded", "err", err)
-		activeCalls = nil
+		return SyncFederatedResponse{}, err
+	}
+
+	return SyncFederatedResponse{
+		// ...
+		Chats: chats,
+		// ...
+	}, nil
+```
+
+```go
+func (s *Service) federatedChats(ctx context.Context, chatIDs []string) ([]FederatedChatDTO, error) {
+	if len(chatIDs) == 0 {
+		return []FederatedChatDTO{}, nil
+	}
+
+	chats, err := s.store.GetChatsByIDs(ctx, chatIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]FederatedChatDTO, 0, len(chats))
+
+	// Only owned group chats advertise a call, and only they need the call
+	// query: a replica's cached row is the owner's state seen through
+	// catch-up, and echoing it back would let a stale cache overwrite the
+	// owner's live call.
+	ownedIDs := make([]string, 0, len(chats))
+	for idx := range chats {
+		if chats[idx].RemoteServer == "" && chats[idx].Type == chatTypeGroup {
+			ownedIDs = append(ownedIDs, chats[idx].ID)
+		}
+	}
+
+	var activeCalls map[string]*model.GroupCall
+	if len(ownedIDs) > 0 {
+		activeCalls, err = s.store.ActiveGroupCallsByChats(ctx, ownedIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	for idx := range chats {
@@ -633,7 +756,7 @@ Change `federatedChats` to fill the field only for locally owned chats:
 			BotEncryptionMode: chats[idx].BotEncryptionMode,
 			CreatedAt:         chats[idx].CreatedAt,
 		}
-		if chats[idx].RemoteServer == "" {
+		if chats[idx].RemoteServer == "" && chats[idx].Type == chatTypeGroup {
 			if call, ok := activeCalls[chats[idx].ID]; ok {
 				view := groupCallView(call)
 				dto.ActiveGroupCall = &view
@@ -641,6 +764,9 @@ Change `federatedChats` to fill the field only for locally owned chats:
 		}
 		out = append(out, dto)
 	}
+
+	return out, nil
+}
 ```
 
 - [ ] **Step 4: Add the replica apply helper**
@@ -652,17 +778,23 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
 	"fast_chat/model"
+	"fast_chat/store"
 )
 
 // applyFederatedChatGroupCall reconciles a replica with the owner's state from
-// a catch-up DTO. Locally owned chats are never touched: the owner is
-// authoritative for them.
+// a catch-up DTO. A chat owned by another peer is skipped: only the owner is
+// authoritative for its call. The bool reports whether the delta row was
+// applied; false keeps the catch-up cursor before this page for a retry.
 func (s *Service) applyFederatedChatGroupCall(ctx context.Context, peer string, chat *model.Chat, view *GroupCallView) bool {
 	if chat.RemoteServer != peer {
+		return true
+	}
+	if chat.Type != chatTypeGroup {
 		return true
 	}
 
@@ -672,60 +804,181 @@ func (s *Service) applyFederatedChatGroupCall(ctx context.Context, peer string, 
 			return true
 		}
 		ended, ok := s.store.EndGroupCall(ctx, active.ID, "replica_stale", time.Now().UTC())
-		if ok {
-			s.broadcastGroupCall(ctx, chat.ID, eventGroupCallEnded, groupCallView(ended))
+		if !ok {
+			log().Warn("federated replica call could not be ended",
+				"chatID", chat.ID, "callID", active.ID)
+			return true
 		}
+		s.broadcastGroupCall(ctx, chat.ID, eventGroupCallEnded, groupCallView(ended))
 		return true
 	}
 
-	existing, active := s.store.GetActiveGroupCall(ctx, chat.ID)
-	if active && existing.ID == view.ID &&
-		existing.PeakParticipants == view.PeakParticipants &&
-		slices.Equal(existing.ParticipantIDs, view.ParticipantIDs) {
+	existing, hasActive := s.store.GetActiveGroupCall(ctx, chat.ID)
+	if !validFederatedGroupCallView(chat, view, existing) {
+		log().Warn("federated group call replica rejected",
+			"chatID", chat.ID, "callID", view.ID, "startedBy", view.StartedBy)
+		return true
+	}
+
+	if hasActive && replicaSnapshotUnchanged(existing, view) {
 		return true
 	}
 
 	call := &model.GroupCall{
-		ID: view.ID, ChatID: view.ChatID, Room: view.Room,
+		ID: view.ID, ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: view.StartedBy, StartedAt: view.StartedAt,
 		EndedAt: view.EndedAt, Status: view.Status,
 		PeakParticipants: view.PeakParticipants, EndReason: view.EndReason,
 		OwnerServer: peer, ParticipantIDs: view.ParticipantIDs,
 	}
 	if err := s.store.UpsertFederatedGroupCall(ctx, call); err != nil {
+		if errors.Is(err, store.ErrGroupCallStale) {
+			return true
+		}
+		if isPermanentReplicaStoreError(err) {
+			// A row that can never be stored must not pin the peer's whole
+			// delta: skipping it lets the cursor advance past the bad row.
+			log().Warn("federated group call replica rejected",
+				"chatID", chat.ID, "callID", call.ID, "err", err)
+			return true
+		}
 		log().Warn("federated group call replica could not be stored", "chatID", chat.ID, "err", err)
 		return false
 	}
-	s.broadcastGroupCall(ctx, chat.ID, eventGroupCallUpdated, *view)
 
+	// The owner replaced the call: members have to see the old call end
+	// before the new one starts.
+	if hasActive && existing.ID != view.ID {
+		if old, ok := s.store.GetGroupCall(ctx, existing.ID); ok {
+			s.broadcastGroupCall(ctx, chat.ID, eventGroupCallEnded, groupCallView(old))
+		} else {
+			log().Warn("ended federated replica call could not be loaded",
+				"chatID", chat.ID, "callID", existing.ID)
+		}
+	}
+	s.broadcastGroupCall(ctx, chat.ID, eventGroupCallUpdated, groupCallView(call))
 	return true
+}
+
+// validFederatedGroupCallView rejects a wire snapshot the owner could not have
+// produced for this chat. The id and starter are invariants the local row and
+// the SSE consumers rely on. Protocol v3 always sends the chat id; an omitted
+// one is accepted only as malformed-producer robustness, because the local id
+// is authoritative.
+//
+// A starter that left the chat is accepted only for the same live call: being
+// removed from the membership must not freeze the replica's snapshot.
+func validFederatedGroupCallView(chat *model.Chat, view *GroupCallView, existing *model.GroupCall) bool {
+	if view.ID == "" || view.StartedAt.IsZero() || view.StartedBy == "" {
+		return false
+	}
+	if !IsMember(chat, view.StartedBy) &&
+		(existing == nil || existing.ID != view.ID || existing.StartedBy != view.StartedBy) {
+
+		return false
+	}
+	return view.ChatID == "" || view.ChatID == chat.ID
+}
+
+func replicaSnapshotUnchanged(existing *model.GroupCall, view *GroupCallView) bool {
+	return existing.ID == view.ID &&
+		existing.PeakParticipants == view.PeakParticipants &&
+		sameParticipantSnapshot(existing.ParticipantIDs, view.ParticipantIDs)
+}
+
+// isPermanentReplicaStoreError reports replica rows that can never be stored.
+// ErrGroupCallInvalidReplica is unreachable through catch-up because
+// validFederatedGroupCallView rejects such snapshots first; the branch stays as
+// a defensive guard for other callers of the store method.
+func isPermanentReplicaStoreError(err error) bool {
+	return errors.Is(err, store.ErrGroupCallIDConflict) ||
+		errors.Is(err, store.ErrGroupCallInvalidReplica)
+}
+
+// sameParticipantSnapshot compares participant multisets: the SFU does not
+// promise a stable order, but duplicates are significant.
+func sameParticipantSnapshot(first, second []string) bool {
+	if slices.Equal(first, second) {
+		return true
+	}
+
+	sortedFirst := slices.Clone(first)
+	sortedSecond := slices.Clone(second)
+	slices.Sort(sortedFirst)
+	slices.Sort(sortedSecond)
+
+	return slices.Equal(sortedFirst, sortedSecond)
 }
 ```
 
-Call it in `ensureRemoteChat` for an existing replica after membership sync:
+Call it in `ensureRemoteChat` through `updateRemoteChat` for an existing
+replica. A failed membership sync returns before the call is validated, and the
+chat is reloaded only when the member set actually changed:
 
 ```go
-		if !s.syncRemoteChatMembers(ctx, peer, existing, chat) {
-			applied = false
-		}
-		if !s.applyFederatedChatGroupCall(ctx, peer, existing, chat.ActiveGroupCall) {
-			applied = false
-		}
-		return applied
-```
+func (s *Service) updateRemoteChat(ctx context.Context, peer string, existing *model.Chat, chat *FederatedChatDTO, mode string) bool {
+	if existing.RemoteServer != peer {
+		return true
+	}
 
-And for a newly created replica after `CreateRemoteChat`:
+	applied := true
+	// ... bot metadata handling ...
 
-```go
-	if !s.applyFederatedChatGroupCall(ctx, peer, remote, chat.ActiveGroupCall) {
+	membersChanged := len(chat.Members) > 0 && !sameMemberSet(existing.Members, chat.Members)
+	if !s.syncRemoteChatMembers(ctx, peer, existing, chat) {
 		return false
 	}
+	if membersChanged {
+		existing = s.chatAfterMemberSync(ctx, existing)
+	}
+	if !s.applyFederatedChatGroupCall(ctx, peer, existing, chat.ActiveGroupCall) {
+		applied = false
+	}
+
+	return applied
+}
+```
+
+And for a newly created replica after `CreateRemoteChat`, the chat is always
+created and announced; only the `applied` result is retried:
+
+```go
+	// Known limitation: on the create path there is no previous active call to
+	// match, so a snapshot whose starter already left the chat is permanently
+	// skipped. Adopting it would need a test-only seam to fake the prior call.
+	applied := s.applyFederatedChatGroupCall(ctx, peer, remote, chat.ActiveGroupCall)
+	s.announceRemoteChat(ctx, remote)
+
+	return applied
+```
+
+`announceRemoteChat` keeps the post-create notification out of the failure
+path: it restores the bot lookup and sends `chat_created` for every member,
+even when the call replica could not be applied.
+
+```go
+func (s *Service) announceRemoteChat(ctx context.Context, chat *model.Chat) {
+	s.ensureBotChatReplica(ctx, chat)
+
+	enriched := s.EnrichChat(ctx, chat)
+	for _, memberID := range chat.Members {
+		s.sendEvent(memberID, sse.Event{Event: eventChatCreated, Data: enriched})
+	}
+}
+```
+
+Also add the batching note in `applyFederatedDelta`:
+
+```go
+	// Perf note: applyFederatedChatGroupCall looks up each replica's active
+	// call one by one; batch those lookups into ActiveGroupCallsByChats here
+	// if the chat loop ever becomes hot.
 ```
 
 - [ ] **Step 5: Run the test**
 
 ```bash
-cd backend && go test ./service/ -run TestCatchupAppliesActiveGroupCallReplica -count=1
+cd backend && go test ./service/ -run 'TestCatchup|TestFederatedChats|TestApplyFederatedChatGroupCall|TestFederatedChatDTO' -count=1
 ```
 
 Expected: PASS.
@@ -929,107 +1182,34 @@ func TestJoinGroupCallProxiesReplicaToOwner(t *testing.T) {
 cd backend && go test ./service/ -run 'TestJoinGroupCallAllowsRemoteMembers|TestJoinFederatedGroupCall|TestJoinGroupCallProxiesReplica' -count=1
 ```
 
-Expected: `JoinFederatedGroupCall undefined`; remote member still rejected.
+Expected: `JoinFederatedGroupCall undefined`; the old remote-member rejection still fails the new positive test until the local-only check is removed.
 
-- [ ] **Step 3: Add `CreateGroupCallAs`**
+- [ ] **Step 3: Add `CreateGroupCallWithCreated`**
 
-In `backend/store/group_calls.go` make the old signature a wrapper:
-
-Replace the existing `CreateGroupCall` with the wrapper and the full
-`CreateGroupCallAs` implementation:
+Keep `CreateGroupCall` as a thin wrapper and add the shared implementation:
 
 ```go
 func (s *Store) CreateGroupCall(ctx context.Context, chatID, starterID, callID, cardMessageID string) (*model.GroupCall, *model.Message, error) {
-	return s.CreateGroupCallAs(ctx, chatID, starterID, "", callID, cardMessageID)
+	call, card, _, err := s.CreateGroupCallWithCreated(ctx, chatID, starterID, "", callID, cardMessageID)
+	return call, card, err
 }
 
-func (s *Store) CreateGroupCallAs(ctx context.Context, chatID, starterID, starterNick, callID, cardMessageID string) (*model.GroupCall, *model.Message, error) {
-	var call model.GroupCall
-	var card *model.Message
-
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var chatCount int64
-		if err := tx.Model(&model.Chat{}).Where("id = ?", chatID).Count(&chatCount).Error; err != nil {
-			return err
-		}
-		if chatCount == 0 {
-			return ErrChatNotFound
-		}
-
-		existing, found, err := findActiveGroupCall(tx, chatID)
-		if err != nil {
-			return err
-		}
-		if found {
-			call = *existing
-			card, err = ensureGroupCallCard(tx, &call, cardMessageID)
-			return err
-		}
-
-		now := time.Now().UTC()
-		call = model.GroupCall{
-			ID: callID, ChatID: chatID, Room: "chat:" + chatID,
-			StartedBy: starterID, StartedAt: now,
-			Status: model.GroupCallStatusActive,
-		}
-
-		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&call)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			existing, found, err := findActiveGroupCall(tx, chatID)
-			if err != nil {
-				return err
-			}
-			if found {
-				call = *existing
-				card, err = ensureGroupCallCard(tx, &call, cardMessageID)
-				return err
-			}
-
-			if err := tx.First(&call, "id = ?", callID).Error; err != nil {
-				return err
-			}
-			if call.ChatID != chatID {
-				return ErrGroupCallIDConflict
-			}
-
-			card, err = ensureGroupCallCard(tx, &call, cardMessageID)
-			return err
-		}
-
-		fromNick := starterNick
-		if fromNick == "" {
-			fromNick, err = groupCallStarterNick(tx, starterID)
-			if err != nil {
-				return err
-			}
-		}
-
-		card, err = createGroupCallCard(tx, &call, starterID, fromNick, cardMessageID)
-		return err
-	})
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return &call, card, nil
+func (s *Store) CreateGroupCallWithCreated(
+	ctx context.Context, chatID, starterID, starterNick, callID, cardMessageID string,
+) (*model.GroupCall, *model.Message, bool, error) {
+	// ... existing transaction ...
 }
 ```
 
-Inside the new body replace the first `groupCallStarterNick` call with:
+`created` is true only when this transaction inserted the call row, so only the
+winner of a concurrent join announces it. `starterNick` is passed to
+`ensureGroupCallCard`, but only when `starterID == call.StartedBy`: a different
+joiner must not author the starter's recreated card.
 
-```go
-		fromNick := starterNick
-		if fromNick == "" {
-			var err error
-			fromNick, err = groupCallStarterNick(tx, starterID)
-			if err != nil {
-				return err
-			}
-		}
-```
+Add `MergeGroupCallParticipants` next to `UpdateGroupCallParticipants`: it
+unions the stored snapshot with the incoming ids (deduped) and raises the peak.
+Use it from the join path. Keep `UpdateGroupCallParticipants` exact for webhook
+use.
 
 - [ ] **Step 4: Refactor the service join**
 
@@ -1040,6 +1220,12 @@ func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (Gro
 	chat, err := s.Chat(ctx, chatID)
 	if err != nil {
 		return GroupCallJoin{}, err
+	}
+	if chat.Type != chatTypeGroup {
+		return GroupCallJoin{}, ErrGroupCallNotGroup
+	}
+	if !IsMember(chat, userID) {
+		return GroupCallJoin{}, ErrNotParticipant
 	}
 	if chat.RemoteServer != "" && chat.RemoteServer != s.ServerDomain() {
 		if err := s.checkGroupCallCallerBusy(ctx, userID, chat.ID); err != nil {
@@ -1073,7 +1259,6 @@ func (s *Service) joinGroupCall(ctx context.Context, chat *model.Chat, userID, d
 	}
 
 	room := liveKitRoom(chat.ID)
-	_, hadCall := s.store.GetActiveGroupCall(ctx, chat.ID)
 
 	adminCtx, cancel := context.WithTimeout(ctx, groupCallAdminTimeout)
 	participants, err := s.groupCallLiveParticipants(adminCtx, chat, room)
@@ -1089,7 +1274,7 @@ func (s *Service) joinGroupCall(ctx context.Context, chat *model.Chat, userID, d
 		return GroupCallJoin{}, ErrGroupCallFull
 	}
 
-	call, card, err := s.store.CreateGroupCallAs(ctx, chat.ID, userID, displayName, newGroupCallID(), newGroupCallCardID())
+	call, card, created, err := s.store.CreateGroupCallWithCreated(ctx, chat.ID, userID, displayName, newGroupCallID(), newGroupCallCardID())
 	if err != nil {
 		return GroupCallJoin{}, err
 	}
@@ -1108,16 +1293,13 @@ func (s *Service) joinGroupCall(ctx context.Context, chat *model.Chat, userID, d
 	view.ParticipantCount = len(ids)
 	if view.ParticipantCount > view.PeakParticipants {
 		view.PeakParticipants = view.ParticipantCount
-		if err := s.store.SetGroupCallPeak(ctx, call.ID, view.ParticipantCount); err != nil {
-			log().Warn("failed to update group call peak", "call", call.ID, "err", err)
-		}
 	}
 	view.RekeyBy = groupCallRekeyBy(participants, call.StartedBy)
-	if err := s.store.UpdateGroupCallParticipants(ctx, call.ID, ids, view.PeakParticipants); err != nil {
-		log().Warn("failed to persist group call participants", "call", call.ID, "err", err)
+	if err := s.store.MergeGroupCallParticipants(ctx, call.ID, ids, view.PeakParticipants); err != nil {
+		log().Warn("failed to merge group call participants", "call", call.ID, "err", err)
 	}
 
-	if !hadCall {
+	if created {
 		s.notifyGroupCallStarted(ctx, chat, call, card, &view)
 	}
 
@@ -1130,13 +1312,9 @@ func (s *Service) checkGroupCallCallerBusy(ctx context.Context, userID, chatID s
 			return calls.ErrBusyCaller
 		}
 	}
-	// Rejoining the call of this chat is idempotent: the user is already in
-	// that room, so the generic group busy check would reject the refresh.
-	if active, ok := s.store.GetActiveGroupCall(ctx, chatID); ok &&
-		slices.Contains(active.ParticipantIDs, userID) {
-		return nil
-	}
-	if s.userInGroupCall(ctx, userID) {
+	// The current chat is excluded: rejoining it refreshes the token. Any
+	// other live call blocks the caller.
+	if s.userInGroupCallExcept(ctx, userID, chatID) {
 		return calls.ErrBusyCaller
 	}
 	return nil
@@ -1206,6 +1384,24 @@ Update the corresponding row in `backend/transport/errors_test.go`:
 		{service.ErrGroupCallBotMember, "group-call-has-bot", http.StatusForbidden},
 ```
 
+Also add the machine-readable code to the existing `service.ErrNotParticipant`
+mapping, so a federated `not-participant` answer round-trips:
+
+```go
+	{
+		sentinel: service.ErrNotParticipant,
+		target: &statusError{
+			ErrorMessage: "not a participant of the call",
+			ErrorCode:    "not-participant",
+			code:         http.StatusForbidden,
+		},
+	},
+```
+
+```go
+		{service.ErrNotParticipant, "not-participant", http.StatusForbidden},
+```
+
 - [ ] **Step 5: Add the federated join and display-name handling**
 
 Append to `backend/service/group_calls_federated.go`:
@@ -1234,7 +1430,7 @@ func (s *Service) joinFederatedGroupCall(ctx context.Context, userID string, cha
 		return GroupCallJoin{}, ErrGroupCallNotFederated
 	}
 	body := map[string]any{
-		"userId":      userID,
+		keyUserID:     userID,
 		"displayName": s.nickOf(ctx, userID),
 	}
 	path := "/api/federated/groups/" + url.PathEscape(chat.ID) + "/call/join"
@@ -1247,21 +1443,46 @@ func (s *Service) joinFederatedGroupCall(ctx context.Context, userID string, cha
 	if err := json.Unmarshal(data, &join); err != nil {
 		return GroupCallJoin{}, ErrGroupCallUnavailable
 	}
+	normalized, ok := s.normalizeFederatedGroupCallView(ctx, chat, &join.Call)
+	if !ok {
+		return GroupCallJoin{}, ErrGroupCallUnavailable
+	}
+	join.Call = normalized
 	s.cacheFederatedGroupCall(ctx, chat, &join.Call)
 	return join, nil
 }
 
-func (s *Service) cacheFederatedGroupCall(ctx context.Context, chat *model.Chat, view *GroupCallView) {
+// normalizeFederatedGroupCallView requires an active view for this chat with a
+// member starter, then rewrites the local chat id and room.
+func (s *Service) normalizeFederatedGroupCallView(ctx context.Context, chat *model.Chat, view *GroupCallView) (GroupCallView, bool) {
+	if view == nil || view.Status != model.GroupCallStatusActive {
+		return GroupCallView{}, false
+	}
+	existing, _ := s.store.GetActiveGroupCall(ctx, chat.ID)
+	if !validFederatedGroupCallView(chat, view, existing) {
+		return GroupCallView{}, false
+	}
+	normalized := *view
+	normalized.ChatID = chat.ID
+	normalized.Room = liveKitRoom(chat.ID)
+	return normalized, true
+}
+
+func (s *Service) cacheFederatedGroupCall(ctx context.Context, chat *model.Chat, view *GroupCallView) bool {
 	call := &model.GroupCall{
-		ID: view.ID, ChatID: view.ChatID, Room: view.Room,
+		ID: view.ID, ChatID: chat.ID, Room: view.Room,
 		StartedBy: view.StartedBy, StartedAt: view.StartedAt,
 		EndedAt: view.EndedAt, Status: view.Status,
 		PeakParticipants: view.PeakParticipants, EndReason: view.EndReason,
 		OwnerServer: chat.RemoteServer, ParticipantIDs: view.ParticipantIDs,
 	}
 	if err := s.store.UpsertFederatedGroupCall(ctx, call); err != nil {
-		log().Warn("federated group call replica could not be cached", "chatID", chat.ID, "err", err)
+		if !errors.Is(err, store.ErrGroupCallStale) {
+			log().Warn("federated group call replica could not be cached", "chatID", chat.ID, "err", err)
+		}
+		return false
 	}
+	return true
 }
 
 func mapFederatedGroupCallError(err error) error {
@@ -1282,6 +1503,8 @@ func mapFederatedGroupCallError(err error) error {
 				return ErrGroupCallUnavailable
 			case "group-call-has-bot":
 				return ErrGroupCallBotMember
+			case "group-call-not-federated":
+				return ErrGroupCallNotFederated
 			case "busy-caller":
 				return calls.ErrBusyCaller
 			case "not-participant":
@@ -1296,14 +1519,14 @@ func mapFederatedGroupCallError(err error) error {
 }
 ```
 
-Update imports in the file for `context`, `encoding/json`, `errors`, `net/http`, `net/url`, `fast_chat/calls`, `fast_chat/federation`, `fast_chat/model`.
+Update imports in the file for `context`, `encoding/json`, `errors`, `net/http`, `net/url`, `fast_chat/calls`, `fast_chat/federation`, `fast_chat/model`, `fast_chat/store`.
 
 - [ ] **Step 6: Add lazy replica read**
 
 In `GroupCallForChat` after the local lookup returns no call, add for replicas:
 
 ```go
-	if chat.RemoteServer != "" && chat.RemoteServer != s.ServerDomain() {
+	if chat.Type == chatTypeGroup && chat.RemoteServer != "" && chat.RemoteServer != s.ServerDomain() {
 		view, found, err := s.federatedGroupCallForChat(ctx, userID, chat)
 		if err != nil {
 			log().Warn("federated group call read failed", "chatID", chat.ID, "err", err)
@@ -1318,6 +1541,12 @@ In `GroupCallForChat` after the local lookup returns no call, add for replicas:
 Add to `group_calls_federated.go`:
 
 ```go
+// federatedGroupCallForChat reads the active call of a remote chat lazily. A
+// replica may not have caught up yet, and the card must render on first open.
+//
+// TODO: there is no negative cache for "the owner has no active call" yet.
+// Rely on the 30-second federated catch-up and revisit if polling becomes a
+// problem.
 func (s *Service) federatedGroupCallForChat(ctx context.Context, userID string, chat *model.Chat) (GroupCallView, bool, error) {
 	if s.fed == nil {
 		return GroupCallView{}, false, ErrGroupCallNotFederated
@@ -1336,8 +1565,15 @@ func (s *Service) federatedGroupCallForChat(ctx context.Context, userID string, 
 	if body.Call == nil || body.Call.Status != model.GroupCallStatusActive {
 		return GroupCallView{}, false, nil
 	}
-	s.cacheFederatedGroupCall(ctx, chat, body.Call)
-	return *body.Call, true, nil
+	normalized, ok := s.normalizeFederatedGroupCallView(ctx, chat, body.Call)
+	if !ok {
+		return GroupCallView{}, false, ErrGroupCallUnavailable
+	}
+	_, hadActive := s.store.GetActiveGroupCall(ctx, chat.ID)
+	if s.cacheFederatedGroupCall(ctx, chat, &normalized) && !hadActive {
+		s.broadcastGroupCall(ctx, chat.ID, eventGroupCallUpdated, normalized)
+	}
+	return normalized, true, nil
 }
 ```
 
@@ -1367,6 +1603,7 @@ git commit -m "feat(calls): join federated group calls through the owner server"
 - Modify: `backend/service/group_calls.go:380-448`, `:471-530`
 - Modify: `backend/service/group_calls_webhook.go:26-28`, `:61-187`
 - Modify: `backend/service/group_calls_federated.go`
+- Modify: `backend/service/chat.go:905-915` (RemoveChatMember replica guard)
 - Test: `backend/service/group_calls_federated_test.go`
 - Test: `backend/service/group_calls_test.go`
 
@@ -1672,6 +1909,25 @@ In `groupCallParticipantsChanged`, persist the snapshot before broadcasting:
 
 Apply the same participant snapshot update in `groupCallMembershipChanged` and `finishGroupCall` is not needed (ended).
 
+Important cross-task guard: `groupCallMembershipChanged` must not query the local
+SFU for a replica. After loading the active call, if
+`s.groupCallIsReplica(call)`, broadcast the stored `groupCallView(call)` and
+return; the owner's `updated` will carry the new snapshot. Otherwise a leave in
+a federated group would overwrite the replica snapshot with an empty local SFU
+list.
+
+Also in `RemoveChatMember` (`backend/service/chat.go`), call
+`s.livekit.RemoveParticipant` only for a non-replica call:
+
+```go
+if call, ok := s.store.GetActiveGroupCall(ctx, chatID); ok && !s.groupCallIsReplica(call) {
+    // existing RemoveParticipant
+}
+```
+
+The owner removes the participant from its own SFU; the replica must not try to
+remove a participant from a room it does not host.
+
 - [ ] **Step 4: Add the federation helpers and event application**
 
 Append to `backend/service/group_calls_federated.go`. Add `strings` to its
@@ -1792,6 +2048,9 @@ func (s *Service) ApplyFederatedGroupCallEvent(ctx context.Context, peer string,
 			return ErrInvalidGroupCallEvent
 		}
 		if err := s.store.UpsertFederatedGroupCall(ctx, call); err != nil {
+			if errors.Is(err, store.ErrGroupCallStale) {
+				return nil
+			}
 			return err
 		}
 		inserted, err := s.store.UpsertGroupCallCard(ctx, event.Card)
@@ -1823,6 +2082,9 @@ func (s *Service) ApplyFederatedGroupCallEvent(ctx context.Context, peer string,
 			return nil
 		}
 		if err := s.store.UpsertFederatedGroupCall(ctx, call); err != nil {
+			if errors.Is(err, store.ErrGroupCallStale) {
+				return nil
+			}
 			return err
 		}
 		s.broadcastGroupCall(ctx, chat.ID, eventGroupCallUpdated, groupCallView(call))
@@ -2066,11 +2328,11 @@ func TestFederatedGroupCallEventRequiresOwnerPeer(t *testing.T) {
 }
 ```
 
-The `ErrGroupCallBotMember` row was added in Task 4. Add the two remaining
-rows to `backend/transport/errors_test.go`:
+Task 4 already added `ErrGroupCallBotMember`, `ErrGroupCallNotFederated` and the
+`not-participant` code on `ErrNotParticipant`; do not add them again. Only the
+remaining row goes to `backend/transport/errors_test.go`:
 
 ```go
-		{service.ErrGroupCallNotFederated, "group-call-not-federated", http.StatusServiceUnavailable},
 		{service.ErrInvalidGroupCallEvent, "invalid-group-call-event", http.StatusBadRequest},
 ```
 
@@ -2320,18 +2582,11 @@ In `backend/transport/federated.go` inside `RegisterFederated` add:
 
 - [ ] **Step 5: Map the new errors**
 
-The `ErrGroupCallBotMember` pair was added in Task 4. Add the two remaining
-pairs to `backend/transport/errors.go`:
+The `ErrGroupCallBotMember`, `ErrGroupCallNotFederated` and `not-participant`
+pairs are already in Task 4; do not add them twice. Only the
+`ErrInvalidGroupCallEvent` pair remains in `backend/transport/errors.go`:
 
 ```go
-	{
-		sentinel: service.ErrGroupCallNotFederated,
-		target: &statusError{
-			ErrorMessage: service.ErrGroupCallNotFederated.Error(),
-			ErrorCode:    "group-call-not-federated",
-			code:         http.StatusServiceUnavailable,
-		},
-	},
 	{
 		sentinel: service.ErrInvalidGroupCallEvent,
 		target: &statusError{
@@ -2342,7 +2597,9 @@ pairs to `backend/transport/errors.go`:
 	},
 ```
 
-Update `backend/transport/errors_test.go` accordingly.
+Update `backend/transport/errors_test.go` accordingly. The expected codes for
+the Task 6 matrix are `invalid-group-call-event`, plus the already-existing
+`not-participant` and `group-call-not-federated`.
 
 - [ ] **Step 6: Run the transport tests**
 
@@ -2454,7 +2711,7 @@ In `reconcileGroupCalls`, inside the loop after loading the call:
 ```go
 		if call.OwnerServer != "" && call.OwnerServer != s.ServerDomain() {
 			if _, ok := s.store.GetChat(ctx, call.ChatID); !ok {
-				if err := s.store.DeleteGroupCall(ctx, call.ID); err != nil {
+				if err := s.store.DeleteFederatedGroupCall(ctx, call.ID); err != nil {
 					log().Warn("stale group call replica could not be deleted", "call", call.ID, "err", err)
 				}
 				continue

@@ -27,6 +27,7 @@ import {
 	unpinMessage,
 } from "../api.ts";
 import { directCallSession, groupCallSession } from "../calls/callUi.ts";
+import { groupCallAvailability } from "../calls/groupCallAvailability.ts";
 import { GroupCallManager } from "../calls/groupCallManager.ts";
 import {
 	CallOverlays,
@@ -72,6 +73,7 @@ import { useChatPage } from "../hooks/useChatInteraction.ts";
 import { usePushNotifications } from "../hooks/usePushNotifications.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type { Chat, MemberInfo, Message } from "../types/api.ts";
+import type { UseGroupCallResult } from "../types/groupCall.ts";
 import { chatFromPath, chatTitle, privateChatRef } from "../utils/chat.ts";
 import { emitNotification } from "../utils/notify.ts";
 
@@ -91,22 +93,6 @@ function scrollTargetNonce(
 	return target?.nonce;
 }
 
-// groupCallAvailability mirrors the server rules of a group call: every
-// member must be local (a federated identity has no key route) and no member
-// may be a bot (a bot cannot hold a media session). The server refuses the
-// same chats, so the button must not promise a call it will reject.
-function groupCallAvailability(s: ChatPageState, userId: string) {
-	const chat = s.activeChat;
-	if (chat === undefined) return { local: false, active: false };
-
-	const domainOf = (id: string) => id.slice(id.indexOf(":") + 1);
-	const local = chat.members.every(
-		(member) => !member.isBot && domainOf(member.id) === domainOf(userId),
-	);
-
-	return { local, active: chat.activeGroupCall?.status === "active" };
-}
-
 function HeaderCallButton({
 	s,
 	userId,
@@ -115,7 +101,6 @@ function HeaderCallButton({
 	peer,
 	directBusy,
 	supported,
-	enabled,
 	onRequestDirectCall,
 	onRequestGroupJoin,
 }: {
@@ -126,7 +111,6 @@ function HeaderCallButton({
 	peer: MemberInfo | undefined;
 	directBusy: boolean;
 	supported: boolean;
-	enabled: boolean;
 	onRequestDirectCall: (chatId: string) => void;
 	onRequestGroupJoin: () => void;
 }) {
@@ -148,15 +132,17 @@ function HeaderCallButton({
 		);
 	}
 
-	const { local, active } = groupCallAvailability(s, userId);
-	const disabled =
-		!supported || !enabled || !local || s.groupCall === undefined;
+	const { available, active, reason } = groupCallAvailability(
+		s.activeChat,
+		s.config?.livekitEnabled === true,
+	);
+	const disabled = !supported || !available || s.groupCall === undefined;
 	const label = supported
-		? enabled
-			? local
-				? t("call.join")
-				: t("call.groupLocalOnly")
-			: t("call.error.livekitDown")
+		? available
+			? t("call.join")
+			: reason === "bot"
+				? t("call.error.botMember")
+				: t("call.error.livekitDown")
 		: t("call.error.e2eeUnsupported");
 
 	return (
@@ -172,6 +158,12 @@ function HeaderCallButton({
 			<Phone size={18} />
 		</ActionIcon>
 	);
+}
+
+// groupCallInProgress tells whether this device is already in the call, so
+// the in-chat banner must not replace a working call with an alert.
+function groupCallInProgress(phase: UseGroupCallResult["phase"]): boolean {
+	return phase === "active" || phase === "joining";
 }
 
 // callAvailability applies the exclusive media rule: one direct call or one
@@ -231,7 +223,6 @@ function ChatHeaderSlot({
 	onBack,
 	onStartSelection,
 	groupCallsSupported,
-	groupCallsEnabled,
 	onRequestDirectCall,
 	onRequestGroupJoin,
 }: {
@@ -241,7 +232,6 @@ function ChatHeaderSlot({
 	onBack?: () => void;
 	onStartSelection?: () => void;
 	groupCallsSupported: boolean;
-	groupCallsEnabled: boolean;
 	onRequestDirectCall: (chatId: string) => void;
 	onRequestGroupJoin: () => void;
 }): React.ReactElement | null {
@@ -333,7 +323,6 @@ function ChatHeaderSlot({
 					peer={otherMember}
 					directBusy={directBusy}
 					supported={groupCallsSupported}
-					enabled={groupCallsEnabled}
 					onRequestDirectCall={onRequestDirectCall}
 					onRequestGroupJoin={onRequestGroupJoin}
 				/>
@@ -468,7 +457,6 @@ function PendingChatView({
 				userId={userId}
 				onBack={onBack}
 				groupCallsSupported={false}
-				groupCallsEnabled={false}
 				onRequestDirectCall={() => undefined}
 				onRequestGroupJoin={() => undefined}
 			/>
@@ -532,6 +520,7 @@ function ActiveChatView({
 	const [bulkDeleting, setBulkDeleting] = useState(false);
 	const [bulkError, setBulkError] = useState<string | null>(null);
 	const chat = s.activeChat;
+	const groupCallStatus = groupCallAvailability(chat, groupCallsEnabled);
 	const token = s.activeAccount?.token;
 	const pinnedIds = new Set(chat?.pinnedMessageIds ?? []);
 	const canPin =
@@ -686,7 +675,6 @@ function ActiveChatView({
 					userId={userId}
 					onBack={onBack}
 					groupCallsSupported={groupCallsSupported}
-					groupCallsEnabled={groupCallsEnabled}
 					onRequestDirectCall={onRequestDirectCall}
 					onRequestGroupJoin={onRequestGroupJoin}
 					onStartSelection={() => setSelectionMode(true)}
@@ -720,7 +708,7 @@ function ActiveChatView({
 					onDelete={s.handleDeleteMessage}
 					onStartEdit={s.handleStartEdit}
 					onReply={s.handleReply}
-					groupCallsSupported={groupCallsSupported && groupCallsEnabled}
+					groupCallsSupported={groupCallsSupported && groupCallStatus.available}
 					onJoinGroupCall={onRequestGroupJoin}
 					scrollToMessageId={scrollToMessageId}
 					scrollToMessageNonce={scrollToMessageNonce}
@@ -846,7 +834,10 @@ function ActiveChatView({
 						activeCall={s.activeChat.activeGroupCall}
 						onRestore={onRestoreGroupCall}
 						supported={groupCallsSupported}
-						enabled={groupCallsEnabled}
+						enabled={
+							groupCallStatus.available ||
+							groupCallInProgress(s.groupCall.phase)
+						}
 						onJoin={onRequestGroupJoin}
 					/>
 				)}
@@ -1249,7 +1240,6 @@ export function ChatPage() {
 				<CallOverlays
 					s={s}
 					groupCallsSupported={groupCallsSupported}
-					groupCallsEnabled={groupCallsEnabled}
 					isMobile={isMobile}
 					groupCallMinimized={groupCallMinimized}
 					onMinimizeGroupCall={() => setGroupCallMinimized(true)}

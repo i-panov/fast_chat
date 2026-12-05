@@ -77,6 +77,8 @@ export interface Chat {
 	// Set while a group call is running, including for a page load that
 	// missed the start event.
 	activeGroupCall?: GroupCall;
+	// hostedRemotely marks a replica chat; my server is not its owner.
+	hostedRemotely?: boolean;
 }
 
 export interface ReactionSummary {
@@ -156,6 +158,7 @@ export interface GroupCall {
 	participantCount: number;
 	peakParticipants: number;
 	rekeyBy?: string;
+	participantIds?: string[];
 }
 
 // GroupCallEnvelopes is opaque to the server: one sealed key per device. The

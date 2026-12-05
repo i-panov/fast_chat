@@ -23,6 +23,7 @@ type fakeFed struct {
 	lastBody     any
 	responseBody []byte
 	err          error
+	requests     int
 }
 
 func (f *fakeFed) URL(remoteServer, path string) string {
@@ -36,8 +37,16 @@ func (f *fakeFed) Request(_ context.Context, method, urlStr string, body any) ([
 	f.lastMethod = method
 	f.lastURL = urlStr
 	f.lastBody = body
+	f.requests++
 
 	return f.responseBody, f.err
+}
+
+func (f *fakeFed) requestCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.requests
 }
 
 func (f *fakeFed) lastRequest() (string, string, any) {

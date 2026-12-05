@@ -127,8 +127,10 @@ async function applyChatPinEvent(data: {
 // groupCallFromEvent normalizes the two payload shapes: started wraps the
 // call, updated/ended send the view directly.
 function groupCallFromEvent(data: unknown): GroupCall | null {
+	if (data === null || typeof data !== "object") return null;
+
 	const payload = data as { call?: GroupCall } & Partial<GroupCall>;
-	const call = payload.call ?? (data as GroupCall | null);
+	const call = payload.call ?? (data as GroupCall);
 	if (
 		call === null ||
 		typeof call !== "object" ||
@@ -140,6 +142,18 @@ function groupCallFromEvent(data: unknown): GroupCall | null {
 	}
 
 	return call;
+}
+
+// startedByName reads the display name the owner server resolved for the
+// starter; federated members may not know it from their local chat copy. A raw
+// id is not a display name, so it must not override a local member's nick.
+function startedByName(data: unknown, startedBy: string): string | undefined {
+	if (data === null || typeof data !== "object") return;
+
+	const value = (data as { startedByName?: unknown }).startedByName;
+	return typeof value === "string" && value !== "" && value !== startedBy
+		? value
+		: undefined;
 }
 
 // applyGroupCallEvent patches the chat badge and every card of the call. The
@@ -175,6 +189,7 @@ async function applyGroupCallEvent(
 		chat !== undefined
 	) {
 		const starter =
+			startedByName(data, call.startedBy) ??
 			chat.members.find((member) => member.id === call.startedBy)?.nick ??
 			call.startedBy;
 		notifications.show({

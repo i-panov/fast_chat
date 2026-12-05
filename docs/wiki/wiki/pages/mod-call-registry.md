@@ -1,11 +1,11 @@
 ---
 title: Call registry
 category: Modules
-summary: In-memory реестр звонков — состояния ringing/active/ended, таймауты и grace, кэпы сигналинга, единый отчёт о завершении и ephemeral-тени федеративных звонков.
+summary: In-memory реестр звонков — состояния ringing/active/ended, таймауты и grace, кэпы сигналинга, единый отчёт о завершении, ephemeral-тени федеративных 1-1 и persisted-реплики федеративных групповых звонков.
 tags: [module, calls, webrtc, state-machine, federation]
-sources: [raw/calls-calls-2026-11-30.go, raw/calls-federated-2026-11-30.go]
+sources: [raw/calls-calls-2026-11-30.go, raw/calls-federated-2026-11-30.go, backend/service/group_calls_federated.go]
 created: 2026-11-30
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # Call registry
@@ -77,6 +77,15 @@ SDP и ICE-кандидаты складываются в реестр и раз
 блокирует прямой звонок. Источник: `backend/service/calls.go`,
 `backend/service/group_calls.go`.
 
+Для федеративной группы источник правды другой: реплика не владеет комнатой и
+не может спросить чужой SFU. `userInGroupCall` читает её сохранённый
+`ParticipantIDs` (последний снимок владельца) и дополнительно проверяет
+членство в локальной копии чата; owned-звонок по-прежнему резолвится через SFU.
+`JoinGroupCall` исключает текущий чат из проверки, чтобы повторный join был
+идемпотентным. Поэтому взаимоисключение работает и для пользователя, сидящего в
+чужой группе, но с точностью до последнего события или 30-секундного
+catch-up.[^13]
+
 ## Signaling rate limit
 
 Сигналинг 1-1 (`POST /api/calls` и `/accept`, `/reject`, `/hangup`, `/ice`)
@@ -98,30 +107,50 @@ trickle ICE не упирался в лимит. Источник:
 | `busy-caller` | 409 | на устройстве уже идёт звонок |
 | `busy-callee` | 409 | занят собеседник |
 | `federation-unavailable` | 403 | федеративный звонок недоступен |
+| `not-participant` | 403 | пользователь не состоит в чате или звонке |
 | `group-call-full` | 409 | в комнате уже максимум участников |
-| `group-call-not-local` | 403 | в группе есть бот или федеративный участник |
+| `group-call-has-bot` | 403 | в группе есть бот, звонок недоступен |
+| `group-call-not-federated` | 503 | владелец чата не умеет федеративные групповые звонки |
 | `group-call-not-group` | 400 | звонок запрошен не для группового чата |
-| `group-call-unavailable` | 503 | SFU не настроен или недоступен |
+| `group-call-unavailable` | 503 | SFU не настроен, недоступен или владелец не ответил |
 | `group-call-ended` | 409 | звонок уже завершён |
 | `group-call-key-stale` | 409 | версия ключа устарела, нужно принять новую |
+| `group-call-key-not-found` | 404 | у владельца ещё нет опубликованной версии ключа |
+| `chat-not-found` | 404 | владелец не знает такой чат (устаревшая федерация) |
+| `invalid-group-call-event` | 400 | малформированное федеративное событие звонка |
+
+`group-call-unavailable` покрывает и локальный SFU, и недоступного владельца:
+клиент не должен различать инфраструктуру чужого сервера. Реплика транслирует
+ошибки владельца в те же коды через `mapFederatedGroupCallError`, а
+незнакомый ответ превращает в `group-call-unavailable`, чтобы не светить
+федеративные детали.[^14]
 
 Источник: `backend/transport/errors.go`; клиентский маппер —
 `frontend/src/calls/callUi.ts` и `frontend/src/calls/groupCallSession.ts`.
 
-## Federated shadows
+## Federated shadows and replicas
 
-Для входящего федеративного звонка локальный сервер держит `FederatedInbound` —
+Для входящего федеративного звонка 1-1 локальный сервер держит `FederatedInbound` —
 эфемерную тень, которая резервирует callee на время ringing-окна и отбивает
 второй invite как `busy-callee`. Тень хранит offer, чтобы клиент после
 перезагрузки мог сверить звонок, и продлевается на всё active-окно по
 `MarkFederatedActive`, при этом offer сбрасывается — иначе клиент принял бы
-идущий звонок за новый входящий.[^12]
+идущий звонок за новый входящий.[^12] Это состояние живёт в памяти и исчезает
+вместе с процессом.
+
+Федеративный групповой звонок устроен иначе: он не проходит через реестр 1-1.
+Его состояние на сервере участника — **persisted-реплика** в таблице
+`group_calls` с `OwnerServer` и снимком `ParticipantIDs`; она переживает рестарт
+и приходит из catch-up. Реплика не создаёт `FederatedInbound`, не трогает
+локальный SFU и не участвует в таймерах 1-1; её завершает владелец, а локально —
+только reconcile для исчезнувшего чата или четырёхчасового предела.[^15]
 
 ## Appearances in Sources
 
 - `raw/calls-calls-2026-11-30.go` L16-135 — состояния, таймауты, кэпы, реестр.
 - `raw/calls-calls-2026-11-30.go` L205-300 — создание и принятие.
 - `raw/calls-federated-2026-11-30.go` L5-147 — тени и их жизненный цикл.
+- `backend/service/group_calls_federated.go` — persisted-реплики федеративных групповых звонков.
 
 ## Related Concepts
 
@@ -141,3 +170,6 @@ trickle ICE не упирался в лимит. Источник:
 [^10]: raw/calls-calls-2026-11-30.go §Sweep L349-422 — "Sweep ends the calls that cannot go on and forgets the ones that are old" ... "delete(m.calls, id)"
 [^11]: raw/calls-calls-2026-11-30.go §errBusy L62-68 — "ErrBusyCaller and ErrBusyCallee name the side of the call that is" ... "busy in both roles at once."
 [^12]: raw/calls-federated-2026-11-30.go §TryReserveFederated L21-26 — "reserves the local callee for an inbound federated" ... "extends it on accept for the whole active call"
+[^13]: backend/service/group_calls.go §userInGroupCallExcept L299-357 — реплика читает `ParticipantIDs`, owned-звонок — SFU; §JoinGroupCall L145-181 — `checkGroupCallCallerBusy` исключает текущий чат; backend/service/federation.go — catch-up раз в 30 секунд (`backend/main.go`).
+[^14]: backend/transport/errors.go §sentinelErrors — коды `group-call-has-bot`, `group-call-not-federated`, `group-call-key-not-found`, `invalid-group-call-event`; backend/service/group_calls_federated.go §mapFederatedGroupCallError L300-360 — трансляция ошибок владельца.
+[^15]: backend/service/group_calls_federated.go §applyFederatedChatGroupCall L24-94 и §federatedGroupCallForChat L256-298 — persisted-реплика из catch-up и ленивого чтения; backend/store/group_calls.go §UpsertFederatedGroupCall; backend/service/group_calls_webhook.go §reconcileReplicaGroupCall L303-325.

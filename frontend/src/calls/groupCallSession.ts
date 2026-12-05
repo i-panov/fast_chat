@@ -16,7 +16,8 @@ export function errorCode(error: unknown): string {
 		const code = (error as { code?: unknown }).code;
 		if (typeof code === "string") {
 			if (code === "group-call-full") return "full";
-			if (code === "group-call-not-local") return "notLocal";
+			if (code === "group-call-not-federated") return "notFederated";
+			if (code === "group-call-has-bot") return "botMember";
 			if (code === "group-call-unavailable") return "livekitDown";
 			if (code === "group-call-ended") return "ended";
 			if (code === "group-call-not-group") return "notGroup";

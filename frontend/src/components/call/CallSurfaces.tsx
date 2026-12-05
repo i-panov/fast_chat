@@ -87,7 +87,6 @@ export function DirectCallPanel({
 export interface CallOverlaysProps {
 	s: ChatPageState;
 	groupCallsSupported: boolean;
-	groupCallsEnabled: boolean;
 	isMobile: boolean;
 	groupCallMinimized: boolean;
 	onMinimizeGroupCall: () => void;
@@ -101,7 +100,6 @@ export interface CallOverlaysProps {
 export function CallOverlays({
 	s,
 	groupCallsSupported,
-	groupCallsEnabled,
 	isMobile,
 	groupCallMinimized,
 	onMinimizeGroupCall,
@@ -133,7 +131,6 @@ export function CallOverlays({
 							state={groupCall}
 							activeCall={undefined}
 							supported={groupCallsSupported}
-							enabled={groupCallsEnabled}
 							onRestore={() => {
 								const callChatId = groupCall.call?.chatId;
 								if (callChatId !== undefined) void s.selectChat(callChatId);

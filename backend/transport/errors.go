@@ -400,7 +400,11 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrNotParticipant,
-		target:   &statusError{ErrorMessage: "not a participant of the call", code: http.StatusForbidden},
+		target: &statusError{
+			ErrorMessage: "not a participant of the call",
+			ErrorCode:    "not-participant",
+			code:         http.StatusForbidden,
+		},
 	},
 	{
 		sentinel: service.ErrNotPrivateChat,
@@ -429,11 +433,19 @@ var sentinelErrors = []sentinelErrPair{
 
 	// Group calls.
 	{
-		sentinel: service.ErrGroupCallNotLocal,
+		sentinel: service.ErrGroupCallBotMember,
 		target: &statusError{
-			ErrorMessage: service.ErrGroupCallNotLocal.Error(),
-			ErrorCode:    "group-call-not-local",
+			ErrorMessage: service.ErrGroupCallBotMember.Error(),
+			ErrorCode:    "group-call-has-bot",
 			code:         http.StatusForbidden,
+		},
+	},
+	{
+		sentinel: service.ErrGroupCallNotFederated,
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallNotFederated.Error(),
+			ErrorCode:    "group-call-not-federated",
+			code:         http.StatusServiceUnavailable,
 		},
 	},
 	{
@@ -448,7 +460,7 @@ var sentinelErrors = []sentinelErrPair{
 		sentinel: service.ErrGroupCallNotGroup,
 		target: &statusError{
 			ErrorMessage: service.ErrGroupCallNotGroup.Error(),
-			ErrorCode:    "group-call-not-group",
+			ErrorCode:    errorCodeGroupCallNotGroup,
 			code:         http.StatusBadRequest,
 		},
 	},
@@ -498,7 +510,11 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrGroupCallKeyNotFound,
-		target:   &statusError{ErrorMessage: service.ErrGroupCallKeyNotFound.Error(), code: http.StatusNotFound},
+		target: &statusError{
+			ErrorMessage: service.ErrGroupCallKeyNotFound.Error(),
+			ErrorCode:    "group-call-key-not-found",
+			code:         http.StatusNotFound,
+		},
 	},
 	{
 		sentinel: store.ErrSystemMessageReadOnly,
@@ -507,6 +523,14 @@ var sentinelErrors = []sentinelErrPair{
 	{
 		sentinel: service.ErrInvalidGroupCallEnvelopes,
 		target:   &statusError{ErrorMessage: service.ErrInvalidGroupCallEnvelopes.Error(), code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrInvalidGroupCallEvent,
+		target: &statusError{
+			ErrorMessage: service.ErrInvalidGroupCallEvent.Error(),
+			ErrorCode:    "invalid-group-call-event",
+			code:         http.StatusBadRequest,
+		},
 	},
 
 	// Call registry.

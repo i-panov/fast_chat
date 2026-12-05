@@ -1,11 +1,11 @@
 ---
 title: Build, CI and deployment
 category: Modules
-summary: Модель сборки и эксплуатации — Makefile с порт-производными путями, CI-матрица по таймзонам, статический анализ (CodeQL, ruff, biome, actionlint), e2e, Docker, bare metal и федеративный стенд.
+summary: Модель сборки и эксплуатации — Makefile с порт-производными путями, CI-матрица по таймзонам, статический анализ (CodeQL, ruff, biome, actionlint), e2e, Docker, bare metal и федеративный стенд с owner-hosted LiveKit.
 tags: [module, build, ci, deployment, docker, baremetal, ops]
 sources: [raw/Makefile-2026-12-03.mk, raw/deslop-allow-2026-12-03.txt, raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/docker-compose-2026-12-03.yml, raw/livekit-config-2026-12-02.yaml, raw/livekit-config-2026-12-03.yaml, raw/livekit-readme-2026-12-03.md, raw/deploy-ru-2026-12-03.md, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh]
 created: 2026-11-30
-updated: 2026-12-03
+updated: 2026-12-05
 ---
 
 # Build, CI and deployment
@@ -138,6 +138,12 @@ RTC-порты 7881/TCP и UDP-mux 7882-7885 (вместо диапазона 50
 домашнему деплою (Docker + Caddy + coturn + LiveKit, порты, проверка) —
 `docs/DEPLOY.ru.md`.[^32]
 
+Для федеративных групповых звонков LiveKit нужен только серверу-владельцу чата:
+он держит комнату, публичный `wss://` и открытые WebRTC-порты `7881/TCP` и
+`7882-7885/UDP`. Сервер участника LiveKit не запускает и довольствуется
+исходящим доступом к владельцу; обе стороны должны говорить federation
+protocol v3, иначе join получает `group-call-not-federated`.[^34]
+
 ## Bare metal
 
 `deploy/baremetal/` — второй поддерживаемый путь: unit, Caddyfile и установка.
@@ -196,6 +202,7 @@ RTC-порты 7881/TCP и UDP-mux 7882-7885 (вместо диапазона 50
 [^30]: raw/coturn-2026-12-02.conf L4-37 — `listening-port=3480`, `tls-listening-port=5350`, `denied-peer-ip`, relay `49300-49340`; raw/coturn-entrypoint-2026-12-02.sh L1-53 — секрет из `.env` дописывается в приватную копию конфига, только публичная часть `external-ip`, `--relay-ip`/`--listening-ip`; raw/coturn-compose-2026-12-02.yml L8-28 — `network_mode: host`, entrypoint, healthcheck; raw/coturn-readme-2026-12-02.md L11-96 — `.env`, порты, TLS, проброс и `ice`-пример.
 [^31]: raw/livekit-config-2026-12-03.yaml L9-40 — таймауты, cap, UDP-mux 7882-7885 и webhook LiveKit.
 [^32]: raw/deploy-ru-2026-12-03.md [synthesis] L1-369 — пошаговая инструкция домашнего деплоя: Docker, Caddy, coturn, LiveKit, порты, проверка и диагностика.
+[^34]: docs/DEPLOY.ru.md §Введение L11-16 — owner-hosted LiveKit, WSS и WebRTC-порты, member без LiveKit, protocol v3; backend/federation/federation.go §CurrentProtocolVersion L52-55.
 [^33]: raw/Makefile-2026-12-03.mk §deslop — цель `make deslop`; raw/deslop-allow-2026-12-03.txt — принятый layout/DI-долг.
 [^19]: raw/baremetal-service-2026-11-30 [synthesis] L1-26 — unit: `fastchat`, `/opt/fastchat`, `/etc/fastchat/prod.yaml`, `EnvironmentFile`, hardening.
 [^20]: raw/baremetal-caddyfile-2026-11-30 L1-7 — `chat.example.com { reverse_proxy 127.0.0.1:8085 }`.

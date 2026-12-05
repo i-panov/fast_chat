@@ -535,6 +535,36 @@ describe("chat page", () => {
 		});
 	});
 
+	it("explains that a bot blocks a group call", async () => {
+		seedAccount();
+		// jsdom has no encoded transforms, so without this stub the header
+		// reports the browser as unsupported before it reaches the bot rule.
+		vi.stubGlobal("RTCRtpSender", {
+			prototype: { createEncodedStreams: () => undefined },
+		});
+		try {
+			await chatsRepo.upsert({
+				...groupChat(),
+				id: "cb2",
+				name: "Team Bot",
+				members: [
+					...groupChat().members,
+					{ id: "helper_bot:test", nick: "Helper", isBot: true },
+				],
+			});
+			renderPage();
+
+			fireEvent.click(await screen.findByText("Team Bot"));
+
+			const button = await screen.findByRole("button", {
+				name: i18n.t("call.error.botMember"),
+			});
+			expect(button).toBeDisabled();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it("hides the call button in the Favorites chat", async () => {
 		seedAccount();
 		await chatsRepo.upsert(favoritesChat());

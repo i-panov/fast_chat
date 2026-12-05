@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -99,13 +101,16 @@ func TestGroupCallViewCarriesStoredState(t *testing.T) {
 var errLiveKitDown = errors.New("sfu down")
 
 type fakeLiveKitAdmin struct {
-	rooms   map[string][]calls.LiveKitParticipant
-	err     error
-	removed []string
-	closed  []string
+	rooms            map[string][]calls.LiveKitParticipant
+	err              error
+	removed          []string
+	closed           []string
+	participantReads int
+	roomExistsChecks int
 }
 
 func (f *fakeLiveKitAdmin) Participants(_ context.Context, room string) ([]calls.LiveKitParticipant, error) {
+	f.participantReads++
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -120,6 +125,7 @@ func (f *fakeLiveKitAdmin) RemoveParticipant(_ context.Context, room, identity s
 }
 
 func (f *fakeLiveKitAdmin) RoomExists(_ context.Context, room string) (bool, error) {
+	f.roomExistsChecks++
 	if f.err != nil {
 		return false, f.err
 	}
@@ -184,54 +190,231 @@ func verifyGroupCallToken(t *testing.T, raw, secret string) (*auth.APIKeyTokenVe
 	return verifier, grants
 }
 
-func TestJoinGroupCallRejectsRemoteMemberAndBot(t *testing.T) {
-	t.Run("remote member", func(t *testing.T) {
-		s := newTestService(t)
-		s.cfg.LiveKit = config.LiveKitConfig{Enabled: true, URL: "wss://livekit.example.com", APIKey: "k", APISecret: "s"}
-		ctx := context.Background()
+func TestJoinGroupCallRejectsBotMember(t *testing.T) {
+	s := newTestService(t)
+	s.cfg.LiveKit = config.LiveKitConfig{Enabled: true, URL: "wss://livekit.example.com", APIKey: "k", APISecret: "s"}
+	ctx := context.Background()
 
-		alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot, err := s.store.CreateUser(ctx, "bot@test.local", "bot", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.DB().Model(&model.User{}).Where("id = ?", bot.ID).Update("is_bot", true).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{bot.ID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}})
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chat.ID); !errors.Is(err, ErrGroupCallBotMember) {
+		t.Fatalf("error = %v, want ErrGroupCallBotMember", err)
+	}
+}
+
+func TestJoinGroupCallAllowsRemoteMembersAndHidesAvatar(t *testing.T) {
+	s := newTestService(t)
+	s.cfg.LiveKit = config.LiveKitConfig{
+		Enabled: true, URL: "wss://livekit.example.com",
+		APIKey: "k", APISecret: "0123456789abcdef0123456789abcdef",
+	}
+	ctx := context.Background()
+	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.DB().Model(&model.User{}).Where("id = ?", alice.ID).
+		Update("avatar_file_id", "avatar-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}})
+
+	join, err := s.JoinGroupCall(ctx, alice.ID, chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, grants := verifyGroupCallToken(t, join.Token, s.cfg.LiveKit.APISecret)
+	var metadata groupCallTokenMetadata
+	if err := json.Unmarshal([]byte(grants.Metadata), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if metadata.AvatarURL != "" {
+		t.Fatalf("avatar = %q, want empty for a federated group", metadata.AvatarURL)
+	}
+}
+
+func TestJoinGroupCallRejoinWithStaleSnapshot(t *testing.T) {
+	s, admin, alice, bob, chatID := newGroupCallService(t)
+	ctx := context.Background()
+
+	first, err := s.JoinGroupCall(ctx, alice.ID, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin.rooms["chat:"+chatID] = []calls.LiveKitParticipant{
+		{Identity: alice.ID}, {Identity: bob.ID},
+	}
+	// A concurrent join can overwrite the snapshot with its own id after this
+	// user already persisted theirs. The SFU knows the truth, so the rejoin
+	// must still refresh the token.
+	if err := s.store.UpdateGroupCallParticipants(ctx, first.Call.ID, []string{bob.ID}, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	rejoin, err := s.JoinGroupCall(ctx, alice.ID, chatID)
+	if err != nil {
+		t.Fatalf("rejoin = %v", err)
+	}
+	if rejoin.Call.ID != first.Call.ID {
+		t.Fatalf("rejoin created call %q, want %q", rejoin.Call.ID, first.Call.ID)
+	}
+}
+
+func TestJoinGroupCallRejectsUserInAnotherGroupCall(t *testing.T) {
+	s, admin, alice, bob, chatID := newGroupCallService(t)
+	ctx := context.Background()
+
+	second, err := s.store.CreateGroupChat(ctx, "second", alice.ID, []string{bob.ID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
+		t.Fatal(err)
+	}
+	admin.rooms["chat:"+chatID] = []calls.LiveKitParticipant{{Identity: alice.ID}}
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, second.ID); !errors.Is(err, calls.ErrBusyCaller) {
+		t.Fatalf("second group join = %v, want ErrBusyCaller", err)
+	}
+}
+
+func TestJoinGroupCallRejoinRejectsAnotherLiveCall(t *testing.T) {
+	s, admin, alice, bob, firstChatID := newGroupCallService(t)
+	ctx := context.Background()
+
+	second, err := s.store.CreateGroupChat(ctx, "second", alice.ID, []string{bob.ID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.JoinGroupCall(ctx, alice.ID, firstChatID); err != nil {
+		t.Fatal(err)
+	}
+	// The first room's SFU entry disappears while its call row stays active;
+	// that must not make a second call look free once the user is in it.
+	delete(admin.rooms, "chat:"+firstChatID)
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, second.ID); err != nil {
+		t.Fatalf("second join = %v", err)
+	}
+	admin.rooms["chat:"+second.ID] = []calls.LiveKitParticipant{{Identity: alice.ID}}
+
+	// The snapshot of the first call still names the user, but they are in the
+	// second call now: the refreshed first token must be refused.
+	if _, err := s.JoinGroupCall(ctx, alice.ID, firstChatID); !errors.Is(err, calls.ErrBusyCaller) {
+		t.Fatalf("rejoin = %v, want ErrBusyCaller", err)
+	}
+}
+
+func TestJoinGroupCallConcurrentCreateNotifiesOnce(t *testing.T) {
+	s, _, alice, bob, chatID := newGroupCallService(t)
+	// The in-memory SQLite database is per connection. Pinning the pool to one
+	// connection lets the two goroutines share the same tables.
+	sqlDB, err := s.store.DB().DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
+
+	recorder := &eventRecorder{}
+	s.events = recorder
+	ctx := context.Background()
+
+	start := make(chan struct{})
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for index, user := range []*model.User{alice, bob} {
+		wg.Add(1)
+		go func(index int, userID string) {
+			defer wg.Done()
+			<-start
+			_, errs[index] = s.JoinGroupCall(ctx, userID, chatID)
+		}(index, user.ID)
+	}
+	close(start)
+	wg.Wait()
+
+	for index, err := range errs {
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("join %d = %v", index, err)
 		}
-		chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
-		if err != nil {
-			t.Fatal(err)
+	}
+	var started int
+	for _, event := range recorder.all() {
+		if event.UserID == alice.ID && event.Event.Event == eventGroupCallStarted {
+			started++
 		}
-		s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}})
+	}
+	if started != 1 {
+		t.Fatalf("group_call_started for the starter = %d, want 1", started)
+	}
+}
 
-		if _, err := s.JoinGroupCall(ctx, alice.ID, chat.ID); !errors.Is(err, ErrGroupCallNotLocal) {
-			t.Fatalf("error = %v, want ErrGroupCallNotLocal", err)
-		}
-	})
+func TestJoinGroupCallIncludesAvatarForLocalGroup(t *testing.T) {
+	s, _, alice, _, chatID := newGroupCallService(t)
+	ctx := context.Background()
 
-	t.Run("bot member", func(t *testing.T) {
-		s := newTestService(t)
-		s.cfg.LiveKit = config.LiveKitConfig{Enabled: true, URL: "wss://livekit.example.com", APIKey: "k", APISecret: "s"}
-		ctx := context.Background()
+	if err := s.store.DB().Model(&model.User{}).Where("id = ?", alice.ID).
+		Update("avatar_file_id", "avatar-1").Error; err != nil {
+		t.Fatal(err)
+	}
 
-		alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
-		if err != nil {
-			t.Fatal(err)
-		}
-		bot, err := s.store.CreateUser(ctx, "bot@test.local", "bot", "localhost:8080", time.Hour)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := s.store.DB().Model(&model.User{}).Where("id = ?", bot.ID).Update("is_bot", true).Error; err != nil {
-			t.Fatal(err)
-		}
+	join, err := s.JoinGroupCall(ctx, alice.ID, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, grants := verifyGroupCallToken(t, join.Token, s.cfg.LiveKit.APISecret)
+	var metadata groupCallTokenMetadata
+	if err := json.Unmarshal([]byte(grants.Metadata), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if metadata.AvatarURL != "/api/files/avatar-1" {
+		t.Fatalf("avatar = %q, want the local avatar", metadata.AvatarURL)
+	}
+}
 
-		chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{bot.ID}, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}})
+func TestJoinGroupCallRejoinIsIdempotent(t *testing.T) {
+	s, admin, alice, _, chatID := newGroupCallService(t)
+	ctx := context.Background()
 
-		if _, err := s.JoinGroupCall(ctx, alice.ID, chat.ID); !errors.Is(err, ErrGroupCallNotLocal) {
-			t.Fatalf("error = %v, want ErrGroupCallNotLocal", err)
-		}
-	})
+	first, err := s.JoinGroupCall(ctx, alice.ID, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin.rooms["chat:"+chatID] = []calls.LiveKitParticipant{{Identity: alice.ID}}
+
+	// The stored snapshot now names the user as a participant. A rejoin must
+	// refresh the token, not reject the caller with the generic busy error.
+	rejoin, err := s.JoinGroupCall(ctx, alice.ID, chatID)
+	if err != nil {
+		t.Fatalf("rejoin = %v", err)
+	}
+	if rejoin.Call.ID != first.Call.ID {
+		t.Fatalf("rejoin created call %q, want %q", rejoin.Call.ID, first.Call.ID)
+	}
+	if rejoin.Call.ParticipantCount != 1 {
+		t.Fatalf("participant count = %d, want 1", rejoin.Call.ParticipantCount)
+	}
 }
 
 func TestJoinGroupCallCreatesOnceAndReturnsToken(t *testing.T) {
@@ -294,6 +477,18 @@ func TestJoinGroupCallRejectsNonGroupAndNonMember(t *testing.T) {
 	}
 	if _, err := s.JoinGroupCall(ctx, alice.ID, private.ID); !errors.Is(err, ErrGroupCallNotGroup) {
 		t.Fatalf("private chat error = %v, want ErrGroupCallNotGroup", err)
+	}
+
+	remotePrivate := &model.Chat{
+		ID:           "remote-private",
+		Members:      []string{alice.ID, "carol:remote.test"},
+		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
+	}
+	if err := s.store.CreateRemoteChat(ctx, remotePrivate); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.JoinGroupCall(ctx, alice.ID, remotePrivate.ID); !errors.Is(err, ErrGroupCallNotGroup) {
+		t.Fatalf("remote private chat error = %v, want ErrGroupCallNotGroup", err)
 	}
 
 	carol, err := s.store.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
@@ -774,5 +969,296 @@ func TestAcceptFederatedCallRejectsUserInGroupCall(t *testing.T) {
 
 	if _, err := s.AcceptCall(ctx, bob.ID, "fed-3", "answer"); !errors.Is(err, calls.ErrBusyCaller) {
 		t.Fatalf("error = %v, want ErrBusyCaller", err)
+	}
+}
+
+func TestReplicaCallUsesStoredParticipantsAndBusyCheck(t *testing.T) {
+	ctx := context.Background()
+	s, replica := newReplicaCallService(t, ctx)
+
+	view := s.groupCallViewWithLive(ctx, replica)
+	if view.ParticipantCount != 1 || !slices.Equal(view.ParticipantIDs, []string{"bob:remote.test"}) {
+		t.Fatalf("view = %+v", view)
+	}
+	if !s.userInGroupCall(ctx, "bob:remote.test") {
+		t.Fatal("replica participant must count as busy")
+	}
+	if s.userInGroupCall(ctx, "carol:remote.test") {
+		t.Fatal("an SFU participant missing from the replica snapshot must not be busy")
+	}
+}
+
+func TestAttachGroupCallViewsUsesReplicaSnapshot(t *testing.T) {
+	ctx := context.Background()
+	s, replica := newReplicaCallService(t, ctx)
+	messages := []model.Message{{
+		ID: "card-replica", ChatID: replica.ChatID,
+		Kind: model.MessageKindGroupCall, CallID: replica.ID,
+	}}
+
+	s.attachGroupCallViews(ctx, messages)
+
+	if messages[0].GroupCall == nil {
+		t.Fatal("the card has no call view")
+	}
+	view := messages[0].GroupCall
+	if view.ParticipantCount != 1 || !slices.Equal(view.ParticipantIDs, []string{"bob:remote.test"}) {
+		t.Fatalf("view = %+v", view)
+	}
+}
+
+func TestAttachGroupCallViewsUsesLiveCountForLocalCall(t *testing.T) {
+	s, admin, alice, bob, chatID := newGroupCallService(t)
+	ctx := context.Background()
+
+	call, _, err := s.store.CreateGroupCall(ctx, chatID, alice.ID, "call-local", "card-local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin.rooms[liveKitRoom(chatID)] = []calls.LiveKitParticipant{
+		{Identity: alice.ID},
+		{Identity: bob.ID},
+	}
+
+	messages := []model.Message{{
+		ID: "card-local", ChatID: chatID,
+		Kind: model.MessageKindGroupCall, CallID: call.ID,
+	}}
+	s.attachGroupCallViews(ctx, messages)
+
+	if messages[0].GroupCall == nil || messages[0].GroupCall.ParticipantCount != 2 {
+		t.Fatalf("view = %+v", messages[0].GroupCall)
+	}
+}
+
+func TestReplicaBusyCheckRequiresChatMembership(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("chat row is gone", func(t *testing.T) {
+		s := newTestService(t)
+		replica := &model.GroupCall{
+			ID: "call-orphan", ChatID: "missing-chat", Room: "chat:missing-chat",
+			StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
+			Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+			ParticipantIDs: []string{"bob:remote.test"},
+		}
+		if err := s.store.UpsertFederatedGroupCall(ctx, replica); err != nil {
+			t.Fatal(err)
+		}
+
+		if s.userInGroupCall(ctx, "bob:remote.test") {
+			t.Fatal("a replica without its chat row must not make anyone busy")
+		}
+	})
+
+	t.Run("user is not a member", func(t *testing.T) {
+		s, replica := newReplicaCallService(t, ctx)
+		replica.ParticipantIDs = []string{"erin:remote.test"}
+		if err := s.store.UpsertFederatedGroupCall(ctx, replica); err != nil {
+			t.Fatal(err)
+		}
+
+		if s.userInGroupCall(ctx, "erin:remote.test") {
+			t.Fatal("a replica must not make a non-member busy")
+		}
+	})
+}
+
+func TestReplicaBusyCheckAcceptsLocalParticipant(t *testing.T) {
+	ctx := context.Background()
+	s, replica := newReplicaCallService(t, ctx)
+
+	replica.ParticipantIDs = []string{"alice:localhost:8080"}
+	if err := s.store.UpsertFederatedGroupCall(ctx, replica); err != nil {
+		t.Fatal(err)
+	}
+
+	if !s.userInGroupCall(ctx, "alice:localhost:8080") {
+		t.Fatal("a local participant of a replica must count as busy")
+	}
+}
+
+func TestReplicaBusyCheckWorksWithoutLiveKit(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newReplicaCallService(t, ctx)
+	s.cfg.LiveKit.Enabled = false
+
+	if !s.userInGroupCall(ctx, "bob:remote.test") {
+		t.Fatal("a replica must keep its participants busy without a local SFU")
+	}
+}
+
+// newReplicaCallService builds a chat whose call is owned by remote.test. The
+// local SFU knows two participants the replica snapshot does not list, so a
+// test can tell whether a read went to the SFU or to the stored snapshot.
+//
+//nolint:revive // test helpers keep *testing.T first, matching the other fixtures.
+func newReplicaCallService(t *testing.T, ctx context.Context) (*Service, *model.GroupCall) {
+	t.Helper()
+
+	s := newTestService(t)
+	s.cfg.LiveKit = config.LiveKitConfig{
+		Enabled: true, URL: "wss://livekit.example.com",
+		APIKey: "k", APISecret: "0123456789abcdef0123456789abcdef",
+	}
+	s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{
+		"chat:chat-replica": {
+			{Identity: "carol:remote.test"},
+			{Identity: "dave:remote.test"},
+		},
+	}})
+
+	chat := &model.Chat{
+		ID: "chat-replica", Type: chatTypeGroup, Name: "team",
+		Members: []string{
+			"alice:localhost:8080", "bob:remote.test",
+			"carol:remote.test", "dave:remote.test",
+		},
+		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
+	}
+	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+
+	replica := &model.GroupCall{
+		ID: "call-replica", ChatID: chat.ID, Room: "chat:" + chat.ID,
+		StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+		ParticipantIDs: []string{"bob:remote.test"},
+	}
+	if err := s.store.UpsertFederatedGroupCall(ctx, replica); err != nil {
+		t.Fatal(err)
+	}
+
+	return s, replica
+}
+
+func TestGroupCallMembershipChangedIgnoresReplica(t *testing.T) {
+	ctx := context.Background()
+	s, replica := newReplicaCallService(t, ctx)
+	recorder := &eventRecorder{}
+	s.events = recorder
+
+	s.groupCallMembershipChanged(ctx, replica.ChatID)
+
+	if events := recorder.all(); len(events) != 0 {
+		t.Fatalf("events = %+v, want none for a replica", events)
+	}
+
+	stored, ok := s.store.GetGroupCall(ctx, replica.ID)
+	if !ok || !slices.Equal(stored.ParticipantIDs, []string{"bob:remote.test"}) {
+		t.Fatalf("replica snapshot was overwritten: %+v", stored)
+	}
+}
+
+func TestRemoveChatMemberSkipsReplicaSFU(t *testing.T) {
+	ctx := context.Background()
+	s := newTestService(t)
+	s.cfg.LiveKit = config.LiveKitConfig{
+		Enabled: true, URL: "wss://livekit.example.com",
+		APIKey: "k", APISecret: "0123456789abcdef0123456789abcdef",
+	}
+	admin := &fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}}
+	s.SetLiveKitAdmin(admin)
+
+	chat := &model.Chat{
+		ID: "chat-replica", Type: chatTypeGroup,
+		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
+		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
+	}
+	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+		ID: "call-1", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
+		StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+		ParticipantIDs: []string{"alice:localhost:8080", "bob:remote.test"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.RemoveChatMember(ctx, chat.ID, "alice:localhost:8080", "alice:localhost:8080"); err != nil {
+		t.Fatal(err)
+	}
+	if len(admin.removed) != 0 {
+		t.Fatalf("a replica touched the local SFU: %v", admin.removed)
+	}
+}
+
+func TestRemoveChatMemberRemovesLocalCallParticipant(t *testing.T) {
+	s, admin, alice, bob, chatID := newGroupCallService(t)
+	ctx := context.Background()
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RemoveChatMember(ctx, chatID, bob.ID, alice.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	want := liveKitRoom(chatID) + "/" + bob.ID
+	if !slices.Contains(admin.removed, want) {
+		t.Fatalf("removed = %v, want %q", admin.removed, want)
+	}
+}
+
+func newReplicaDeleteService(t *testing.T) (*Service, *fakeLiveKitAdmin, *model.Chat) {
+	t.Helper()
+
+	s := newTestService(t)
+	s.cfg.LiveKit = config.LiveKitConfig{
+		Enabled: true, URL: "wss://livekit.example.com",
+		APIKey: "k", APISecret: "0123456789abcdef0123456789abcdef",
+	}
+	admin := &fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}}
+	s.SetLiveKitAdmin(admin)
+
+	chat := &model.Chat{
+		ID: "chat-replica", Type: chatTypeGroup, Name: "team",
+		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
+		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
+	}
+	if err := s.store.CreateRemoteChat(context.Background(), chat); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.UpsertFederatedGroupCall(context.Background(), &model.GroupCall{
+		ID: "call-replica", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
+		StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	return s, admin, chat
+}
+
+func TestDeleteChatDoesNotCloseReplicaRoom(t *testing.T) {
+	s, admin, chat := newReplicaDeleteService(t)
+
+	if err := s.DeleteChat(context.Background(), chat); err != nil {
+		t.Fatal(err)
+	}
+	if len(admin.closed) != 0 {
+		t.Fatalf("closed rooms = %v, want none for a replica", admin.closed)
+	}
+}
+
+func TestAdminDeleteChatDoesNotCloseReplicaRoom(t *testing.T) {
+	s, admin, chat := newReplicaDeleteService(t)
+	ctx := context.Background()
+
+	if _, err := s.store.CreateUser(ctx, "admin@test.local", "admin", "localhost:8080", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.AdminSetUserAdmin(ctx, "admin:localhost:8080", true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.AdminDeleteChat(ctx, "admin:localhost:8080", chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(admin.closed) != 0 {
+		t.Fatalf("closed rooms = %v, want none for a replica", admin.closed)
 	}
 }

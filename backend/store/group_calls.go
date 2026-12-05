@@ -25,7 +25,8 @@ var (
 	// another chat; reusing it would return a foreign call.
 	ErrGroupCallIDConflict = errors.New("group call id already used by another chat")
 	// ErrGroupCallStale rejects a replica update that is older than the call
-	// already active in the chat. Callers skip broadcasting stale state.
+	// already active in the chat or that tries to revive an ended call id.
+	// Callers skip broadcasting stale state.
 	ErrGroupCallStale = errors.New("federated group call is older than the active call")
 	// ErrGroupCallInvalidReplica rejects a replica without an id, a chat id or
 	// an owner server: such a row cannot be told apart from a local call.
@@ -36,9 +37,23 @@ var (
 // The call row, its card message and the starter's nickname are written in one
 // transaction, so a timeline never shows a card without its call row.
 func (s *Store) CreateGroupCall(ctx context.Context, chatID, starterID, callID, cardMessageID string) (*model.GroupCall, *model.Message, error) {
+	call, card, _, err := s.CreateGroupCallWithCreated(ctx, chatID, starterID, "", callID, cardMessageID)
+
+	return call, card, err
+}
+
+// CreateGroupCallWithCreated is the shared implementation of the create paths.
+// The bool reports whether this call inserted the row, so only the winner of a
+// concurrent join announces the call to the chat.
+func (s *Store) CreateGroupCallWithCreated(
+	ctx context.Context, chatID, starterID, starterNick, callID, cardMessageID string,
+) (*model.GroupCall, *model.Message, bool, error) {
+
 	var call model.GroupCall
 
 	var card *model.Message
+
+	created := false
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Check the chat first: a call row left behind by a deleted chat must
@@ -58,7 +73,7 @@ func (s *Store) CreateGroupCall(ctx context.Context, chatID, starterID, callID, 
 		if found {
 			call = *existing
 
-			card, err = ensureGroupCallCard(tx, &call, cardMessageID)
+			card, err = ensureGroupCallCard(tx, &call, cardMessageID, groupCallCardNick(starterID, call.StartedBy, starterNick))
 			return err
 		}
 
@@ -86,7 +101,7 @@ func (s *Store) CreateGroupCall(ctx context.Context, chatID, starterID, callID, 
 			if found {
 				call = *existing
 
-				card, err = ensureGroupCallCard(tx, &call, cardMessageID)
+				card, err = ensureGroupCallCard(tx, &call, cardMessageID, groupCallCardNick(starterID, call.StartedBy, starterNick))
 				return err
 			}
 
@@ -101,29 +116,47 @@ func (s *Store) CreateGroupCall(ctx context.Context, chatID, starterID, callID, 
 				return ErrGroupCallIDConflict
 			}
 
-			card, err = ensureGroupCallCard(tx, &call, cardMessageID)
+			card, err = ensureGroupCallCard(tx, &call, cardMessageID, groupCallCardNick(starterID, call.StartedBy, starterNick))
 			return err
 		}
 
-		fromNick, err := groupCallStarterNick(tx, starterID)
-		if err != nil {
-			return err
+		created = true
+
+		fromNick := starterNick
+		if fromNick == "" {
+			var err error
+
+			fromNick, err = groupCallStarterNick(tx, starterID)
+			if err != nil {
+				return err
+			}
 		}
 
 		card, err = createGroupCallCard(tx, &call, starterID, fromNick, cardMessageID)
 		return err
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 
-	return &call, card, nil
+	return &call, card, created, nil
+}
+
+// groupCallCardNick keeps a caller-supplied name only when the caller is the
+// starter. A different joiner must not author the starter's recreated card.
+func groupCallCardNick(starterID, callStarterID, starterNick string) string {
+	if starterID != callStarterID {
+		return ""
+	}
+
+	return starterNick
 }
 
 // ensureGroupCallCard returns the card attached to a call, recreating it when
 // the row was lost to moderation or a manual cleanup. Join must keep working:
-// a missing card alone is not a reason to fail every participant.
-func ensureGroupCallCard(tx *gorm.DB, call *model.GroupCall, cardMessageID string) (*model.Message, error) {
+// a missing card alone is not a reason to fail every participant. starterNick
+// carries a remote starter's display name, which has no local users row.
+func ensureGroupCallCard(tx *gorm.DB, call *model.GroupCall, cardMessageID, starterNick string) (*model.Message, error) {
 	var card model.Message
 	err := tx.Where("call_id = ? AND kind = ?", call.ID, model.MessageKindGroupCall).First(&card).Error
 	if err == nil {
@@ -133,9 +166,12 @@ func ensureGroupCallCard(tx *gorm.DB, call *model.GroupCall, cardMessageID strin
 		return nil, err
 	}
 
-	fromNick, err := groupCallStarterNick(tx, call.StartedBy)
-	if err != nil {
-		return nil, err
+	fromNick := starterNick
+	if fromNick == "" {
+		fromNick, err = groupCallStarterNick(tx, call.StartedBy)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return createGroupCallCard(tx, call, call.StartedBy, fromNick, cardMessageID)
@@ -242,12 +278,34 @@ func (s *Store) groupCall(ctx context.Context, where string, args ...any) (*mode
 // original reason or end instant. An end instant before the start is clamped,
 // so a skewed webhook cannot produce a negative duration.
 func (s *Store) EndGroupCall(ctx context.Context, callID, reason string, endedAt time.Time) (*model.GroupCall, bool) {
-	call, ok := s.GetGroupCall(ctx, callID)
-	if !ok {
+	ended, _, err := s.EndActiveGroupCall(ctx, callID, reason, endedAt)
+	if err != nil {
+		slog.Warn("group call could not be ended", "call", callID, "err", err)
 		return nil, false
 	}
+	if ended == nil {
+		return nil, false
+	}
+
+	return ended, true
+}
+
+// EndActiveGroupCall transitions an active call to ended and reports whether
+// this caller made the transition. An already ended row is returned unchanged
+// with changed=false, so duplicate webhooks and racing reconcilers do not
+// rebroadcast or close the room twice.
+func (s *Store) EndActiveGroupCall(ctx context.Context, callID, reason string, endedAt time.Time) (*model.GroupCall, bool, error) {
+	var call model.GroupCall
+
+	err := s.db.WithContext(ctx).First(&call, "id = ?", callID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
 	if call.Status == model.GroupCallStatusEnded {
-		return call, true
+		return &call, false, nil
 	}
 
 	if endedAt.IsZero() {
@@ -267,10 +325,18 @@ func (s *Store) EndGroupCall(ctx context.Context, callID, reason string, endedAt
 			fieldEndReason: reason,
 		})
 	if result.Error != nil {
-		return nil, false
+		return nil, false, result.Error
 	}
 
-	return s.GetGroupCall(ctx, callID)
+	err = s.db.WithContext(ctx).First(&call, "id = ?", callID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+
+	return &call, result.RowsAffected > 0, nil
 }
 
 // SetGroupCallPeak records a new high-water mark. Peaks only grow, so a webhook
@@ -394,6 +460,9 @@ func (s *Store) UpsertFederatedGroupCall(ctx context.Context, call *model.GroupC
 	if call.ID == "" || call.ChatID == "" || call.OwnerServer == "" {
 		return ErrGroupCallInvalidReplica
 	}
+	if call.Status != model.GroupCallStatusActive && call.Status != model.GroupCallStatusEnded {
+		return ErrGroupCallInvalidReplica
+	}
 	if call.ParticipantIDs == nil {
 		call.ParticipantIDs = []string{}
 	}
@@ -402,12 +471,20 @@ func (s *Store) UpsertFederatedGroupCall(ctx context.Context, call *model.GroupC
 		// Save uses the primary key, so a row with this id in another chat
 		// would be silently moved here instead of rejected.
 		var stored model.GroupCall
-		err := tx.Select("id", "chat_id").First(&stored, "id = ?", call.ID).Error
+		err := tx.Select("id", "chat_id", "status", "start_announced").First(&stored, "id = ?", call.ID).Error
 		switch {
 		case err == nil:
 			if stored.ChatID != call.ChatID {
 				return ErrGroupCallIDConflict
 			}
+			// An ended call id is terminal: a late active snapshot must not
+			// resurrect it for members who already saw the end.
+			if stored.Status == model.GroupCallStatusEnded && call.Status == model.GroupCallStatusActive {
+				return ErrGroupCallStale
+			}
+			// The announcement is a one-way flag of this call row: a
+			// participant snapshot or catch-up must not make it repeat.
+			call.StartAnnounced = stored.StartAnnounced
 		case !errors.Is(err, gorm.ErrRecordNotFound):
 			return err
 		}
@@ -440,6 +517,16 @@ func (s *Store) UpsertFederatedGroupCall(ctx context.Context, call *model.GroupC
 	})
 }
 
+// SetGroupCallRekeyBy records the device that should publish the next key.
+// The owner recomputes it from the live SFU; persisting it lets replicas and
+// catch-up keep the last known value. A missing or ended call is a no-op,
+// matching SetGroupCallPeak.
+func (s *Store) SetGroupCallRekeyBy(ctx context.Context, callID, rekeyBy string) error {
+	return s.db.WithContext(ctx).Model(&model.GroupCall{}).
+		Where("id = ? AND status = ?", callID, model.GroupCallStatusActive).
+		Update("rekey_by", rekeyBy).Error
+}
+
 // UpdateGroupCallParticipants stores the SFU snapshot and raises the peak.
 func (s *Store) UpdateGroupCallParticipants(ctx context.Context, callID string, ids []string, peak int) error {
 	if ids == nil {
@@ -468,9 +555,91 @@ func (s *Store) UpdateGroupCallParticipants(ctx context.Context, callID string, 
 	})
 }
 
+// MergeGroupCallParticipants unions ids with the stored snapshot and raises
+// the peak. A concurrent webhook or join may have written newer participants
+// between the caller's read and this write; the union preserves them instead of
+// overwriting the whole snapshot.
+//
+// Narrow leave race: a participant that left right before this call can still
+// be present in the stored snapshot, so the union keeps them until the next
+// authoritative SFU snapshot. The member is already excluded from the chat,
+// and the next UpdateGroupCallParticipants/webhook drops the id.
+func (s *Store) MergeGroupCallParticipants(ctx context.Context, callID string, ids []string, peak int) error {
+	if ids == nil {
+		ids = []string{}
+	}
+
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var call model.GroupCall
+		if err := tx.First(&call, "id = ?", callID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrGroupCallNotFound
+			}
+
+			return err
+		}
+		if call.Status != model.GroupCallStatusActive {
+			return ErrGroupCallNotActive
+		}
+
+		merged := mergeGroupCallParticipantIDs(call.ParticipantIDs, ids)
+		if len(merged) > peak {
+			peak = len(merged)
+		}
+		if err := tx.Model(&model.GroupCall{}).Where("id = ?", callID).
+			Select("ParticipantIDs").
+			Updates(&model.GroupCall{ParticipantIDs: merged}).Error; err != nil {
+			return err
+		}
+
+		return tx.Model(&model.GroupCall{}).
+			Where("id = ? AND peak_participants < ?", callID, peak).
+			UpdateColumn("peak_participants", peak).Error
+	})
+}
+
+// MarkGroupCallStartAnnounced flips the one-way announcement flag. It reports
+// whether this call performed the false→true transition; a retry of the same
+// started event gets false and must stay silent.
+//
+// Callers mark before local fan-out on purpose: at-most-once is the contract,
+// so two racing handlers cannot both push. A crash between the mark and the
+// fan-out may lose the live notification; catch-up repairs the stored state.
+func (s *Store) MarkGroupCallStartAnnounced(ctx context.Context, callID string) (bool, error) {
+	result := s.db.WithContext(ctx).Model(&model.GroupCall{}).
+		Where("id = ? AND start_announced = ?", callID, false).
+		Update("start_announced", true)
+	if result.Error != nil {
+		return false, result.Error
+	}
+
+	return result.RowsAffected > 0, nil
+}
+
+// mergeGroupCallParticipantIDs keeps the stored order and appends new ids
+// without duplicates.
+func mergeGroupCallParticipantIDs(stored, incoming []string) []string {
+	merged := make([]string, 0, len(stored)+len(incoming))
+	seen := make(map[string]struct{}, len(stored)+len(incoming))
+	for _, list := range [][]string{stored, incoming} {
+		for _, id := range list {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			merged = append(merged, id)
+		}
+	}
+
+	return merged
+}
+
 // UpsertGroupCallCard inserts a card once and reports whether it was new. A
 // taken id is only accepted when it already points at this very card.
 func (s *Store) UpsertGroupCallCard(ctx context.Context, card *model.Message) (bool, error) {
+	if card.Kind != model.MessageKindGroupCall || card.CallID == "" {
+		return false, ErrGroupCallInvalidReplica
+	}
 	if card.UpdatedAt.IsZero() {
 		card.UpdatedAt = card.CreatedAt
 	}
@@ -512,6 +681,20 @@ func (s *Store) DeleteFederatedGroupCall(ctx context.Context, callID string) err
 		}
 
 		return tx.Where("call_id = ?", callID).Delete(&model.GroupCallKey{}).Error
+	})
+}
+
+// DeleteGroupCallsByChat drops every call row of a deleted chat together with
+// its key envelopes. A federated chat replica disappears as a whole; keeping
+// call rows or wrapped keys would leave data the owner already removed.
+func (s *Store) DeleteGroupCallsByChat(ctx context.Context, chatID string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("call_id IN (SELECT id FROM group_calls WHERE chat_id = ?)", chatID).
+			Delete(&model.GroupCallKey{}).Error; err != nil {
+			return err
+		}
+
+		return tx.Where("chat_id = ?", chatID).Delete(&model.GroupCall{}).Error
 	})
 }
 

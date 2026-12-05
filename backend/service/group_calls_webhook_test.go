@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/livekit/protocol/livekit"
 
 	"fast_chat/calls"
+	"fast_chat/config"
 	"fast_chat/model"
 )
 
@@ -45,6 +47,9 @@ func TestGroupCallWebhookIsIdempotent(t *testing.T) {
 	stored, ok := s.store.GetGroupCall(ctx, call.ID)
 	if !ok || stored.PeakParticipants != 2 {
 		t.Fatalf("call = %+v, %v", stored, ok)
+	}
+	if !slices.Equal(stored.ParticipantIDs, []string{alice.ID, bob.ID}) {
+		t.Fatalf("stored participants = %v, want the SFU snapshot", stored.ParticipantIDs)
 	}
 
 	joinedEvents := 0
@@ -167,6 +172,10 @@ func TestGroupCallStartNotificationSkipsStarter(t *testing.T) {
 	s.events = recorder
 	ctx := context.Background()
 
+	if err := s.store.UpdateUserDisplayName(ctx, alice.ID, "Alice Doe"); err != nil {
+		t.Fatal(err)
+	}
+
 	push := &mockPushService{sent: make(chan []byte, 4)}
 	s.push = push
 
@@ -194,8 +203,8 @@ func TestGroupCallStartNotificationSkipsStarter(t *testing.T) {
 		if err := json.Unmarshal(payload, &body); err != nil {
 			t.Fatal(err)
 		}
-		if body.Title != alice.Username {
-			t.Fatalf("push title = %q, want %q", body.Title, alice.Username)
+		if body.Title != "Alice Doe" {
+			t.Fatalf("push title = %q, want the display name", body.Title)
 		}
 		// The body is localized by the service worker, so the server must
 		// leave it empty.
@@ -261,6 +270,217 @@ func TestReconcileEndsCallOfDeletedChat(t *testing.T) {
 	}
 }
 
+func newReplicaCallWebhookService(t *testing.T) (*Service, *fakeLiveKitAdmin, *model.Chat, *model.GroupCall) {
+	t.Helper()
+
+	s := newTestService(t)
+	s.cfg.LiveKit = config.LiveKitConfig{
+		Enabled: true, URL: "wss://livekit.example.com",
+		APIKey: "k", APISecret: "0123456789abcdef0123456789abcdef",
+	}
+	admin := &fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}}
+	s.SetLiveKitAdmin(admin)
+
+	started := time.Now().UTC().Add(-5 * time.Minute)
+	chat := &model.Chat{
+		ID: "chat-replica", Type: chatTypeGroup, Name: "team",
+		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
+		RemoteServer: "remote.test", CreatedAt: started,
+	}
+	if err := s.store.CreateRemoteChat(context.Background(), chat); err != nil {
+		t.Fatal(err)
+	}
+	call := &model.GroupCall{
+		ID: "call-replica", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
+		StartedBy: "bob:remote.test", StartedAt: started,
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+		ParticipantIDs: []string{"bob:remote.test"},
+	}
+	if err := s.store.UpsertFederatedGroupCall(context.Background(), call); err != nil {
+		t.Fatal(err)
+	}
+
+	return s, admin, chat, call
+}
+
+func TestReconcileSkipsReplicaCall(t *testing.T) {
+	s, admin, _, replica := newReplicaCallWebhookService(t)
+	recorder := &eventRecorder{}
+	s.events = recorder
+
+	s.reconcileGroupCalls(context.Background())
+
+	call, ok := s.store.GetGroupCall(context.Background(), replica.ID)
+	if !ok || call.Status != model.GroupCallStatusActive {
+		t.Fatalf("replica call = %+v", call)
+	}
+	if admin.roomExistsChecks != 0 || admin.participantReads != 0 {
+		t.Fatalf("SFU calls = roomExists:%d participants:%d, want none",
+			admin.roomExistsChecks, admin.participantReads)
+	}
+	if len(admin.closed) != 0 || len(admin.removed) != 0 {
+		t.Fatalf("SFU mutations = closed:%v removed:%v, want none", admin.closed, admin.removed)
+	}
+	for _, event := range recorder.all() {
+		if event.Event.Event == eventGroupCallEnded {
+			t.Fatal("a replica produced group_call_ended")
+		}
+	}
+}
+
+func TestReconcileEndsStaleReplicaCall(t *testing.T) {
+	s, admin, chat, replica := newReplicaCallWebhookService(t)
+	recorder := &eventRecorder{}
+	s.events = recorder
+	ctx := context.Background()
+
+	if err := s.store.DB().Model(&model.GroupCall{}).Where("id = ?", replica.ID).
+		Update("started_at", time.Now().UTC().Add(-maxGroupCallDuration-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	s.reconcileGroupCalls(ctx)
+
+	call, ok := s.store.GetGroupCall(ctx, replica.ID)
+	if !ok || call.Status != model.GroupCallStatusEnded || call.EndReason != "replica_stale" {
+		t.Fatalf("replica call = %+v", call)
+	}
+	if admin.roomExistsChecks != 0 || admin.participantReads != 0 {
+		t.Fatalf("SFU calls = roomExists:%d participants:%d, want none",
+			admin.roomExistsChecks, admin.participantReads)
+	}
+	if len(admin.closed) != 0 || len(admin.removed) != 0 {
+		t.Fatalf("SFU mutations = closed:%v removed:%v, want none", admin.closed, admin.removed)
+	}
+
+	ended := 0
+	for _, event := range recorder.all() {
+		if event.Event.Event != eventGroupCallEnded {
+			continue
+		}
+		ended++
+		view, ok := event.Event.Data.(GroupCallView)
+		if !ok {
+			t.Fatalf("ended payload type = %T", event.Event.Data)
+		}
+		if view.Status != model.GroupCallStatusEnded || view.EndReason != "replica_stale" || view.ChatID != chat.ID {
+			t.Fatalf("ended payload = %+v", view)
+		}
+	}
+	if ended != len(chat.Members) {
+		t.Fatalf("ended events = %d, want one per member", ended)
+	}
+}
+
+func TestReconcileDeletesReplicaCallOfDeletedChat(t *testing.T) {
+	s, admin, chat, replica := newReplicaCallWebhookService(t)
+	recorder := &eventRecorder{}
+	s.events = recorder
+	ctx := context.Background()
+
+	if err := s.store.DB().Create(&model.GroupCallKey{
+		CallID: replica.ID, Version: 1, Envelopes: "[]",
+		CreatedBy: "bob:remote.test", CreatedAt: time.Now().UTC(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.DB().Where("id = ?", chat.ID).Delete(&model.Chat{}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	s.reconcileGroupCalls(ctx)
+
+	if _, ok := s.store.GetGroupCall(ctx, replica.ID); ok {
+		t.Fatal("the replica survived deletion of its chat")
+	}
+	var keys int64
+	if err := s.store.DB().Model(&model.GroupCallKey{}).
+		Where("call_id = ?", replica.ID).Count(&keys).Error; err != nil {
+		t.Fatal(err)
+	}
+	if keys != 0 {
+		t.Fatalf("keys = %d, want none", keys)
+	}
+	if admin.roomExistsChecks != 0 || admin.participantReads != 0 {
+		t.Fatalf("SFU calls = roomExists:%d participants:%d, want none",
+			admin.roomExistsChecks, admin.participantReads)
+	}
+	for _, event := range recorder.all() {
+		if event.Event.Event == eventGroupCallEnded {
+			t.Fatal("deleting a replica produced group_call_ended")
+		}
+	}
+}
+
+func TestReconcileReplicaEndDoesNotRebroadcastAlreadyEndedCall(t *testing.T) {
+	s, admin, _, replica := newReplicaCallWebhookService(t)
+	recorder := &eventRecorder{}
+	s.events = recorder
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// Reconcile listed the active row just before another goroutine ended it.
+	stale := *replica
+	stale.StartedAt = now.Add(-maxGroupCallDuration - time.Minute)
+	ended, changed, err := s.store.EndActiveGroupCall(ctx, replica.ID, "empty", now)
+	if err != nil || !changed || ended.Status != model.GroupCallStatusEnded {
+		t.Fatalf("setup end = %+v, changed = %v, err = %v", ended, changed, err)
+	}
+
+	s.reconcileReplicaGroupCall(ctx, &stale, now)
+
+	if events := countRecordedEvents(recorder, eventGroupCallEnded); events != 0 {
+		t.Fatalf("ended events = %d, want none after another goroutine ended the call", events)
+	}
+	if admin.roomExistsChecks != 0 || admin.participantReads != 0 {
+		t.Fatalf("SFU reads = roomExists:%d participants:%d, want none",
+			admin.roomExistsChecks, admin.participantReads)
+	}
+	if len(admin.closed) != 0 || len(admin.removed) != 0 {
+		t.Fatalf("SFU mutations = closed:%v removed:%v, want none", admin.closed, admin.removed)
+	}
+}
+
+func TestWebhookIgnoresReplicaCall(t *testing.T) {
+	s, admin, _, replica := newReplicaCallWebhookService(t)
+	recorder := &eventRecorder{}
+	s.events = recorder
+
+	if err := s.HandleLiveKitWebhook(context.Background(), &livekit.WebhookEvent{
+		Event: "room_finished",
+		Room:  &livekit.Room{Name: replica.Room},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	call, ok := s.store.GetGroupCall(context.Background(), replica.ID)
+	if !ok || call.Status != model.GroupCallStatusActive {
+		t.Fatalf("replica call = %+v", call)
+	}
+	if len(admin.closed) != 0 {
+		t.Fatalf("closed rooms = %v, want none", admin.closed)
+	}
+	for _, event := range recorder.all() {
+		if event.Event.Event == eventGroupCallEnded {
+			t.Fatal("a replica webhook produced group_call_ended")
+		}
+	}
+}
+
+func TestPruneSkipsReplicaCall(t *testing.T) {
+	s, admin, chat, replica := newReplicaCallWebhookService(t)
+	admin.rooms[replica.Room] = []calls.LiveKitParticipant{{Identity: "mallory:remote.test"}}
+
+	s.pruneGroupCallParticipants(context.Background(), chat, replica)
+
+	if admin.participantReads != 0 {
+		t.Fatalf("participants read %d times, want none", admin.participantReads)
+	}
+	if len(admin.removed) != 0 {
+		t.Fatalf("removed = %v, want none", admin.removed)
+	}
+}
+
 func TestGroupCallMembershipChangeBroadcastsNewRekeyOwner(t *testing.T) {
 	s, admin, alice, bob, chatID := newGroupCallService(t)
 	recorder := &eventRecorder{}
@@ -269,6 +489,10 @@ func TestGroupCallMembershipChangeBroadcastsNewRekeyOwner(t *testing.T) {
 
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
+	}
+	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	if !ok {
+		t.Fatal("call is not active")
 	}
 
 	now := time.Now().UTC()
@@ -295,6 +519,11 @@ func TestGroupCallMembershipChangeBroadcastsNewRekeyOwner(t *testing.T) {
 	}
 	if updated != 2 {
 		t.Fatalf("updated events = %d, want one per member", updated)
+	}
+
+	stored, ok := s.store.GetGroupCall(ctx, call.ID)
+	if !ok || !slices.Equal(stored.ParticipantIDs, []string{bob.ID, alice.ID}) {
+		t.Fatalf("stored participants = %+v, want the SFU snapshot", stored)
 	}
 }
 
@@ -349,6 +578,35 @@ func TestGroupCallWebhookIgnoresOldRoomInstance(t *testing.T) {
 	}
 }
 
+func TestGroupCallStartedEventCarriesStarterName(t *testing.T) {
+	s, _, alice, _, chatID := newGroupCallService(t)
+	recorder := &eventRecorder{}
+	s.events = recorder
+	ctx := context.Background()
+
+	if err := s.store.UpdateUserDisplayName(ctx, alice.ID, "Alice Doe"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, event := range recorder.all() {
+		if event.Event.Event != eventGroupCallStarted {
+			continue
+		}
+		payload, ok := event.Event.Data.(groupCallStartedEvent)
+		if !ok {
+			t.Fatalf("payload type = %T", event.Event.Data)
+		}
+		if payload.StartedByName != "Alice Doe" {
+			t.Fatalf("startedByName = %q, want the display name", payload.StartedByName)
+		}
+		return
+	}
+	t.Fatal("group_call_started was not sent")
+}
+
 func TestFinishGroupCallClosesTheRoom(t *testing.T) {
 	s, admin, alice, _, chatID := newGroupCallService(t)
 	ctx := context.Background()
@@ -361,5 +619,31 @@ func TestFinishGroupCallClosesTheRoom(t *testing.T) {
 
 	if len(admin.closed) != 1 || admin.closed[0] != call.Room {
 		t.Fatalf("closed rooms = %v, want %q", admin.closed, call.Room)
+	}
+}
+
+func TestFinishGroupCallDoesNotBroadcastWhenAlreadyEnded(t *testing.T) {
+	s, admin, alice, _, chatID := newGroupCallService(t)
+	recorder := &eventRecorder{}
+	s.events = recorder
+	ctx := context.Background()
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
+		t.Fatal(err)
+	}
+	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+
+	// Another goroutine ends the call after this caller loaded the active row.
+	if _, changed, err := s.store.EndActiveGroupCall(ctx, call.ID, "empty", time.Now().UTC()); err != nil || !changed {
+		t.Fatalf("setup end changed = %v, err = %v", changed, err)
+	}
+
+	s.finishGroupCall(ctx, call, "livekit_error")
+
+	if events := countRecordedEvents(recorder, eventGroupCallEnded); events != 0 {
+		t.Fatalf("ended events = %d, want none for a call ended by another goroutine", events)
+	}
+	if len(admin.closed) != 0 {
+		t.Fatalf("closed rooms = %v, want none", admin.closed)
 	}
 }

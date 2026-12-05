@@ -674,6 +674,77 @@ describe("group call events", () => {
 		});
 	}
 
+	it("uses the server-provided starter name in the in-app notice", async () => {
+		const show = vi.spyOn(notifications, "show");
+		await seedCard();
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("group_call_started", {
+			call: call("active"),
+			cardMessageId: "card",
+			startedByName: "Bob Remote",
+		});
+
+		expect(show).toHaveBeenCalledWith({
+			message: "Bob Remote started a call in g",
+		});
+		show.mockRestore();
+	});
+
+	it("falls back to the local member nick without startedByName", async () => {
+		const show = vi.spyOn(notifications, "show");
+		await seedCard();
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("group_call_started", {
+			call: call("active"),
+			cardMessageId: "card",
+		});
+
+		expect(show).toHaveBeenCalledWith({
+			message: "bob started a call in g",
+		});
+		show.mockRestore();
+	});
+
+	it("falls back to the local member nick for an empty startedByName", async () => {
+		const show = vi.spyOn(notifications, "show");
+		await seedCard();
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("group_call_started", {
+			call: call("active"),
+			cardMessageId: "card",
+			startedByName: "",
+		});
+
+		expect(show).toHaveBeenCalledWith({
+			message: "bob started a call in g",
+		});
+		show.mockRestore();
+	});
+
+	it("does not show a raw starter id instead of the local nick", async () => {
+		const show = vi.spyOn(notifications, "show");
+		await seedCard();
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("group_call_started", {
+			call: call("active"),
+			cardMessageId: "card",
+			startedByName: "bob:test",
+		});
+
+		expect(show).toHaveBeenCalledWith({
+			message: "bob started a call in g",
+		});
+		show.mockRestore();
+	});
+
 	it("patches the chat badge and the card on start and end", async () => {
 		await seedCard();
 		renderHook(() => useSseEvents(baseParams()));
@@ -720,6 +791,8 @@ describe("group call events", () => {
 		const h = handler();
 
 		await h("group_call_updated", { call: { id: "gc1" } });
+		await h("group_call_updated", null);
+		await h("group_call_started", undefined);
 		expect(await chatsRepo.getById("c1")).toBeUndefined();
 	});
 });

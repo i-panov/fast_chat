@@ -18,12 +18,16 @@ func TestMapError_GroupCallCodes(t *testing.T) {
 		status int
 	}{
 		{service.ErrGroupCallNotGroup, "group-call-not-group", http.StatusBadRequest},
-		{service.ErrGroupCallNotLocal, "group-call-not-local", http.StatusForbidden},
+		{service.ErrGroupCallBotMember, "group-call-has-bot", http.StatusForbidden},
+		{service.ErrGroupCallNotFederated, "group-call-not-federated", http.StatusServiceUnavailable},
 		{service.ErrGroupCallFull, "group-call-full", http.StatusConflict},
 		{service.ErrGroupCallUnavailable, "group-call-unavailable", http.StatusServiceUnavailable},
 		{service.ErrGroupCallSFUUnavailable, "group-call-unavailable", http.StatusServiceUnavailable},
 		{service.ErrGroupCallEnded, "group-call-ended", http.StatusConflict},
 		{service.ErrGroupCallKeyStale, "group-call-key-stale", http.StatusConflict},
+		{service.ErrGroupCallKeyNotFound, "group-call-key-not-found", http.StatusNotFound},
+		{service.ErrInvalidGroupCallEvent, "invalid-group-call-event", http.StatusBadRequest},
+		{service.ErrNotParticipant, "not-participant", http.StatusForbidden},
 	}
 
 	for _, c := range cases {

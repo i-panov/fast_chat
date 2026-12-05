@@ -717,14 +717,15 @@ type SyncFederatedResponse struct {
 // peer is authoritative for it, so a server that missed the creation of the
 // chat can rebuild it from the catch-up response.
 type FederatedChatDTO struct {
-	ID                string    `json:"id"`
-	Type              string    `json:"type"`
-	Name              string    `json:"name"`
-	OwnerID           string    `json:"ownerId"`
-	Members           []string  `json:"members"`
-	BotID             string    `json:"botId,omitempty"`
-	BotEncryptionMode string    `json:"botEncryptionMode,omitempty"`
-	CreatedAt         time.Time `json:"createdAt"`
+	ID                string         `json:"id"`
+	Type              string         `json:"type"`
+	Name              string         `json:"name"`
+	OwnerID           string         `json:"ownerId"`
+	Members           []string       `json:"members"`
+	BotID             string         `json:"botId,omitempty"`
+	BotEncryptionMode string         `json:"botEncryptionMode,omitempty"`
+	CreatedAt         time.Time      `json:"createdAt"`
+	ActiveGroupCall   *GroupCallView `json:"activeGroupCall,omitempty"`
 }
 
 // SyncFederated returns the messages and deleted messages changed since the
@@ -797,9 +798,14 @@ func (s *Service) SyncFederated(
 		cursorPage{reactionDeletionPage.NextSince, reactionDeletionPage.NextID, reactionDeletionPage.HasMore},
 	)
 
+	chats, err := s.federatedChats(ctx, fedChatIDs)
+	if err != nil {
+		return SyncFederatedResponse{}, err
+	}
+
 	return SyncFederatedResponse{
 		ServerNow:         serverNow,
-		Chats:             s.federatedChats(ctx, fedChatIDs),
+		Chats:             chats,
 		Messages:          msgs,
 		ThreadMessages:    threadMsgs,
 		DeletedMessages:   deleted,
@@ -811,20 +817,39 @@ func (s *Service) SyncFederated(
 }
 
 // federatedChats describes the chats a peer shares with this server.
-func (s *Service) federatedChats(ctx context.Context, chatIDs []string) []FederatedChatDTO {
+func (s *Service) federatedChats(ctx context.Context, chatIDs []string) ([]FederatedChatDTO, error) {
 	if len(chatIDs) == 0 {
-		return []FederatedChatDTO{}
+		return []FederatedChatDTO{}, nil
 	}
 
 	chats, err := s.store.GetChatsByIDs(ctx, chatIDs)
 	if err != nil {
-		log().Warn("federated chats could not be loaded", "err", err)
-		return []FederatedChatDTO{}
+		return nil, err
 	}
 
 	out := make([]FederatedChatDTO, 0, len(chats))
+
+	// Only owned group chats advertise a call, and only they need the call
+	// query: a replica's cached row is the owner's state seen through
+	// catch-up, and echoing it back would let a stale cache overwrite the
+	// owner's live call.
+	ownedIDs := make([]string, 0, len(chats))
 	for idx := range chats {
-		out = append(out, FederatedChatDTO{
+		if chats[idx].RemoteServer == "" && chats[idx].Type == chatTypeGroup {
+			ownedIDs = append(ownedIDs, chats[idx].ID)
+		}
+	}
+
+	var activeCalls map[string]*model.GroupCall
+	if len(ownedIDs) > 0 {
+		activeCalls, err = s.store.ActiveGroupCallsByChats(ctx, ownedIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	for idx := range chats {
+		dto := FederatedChatDTO{
 			ID:                chats[idx].ID,
 			Type:              chats[idx].Type,
 			Name:              chats[idx].Name,
@@ -833,10 +858,17 @@ func (s *Service) federatedChats(ctx context.Context, chatIDs []string) []Federa
 			BotID:             chats[idx].BotID,
 			BotEncryptionMode: chats[idx].BotEncryptionMode,
 			CreatedAt:         chats[idx].CreatedAt,
-		})
+		}
+		if chats[idx].RemoteServer == "" && chats[idx].Type == chatTypeGroup {
+			if call, ok := activeCalls[chats[idx].ID]; ok {
+				view := groupCallView(call)
+				dto.ActiveGroupCall = &view
+			}
+		}
+		out = append(out, dto)
 	}
 
-	return out
+	return out, nil
 }
 
 // RenameFederatedGroup applies an owner rename to a local replica.
@@ -858,6 +890,19 @@ func (s *Service) RenameFederatedGroup(ctx context.Context, chatID, name string)
 
 // DeleteFederatedGroup removes a local replica without federating back.
 func (s *Service) DeleteFederatedGroup(ctx context.Context, chat *model.Chat) error {
+	// The owner is authoritative for the chat, so the replica and all of its
+	// call state disappear together. Calls go first: a call row without its
+	// chat is the expected orphan shape and reconcile removes it anyway.
+	//
+	// This is deliberately two statements, not one transaction. A crash
+	// between them leaves a chat whose calls are gone; that is safe for a
+	// replica because the owner has no active call to sync and the chat
+	// itself is about to be deleted. Folding this into DeleteChat's
+	// transaction would restructure the local deletion path for no replica
+	// benefit.
+	if err := s.store.DeleteGroupCallsByChat(ctx, chat.ID); err != nil {
+		return err
+	}
 	if err := s.store.DeleteChat(ctx, chat.ID); err != nil {
 		return err
 	}

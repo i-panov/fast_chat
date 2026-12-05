@@ -28,6 +28,7 @@ func RegisterFederated(api huma.API, st *store.Store, svc *service.Service, fm *
 	registerFederatedUsers(api, st, svc, cfg)
 	registerFederatedChats(api, st, svc, fm, cfg)
 	registerFederatedCalls(api, st, svc)
+	registerFederatedGroupCalls(api, st, svc)
 	registerFederatedSync(api, svc)
 	registerFederatedFiles(api, st, svc, cfg)
 }

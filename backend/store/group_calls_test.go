@@ -330,6 +330,38 @@ func TestEndGroupCallIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestEndActiveGroupCallReportsOnlyTheTransition(t *testing.T) {
+	s, alice, _, chat := newGroupCallFixture(t)
+	ctx := context.Background()
+
+	call, _, err := s.CreateGroupCall(ctx, chat.ID, alice.ID, "call-1", "msg-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	endedAt := time.Now().UTC()
+	ended, changed, err := s.EndActiveGroupCall(ctx, call.ID, "empty", endedAt)
+	if err != nil || !changed {
+		t.Fatalf("first end changed = %v, err = %v", changed, err)
+	}
+	if ended.Status != model.GroupCallStatusEnded || ended.EndReason != "empty" {
+		t.Fatalf("ended call = %+v", ended)
+	}
+
+	again, changed, err := s.EndActiveGroupCall(ctx, call.ID, "livekit_error", endedAt.Add(time.Minute))
+	if err != nil || changed {
+		t.Fatalf("second end changed = %v, err = %v", changed, err)
+	}
+	if again.EndReason != "empty" || !again.EndedAt.Equal(endedAt) {
+		t.Fatalf("second end = %+v, want the original end state", again)
+	}
+
+	missing, changed, err := s.EndActiveGroupCall(ctx, "missing", "empty", endedAt)
+	if err != nil || changed || missing != nil {
+		t.Fatalf("missing end = %+v, changed = %v, err = %v", missing, changed, err)
+	}
+}
+
 func TestSetGroupCallPeakNeverLowers(t *testing.T) {
 	s, alice, _, chat := newGroupCallFixture(t)
 	ctx := context.Background()
@@ -920,6 +952,65 @@ func TestUpsertFederatedGroupCallReplacesActiveReplica(t *testing.T) {
 	}
 }
 
+func TestMarkGroupCallStartAnnouncedTransition(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if err := s.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+		ID: "call-1", ChatID: "chat-replica", Room: "chat:chat-replica",
+		StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	announced, err := s.MarkGroupCallStartAnnounced(ctx, "call-1")
+	if err != nil || !announced {
+		t.Fatalf("first mark = %v, %v; want true", announced, err)
+	}
+	announced, err = s.MarkGroupCallStartAnnounced(ctx, "call-1")
+	if err != nil || announced {
+		t.Fatalf("second mark = %v, %v; want false", announced, err)
+	}
+	stored, ok := s.GetGroupCall(ctx, "call-1")
+	if !ok || !stored.StartAnnounced {
+		t.Fatalf("stored = %+v, want start_announced", stored)
+	}
+}
+
+func TestUpsertFederatedGroupCallPreservesStartAnnounced(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	started := time.Now().UTC()
+
+	if err := s.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+		ID: "call-1", ChatID: "chat-replica", Room: "chat:chat-replica",
+		StartedBy: "bob:remote.test", StartedAt: started,
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+		ParticipantIDs: []string{"bob:remote.test"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MarkGroupCallStartAnnounced(ctx, "call-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A later snapshot carries the zero value; the stored flag must survive.
+	if err := s.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+		ID: "call-1", ChatID: "chat-replica", Room: "chat:chat-replica",
+		StartedBy: "bob:remote.test", StartedAt: started,
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+		ParticipantIDs: []string{"bob:remote.test", "alice:remote.test"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stored, ok := s.GetGroupCall(ctx, "call-1")
+	if !ok || !stored.StartAnnounced {
+		t.Fatalf("stored = %+v, want the announcement flag preserved", stored)
+	}
+}
+
 func TestUpsertFederatedGroupCallRejectsStaleActive(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -1111,6 +1202,26 @@ func TestUpsertFederatedGroupCallRejectsMissingFields(t *testing.T) {
 	}
 }
 
+func TestUpsertFederatedGroupCallRejectsUnknownStatus(t *testing.T) {
+	tests := map[string]string{
+		"empty":   "",
+		"unknown": "pending",
+	}
+	for name, status := range tests {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			err := s.UpsertFederatedGroupCall(context.Background(), &model.GroupCall{
+				ID: "call-1", ChatID: "chat-replica", Room: "chat:chat-replica",
+				StartedBy: "alice:remote.test", StartedAt: time.Now().UTC(),
+				Status: status, OwnerServer: "remote.test",
+			})
+			if !errors.Is(err, ErrGroupCallInvalidReplica) {
+				t.Fatalf("error = %v, want ErrGroupCallInvalidReplica", err)
+			}
+		})
+	}
+}
+
 func TestUpdateGroupCallParticipantsAndCardUpsert(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -1178,6 +1289,34 @@ func TestUpdateGroupCallParticipantsKeepsPeak(t *testing.T) {
 	}
 }
 
+func TestMergeGroupCallParticipantsUnionsSnapshot(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	started := time.Now().UTC()
+
+	if err := s.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
+		StartedBy: testAlice, StartedAt: started,
+		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateGroupCallParticipants(ctx, "call-1", []string{testAlice}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MergeGroupCallParticipants(ctx, "call-1", []string{testBob, testAlice}, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	stored, ok := s.GetGroupCall(ctx, "call-1")
+	if !ok || !slices.Equal(stored.ParticipantIDs, []string{testAlice, testBob}) {
+		t.Fatalf("stored = %+v", stored)
+	}
+	if stored.PeakParticipants != 2 {
+		t.Fatalf("peak = %d, want 2", stored.PeakParticipants)
+	}
+}
+
 func TestUpdateGroupCallParticipantsRequiresActiveCall(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -1221,6 +1360,38 @@ func TestUpsertGroupCallCardRejectsIDCollision(t *testing.T) {
 	}
 	if inserted, err := s.UpsertGroupCallCard(ctx, card); inserted || !errors.Is(err, ErrMessageIDConflict) {
 		t.Fatalf("insert = %v, error = %v, want ErrMessageIDConflict", inserted, err)
+	}
+}
+
+func TestUpsertGroupCallCardRejectsInvalidInput(t *testing.T) {
+	tests := map[string]struct {
+		kind   string
+		callID string
+	}{
+		"wrong kind":      {kind: model.MessageKindText, callID: "call-1"},
+		"missing call id": {kind: model.MessageKindGroupCall, callID: ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			card := &model.Message{
+				ID: "card-1", ChatID: "chat-1", FromID: testAlice, FromNick: "alice",
+				Kind: tc.kind, CallID: tc.callID, CreatedAt: time.Now().UTC(),
+			}
+
+			inserted, err := s.UpsertGroupCallCard(context.Background(), card)
+			if inserted || !errors.Is(err, ErrGroupCallInvalidReplica) {
+				t.Fatalf("insert = %v, error = %v, want ErrGroupCallInvalidReplica", inserted, err)
+			}
+
+			var count int64
+			if err := s.DB().Model(&model.Message{}).Where("id = ?", card.ID).Count(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			if count != 0 {
+				t.Fatal("an invalid card was inserted")
+			}
+		})
 	}
 }
 
@@ -1270,5 +1441,50 @@ func TestDeleteFederatedGroupCallRemovesKeysAndRejectsOwnerRows(t *testing.T) {
 	}
 	if _, ok := s.LatestGroupCallKey(ctx, "call-owner"); !ok {
 		t.Fatal("keys of a locally owned call were deleted")
+	}
+}
+
+func TestDeleteGroupCallsByChatRemovesCallsAndKeys(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	started := time.Now().UTC()
+
+	calls := []model.GroupCall{
+		{ID: "call-a1", ChatID: "chat-a", Room: "chat:chat-a", StartedBy: testAlice,
+			StartedAt: started, Status: model.GroupCallStatusActive, OwnerServer: "remote.test"},
+		{ID: "call-a2", ChatID: "chat-a", Room: "chat:chat-a", StartedBy: testAlice,
+			StartedAt: started, Status: model.GroupCallStatusEnded, OwnerServer: "remote.test"},
+		{ID: "call-b1", ChatID: "chat-b", Room: "chat:chat-b", StartedBy: testAlice,
+			StartedAt: started, Status: model.GroupCallStatusActive, OwnerServer: "remote.test"},
+	}
+	for i := range calls {
+		if err := s.DB().Create(&calls[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DB().Create(&model.GroupCallKey{
+			CallID: calls[i].ID, Version: 1, Envelopes: "[]",
+			CreatedBy: testAlice, CreatedAt: started,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := s.DeleteGroupCallsByChat(ctx, "chat-a"); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, callID := range []string{"call-a1", "call-a2"} {
+		if _, ok := s.GetGroupCall(ctx, callID); ok {
+			t.Fatalf("%s survived chat deletion", callID)
+		}
+		if _, ok := s.LatestGroupCallKey(ctx, callID); ok {
+			t.Fatalf("keys of %s survived chat deletion", callID)
+		}
+	}
+	if _, ok := s.GetGroupCall(ctx, "call-b1"); !ok {
+		t.Fatal("a call of another chat was deleted")
+	}
+	if _, ok := s.LatestGroupCallKey(ctx, "call-b1"); !ok {
+		t.Fatal("keys of another chat were deleted")
 	}
 }

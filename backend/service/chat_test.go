@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -114,5 +115,23 @@ func TestLastMessageViewFileKindPriority(t *testing.T) {
 		if view.Kind != c.want {
 			t.Errorf("kind for %v = %q, want %q", c.files, view.Kind, c.want)
 		}
+	}
+}
+
+func TestEnrichChatReportsHostedRemotely(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+
+	local := &model.Chat{ID: "local", Type: chatTypeGroup, Members: []string{"alice:localhost:8080"}}
+	if view := s.EnrichChat(ctx, local); view.HostedRemotely {
+		t.Fatal("local chat must not be hosted remotely")
+	}
+
+	remote := &model.Chat{
+		ID: "remote", Type: chatTypeGroup, Members: []string{"alice:localhost:8080"},
+		RemoteServer: "remote.test",
+	}
+	if view := s.EnrichChat(ctx, remote); !view.HostedRemotely {
+		t.Fatal("replica chat must be hosted remotely")
 	}
 }

@@ -109,6 +109,9 @@ type ChatView struct {
 	// ActiveGroupCall renders the "call in progress" badge and lets a page
 	// load resume the call screen without waiting for an SSE event.
 	ActiveGroupCall *GroupCallView `json:"activeGroupCall,omitempty"`
+	// HostedRemotely marks a replica chat. The client uses it instead of
+	// guessing from member domains.
+	HostedRemotely bool `json:"hostedRemotely,omitempty"`
 }
 
 // chatListState carries the per-user fields of a chat list. The fields are
@@ -326,6 +329,7 @@ func (s *Service) enrichChatFromNicks(
 		IsBotChat:         chat.BotID != "",
 		BotEncryptionMode: chat.BotEncryptionMode,
 		CreatedAt:         chat.CreatedAt,
+		HostedRemotely:    chat.RemoteServer != "",
 	}
 
 	if chat.AvatarFileID != "" {
@@ -754,6 +758,7 @@ func (s *Service) DeleteChat(ctx context.Context, chat *model.Chat) error {
 		}
 	}
 	if call, ok := s.store.GetActiveGroupCall(ctx, chat.ID); ok &&
+		!s.groupCallIsReplica(call) &&
 		s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
 
 		if err := s.livekit.CloseRoom(ctx, call.Room); err != nil {
@@ -907,8 +912,9 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 
 	// A removed member must leave the SFU immediately, not when the token
 	// expires. The participant_left webhook updates the count afterwards.
+	// A replica's room is hosted by its owner: only the owner may evict.
 	if s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
-		if call, ok := s.store.GetActiveGroupCall(ctx, chatID); ok {
+		if call, ok := s.store.GetActiveGroupCall(ctx, chatID); ok && !s.groupCallIsReplica(call) {
 			if err := s.livekit.RemoveParticipant(ctx, call.Room, targetUserID); err != nil {
 				log().Warn("failed to remove the member from the group call", "room", call.Room, "user", targetUserID, "err", err)
 			}

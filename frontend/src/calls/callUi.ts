@@ -64,7 +64,8 @@ const FEDERATION_UNAVAILABLE_CODE = "federation-unavailable";
 // the generic group-call error.
 const GROUP_ERROR_CODES = new Set([
 	"full",
-	"notLocal",
+	"notFederated",
+	"botMember",
 	"e2eeUnsupported",
 	"livekitDown",
 	"keyUnavailable",

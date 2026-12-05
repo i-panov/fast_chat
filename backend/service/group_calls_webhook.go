@@ -26,6 +26,7 @@ const (
 type groupCallStartedEvent struct {
 	Call          GroupCallView `json:"call"`
 	CardMessageID string        `json:"cardMessageId"`
+	StartedByName string        `json:"startedByName,omitempty"`
 }
 
 // HandleLiveKitWebhook applies a verified SFU event. It is idempotent by
@@ -38,6 +39,11 @@ func (s *Service) HandleLiveKitWebhook(ctx context.Context, event *livekit.Webho
 
 	call, ok := s.store.GetGroupCallByRoom(ctx, event.GetRoom().GetName())
 	if !ok {
+		return nil
+	}
+	// A replica's room is hosted by its owner. Local SFU webhooks must not
+	// end or mutate it.
+	if s.groupCallIsReplica(call) {
 		return nil
 	}
 	// The room name is per chat and is reused by the next call. A delayed
@@ -84,19 +90,27 @@ func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.
 
 	view := groupCallView(updated)
 	view.ParticipantCount = len(participants)
+	view.ParticipantIDs = groupCallParticipantIDs(participants, "", true)
 	view.RekeyBy = groupCallRekeyBy(participants, call.StartedBy)
+	if err := s.store.UpdateGroupCallParticipants(ctx, updated.ID, view.ParticipantIDs, view.ParticipantCount); err != nil {
+		log().Warn("failed to persist group call participants", "call", updated.ID, "err", err)
+	}
+	if err := s.store.SetGroupCallRekeyBy(ctx, updated.ID, view.RekeyBy); err != nil {
+		log().Warn("failed to persist group call rekey owner", "call", updated.ID, "err", err)
+	}
 	s.broadcastGroupCall(ctx, updated.ChatID, eventGroupCallUpdated, view)
 }
 
 // finishGroupCall ends a call and tells the members. A call that is already
-// ended is left untouched, so a duplicate webhook cannot rewrite the reason.
+// ended is left untouched, so a duplicate webhook or a race with another
+// reconciler cannot rewrite the reason or rebroadcast the end.
 func (s *Service) finishGroupCall(ctx context.Context, call *model.GroupCall, reason string) {
-	if call.Status == model.GroupCallStatusEnded {
+	ended, changed, err := s.store.EndActiveGroupCall(ctx, call.ID, reason, time.Now().UTC())
+	if err != nil {
+		log().Warn("group call could not be ended", "call", call.ID, "reason", reason, "err", err)
 		return
 	}
-
-	ended, ok := s.store.EndGroupCall(ctx, call.ID, reason, time.Now().UTC())
-	if !ok {
+	if !changed {
 		return
 	}
 	if reason == "chat_deleted" {
@@ -123,7 +137,8 @@ func (s *Service) finishGroupCall(ctx context.Context, call *model.GroupCall, re
 // not looking at the app. The starter is skipped: their own screen is already
 // in the call.
 func (s *Service) notifyGroupCallStarted(ctx context.Context, chat *model.Chat, call *model.GroupCall, card *model.Message, view *GroupCallView) {
-	started := groupCallStartedEvent{Call: *view, CardMessageID: card.ID}
+	startedByName := s.groupCallStarterName(ctx, call, card)
+	started := groupCallStartedEvent{Call: *view, CardMessageID: card.ID, StartedByName: startedByName}
 	card.GroupCall = view
 
 	for _, memberID := range chat.Members {
@@ -134,6 +149,20 @@ func (s *Service) notifyGroupCallStarted(ctx context.Context, chat *model.Chat, 
 	}
 
 	s.pushGroupCallStarted(ctx, chat, call, card)
+	s.federateGroupCallStarted(ctx, chat, card, view)
+}
+
+// groupCallStarterName prefers the local display name, then the name carried
+// by the card (a remote starter has no local users row), then the raw id.
+func (s *Service) groupCallStarterName(ctx context.Context, call *model.GroupCall, card *model.Message) string {
+	if name, ok := s.displayNameOf(ctx, call.StartedBy); ok && name != "" {
+		return name
+	}
+	if card != nil && card.FromNick != "" {
+		return card.FromNick
+	}
+
+	return call.StartedBy
 }
 
 func (s *Service) pushGroupCallStarted(ctx context.Context, chat *model.Chat, call *model.GroupCall, card *model.Message) {
@@ -141,7 +170,7 @@ func (s *Service) pushGroupCallStarted(ctx context.Context, chat *model.Chat, ca
 		return
 	}
 
-	fromNick, _ := s.displayNameOf(ctx, call.StartedBy)
+	fromNick := s.groupCallStarterName(ctx, call, card)
 
 	// The body is left to the service worker: it is the only place that
 	// knows the language of the device, and a hardcoded English sentence
@@ -184,6 +213,14 @@ func (s *Service) broadcastGroupCall(ctx context.Context, chatID, event string, 
 	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: event, Data: data})
 	}
+	switch view := data.(type) {
+	case GroupCallView:
+		s.federateGroupCallEvent(ctx, chat, event, &view)
+	case *GroupCallView:
+		if view != nil {
+			s.federateGroupCallEvent(ctx, chat, event, view)
+		}
+	}
 }
 
 // RunGroupCallReconcile ends calls that LiveKit no longer knows about, calls
@@ -215,6 +252,16 @@ func (s *Service) reconcileGroupCalls(ctx context.Context) {
 	now := time.Now().UTC()
 	for i := range calls {
 		call := &calls[i]
+
+		// The owner is responsible for its own SFU room, so a replica must
+		// never inspect or close the local one. Only cleanup that does not
+		// touch the SFU belongs here: a vanished chat means the row is
+		// orphaned, and an overlong call means the owner never reported its
+		// end.
+		if s.groupCallIsReplica(call) {
+			s.reconcileReplicaGroupCall(ctx, call, now)
+			continue
+		}
 
 		if _, ok := s.store.GetChat(ctx, call.ChatID); !ok {
 			s.finishGroupCall(ctx, call, "chat_deleted")
@@ -252,9 +299,38 @@ func (s *Service) reconcileGroupCalls(ctx context.Context) {
 	}
 }
 
+// reconcileReplicaGroupCall cleans up a call cached from another server. It
+// never inspects the local SFU: the owner is responsible for the room. The
+// changed flag from the store prevents a second reconciler from rebroadcasting
+// an end that another goroutine already committed.
+func (s *Service) reconcileReplicaGroupCall(ctx context.Context, call *model.GroupCall, now time.Time) {
+	if _, ok := s.store.GetChat(ctx, call.ChatID); !ok {
+		if err := s.store.DeleteFederatedGroupCall(ctx, call.ID); err != nil {
+			log().Warn("stale group call replica could not be deleted", "call", call.ID, "err", err)
+		}
+		return
+	}
+	if now.Sub(call.StartedAt) <= maxGroupCallDuration {
+		return
+	}
+
+	ended, changed, err := s.store.EndActiveGroupCall(ctx, call.ID, "replica_stale", now)
+	if err != nil {
+		log().Warn("stale group call replica could not be ended", "call", call.ID, "err", err)
+		return
+	}
+	if !changed {
+		return
+	}
+	s.broadcastGroupCall(ctx, ended.ChatID, eventGroupCallEnded, groupCallView(ended))
+}
+
 // pruneGroupCallParticipants removes identities that still hold a valid JWT
 // after being removed from the chat. Best-effort: reconcile retries next tick.
 func (s *Service) pruneGroupCallParticipants(ctx context.Context, chat *model.Chat, call *model.GroupCall) {
+	if s.groupCallIsReplica(call) {
+		return
+	}
 	if s.livekit == nil {
 		return
 	}
@@ -282,12 +358,16 @@ func (s *Service) pruneGroupCallParticipants(ctx context.Context, chat *model.Ch
 // rekey owner publishes a new version sealed only to the current members, so a
 // removed member stops receiving envelopes. A no-op when no call is running.
 func (s *Service) groupCallMembershipChanged(ctx context.Context, chatID string) {
-	if s.livekit == nil || s.cfg == nil || !s.cfg.LiveKit.Enabled {
-		return
-	}
-
 	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
 	if !ok {
+		return
+	}
+	// A replica has no local SFU state for the room. The owner's update will
+	// carry the new snapshot; a local broadcast here would only add noise.
+	if s.groupCallIsReplica(call) {
+		return
+	}
+	if s.livekit == nil || s.cfg == nil || !s.cfg.LiveKit.Enabled {
 		return
 	}
 
@@ -303,6 +383,13 @@ func (s *Service) groupCallMembershipChanged(ctx context.Context, chatID string)
 
 	view := groupCallView(call)
 	view.ParticipantCount = len(participants)
+	view.ParticipantIDs = groupCallParticipantIDs(participants, "", true)
 	view.RekeyBy = groupCallRekeyBy(participants, call.StartedBy)
+	if err := s.store.UpdateGroupCallParticipants(ctx, call.ID, view.ParticipantIDs, view.ParticipantCount); err != nil {
+		log().Warn("failed to persist group call participants", "call", call.ID, "err", err)
+	}
+	if err := s.store.SetGroupCallRekeyBy(ctx, call.ID, view.RekeyBy); err != nil {
+		log().Warn("failed to persist group call rekey owner", "call", call.ID, "err", err)
+	}
 	s.broadcastGroupCall(ctx, chatID, eventGroupCallUpdated, view)
 }

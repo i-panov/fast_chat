@@ -161,8 +161,11 @@ func (s *Service) catchupPeer(ctx context.Context, peer string) {
 func (s *Service) applyFederatedDelta(ctx context.Context, peer string, delta *SyncFederatedResponse) bool {
 	applied := true
 
+	// Perf note: applyFederatedChatGroupCall looks up each replica's active
+	// call one by one; batch those lookups into ActiveGroupCallsByChats here
+	// if the chat loop ever becomes hot.
 	for i := range delta.Chats {
-		if !s.ensureRemoteChat(ctx, peer, &delta.Chats[i]) {
+		if !s.ensureRemoteChatAt(ctx, peer, &delta.Chats[i], delta.ServerNow) {
 			applied = false
 		}
 	}
@@ -414,13 +417,25 @@ func (s *Service) applyFederatedMessage(ctx context.Context, peer string, msg *m
 	return true
 }
 
-// ensureRemoteChat creates the chat locally when the peer reports a chat this
+// ensureRemoteChat keeps the old signature for callers that have no page
+// snapshot instant.
+//
+//nolint:unparam // test-compatible wrapper keeps the original three-argument signature.
+func (s *Service) ensureRemoteChat(ctx context.Context, peer string, chat *FederatedChatDTO) bool {
+	return s.ensureRemoteChatAt(ctx, peer, chat, time.Time{})
+}
+
+// ensureRemoteChatAt creates the chat locally when the peer reports a chat this
 // server does not know yet, and keeps the membership of a known chat in sync.
 //
 // The peer is authoritative for the chat: it holds the conversation on both
 // sides. A change of the membership has to reach the local members even when
 // the change itself was made while this server was offline.
-func (s *Service) ensureRemoteChat(ctx context.Context, peer string, chat *FederatedChatDTO) bool {
+//
+// snapshotAt is the owner's ServerNow for this catch-up page. It decides
+// whether an absent active call in the snapshot is allowed to end the local
+// replica.
+func (s *Service) ensureRemoteChatAt(ctx context.Context, peer string, chat *FederatedChatDTO, snapshotAt time.Time) bool {
 	if chat.BotID != "" && !containsMember(chat.Members, chat.BotID) {
 		log().Warn("federated chat has bot outside members", "chatID", chat.ID)
 		return true
@@ -433,31 +448,7 @@ func (s *Service) ensureRemoteChat(ctx context.Context, peer string, chat *Feder
 	}
 	existing, ok := s.store.GetChat(ctx, chat.ID)
 	if ok {
-		if existing.RemoteServer != peer {
-			return true
-		}
-
-		applied := true
-		if chat.BotID != "" && (existing.BotID != chat.BotID || existing.BotEncryptionMode != mode) {
-			if err := s.store.SetChatBot(ctx, existing.ID, chat.BotID, mode); err != nil {
-				log().Warn("federated bot chat metadata could not be restored", "chatID", chat.ID, "err", err)
-				applied = false
-			} else {
-				existing.BotID = chat.BotID
-				existing.BotEncryptionMode = mode
-				s.ensureBotChatReplica(ctx, existing)
-				view := s.EnrichChat(ctx, existing)
-				for _, memberID := range existing.Members {
-					s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: view})
-				}
-			}
-		}
-
-		if !s.syncRemoteChatMembers(ctx, peer, existing, chat) {
-			applied = false
-		}
-
-		return applied
+		return s.updateRemoteChat(ctx, peer, existing, chat, mode, snapshotAt)
 	}
 
 	createdAt := chat.CreatedAt
@@ -481,16 +472,82 @@ func (s *Service) ensureRemoteChat(ctx context.Context, peer string, chat *Feder
 		log().Warn("federated chat could not be created", "peer", peer, "chatID", chat.ID, "err", err)
 		return false
 	}
-	s.ensureBotChatReplica(ctx, remote)
+	// Known limitation: on the create path there is no previous active call to
+	// match, so a snapshot whose starter already left the chat is permanently
+	// skipped. Adopting it would need a test-only seam to fake the prior call.
+	applied := s.applyFederatedChatGroupCallAt(ctx, peer, remote, chat.ActiveGroupCall, snapshotAt)
+	s.announceRemoteChat(ctx, remote)
 
-	// The local members learn about the chat right away, the same way they
-	// learn about a chat the peer created.
-	enriched := s.EnrichChat(ctx, remote)
-	for _, memberID := range remote.Members {
+	return applied
+}
+
+// announceRemoteChat publishes a newly created replica after the chat row is
+// already stored. Call application is reported separately so a failed call
+// replica cannot suppress the chat itself.
+func (s *Service) announceRemoteChat(ctx context.Context, chat *model.Chat) {
+	s.ensureBotChatReplica(ctx, chat)
+
+	enriched := s.EnrichChat(ctx, chat)
+	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatCreated, Data: enriched})
 	}
+}
 
-	return true
+// updateRemoteChat applies a peer delta to a replica this server already
+// knows. A failed membership sync returns false before the call snapshot is
+// validated, so a removed user cannot be accepted against the stale list.
+func (s *Service) updateRemoteChat(
+	ctx context.Context,
+	peer string,
+	existing *model.Chat,
+	chat *FederatedChatDTO,
+	mode string,
+	snapshotAt time.Time,
+) bool {
+
+	if existing.RemoteServer != peer {
+		return true
+	}
+
+	applied := true
+	if chat.BotID != "" && (existing.BotID != chat.BotID || existing.BotEncryptionMode != mode) {
+		if err := s.store.SetChatBot(ctx, existing.ID, chat.BotID, mode); err != nil {
+			log().Warn("federated bot chat metadata could not be restored", "chatID", chat.ID, "err", err)
+			applied = false
+		} else {
+			existing.BotID = chat.BotID
+			existing.BotEncryptionMode = mode
+			s.ensureBotChatReplica(ctx, existing)
+			view := s.EnrichChat(ctx, existing)
+			for _, memberID := range existing.Members {
+				s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: view})
+			}
+		}
+	}
+
+	membersChanged := len(chat.Members) > 0 && !sameMemberSet(existing.Members, chat.Members)
+	if !s.syncRemoteChatMembers(ctx, peer, existing, chat) {
+		return false
+	}
+	if membersChanged {
+		existing = s.chatAfterMemberSync(ctx, existing)
+	}
+	if !s.applyFederatedChatGroupCallAt(ctx, peer, existing, chat.ActiveGroupCall, snapshotAt) {
+		applied = false
+	}
+
+	return applied
+}
+
+// chatAfterMemberSync reloads a chat after its membership was replaced. On a
+// store miss it returns the value passed in, so the caller keeps the previous
+// membership rather than dropping the chat.
+func (s *Service) chatAfterMemberSync(ctx context.Context, chat *model.Chat) *model.Chat {
+	if updated, ok := s.store.GetChat(ctx, chat.ID); ok {
+		return updated
+	}
+
+	return chat
 }
 
 // ensureBotChatReplica restores the local bot lookup when a federated chat

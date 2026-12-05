@@ -19,9 +19,11 @@ import (
 )
 
 var (
-	// ErrGroupCallNotLocal rejects group calls in chats that contain bots or
-	// federated users: v1 only runs fully local groups.
-	ErrGroupCallNotLocal = errors.New("group calls are only available for local groups")
+	// ErrGroupCallBotMember rejects a group call in a chat with a bot: a bot
+	// has no media session and no key path.
+	ErrGroupCallBotMember = errors.New("group calls are not available in chats with bots")
+	// ErrGroupCallNotFederated means the owner cannot serve federated calls.
+	ErrGroupCallNotFederated = errors.New("the chat owner does not support federated group calls")
 	// ErrGroupCallFull is returned when the SFU room already holds the cap.
 	ErrGroupCallFull = errors.New("group call is full")
 	// ErrGroupCallEnded marks a call that can no longer be joined.
@@ -34,6 +36,8 @@ var (
 	ErrGroupCallKeyNotFound = errors.New("group call key not found")
 	// ErrGroupCallSFUUnavailable marks a LiveKit admin failure.
 	ErrGroupCallSFUUnavailable = errors.New("the call server is unavailable")
+	// ErrInvalidGroupCallEvent rejects a malformed federated event.
+	ErrInvalidGroupCallEvent = errors.New("invalid federated group call event")
 )
 
 // groupCallTokenTTL bounds a join token. Rejoining refreshes it; a device that
@@ -95,9 +99,15 @@ func newGroupCallCardID() string {
 	return store.GenerateID()
 }
 
-// groupCallView builds the stored part of the view. Live counters are added by
-// the caller, which is the only layer that can reach the SFU.
+// groupCallView builds the view from the stored row, including the persisted
+// participant snapshot. A caller that can reach the SFU may replace the live
+// counters afterwards; a replica keeps the stored snapshot as authoritative.
 func groupCallView(call *model.GroupCall) GroupCallView {
+	ids := call.ParticipantIDs
+	if ids == nil {
+		ids = []string{}
+	}
+
 	return GroupCallView{
 		ID:               call.ID,
 		ChatID:           call.ChatID,
@@ -107,8 +117,17 @@ func groupCallView(call *model.GroupCall) GroupCallView {
 		StartedAt:        call.StartedAt,
 		EndedAt:          call.EndedAt,
 		EndReason:        call.EndReason,
+		ParticipantCount: len(ids),
 		PeakParticipants: call.PeakParticipants,
+		ParticipantIDs:   ids,
+		RekeyBy:          call.RekeyBy,
 	}
+}
+
+// groupCallIsReplica reports whether the row is a cache of another server's
+// call. Such a row must never touch the local SFU.
+func (s *Service) groupCallIsReplica(call *model.GroupCall) bool {
+	return call.OwnerServer != "" && call.OwnerServer != s.ServerDomain()
 }
 
 // liveKitAdmin is the subset of calls.LiveKitAdmin the service needs. It is
@@ -122,7 +141,8 @@ func (s *Service) SetLiveKitAdmin(admin liveKitAdmin) {
 }
 
 // JoinGroupCall starts the call if the chat has none, then returns a join
-// token. Rejoining an active call is idempotent and refreshes the token.
+// token. Rejoining an active call is idempotent and refreshes the token. A
+// chat owned by another server is proxied to its owner.
 func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (GroupCallJoin, error) {
 	chat, err := s.Chat(ctx, chatID)
 	if err != nil {
@@ -134,25 +154,46 @@ func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (Gro
 	if !IsMember(chat, userID) {
 		return GroupCallJoin{}, ErrNotParticipant
 	}
-	// A device in a direct call must not open a second media session: the
-	// microphone and camera are already in use, and the user would have two
-	// call interfaces. CurrentCall includes a federated shadow, so a callee
-	// whose call is owned by another server is busy here too.
-	if s.calls != nil {
-		if current, ok := s.CurrentCall(ctx, userID); ok && current.State != calls.StateEnded {
-			return GroupCallJoin{}, calls.ErrBusyCaller
+	if chat.RemoteServer != "" && chat.RemoteServer != s.ServerDomain() {
+		if err := s.ensureGroupCallable(ctx, chat); err != nil {
+			return GroupCallJoin{}, err
 		}
+		if err := s.checkGroupCallCallerBusy(ctx, userID, chat.ID); err != nil {
+			return GroupCallJoin{}, err
+		}
+
+		return s.joinFederatedGroupCall(ctx, userID, chat)
 	}
-	if err := s.ensureLocalGroupCall(ctx, chat); err != nil {
+
+	displayName, avatarURL := s.groupCallIdentity(ctx, userID)
+	if s.chatHasRemoteMembers(chat) {
+		avatarURL = ""
+	}
+
+	return s.joinGroupCall(ctx, chat, userID, displayName, avatarURL)
+}
+
+// joinGroupCall runs the owner-side join. displayName and avatarURL come from
+// the local profile for a local member, or from the peer's server for a
+// federated member; a federated group never exposes an avatar URL.
+func (s *Service) joinGroupCall(ctx context.Context, chat *model.Chat, userID, displayName, avatarURL string) (GroupCallJoin, error) {
+	if chat.Type != chatTypeGroup {
+		return GroupCallJoin{}, ErrGroupCallNotGroup
+	}
+	if !IsMember(chat, userID) {
+		return GroupCallJoin{}, ErrNotParticipant
+	}
+	if err := s.ensureGroupCallable(ctx, chat); err != nil {
+		return GroupCallJoin{}, err
+	}
+	if err := s.checkGroupCallCallerBusy(ctx, userID, chat.ID); err != nil {
 		return GroupCallJoin{}, err
 	}
 	if s.livekit == nil || s.cfg == nil || !s.cfg.LiveKit.Enabled {
 		return GroupCallJoin{}, ErrGroupCallUnavailable
 	}
 
-	room := liveKitRoom(chatID)
-
-	_, hadCall := s.store.GetActiveGroupCall(ctx, chatID)
+	room := liveKitRoom(chat.ID)
 
 	adminCtx, cancel := context.WithTimeout(ctx, groupCallAdminTimeout)
 	participants, err := s.groupCallLiveParticipants(adminCtx, chat, room)
@@ -168,7 +209,7 @@ func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (Gro
 		return GroupCallJoin{}, ErrGroupCallFull
 	}
 
-	call, card, err := s.store.CreateGroupCall(ctx, chatID, userID, newGroupCallID(), newGroupCallCardID())
+	call, card, created, err := s.store.CreateGroupCallWithCreated(ctx, chat.ID, userID, displayName, newGroupCallID(), newGroupCallCardID())
 	if err != nil {
 		return GroupCallJoin{}, err
 	}
@@ -176,27 +217,27 @@ func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (Gro
 		return GroupCallJoin{}, ErrGroupCallEnded
 	}
 
-	displayName, avatarURL := s.groupCallIdentity(ctx, userID)
-
 	token, err := newGroupCallToken(s.cfg.LiveKit, userID, room, displayName, avatarURL)
 	if err != nil {
 		return GroupCallJoin{}, err
 	}
 
+	ids := groupCallParticipantIDs(participants, userID, alreadyConnected)
 	view := groupCallView(call)
-	view.ParticipantCount = len(participants)
-	if !alreadyConnected {
-		view.ParticipantCount++
-	}
+	view.ParticipantIDs = ids
+	view.ParticipantCount = len(ids)
 	if view.ParticipantCount > view.PeakParticipants {
 		view.PeakParticipants = view.ParticipantCount
-		if err := s.store.SetGroupCallPeak(ctx, call.ID, view.ParticipantCount); err != nil {
-			log().Warn("failed to update group call peak", "call", call.ID, "err", err)
-		}
 	}
 	view.RekeyBy = groupCallRekeyBy(participants, call.StartedBy)
+	if err := s.store.MergeGroupCallParticipants(ctx, call.ID, ids, view.PeakParticipants); err != nil {
+		log().Warn("failed to merge group call participants", "call", call.ID, "err", err)
+	}
+	if err := s.store.SetGroupCallRekeyBy(ctx, call.ID, view.RekeyBy); err != nil {
+		log().Warn("failed to persist group call rekey owner", "call", call.ID, "err", err)
+	}
 
-	if !hadCall {
+	if created {
 		s.notifyGroupCallStarted(ctx, chat, call, card, &view)
 	}
 
@@ -207,15 +248,62 @@ func (s *Service) JoinGroupCall(ctx context.Context, userID, chatID string) (Gro
 	}, nil
 }
 
-// userInGroupCall tells whether the user is connected to any live SFU room.
-// The database does not track membership: the SFU does. A live call whose
-// room the SFU cannot describe is skipped, so a broken SFU never blocks a
-// direct call that would otherwise work.
-func (s *Service) userInGroupCall(ctx context.Context, userID string) bool {
-	if s.livekit == nil || s.cfg == nil || !s.cfg.LiveKit.Enabled {
-		return false
+// checkGroupCallCallerBusy enforces one media session per user. The current
+// chat is excluded: rejoining it is idempotent and must still refresh the
+// token. Any other live call blocks the caller.
+func (s *Service) checkGroupCallCallerBusy(ctx context.Context, userID, chatID string) error {
+	if s.calls != nil {
+		if current, ok := s.CurrentCall(ctx, userID); ok && current.State != calls.StateEnded {
+			return calls.ErrBusyCaller
+		}
+	}
+	if s.userInGroupCallExcept(ctx, userID, chatID) {
+		return calls.ErrBusyCaller
 	}
 
+	return nil
+}
+
+// chatHasRemoteMembers reports whether the group spans federation. Such a
+// call must not hand a local file URL to remote participants.
+func (s *Service) chatHasRemoteMembers(chat *model.Chat) bool {
+	for _, memberID := range chat.Members {
+		domain := s.remoteServerFromID(memberID)
+		if domain != "" && domain != s.ServerDomain() {
+			return true
+		}
+	}
+
+	return false
+}
+
+// groupCallParticipantIDs returns the snapshot to persist: the live members
+// plus the joining user when the SFU has not reported the new connection yet.
+func groupCallParticipantIDs(participants []calls.LiveKitParticipant, userID string, connected bool) []string {
+	ids := make([]string, 0, len(participants)+1)
+	for _, participant := range participants {
+		ids = append(ids, participant.Identity)
+	}
+	if !connected {
+		ids = append(ids, userID)
+	}
+
+	return ids
+}
+
+// userInGroupCall tells whether the user is connected to any live call. A
+// locally owned call is resolved from the SFU, which is authoritative for its
+// room. A replica is resolved from the participant snapshot the owner stored:
+// this server has no SFU state for that room. A live call whose room the SFU
+// cannot describe is skipped, so a broken SFU never blocks a direct call that
+// would otherwise work.
+func (s *Service) userInGroupCall(ctx context.Context, userID string) bool {
+	return s.userInGroupCallExcept(ctx, userID, "")
+}
+
+// userInGroupCallExcept is userInGroupCall with one chat already resolved by
+// the caller. Skipping it avoids repeating an SFU round trip for that room.
+func (s *Service) userInGroupCallExcept(ctx context.Context, userID, exceptChatID string) bool {
 	callsList, err := s.store.ActiveGroupCalls(ctx)
 	if err != nil {
 		log().Warn("failed to list group calls for the busy check", "err", err)
@@ -223,11 +311,33 @@ func (s *Service) userInGroupCall(ctx context.Context, userID string) bool {
 		return false
 	}
 
+	sfuReady := s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled
+
 	adminCtx, cancel := context.WithTimeout(ctx, groupCallAdminTimeout)
 	defer cancel()
 
 	for callIndex := range callsList {
 		groupCall := &callsList[callIndex]
+		if groupCall.ChatID == exceptChatID {
+			continue
+		}
+
+		// A replica's snapshot may be stale or outlive its chat, so membership
+		// is checked here too: the owner filtered its own members, and this
+		// server may have removed one since.
+		if s.groupCallIsReplica(groupCall) {
+			chat, ok := s.store.GetChat(ctx, groupCall.ChatID)
+			if !ok || !IsMember(chat, userID) {
+				continue
+			}
+			if slices.Contains(groupCall.ParticipantIDs, userID) {
+				return true
+			}
+			continue
+		}
+		if !sfuReady {
+			continue
+		}
 
 		chat, ok := s.store.GetChat(ctx, groupCall.ChatID)
 		if !ok || !IsMember(chat, userID) {
@@ -252,13 +362,12 @@ func (s *Service) userInGroupCall(ctx context.Context, userID string) bool {
 	return false
 }
 
-// ensureLocalGroupCall rejects bots and federated members. Their devices have
-// no envelope key path and their presence would break the local-only scope.
-func (s *Service) ensureLocalGroupCall(ctx context.Context, chat *model.Chat) error {
+// ensureGroupCallable rejects bots; federated members are allowed because the
+// owner issues their token and the card stores their supplied display name.
+func (s *Service) ensureGroupCallable(ctx context.Context, chat *model.Chat) error {
 	for _, memberID := range chat.Members {
-		profile, ok := s.store.GetUserByID(ctx, memberID)
-		if !ok || profile.IsBot || domainOfUserID(memberID) != s.ServerDomain() {
-			return ErrGroupCallNotLocal
+		if profile, ok := s.store.GetUserByID(ctx, memberID); ok && profile.IsBot {
+			return ErrGroupCallBotMember
 		}
 	}
 
@@ -404,6 +513,12 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 		return ErrInvalidGroupCallEnvelopes
 	}
 
+	// A replica has no key store of its own: the owner is authoritative for
+	// the call and for the envelope history.
+	if s.groupCallIsReplica(call) {
+		return s.putFederatedGroupCallKey(ctx, userID, call, version, envelopes)
+	}
+
 	if err := s.store.PutGroupCallKey(ctx, &model.GroupCallKey{
 		CallID:    callID,
 		Version:   version,
@@ -418,6 +533,8 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventGroupCallKey, Data: event})
 	}
+
+	s.federateGroupCallKey(ctx, chat, callID, version, envelopes)
 
 	return nil
 }
@@ -437,6 +554,10 @@ func (s *Service) LatestGroupCallKey(ctx context.Context, userID, callID string)
 	}
 	if !IsMember(chat, userID) {
 		return nil, ErrNotParticipant
+	}
+
+	if s.groupCallIsReplica(call) {
+		return s.getFederatedGroupCallKey(ctx, userID, call)
 	}
 
 	key, ok := s.store.LatestGroupCallKey(ctx, callID)
@@ -465,9 +586,9 @@ func validateGroupCallEnvelopes(envelopes string) error {
 }
 
 // GroupCallForChat returns the active call of a chat for its members. The bool
-// is false when the chat has no call. Live counters come from the SFU; when it
-// is unreachable the stored view is still returned, because the card must
-// render.
+// is false when the chat has no call. A replica's counters come from the stored
+// owner snapshot; a failed owner read is logged and reported as "no call"
+// instead of an HTTP error, so the card still renders.
 func (s *Service) GroupCallForChat(ctx context.Context, userID, chatID string) (*GroupCallView, bool, error) {
 	chat, ok := s.store.GetChat(ctx, chatID)
 	if !ok {
@@ -479,6 +600,18 @@ func (s *Service) GroupCallForChat(ctx context.Context, userID, chatID string) (
 
 	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
 	if !ok {
+		if chat.Type == chatTypeGroup && chat.RemoteServer != "" && chat.RemoteServer != s.ServerDomain() {
+			view, found, err := s.federatedGroupCallForChat(ctx, userID, chat)
+			if err != nil {
+				log().Warn("federated group call read failed", "chatID", chat.ID, "err", err)
+
+				return nil, false, nil
+			}
+			if found {
+				return &view, true, nil
+			}
+		}
+
 		return nil, false, nil
 	}
 
@@ -509,6 +642,9 @@ func (s *Service) GroupCallByID(ctx context.Context, userID, callID string) (*Gr
 
 func (s *Service) groupCallViewWithLive(ctx context.Context, call *model.GroupCall) GroupCallView {
 	view := groupCallView(call)
+	if s.groupCallIsReplica(call) {
+		return view
+	}
 	if s.livekit == nil || s.cfg == nil || !s.cfg.LiveKit.Enabled {
 		return view
 	}
@@ -530,8 +666,9 @@ func (s *Service) groupCallViewWithLive(ctx context.Context, call *model.GroupCa
 }
 
 // attachGroupCallViews embeds the stored call into group-call cards, so a
-// timeline does not fetch each card separately. Live counters stay at zero:
-// the chat-level active call and the SSE events carry them.
+// timeline does not fetch each card separately. A locally owned active call
+// also fetches live counters; a replica renders its stored snapshot, because
+// this server does not own that room's SFU.
 func (s *Service) attachGroupCallViews(ctx context.Context, messages []model.Message) {
 	ids := make([]string, 0, len(messages))
 	for i := range messages {
@@ -558,7 +695,7 @@ func (s *Service) attachGroupCallViews(ctx context.Context, messages []model.Mes
 			continue
 		}
 		view := groupCallView(call)
-		if call.Status == model.GroupCallStatusActive {
+		if call.Status == model.GroupCallStatusActive && !s.groupCallIsReplica(call) {
 			// The card shows the live count on a page load too; an ended card
 			// keeps its stored peak/duration.
 			view = s.groupCallViewWithLive(ctx, call)

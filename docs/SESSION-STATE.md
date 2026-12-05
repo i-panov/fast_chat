@@ -3,10 +3,85 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-04 (унификация звонков 1-1 и групповых).
-- База: `master` @ `e96cdad` (сессии 7 дней; до этого — групповые звонки и deploy-инструкция).
+- Обновлено: 2026-12-05 (федеративные групповые звонки).
+- База: `master` @ `e9dbc36` (Hermes approvals; поверх — федеративные групповые звонки).
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
+
+## Текущая сессия: федеративные групповые звонки
+
+Цель: разрешить групповой E2EE-звонок в чате, часть участников которого живёт на
+других серверах, не отдавая медиа и ключи чужому серверу.
+
+Решения:
+
+- **Owner-hosted.** Комнату LiveKit, JWT и историю конвертов ключа держит сервер,
+  который владеет групповым чатом (`Chat.RemoteServer == ""`). Сервер участника
+  SFU не запускает и токен не минтит: он проверяет busy и проксирует join/read к
+  владельцу, а своим клиентам раздаёт события и версии ключа.
+- **DB-реплика.** На сервере участника звонок — строка `group_calls` с
+  `OwnerServer` и сохранённым снимком `ParticipantIDs`. Она переживает рестарт,
+  приходит из catch-up (`FederatedChatDTO.activeGroupCall`, только для
+  owned-групп) и лениво дочитывается у владельца при первом открытии чата.
+  Чтение, webhook, reconcile, `CloseRoom`, `RemoveParticipant` и admin-delete для
+  реплики не трогают локальный SFU; отсутствие звонка в catch-up и
+  четырёхчасовой предел дают `replica_stale`.
+- **Protocol v3.** `CurrentProtocolVersion = 3`; v2-пир получает
+  `ErrNoCommonProtocol`, клиент — `group-call-not-federated`. Новые маршруты:
+  `POST /api/federated/groups/{chatId}/call/join`,
+  `GET .../call?userId=`, `POST .../call/events`,
+  `POST /api/federated/group-calls/{callId}/key-event`,
+  `GET|PUT /api/federated/group-calls/{callId}/key`.
+- **Ключи через прокси.** Реплика не хранит ключи: `PutGroupCallKey` идёт
+  `PUT .../key` владельцу, `LatestGroupCallKey` — `GET .../key`; принятую версию
+  владелец рассылает репликам `key-event`, те — локальным участникам как
+  `group_call_key`.
+- **Busy по снимку.** `userInGroupCall` для owned-звонка спрашивает SFU, для
+  реплики читает `ParticipantIDs` и проверяет членство; `JoinGroupCall`
+  исключает текущий чат. Прямой и групповой звонок по-прежнему
+  взаимоисключающие, с точностью до события или 30-секундного catch-up.
+- **События.** `started` (с карточкой и `startedByName`) и `ended` идут
+  durable-outbox на каждый сервер с участником; `updated` — эфемерно (таймаут
+  5 с, семафор 8), потеря исправляется webhook/catch-up. `started` старше двух
+  минут рассылается как `group_call_updated`, а не как новое уведомление.
+- **Ошибки и UI.** `group-call-not-local` заменён на `group-call-has-bot` и
+  `group-call-not-federated`; добавлены `not-participant`,
+  `group-call-key-not-found`, `invalid-group-call-event`. Клиент считает
+  доступность по `hostedRemotely` или `livekitEnabled`, бот блокирует кнопку;
+  удалённому стартеру имя берётся из события, аватар не проксируется (инициалы).
+
+Изменённые области:
+
+- backend: `backend/federation/federation.go`, `backend/model/group_calls.go`,
+  `backend/store/group_calls.go`, `backend/service/group_calls.go`,
+  `backend/service/group_calls_webhook.go`, `backend/service/federation.go`,
+  `backend/service/federation_catchup.go`, `backend/service/sync.go`,
+  `backend/service/chat.go`, `backend/service/admin.go`,
+  `backend/transport/errors.go`, новые `backend/service/group_calls_federated.go`
+  и `backend/transport/federated_group_calls.go`; тесты — `*_test.go` рядом.
+- frontend: `src/types/api.ts`, `src/calls/groupCallAvailability.ts`,
+  `src/calls/callUi.ts`, `src/calls/groupCallSession.ts`,
+  `src/hooks/useSseEvents.ts`, `src/pages/ChatPage.tsx`,
+  `src/components/call/CallSurfaces.tsx`, `src/locales/{ru,en}.json`,
+  `e2e/group-calls.e2e.ts`.
+- docs: `docs/wiki/wiki/pages/mod-group-calls.md`,
+  `api-federation-protocol.md`, `flow-call-setup.md`, `mod-call-registry.md`,
+  `overview.md`; `README.md` и `README.ru.md` (заметка о деплое).
+
+Проверки: `make lint` — 0 ошибок (40 задокументированных warnings
+`react-hooks/set-state-in-effect`); `make test` — backend `go test -race ./...`
+все пакеты ok, frontend 1175 тестов, TS SDK 14, Python SDK 21, Hermes 7;
+`make frontend:e2e` — 15 passed; `cd frontend && npx tsc --noEmit` — 0.
+Opt-in group e2e с LiveKit не запускался — см. `[manual]` ниже.
+
+Осталось `[manual]`: поднять два федеративных сервера и включить LiveKit только
+у владельца; начать звонок из группы A пользователем сервера B, проверить видео,
+звук и E2EE badge у обоих; закрыть вкладку A — badge у B обновляется, комната
+завершается; перезапустить B во время звонка — плашка восстанавливается за
+catch-up (≤ 30 с); busy: участник федеративной группы получает отказ на прямой
+звонок; сервер без LiveKit входит в чужой звонок, а старт локальной группы без
+LiveKit даёт `livekitDown`; opt-in group e2e с LiveKit
+(`e2e/group-calls.compose.yml`). Коммит и пуш — по команде пользователя.
 
 ## Текущая сессия: inline-кнопки и exec approvals Hermes
 

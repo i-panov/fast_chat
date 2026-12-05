@@ -194,11 +194,13 @@ Federation is the reason the identity includes a domain. A client always talks t
 
 Two servers can serve one conversation without either client trusting the other server.
 
+Federated group calls are hosted by the server that owns the chat. That server needs LiveKit enabled with a public WSS URL; member servers do not need their own LiveKit, but both sides must speak federation protocol v3.
+
 ## Status and roadmap
 
 Fast Chat is **pre-1.0**. The core is in production on a self-hosted instance, but APIs, storage details and the federation protocol may still change.
 
-Next: public English documentation, release packaging, and a stable federation compatibility policy. Longer term: native mobile apps, federated group calls, screen sharing/recording, channels and load testing.
+Next: public English documentation, release packaging, and a stable federation compatibility policy. Longer term: native mobile apps, screen sharing/recording, channels and load testing.
 
 ## Contributing
 
