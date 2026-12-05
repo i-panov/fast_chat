@@ -187,6 +187,7 @@ coverage\:frontend:
 	cd frontend && npx vitest run --coverage
 
 build\:frontend:
+	cd sdk/typescript && npm ci
 	cd frontend && npm ci && npm run build
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)

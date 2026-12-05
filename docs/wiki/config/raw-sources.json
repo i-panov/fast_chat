@@ -98,5 +98,6 @@
   "session-state-2026-12-04.md": "docs/SESSION-STATE.md",
   "frontend-useSessionRefresh-2026-12-03.ts": "frontend/src/hooks/useSessionRefresh.ts",
   "Makefile-2026-12-03.mk": "Makefile",
+  "Makefile-2026-12-05.mk": "Makefile",
   "deslop-allow-2026-12-03.txt": ".deslop-please.allow"
 }
