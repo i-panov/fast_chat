@@ -3,9 +3,9 @@ title: Frontend (React SPA)
 category: Modules
 summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очередью, IndexedDB на аккаунт, локализация ru/en, клиентская расшифровка и поиск.
 tags: [module, frontend, react, pwa, indexeddb]
-sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx]
+sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx]
 created: 2026-11-30
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # Frontend (React SPA)
@@ -70,6 +70,9 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
   `chat_*` не затирает `unreadCount`/`pinnedAt`.[^20]
 - **Пересылка:** текст и вложения расшифровываются на клиенте и заново шифруются
   для целевого чата.[^10]
+- **Восстановление ключей:** окно `RecoveryModal` на мобильном открывается
+  `fullScreen` с кнопками в колонке, на десктопе — компактной модалкой, где
+  кнопки переносятся на новую строку вместо обрезки подписей.[^26]
 - **Inline-кнопки ботов:** `url` и `callback_data` рисуются одинаковыми кнопками,
   а не ссылкой и кнопкой. Пока callback не завершился, вся клавиатура disabled;
   технического toast «Callback sent» нет — ответ бота приходит отдельным
@@ -124,3 +127,4 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 
 [^24]: raw/frontend-useSessionRefresh-2026-12-03.ts L1-50 — `refreshDue` и `useSessionRefresh`: окно 3 дня, проверка при монтировании, `visibilitychange` и `focus`; ошибки refresh не удаляют токен.
 [^25]: raw/frontend-inline-keyboard-2026-12-04.tsx §InlineKeyboard L41-89 — `aria-busy`, `component="a"` для URL с `href=undefined` во время busy, `disabled` на всей клавиатуре и `loading` только на нажатой кнопке; общего `callbackSent`-toast в компоненте нет.
+[^26]: raw/frontend-recovery-modal-2026-12-05.tsx §RecoveryModal L239-274 — `Flex` с `direction={isMobile ? "column-reverse" : "row"}`, `wrap="wrap"`, `fullWidth={isMobile}` и три recovery-действия.

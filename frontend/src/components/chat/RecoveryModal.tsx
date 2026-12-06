@@ -1,6 +1,7 @@
 import {
 	Alert,
 	Button,
+	Flex,
 	Modal,
 	PasswordInput,
 	Stack,
@@ -235,13 +236,11 @@ export function RecoveryModal({ activeToken }: Props) {
 					</Button>
 				)}
 
-				<div
-					style={{
-						display: "flex",
-						flexDirection: isMobile ? "column-reverse" : "row",
-						justifyContent: "flex-end",
-						gap: "8px",
-					}}
+				<Flex
+					direction={isMobile ? "column-reverse" : "row"}
+					wrap="wrap"
+					justify="flex-end"
+					gap="xs"
 				>
 					<Button
 						variant="subtle"
@@ -272,7 +271,7 @@ export function RecoveryModal({ activeToken }: Props) {
 					>
 						{t("backup.recoveryRecover")}
 					</Button>
-				</div>
+				</Flex>
 			</Stack>
 		</Modal>
 	);
