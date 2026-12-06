@@ -8,10 +8,13 @@ One node only. No Redis, no multi-node routing in v1.
 
 ## Version
 
-The image tag is pinned in `.env`:
+The image tag is pinned in `docker-compose.yml`; override the `image:` line in
+`docker-compose.override.yml` when bumping it:
 
-```sh
-LIVEKIT_VERSION=v1.13.11
+```yaml
+services:
+  livekit:
+    image: livekit/livekit-server:v1.13.11
 ```
 
 `v1.13.11` is the release Gate 0 (the E2EE key-rotation spike) ran against.
@@ -23,7 +26,7 @@ Bump it deliberately and re-run the opt-in group-call suite:
 ## Starting
 
 The SFU is behind the `livekit` compose profile, so a plain
-`docker compose up` does not start it (an empty `LIVEKIT_API_SECRET` would fail
+`docker compose up` does not start it (missing `LIVEKIT_KEYS` would fail
 anyway). Start it explicitly:
 
 ```sh
@@ -58,19 +61,23 @@ LiveKit bind the same ports on the host; keep the firewall rules identical.
 
 `config.yaml` is mounted read-only into the container and is the source of
 truth for the SFU: ports, room timeouts, the participant cap and the webhook.
-It contains no secrets. The key pair is injected as `LIVEKIT_KEYS` from `.env`:
+It contains no secrets. The key pair is injected as `LIVEKIT_KEYS` from the
+local `docker-compose.override.yml`:
 
-```sh
-LIVEKIT_API_KEY=fastchat
-LIVEKIT_API_SECRET=<long-random-secret>
+```yaml
+services:
+  livekit:
+    environment:
+      LIVEKIT_KEYS: "fastchat: <long-random-secret>"
 ```
 
-`LIVEKIT_API_KEY` is the public key *name*, not the secret. It must match
-`webhook.api_key` in `config.yaml` ("fastchat" by default), because that is the
-key name LiveKit uses to sign webhook requests. If you rename it in `.env`,
-change `webhook.api_key` too. `LIVEKIT_API_SECRET` is the secret itself and
-never lands in a committed file. Generate it with `openssl rand -hex 32`: LiveKit
-parses `LIVEKIT_KEYS` as YAML, so the value must not contain spaces, `#` or `: `.
+The part before the colon in `LIVEKIT_KEYS` is the public key *name*, not the
+secret. It must match `webhook.api_key` in `config.yaml` and `livekit.api_key`
+in the Fast Chat config ("fastchat" by default), because that is the key name
+LiveKit uses to sign webhook requests. Renaming it means updating all three
+places. The secret itself never lands in a committed file. Generate it with
+`openssl rand -hex 32`: LiveKit parses `LIVEKIT_KEYS` as YAML, so the value must
+not contain spaces, `#` or `: `.
 
 Both room timeouts are integers, in seconds: a value like `60s` fails to parse.
 `room.empty_timeout` covers the case where nobody ever joins; the post-leave
@@ -99,9 +106,8 @@ livekit:
     api_secret: ""   # set by FASTCHAT_LIVEKIT_API_SECRET or _FILE
 ```
 
-In Docker, `docker-compose.yml` passes `LIVEKIT_URL`, `LIVEKIT_API_KEY` and
-`LIVEKIT_API_SECRET` from `.env` as `FASTCHAT_LIVEKIT_*`; those override the
-YAML fields. On bare metal the same variables can come from the systemd
+In Docker, `docker-compose.override.yml` sets `FASTCHAT_LIVEKIT_*` for the
+backend and `LIVEKIT_KEYS` for the SFU; those override the YAML fields. On bare metal the same variables can come from the systemd
 environment file. `FASTCHAT_LIVEKIT_API_SECRET_FILE` reads the secret from a
 file instead of the plain variable and wins when both are set. The same rule
 applies to `FASTCHAT_SMTP_PASSWORD_FILE` and `FASTCHAT_TURN_SECRET_FILE`.

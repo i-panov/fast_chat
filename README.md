@@ -107,20 +107,23 @@ and verification) is in [`docs/DEPLOY.ru.md`](docs/DEPLOY.ru.md) (Russian).
 
 ```bash
 cp config/docker.prod.yaml.example config/docker.prod.yaml  # set server.public_domain, SMTP and allowed_emails
-cp .env.example .env                                        # fill in FASTCHAT_SMTP_PASSWORD
+cp docker-compose.override.example.yml docker-compose.override.yml
+chmod 600 docker-compose.override.yml config/docker.prod.yaml
 mkdir -p data
+sudo chown 1000:1000 config/docker.prod.yaml data
 docker compose up -d --build
 ```
 
-The container listens on `127.0.0.1:8080`, keeps state in `./data`, and reads the configuration from `./config/docker.prod.yaml`; the Docker example already points the database, uploads and keys at `/data`. It runs as UID 1000, so `./data` must be writable by that user (`chown 1000:1000 data` if needed). Put a TLS reverse proxy in front of it; the image's default config is `config/docker.yaml`, which is only a starting point. If you mount an existing `prod.yaml`, update `server.trusted_proxies` for the Docker network; the bundled `config/docker.yaml` trusts the default bridge (`172.16.0.0/12`). Back up `./data` with `sqlite3 .backup` (or stop the container) instead of copying a live WAL database. Published multi-arch images live at `ghcr.io/i-panov/fast_chat`.
+The container listens on `127.0.0.1:8080`, keeps state in `./data`, and reads the configuration from `./config/docker.prod.yaml`; the Docker example already points the database, uploads and keys at `/data`. It runs as UID 1000, so `./data` must be writable and `./config/docker.prod.yaml` readable by that user (`chown 1000:1000 config/docker.prod.yaml data` if needed). Put a TLS reverse proxy in front of it; the image's default config is `config/docker.yaml`, which is only a starting point. If you mount an existing `prod.yaml`, update `server.trusted_proxies` for the Docker network; the bundled `config/docker.yaml` trusts the default bridge (`172.16.0.0/12`). Back up `./data` with `sqlite3 .backup` (or stop the container) instead of copying a live WAL database. Published multi-arch images live at `ghcr.io/i-panov/fast_chat`.
 
-For calls behind a symmetric NAT, start the optional coturn from [`deploy/coturn`](deploy/coturn/README.md) and configure `ice.turn` with the same secret as `FASTCHAT_TURN_SECRET`.
+For calls behind a symmetric NAT, start the optional coturn from [`deploy/coturn`](deploy/coturn/README.md) and put the same secret into `ice.turn[].secret`.
 
 Group calls need the optional LiveKit SFU. The compose service sits behind the
 `livekit` profile, so the default stack does not start it:
 
 ```bash
-# .env: LIVEKIT_API_KEY, LIVEKIT_API_SECRET (32+ random hex chars), LIVEKIT_URL=wss://livekit.example.com
+# docker-compose.override.yml: FASTCHAT_LIVEKIT_URL, FASTCHAT_LIVEKIT_API_KEY,
+# FASTCHAT_LIVEKIT_API_SECRET and LIVEKIT_KEYS (32+ random hex chars).
 docker compose --profile livekit up -d
 ```
 

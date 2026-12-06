@@ -108,5 +108,17 @@
   "frontend-useSessionRefresh-2026-12-03.ts": "frontend/src/hooks/useSessionRefresh.ts",
   "Makefile-2026-12-03.mk": "Makefile",
   "Makefile-2026-12-05.mk": "Makefile",
-  "deslop-allow-2026-12-03.txt": ".deslop-please.allow"
+  "deslop-allow-2026-12-03.txt": ".deslop-please.allow",
+  "docker-compose-2026-12-06.yml": "docker-compose.yml",
+  "docker-compose-override-example-2026-12-06.yml": "docker-compose.override.example.yml",
+  "coturn-compose-2026-12-06.yml": "deploy/coturn/docker-compose.yml",
+  "coturn-entrypoint-2026-12-06.sh": "deploy/coturn/entrypoint.sh",
+  "coturn-readme-2026-12-06.md": "deploy/coturn/README.md",
+  "coturn-override-example-2026-12-06.yml": "deploy/coturn/docker-compose.override.example.yml",
+  "deploy-ru-2026-12-06.md": "docs/DEPLOY.ru.md",
+  "docker-prod-yaml-example-2026-12-06.yaml": "config/docker.prod.yaml.example",
+  "livekit-readme-2026-12-06.md": "deploy/livekit/README.md",
+  "baremetal-caddyfile-2026-12-06": "deploy/baremetal/Caddyfile",
+  "session-state-2026-12-06b.md": "docs/SESSION-STATE.md",
+  "livekit-config-2026-12-06.yaml": "deploy/livekit/config.yaml"
 }

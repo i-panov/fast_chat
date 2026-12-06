@@ -29,6 +29,10 @@ data
 
 # Secrets and local overrides
 .env
+docker-compose.override.yml
+docker-compose.override.yaml
+compose.override.yml
+compose.override.yaml
 config/prod.yaml
 config/docker.prod.yaml
 config/*.bak-*

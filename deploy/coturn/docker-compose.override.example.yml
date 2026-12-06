@@ -1,0 +1,24 @@
+# Local coturn settings.
+#
+#   cp docker-compose.override.example.yml docker-compose.override.yml
+#   chmod 600 docker-compose.override.yml
+#
+# Compose loads docker-compose.override.yml automatically. Never commit it:
+# it contains the TURN REST secret. Use the same value in ice.turn[].secret
+# in the Fast Chat config (or FASTCHAT_TURN_SECRET).
+services:
+  coturn:
+    environment:
+      TURN_SECRET: "replace-with-openssl-rand-hex-32"
+      # Public address clients see, without a /private suffix.
+      TURN_EXTERNAL_IP: "203.0.113.10"
+      # A host interface address; on a NAT host this is the private LAN IP.
+      TURN_RELAY_IP: "192.168.1.10"
+      # Optional; defaults to TURN_RELAY_IP.
+      # TURN_LISTEN_IP: "192.168.1.10"
+      # Optional abuse limits; the defaults below come from entrypoint.sh.
+      # TURN_USER_QUOTA: "8"
+      # TURN_TOTAL_QUOTA: "40"
+      # TURN_MAX_BPS: "1000000"
+      # TURN_STALE_NONCE: "600"
+      # TURN_BPS_CAPACITY: ""

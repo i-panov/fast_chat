@@ -1,0 +1,28 @@
+# Local deployment settings for docker-compose.yml.
+#
+#   cp docker-compose.override.example.yml docker-compose.override.yml
+#   chmod 600 docker-compose.override.yml
+#
+# Compose loads docker-compose.override.yml automatically. Never commit it:
+# it contains the LiveKit secret. The SMTP and TURN secrets belong in the
+# mounted config/docker.prod.yaml; the LiveKit URL and key name do too.
+services:
+  fastchat:
+    # Publish on 8080 by default. To use another port, uncomment this block
+    # (requires Docker Compose >= 2.24.4 for the !override tag):
+    # ports: !override
+    #   - "127.0.0.1:8085:8080"
+    # Optional environment overrides. Uncomment the secret together with
+    # LIVEKIT_KEYS below and use the same value; leave both commented until
+    # the SFU is configured, so the backend fails closed instead of using a
+    # placeholder secret.
+    # environment:
+    #   FASTCHAT_LIVEKIT_API_SECRET: "<LIVEKIT_API_SECRET>"
+    #   TZ: Europe/Moscow
+
+  livekit:
+    # Uncomment and replace with the same secret as above. LiveKit parses
+    # this value as YAML, so the secret must not contain spaces, "#" or ": ".
+    # Generate it with: openssl rand -hex 32
+    # environment:
+    #   LIVEKIT_KEYS: "fastchat: <LIVEKIT_API_SECRET>"

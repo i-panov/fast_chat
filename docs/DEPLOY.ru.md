@@ -66,6 +66,10 @@
 - если роутер не умеет диапазоны, сузь `min-port`/`max-port` в
   `deploy/coturn/turnserver.conf` и перечисли порты вручную.
 
+Смена опубликованного порта в `docker-compose.override.yml` через
+`ports: !override` требует Docker Compose **2.24.4+**. В остальном достаточно
+Compose v2.
+
 Docker публикует порты через свой NAT и обходит `ufw`. Если используешь ufw,
 разрешай published-порты через `DOCKER-USER` или `ufw-docker`; у coturn
 `network_mode: host`, поэтому его порты подчиняются обычному firewall хоста.
@@ -76,8 +80,11 @@ Docker публикует порты через свой NAT и обходит `
 git clone https://github.com/i-panov/fast_chat.git
 cd fast_chat
 
-cp .env.example .env
+cp docker-compose.override.example.yml docker-compose.override.yml
 cp config/docker.prod.yaml.example config/docker.prod.yaml
+chmod 600 docker-compose.override.yml config/docker.prod.yaml
+# Контейнер работает под UID 1000 и должен читать смонтированный конфиг.
+sudo chown 1000:1000 config/docker.prod.yaml
 mkdir -p data
 sudo chown 1000:1000 data
 ```
@@ -86,30 +93,29 @@ sudo chown 1000:1000 data
 
 ```sh
 openssl rand -hex 32   # LIVEKIT_API_SECRET
-openssl rand -hex 32   # FASTCHAT_TURN_SECRET / TURN_SECRET
+openssl rand -hex 32   # TURN_SECRET
 ```
 
-Заполни `.env`:
+Заполни `config/docker.prod.yaml`:
 
-```sh
-FASTCHAT_SMTP_PASSWORD=<пароль SMTP>
-FASTCHAT_TURN_SECRET=<hex-секрет>
-TZ=Europe/Moscow
+- `email.smtp.password` — пароль SMTP;
+- `ice.turn[].secret` — TURN-секрет;
+- `livekit.url`, `livekit.api_key` — публичный URL и имя ключа.
 
-LIVEKIT_VERSION=v1.13.11
-LIVEKIT_API_KEY=fastchat
-LIVEKIT_API_SECRET=<hex-секрет>
-LIVEKIT_URL=wss://livekit.example.com
-```
+Заполни `docker-compose.override.yml`:
+
+- `FASTCHAT_LIVEKIT_API_SECRET` и `LIVEKIT_KEYS` — один и тот же секрет;
+- порт публикации, память и `TZ`, если отличаются от дефолтов.
+
+`livekit.url` и имя ключа живут в `config/docker.prod.yaml`; override задаёт
+только секрет. Так у URL и ключа один источник истины и нет противоречия
+между YAML и env.
 
 `LIVEKIT_API_SECRET` не должен содержать пробелы, `#` и `: ` — LiveKit парсит
 `LIVEKIT_KEYS` как YAML. `TURN_SECRET` должен быть только из букв и цифр.
 
-Сразу закрой `.env`:
-
-```sh
-chmod 600 .env
-```
+Локальные `docker-compose.override.yml` и `config/docker.prod.yaml` уже с
+правами `600`; в git они не попадают.
 
 ## 4. Конфиг Fast Chat
 
@@ -131,13 +137,13 @@ ice:
         - urls:
               - "turn:turn.example.com:3480?transport=udp"
               - "turn:turn.example.com:3480?transport=tcp"
-          secret: ""       # подставится из FASTCHAT_TURN_SECRET
+          secret: ""       # заполни тем же секретом, что TURN_SECRET в override
 
 livekit:
     enabled: true
     url: "wss://livekit.example.com"
-    api_key: ""            # подставится из FASTCHAT_LIVEKIT_API_KEY
-    api_secret: ""         # подставится из FASTCHAT_LIVEKIT_API_SECRET
+    api_key: ""            # FASTCHAT_LIVEKIT_API_KEY из override
+    api_secret: ""         # FASTCHAT_LIVEKIT_API_SECRET из override
     max_participants: 16
 
 email:
@@ -164,23 +170,34 @@ Caddy в отдельной Docker-сети, укажи её подсеть.
 
 ```sh
 cd deploy/coturn
-cp .env.example .env
-chmod 600 .env
+cp docker-compose.override.example.yml docker-compose.override.yml
+chmod 600 docker-compose.override.yml
 ```
 
-Заполни `.env`:
+Заполни `docker-compose.override.yml`:
 
-```sh
-TURN_SECRET=<тот же hex-секрет, что FASTCHAT_TURN_SECRET>
-TURN_EXTERNAL_IP=<публичный IPv4>
-TURN_RELAY_IP=<LAN-адрес хоста>
-# TURN_LISTEN_IP=<адрес, на котором слушать; по умолчанию TURN_RELAY_IP>
+```yaml
+services:
+  coturn:
+    environment:
+      TURN_SECRET: "<тот же hex-секрет, что ice.turn[].secret>"
+      TURN_EXTERNAL_IP: "<публичный IPv4>"
+      TURN_RELAY_IP: "<LAN-адрес хоста>"
+      # TURN_LISTEN_IP: "<адрес; по умолчанию TURN_RELAY_IP>"
+      # TURN_USER_QUOTA: "8"
+      # TURN_TOTAL_QUOTA: "40"
+      # TURN_MAX_BPS: "1000000"
+      # TURN_STALE_NONCE: "600"
 ```
 
 - `TURN_EXTERNAL_IP` — только публичный адрес, без `/private`.
 - `TURN_RELAY_IP` — адрес интерфейса хоста; за NAT это LAN-адрес. Нужен
   статический адрес или DHCP reservation.
 - `TURN_LISTEN_IP` нужен, если у хоста несколько интерфейсов.
+
+Квоты (`user-quota=8`, `total-quota=40`, `max-bps=1000000`, `stale-nonce=600`)
+заданы в `entrypoint.sh` как дефолты. Переопределяй их в override-файле, не
+редактируя общий `turnserver.conf`.
 
 Запуск:
 
@@ -214,9 +231,9 @@ docker compose ps
 docker compose logs -f livekit
 ```
 
-Без `LIVEKIT_API_SECRET` контейнер упадёт с `ErrKeysNotSet` — это ожидаемо.
-`LIVEKIT_API_KEY` должен совпадать с `webhook.api_key` в
-`deploy/livekit/config.yaml` (по умолчанию `fastchat`).
+Без `LIVEKIT_KEYS` в `docker-compose.override.yml` контейнер упадёт с
+`ErrKeysNotSet` — это ожидаемо. Имя ключа в `LIVEKIT_KEYS` должно совпадать с
+`webhook.api_key` в `deploy/livekit/config.yaml` (по умолчанию `fastchat`).
 
 ## 7. Caddy
 
@@ -225,12 +242,21 @@ Caddy ставится на хост и слушает 443. Пример `/etc/c
 ```caddyfile
 chat.example.com {
 	encode zstd gzip
+	header {
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=(self)"
+	}
 	reverse_proxy 127.0.0.1:8080 {
 		flush_interval -1
 	}
 }
 
 livekit.example.com {
+	header {
+		Strict-Transport-Security "max-age=15552000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=(self)"
+	}
 	reverse_proxy 127.0.0.1:7880
 }
 ```
@@ -310,13 +336,45 @@ docker compose --profile livekit up -d
 ```sh
 sqlite3 data/fastchat.db ".backup 'data/fastchat-backup.db'"
 tar czf fastchat-backup.tgz \
-    data .env config/docker.prod.yaml \
-    deploy/coturn/.env deploy/coturn/certs \
+    data config/docker.prod.yaml \
+    docker-compose.override.yml \
+    deploy/coturn/docker-compose.override.yml deploy/coturn/certs \
     deploy/livekit/config.yaml
 ```
 
 Не копируй живой SQLite-файл с WAL: используй `.backup` или останови контейнер.
 Секреты и `data/` в git не добавляй.
+
+### Если прежний деплой использовал `.env`
+
+Compose больше не читает секреты из `.env`; после `git pull` старые значения
+не попадут в контейнеры. Перенеси их один раз:
+
+1. Создай override-файлы по примерам:
+   ```sh
+   cp docker-compose.override.example.yml docker-compose.override.yml
+   cp deploy/coturn/docker-compose.override.example.yml \
+      deploy/coturn/docker-compose.override.yml
+   chmod 600 docker-compose.override.yml deploy/coturn/docker-compose.override.yml
+   ```
+2. Перенеси `FASTCHAT_SMTP_PASSWORD` в `email.smtp.password` и
+   `FASTCHAT_TURN_SECRET` в `ice.turn[].secret` в `config/docker.prod.yaml`.
+3. Перенеси `LIVEKIT_URL` и `LIVEKIT_API_KEY` в `livekit.url`/`livekit.api_key`,
+   а `LIVEKIT_API_SECRET` — в `FASTCHAT_LIVEKIT_API_SECRET` и `LIVEKIT_KEYS`.
+   Если `TZ` отличался от `Europe/Moscow`, задай его в `environment` override.
+4. Перенеси `TURN_SECRET`, `TURN_EXTERNAL_IP`, `TURN_RELAY_IP` и
+   `TURN_LISTEN_IP` из `deploy/coturn/.env` в coturn override.
+5. Пересоздай стеки:
+   ```sh
+   docker compose up -d --force-recreate fastchat
+   docker compose --profile livekit up -d --force-recreate
+   (cd deploy/coturn && docker compose up -d --force-recreate)
+   ```
+6. Убедись, что SMTP-код приходит, `/api/ice` выдаёт TURN-credentials, а
+   групповой звонок подключается; после этого старый `.env` можно удалить.
+
+coturn без `TURN_SECRET` падает сразу с понятной ошибкой, а SMTP/TURN без
+миграции ломаются тихо — поэтому шаг 2 нельзя пропускать.
 
 ## 11. Если что-то не работает
 
@@ -335,8 +393,9 @@ tar czf fastchat-backup.tgz \
 ходить на публичный IP через NAT — используй split-DNS на внутренний адрес.
 
 **1-1 звонок не соединяется.**
-Сначала проверь coturn: секрет в `deploy/coturn/.env` должен совпадать с
-`FASTCHAT_TURN_SECRET`; открыты `3480/UDP`, `3480/TCP` и `49300–49340/UDP`;
+Сначала проверь coturn: секрет в `deploy/coturn/docker-compose.override.yml`
+должен совпадать с `ice.turn[].secret`; открыты `3480/UDP`, `3480/TCP` и
+`49300–49340/UDP`;
 `TURN_EXTERNAL_IP` — публичный, `TURN_RELAY_IP` — адрес хоста. Посмотри
 `docker compose logs coturn` и ответ `/api/ice`.
 
@@ -363,11 +422,12 @@ LiveKit TURN на 443 — это отдельное включение.
 - [ ] `443/TCP`, `7881/TCP`, `7882–7885/UDP`, `3480/UDP+TCP`,
       `49300–49340/UDP` проброшены.
 - [ ] `7880` и `8080` не доступны снаружи.
-- [ ] `.env` и `deploy/coturn/.env` с правами `600`.
+- [ ] `docker-compose.override.yml` и
+      `deploy/coturn/docker-compose.override.yml` с правами `600`.
 - [ ] `data/` принадлежит UID 1000.
-- [ ] `livekit.enabled: true`, `LIVEKIT_URL=wss://...`.
+- [ ] `livekit.enabled: true`, `FASTCHAT_LIVEKIT_URL=wss://...`.
 - [ ] `ice.turn` указывает на `turn.example.com:3480`, секрет совпадает.
 - [ ] Caddy выдал сертификаты, SSE и WebSocket работают.
 - [ ] 1-1 звонок проверен в двух разных сетях.
 - [ ] Групповой звонок проверен на 2–3 аккаунтах, badge `E2EE` виден.
-- [ ] Бэкап `data/`, `.env` и конфигов снят.
+- [ ] Бэкап `data/`, `config/docker.prod.yaml` и override-файлов снят.

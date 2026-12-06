@@ -3,9 +3,9 @@ title: Build, CI and deployment
 category: Modules
 summary: Модель сборки и эксплуатации — Makefile с порт-производными путями, CI-матрица по таймзонам, статический анализ (CodeQL, ruff, biome, actionlint), e2e, Docker, bare metal и федеративный стенд с owner-hosted LiveKit.
 tags: [module, build, ci, deployment, docker, baremetal, ops]
-sources: [raw/Makefile-2026-12-05.mk, raw/Makefile-2026-12-03.mk, raw/deslop-allow-2026-12-03.txt, raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/docker-compose-2026-12-03.yml, raw/livekit-config-2026-12-02.yaml, raw/livekit-config-2026-12-03.yaml, raw/livekit-readme-2026-12-03.md, raw/deploy-ru-2026-12-03.md, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh]
+sources: [raw/Makefile-2026-12-05.mk, raw/Makefile-2026-12-03.mk, raw/deslop-allow-2026-12-03.txt, raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/docker-compose-2026-12-03.yml, raw/livekit-config-2026-12-02.yaml, raw/livekit-config-2026-12-03.yaml, raw/livekit-config-2026-12-06.yaml, raw/livekit-readme-2026-12-03.md, raw/deploy-ru-2026-12-03.md, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh, raw/docker-compose-2026-12-06.yml, raw/docker-compose-override-example-2026-12-06.yml, raw/coturn-compose-2026-12-06.yml, raw/coturn-entrypoint-2026-12-06.sh, raw/coturn-readme-2026-12-06.md, raw/coturn-override-example-2026-12-06.yml, raw/deploy-ru-2026-12-06.md, raw/docker-prod-yaml-example-2026-12-06.yaml, raw/livekit-readme-2026-12-06.md, raw/baremetal-caddyfile-2026-12-06]
 created: 2026-11-30
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # Build, CI and deployment
@@ -117,8 +117,13 @@ SDK, базовые образы Docker и версии GitHub Actions. Version 
 
 `docker-compose.yml` монтирует `config/docker.prod.yaml` (шаблон —
 `config/docker.prod.yaml.example`) и `./data`, слушает `127.0.0.1:8080`, передаёт
-секреты SMTP/TURN из `.env`; `trusted_proxies` должен покрывать Docker-сеть
-(по умолчанию `172.16.0.0/12`).[^15][^17]
+секреты SMTP/TURN из `config/docker.prod.yaml`, а ключи LiveKit — из
+`docker-compose.override.yml`; `trusted_proxies` должен покрывать Docker-сеть
+(по умолчанию `172.16.0.0/12`).[^15][^17] Compose задаёт
+`no-new-privileges`, `cap_drop: ALL`, `cpus: 2` и `mem_limit`; coturn добавляет
+`NET_BIND_SERVICE`, иначе file capability образа не даёт запустить
+`turnserver`. Caddy добавляет только `Permissions-Policy`: HSTS, CSP,
+`X-Content-Type-Options` и `Referrer-Policy` уже отдаёт backend.[^36]
 
 Отдельный workflow `.github/workflows/docker.yml` собирает amd64 на PR и
 amd64+arm64 на master/теги, публикуя образы в `ghcr.io/i-panov/fast_chat`.[^13]
@@ -129,10 +134,14 @@ Coturn для Fast Chat отдельный от Matrix и живёт в `deploy/
 с `network_mode: host` на порту **3480**, TLS-порт **5350** закреплён в конфиге,
 но слушатель не стартует без сертификата, поэтому Matrix на 5349 не
 затрагивается. Relay-диапазон — **49300-49340**. `entrypoint.sh` читает
-переменные из `.env`, дописывает `TURN_SECRET` в приватную копию конфига (секрета
-нет в `/proc/<pid>/cmdline`), слушает только loopback и адрес из
-`TURN_LISTEN_IP`, а из `TURN_EXTERNAL_IP` берёт только публичную часть, чтобы
-coturn не внёс приватный адрес в whitelist и не обошёл `denied-peer-ip`. Fast
+переменные из `deploy/coturn/docker-compose.override.yml` (Compose подхватывает
+его автоматически) и дописывает в приватную копию конфига `TURN_SECRET` и квоты
+`user-quota=8`, `total-quota=40`, `max-bps=1000000`, `stale-nonce=600`; секрета
+нет в `/proc/<pid>/cmdline`, а квоты — дефолты entrypoint, которые
+переопределяются в override без правки общего `turnserver.conf`. Слушает только
+loopback и адрес из `TURN_LISTEN_IP`, а из `TURN_EXTERNAL_IP` берёт только
+публичную часть, чтобы coturn не внёс приватный адрес в whitelist и не обошёл
+`denied-peer-ip`. Fast
 Chat получает `ice.turn` с `fastchat-turn.example.com:3480` и выдаёт
 короткоживущие TURN REST credentials через `/api/ice`; Matrix-coturn на
 3478/5349 не изменяется. Установка, порты и TLS — в `deploy/coturn/README.md`.[^30]
@@ -198,7 +207,7 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 [^12]: raw/prod-yaml-example-2026-12-02.yaml L17-27 — "server:" ... "public_domain"
 [^13]: raw/ci-docker-2026-11-30.yml [synthesis] L1-61 — workflow: permissions, platforms (amd64 на PR, amd64+arm64 на master/теги), push в GHCR.
 [^14]: raw/dockerfile-2026-11-30 [synthesis] L1-40 — стадии node/golang/alpine, non-root UID 1000, `/data`, healthcheck.
-[^15]: raw/docker-compose-2026-11-30b.yml [synthesis] L1-31 — порт `127.0.0.1:8080`, volume `./data`, mount конфига, env-секреты.
+[^15]: raw/docker-compose-2026-11-30b.yml [synthesis] L1-31 — порт `127.0.0.1:8080`, volume `./data`, mount конфига; секреты теперь в локальном override.
 [^16]: raw/docker-yaml-2026-11-30.yaml [synthesis] L1-57 — baked-конфиг: `/app/dist`, `/data`, `trusted_proxies`, ключи федерации и push.
 [^17]: raw/docker-prod-yaml-example-2026-12-02.yaml [synthesis] L1-71 — `/data`-пути, `public_domain`, `ice`, SMTP и `trusted_proxies`.
 [^18]: raw/ci-2026-12-01.yml [synthesis] L240-268 — job `Build (bare metal)`: Go 1.26.11, Node 24, `make build`, проверка бинарника.
@@ -210,11 +219,12 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 [^27]: raw/codeql-2026-12-01.yml L52-60 — `init@v4` и дополнительный `queries` для alert suppression.
 [^28]: raw/dependabot-2026-12-01b.yml L4-9,L14-155 — политика monthly/grouped/ignore-major, экосистемы `gomod`, `uv`, `npm`, `docker`, `github-actions`.
 [^29]: raw/dockerfile-2026-12-01 L7-17 — `WORKDIR /src/frontend` и `/src/sdk/typescript` вместо `cd` внутри `RUN`.
-[^30]: raw/coturn-2026-12-02.conf L4-37 — `listening-port=3480`, `tls-listening-port=5350`, `denied-peer-ip`, relay `49300-49340`; raw/coturn-entrypoint-2026-12-02.sh L1-53 — секрет из `.env` дописывается в приватную копию конфига, только публичная часть `external-ip`, `--relay-ip`/`--listening-ip`; raw/coturn-compose-2026-12-02.yml L8-28 — `network_mode: host`, entrypoint, healthcheck; raw/coturn-readme-2026-12-02.md L11-96 — `.env`, порты, TLS, проброс и `ice`-пример.
-[^31]: raw/livekit-config-2026-12-03.yaml L9-40 — таймауты, cap, UDP-mux 7882-7885 и webhook LiveKit.
-[^32]: raw/deploy-ru-2026-12-03.md [synthesis] L1-369 — пошаговая инструкция домашнего деплоя: Docker, Caddy, coturn, LiveKit, порты, проверка и диагностика.
+[^30]: raw/coturn-2026-12-02.conf L4-37 — `listening-port=3480`, `tls-listening-port=5350`, `denied-peer-ip`, relay `49300-49340`; raw/coturn-entrypoint-2026-12-06.sh L1-86 — секрет и квоты из override, только публичная часть `external-ip`, `--relay-ip`/`--listening-ip`; raw/coturn-compose-2026-12-06.yml L1-39 — `network_mode: host`, `cap_drop`/`cap_add`, healthcheck; raw/coturn-readme-2026-12-06.md L1-106 — override, квоты, порты, TLS; raw/coturn-override-example-2026-12-06.yml L1-24 — шаблон `TURN_*`.
+[^31]: raw/livekit-config-2026-12-06.yaml L9-42 — таймауты, cap, UDP-mux 7882-7885 и webhook LiveKit.
+[^32]: raw/deploy-ru-2026-12-06.md [synthesis] L1-433 — пошаговая инструкция домашнего деплоя: Docker, Caddy, coturn, LiveKit, override-файлы, порты, проверка и диагностика.
 [^34]: docs/DEPLOY.ru.md §Введение L11-16 — owner-hosted LiveKit, WSS и WebRTC-порты, member без LiveKit, protocol v3; backend/federation/federation.go §CurrentProtocolVersion L52-55.
 [^35]: raw/Makefile-2026-12-05.mk L189-191 — `build\:frontend` ставит зависимости TS SDK (`cd sdk/typescript && npm ci`) перед `npm ci && npm run build` фронтенда.
+[^36]: raw/docker-compose-2026-12-06.yml L1-68 — `no-new-privileges`, `cap_drop`, `cpus`/`mem_limit`; raw/docker-compose-override-example-2026-12-06.yml L1-28 — порт и fail-closed ключи LiveKit; raw/baremetal-caddyfile-2026-12-06 L1-12 — `Permissions-Policy`.
 [^33]: raw/Makefile-2026-12-03.mk §deslop — цель `make deslop`; raw/deslop-allow-2026-12-03.txt — принятый layout/DI-долг.
 [^19]: raw/baremetal-service-2026-11-30 [synthesis] L1-26 — unit: `fastchat`, `/opt/fastchat`, `/etc/fastchat/prod.yaml`, `EnvironmentFile`, hardening.
 [^20]: raw/baremetal-caddyfile-2026-11-30 L1-7 — `chat.example.com { reverse_proxy 127.0.0.1:8085 }`.

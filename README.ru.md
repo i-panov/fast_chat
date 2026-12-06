@@ -107,14 +107,16 @@ make frontend:run
 
 ```bash
 cp config/docker.prod.yaml.example config/docker.prod.yaml  # server.public_domain, SMTP, allowed_emails
-cp .env.example .env                                        # FASTCHAT_SMTP_PASSWORD
+cp docker-compose.override.example.yml docker-compose.override.yml
+chmod 600 docker-compose.override.yml config/docker.prod.yaml
 mkdir -p data
+sudo chown 1000:1000 config/docker.prod.yaml data
 docker compose up -d --build
 ```
 
-Контейнер слушает `127.0.0.1:8080`, хранит состояние в `./data` и читает конфиг из `./config/docker.prod.yaml`; Docker-пример уже указывает базу, uploads и ключи в `/data`. Он работает под UID 1000, поэтому `./data` должен быть доступен этому пользователю на запись (`chown 1000:1000 data` при необходимости). Перед ним нужен TLS-реверс-прокси; конфиг по умолчанию — `config/docker.yaml`, это только стартовая точка. Если переиспользуете существующий `prod.yaml`, обновите `server.trusted_proxies` под Docker-сеть; встроенный `config/docker.yaml` доверяет стандартному bridge (`172.16.0.0/12`). Бэкапьте `./data` через `sqlite3 .backup` (или останавливая контейнер), а не копированием живого WAL. Готовые multi-arch образы публикуются в `ghcr.io/i-panov/fast_chat`.
+Контейнер слушает `127.0.0.1:8080`, хранит состояние в `./data` и читает конфиг из `./config/docker.prod.yaml`; Docker-пример уже указывает базу, uploads и ключи в `/data`. Он работает под UID 1000, поэтому `./data` должен быть доступен этому пользователю на запись, а `./config/docker.prod.yaml` — на чтение (`chown 1000:1000 config/docker.prod.yaml data` при необходимости). Перед ним нужен TLS-реверс-прокси; конфиг по умолчанию — `config/docker.yaml`, это только стартовая точка. Если переиспользуете существующий `prod.yaml`, обновите `server.trusted_proxies` под Docker-сеть; встроенный `config/docker.yaml` доверяет стандартному bridge (`172.16.0.0/12`). Бэкапьте `./data` через `sqlite3 .backup` (или останавливая контейнер), а не копированием живого WAL. Готовые multi-arch образы публикуются в `ghcr.io/i-panov/fast_chat`.
 
-Для звонков за симметричным NAT поднимите опциональный coturn из [`deploy/coturn`](deploy/coturn/README.md) и настройте `ice.turn` с тем же секретом, что и `FASTCHAT_TURN_SECRET`.
+Для звонков за симметричным NAT поднимите опциональный coturn из [`deploy/coturn`](deploy/coturn/README.md) и положите тот же секрет в `ice.turn[].secret`.
 
 ### Bare metal
 

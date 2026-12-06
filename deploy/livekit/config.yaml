@@ -2,7 +2,8 @@
 #
 # docker-compose.yml mounts this file read-only into the livekit container and
 # starts the server with --config, so this document is the source of truth.
-# The API key/secret pair is injected with LIVEKIT_KEYS from .env (see README),
+# The API key/secret pair is injected with LIVEKIT_KEYS from the local
+# docker-compose.override.yml (see README),
 # so the secret never lives in this file.
 port: 7880
 

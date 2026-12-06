@@ -20,10 +20,42 @@ case "$TURN_SECRET" in
 		;;
 esac
 
+# Abuse limits. They are defaults, not policy: override any of them in
+# docker-compose.override.yml (or the environment) without editing the shared
+# turnserver.conf. Zero means "unlimited" for the quota/bandwidth options;
+# an empty TURN_STALE_NONCE disables the nonce lifetime.
+: "${TURN_USER_QUOTA:=8}"
+: "${TURN_TOTAL_QUOTA:=40}"
+: "${TURN_MAX_BPS:=1000000}"
+TURN_STALE_NONCE=${TURN_STALE_NONCE-600}
+
+for value in "$TURN_USER_QUOTA" "$TURN_TOTAL_QUOTA" "$TURN_MAX_BPS" "$TURN_STALE_NONCE" "${TURN_BPS_CAPACITY:-}"; do
+	if [ -z "$value" ]; then
+		continue
+	fi
+	case "$value" in
+		*[!0-9]*)
+			echo "coturn limits must be non-negative integers; got: $value" >&2
+			exit 1
+			;;
+	esac
+done
+
 config=/tmp/turnserver.conf
 umask 077
 cp /etc/coturn/turnserver.conf "$config"
-printf '\nstatic-auth-secret=%s\n' "$TURN_SECRET" >>"$config"
+{
+	printf '\nstatic-auth-secret=%s\n' "$TURN_SECRET"
+	printf 'user-quota=%s\n' "$TURN_USER_QUOTA"
+	printf 'total-quota=%s\n' "$TURN_TOTAL_QUOTA"
+	printf 'max-bps=%s\n' "$TURN_MAX_BPS"
+	if [ -n "$TURN_STALE_NONCE" ]; then
+		printf 'stale-nonce=%s\n' "$TURN_STALE_NONCE"
+	fi
+	if [ -n "${TURN_BPS_CAPACITY:-}" ]; then
+		printf 'bps-capacity=%s\n' "$TURN_BPS_CAPACITY"
+	fi
+} >>"$config"
 
 # coturn whitelists the private part of external-ip=<public>/<private>, which
 # would let the relay reach the host's own LAN address despite
@@ -44,8 +76,9 @@ old_ifs=$IFS
 IFS=','
 for ip in $listen_ips; do
 	ip=$(printf '%s' "$ip" | tr -d '[:space:]')
-	[ -n "$ip" ] || continue
-	[ "$ip" = "127.0.0.1" ] && continue
+	if [ -z "$ip" ] || [ "$ip" = "127.0.0.1" ]; then
+		continue
+	fi
 	set -- "$@" --listening-ip="$ip"
 done
 IFS=$old_ifs

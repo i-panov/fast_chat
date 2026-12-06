@@ -59,3 +59,6 @@ frontend/.eslint.txt
 # Docker deployment state and host-specific compose overrides.
 data/
 docker-compose.override.yml
+docker-compose.override.yaml
+compose.override.yml
+compose.override.yaml

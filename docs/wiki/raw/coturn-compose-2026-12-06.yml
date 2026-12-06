@@ -1,0 +1,39 @@
+services:
+  coturn:
+    image: coturn/coturn:4.6.3
+    restart: unless-stopped
+    # TURN needs the real client address and a wide UDP range. Host
+    # networking is the least surprising option on Linux. The firewall/NAT
+    # must forward the listening and relay ports listed in README.md.
+    network_mode: host
+    volumes:
+      - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ./entrypoint.sh:/usr/local/bin/fastchat-coturn-entrypoint:ro
+      - ./certs:/etc/coturn/certs:ro
+    # TURN_SECRET, the addresses and the optional limits come from
+    # docker-compose.override.yml, which Compose loads automatically and which
+    # is gitignored. See docker-compose.override.example.yml. The entrypoint
+    # copies the mounted config and appends the secret there, so it never
+    # appears in `ps`/`/proc/<pid>/cmdline`. Editing turnserver.conf or adding
+    # certificates requires `docker compose up -d --force-recreate`.
+    entrypoint:
+      - "/usr/local/bin/fastchat-coturn-entrypoint"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    # The image marks turnserver with a file capability so it can bind the
+    # default 3478; keep only that one in the bounding set, otherwise exec
+    # fails with EPERM. Fast Chat listens on 3480, so it is not used.
+    cap_add:
+      - "NET_BIND_SERVICE"
+    mem_limit: 256m
+    cpus: "2"
+    healthcheck:
+      test:
+        - "CMD-SHELL"
+        - "turnutils_stunclient -p 3480 \"$${TURN_RELAY_IP}\" >/dev/null 2>&1 || exit 1"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

@@ -1,8 +1,13 @@
 # Fast Chat in Docker.
 #
+# Safe defaults live here. Per-deployment values (secrets, ports, limits)
+# belong in docker-compose.override.yml, which Compose loads automatically and
+# which is gitignored. See docker-compose.override.example.yml.
+#
 # First run:
 #   cp config/docker.prod.yaml.example config/docker.prod.yaml  # edit domain, SMTP, allowed_emails
-#   cp .env.example .env                                         # fill in secrets
+#   cp docker-compose.override.example.yml docker-compose.override.yml
+#   chmod 600 docker-compose.override.yml
 #   mkdir -p data
 #   docker compose up -d --build
 #
@@ -23,27 +28,27 @@ services:
       - ./data:/data
       - ./config/docker.prod.yaml:/etc/fastchat/config.yaml:ro
     environment:
-      TZ: ${TZ:-Europe/Moscow}
-      FASTCHAT_SMTP_PASSWORD: ${FASTCHAT_SMTP_PASSWORD:-}
-      FASTCHAT_TURN_SECRET: ${FASTCHAT_TURN_SECRET:-}
-      # The same values that configure the livekit service, passed to the
-      # backend so its API secret stays in .env instead of a mounted file.
-      FASTCHAT_LIVEKIT_URL: ${LIVEKIT_URL:-}
-      FASTCHAT_LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:-}
-      FASTCHAT_LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
+      # Override with TZ in docker-compose.override.yml when needed.
+      TZ: Europe/Moscow
     user: "1000:1000"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    mem_limit: 512m
+    cpus: "2"
     restart: unless-stopped
     stop_grace_period: 30s
 
   # Group-calls SFU. Media ports must be reachable directly; 7880 stays on the
   # loopback interface and the TLS reverse proxy publishes it as
-  # wss://livekit.<domain>. The server config is the mounted file; only the
-  # API key/secret pair comes from .env, through LIVEKIT_KEYS. The profile keeps
-  # the SFU out of a plain `docker compose up` until the secret is set:
+  # wss://livekit.<domain>. The server config is the mounted file; the API
+  # key/secret pair comes from LIVEKIT_KEYS in the local override. The profile
+  # keeps the SFU out of a plain `docker compose up` until the secret is set:
   #   docker compose --profile livekit up -d
   livekit:
     profiles: ["livekit"]
-    image: livekit/livekit-server:${LIVEKIT_VERSION:-v1.13.11}
+    image: livekit/livekit-server:v1.13.11
     command: ["--config", "/etc/livekit/config.yaml"]
     restart: unless-stopped
     volumes:
@@ -55,10 +60,9 @@ services:
       # four ports match the Pi's cores and avoid ten thousand docker-proxy
       # processes from the old 50000-60000 range.
       - "7882-7885:7882-7885/udp"
-    environment:
-      # LIVEKIT_KEYS is a YAML mapping, so the secret must not contain spaces,
-      # "#" or ": ". Starting this profile without LIVEKIT_API_SECRET makes
-      # LiveKit fail at boot with ErrKeysNotSet and restart until the secret is
-      # set. The fallback keeps `docker compose config` working for deployments
-      # that never enable the profile.
-      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:-fastchat}: ${LIVEKIT_API_SECRET:-}"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    mem_limit: 1g
+    cpus: "3"

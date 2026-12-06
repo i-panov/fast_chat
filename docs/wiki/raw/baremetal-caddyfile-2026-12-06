@@ -1,0 +1,12 @@
+# Replace chat.example.com with the public host and keep the upstream port in
+# sync with server.port in /etc/fastchat/prod.yaml. Caddy obtains TLS
+# certificates automatically. The backend already sends HSTS, CSP,
+# X-Content-Type-Options and Referrer-Policy; Caddy only adds the policy the
+# backend does not set.
+chat.example.com {
+	encode zstd gzip
+	header {
+		Permissions-Policy "camera=(self), microphone=(self), geolocation=(self)"
+	}
+	reverse_proxy 127.0.0.1:8085
+}

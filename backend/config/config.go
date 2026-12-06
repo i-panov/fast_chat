@@ -423,8 +423,8 @@ func applyTokenExpiryEnv(cfg *Config) error {
 // FASTCHAT_LIVEKIT_API_KEY and FASTCHAT_LIVEKIT_API_SECRET (or
 // FASTCHAT_LIVEKIT_API_SECRET_FILE) override livekit.*, and
 // FASTCHAT_LIVEKIT_ENABLED toggles the section. The Docker deployment passes
-// them from .env, so the API secret never has to be written into a mounted
-// config file.
+// the API secret from docker-compose.override.yml, so it never has to be
+// written into a mounted config file.
 func applyEnvOverrides(cfg *Config) error {
 	if host := strings.TrimSpace(os.Getenv("FASTCHAT_HOST")); host != "" {
 		cfg.Server.Host = host
@@ -512,8 +512,8 @@ func applyEnvOverrides(cfg *Config) error {
 }
 
 // applyLiveKitEnvOverrides keeps the LiveKit secret out of a mounted config
-// file: the Docker deployment passes it from .env. The *_FILE variant wins over
-// the plain variable, like the SMTP and TURN secrets.
+// file: the Docker deployment passes it from docker-compose.override.yml. The
+// *_FILE variant wins over the plain variable, like the SMTP and TURN secrets.
 func applyLiveKitEnvOverrides(cfg *Config) error {
 	if enabled := os.Getenv("FASTCHAT_LIVEKIT_ENABLED"); enabled != "" {
 		parsed, err := strconv.ParseBool(strings.TrimSpace(enabled))

@@ -3,10 +3,44 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-06 (подтверждение смены identity собеседника).
-- База: `master` @ `f01c34e` (RecoveryModal; подтверждение identity — незакоммичено).
+- Обновлено: 2026-12-06 (YAML-оверрайды и hardening прод-деплоя).
+- База: `master` @ `80cd46d` (identity confirmation; YAML/hardening — незакоммичено).
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
+
+## Текущая сессия: YAML-оверрайды и hardening деплоя
+
+`.env` больше не используется: локальные значения живут в
+`docker-compose.override.yml` (root) и
+`deploy/coturn/docker-compose.override.yml`, секреты приложения — в
+`config/docker.prod.yaml`. Все три файла с правами `600` и в `.gitignore`;
+примеры — `docker-compose.override.example.yml` и
+`deploy/coturn/docker-compose.override.example.yml`, старые `.env.example`
+удалены.
+
+- Compose: `no-new-privileges`, `cap_drop: ALL`; fastchat `512m`/2 CPU,
+  livekit `1g`/3 CPU, coturn `256m`/2 CPU. Память на этом Pi не ограничивается:
+  в cgroup v2 нет memory-контроллера. coturn получает
+  `cap_add: NET_BIND_SERVICE` — иначе file capability образа не даёт запустить
+  `turnserver`.
+- Пример override больше не содержит рабочего секрета: LiveKit-ключи
+  закомментированы и fail-closed. URL и имя ключа живут в
+  `config/docker.prod.yaml`, override задаёт только секрет.
+- В `docs/DEPLOY.ru.md` добавлен раздел миграции существующего `.env`,
+  `chown 1000:1000 config/docker.prod.yaml` и требование Compose 2.24.4+
+  для `ports: !override`. `.dockerignore` и `.gitignore` закрывают все
+  варианты override-файлов.
+- coturn: квоты по умолчанию `user-quota=8`, `total-quota=40`,
+  `max-bps=1000000`, `stale-nonce=600`; переопределяются в override, общий
+  `turnserver.conf` не меняется. STUN оставлен включённым.
+- Caddy: для fastchat добавлен только `Permissions-Policy` (HSTS, CSP,
+  `X-Content-Type-Options` и `Referrer-Policy` уже отдаёт backend), для
+  livekit — HSTS/`X-Content-Type-Options`/`Referrer-Policy`/`Permissions-Policy`.
+- Живой `.env` и `deploy/coturn/.env` удалены; бэкап —
+  `/home/ilya/fastchat-env-backup-20261206` (600).
+- Проверки: контейнеры healthy, сайт и LiveKit отвечают 200, ключи LiveKit
+  совпадают, квоты coturn в конфиге, TURN allocation проходит; `make lint`,
+  frontend-тесты и backend `go test` — зелёные.
 
 ## Текущая сессия: подтверждение смены identity собеседника
 
@@ -234,8 +268,9 @@ trim'ится, ошибка называет переменную, покрыт�
   `federation`, `vapid`, `backups`; `fc-test` исключён), старые данные не
   удалялись. VAPID/federation-ключи подхватились, `readyz` — 200.
 - `config/docker.prod.yaml` (локальный, 600): `public_domain`, CORS, TURN,
-  SMTP, `/data`-пути, `livekit.enabled: true`. `.env` (локальный, 600):
-  SMTP/TURN секреты, `LIVEKIT_*` и `LIVEKIT_URL=wss://livekit.ithub24.ru`.
+  SMTP, `/data`-пути, `livekit.enabled: true`; SMTP/TURN секреты переехали сюда.
+  `docker-compose.override.yml` (локальный, 600): порт, `FASTCHAT_LIVEKIT_*`
+  и `LIVEKIT_KEYS`.
 - LiveKit запущен профилем `livekit` (v1.13.11): signaling `7880` только
   loopback, `7881/TCP` и `7882–7885/UDP` опубликованы; внешний IP
   `188.243.220.79` определён через STUN. Webhook
@@ -512,7 +547,8 @@ ruff/mypy; key-store и encrypted-dispatch теперь автоматическ
 - `deploy/coturn` запущен отдельным compose на порту **3480** (host network),
   relay `49300-49340`; TLS-порт `5350` закреплён в конфиге, но выключен до
   появления сертификата. Секрет, публичный `external-ip` и `relay-ip` берутся
-  из `.env`; `entrypoint.sh` дописывает секрет в приватную копию конфига,
+  из `deploy/coturn/docker-compose.override.yml`; `entrypoint.sh` дописывает
+  секрет в приватную копию конфига,
   поэтому его нет в `/proc/<pid>/cmdline` (`ps` проверен). Приватная часть
   `external-ip` намеренно не используется: coturn вносит её в whitelist и это
   обходит `denied-peer-ip`. Слушатель ограничен loopback + адресом

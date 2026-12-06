@@ -1,0 +1,68 @@
+# Fast Chat in Docker.
+#
+# Safe defaults live here. Per-deployment values (secrets, ports, limits)
+# belong in docker-compose.override.yml, which Compose loads automatically and
+# which is gitignored. See docker-compose.override.example.yml.
+#
+# First run:
+#   cp config/docker.prod.yaml.example config/docker.prod.yaml  # edit domain, SMTP, allowed_emails
+#   cp docker-compose.override.example.yml docker-compose.override.yml
+#   chmod 600 docker-compose.override.yml
+#   mkdir -p data
+#   docker compose up -d --build
+#
+# Later runs can pull the published image instead of building:
+#   docker compose pull && docker compose up -d
+#
+# The app listens on 127.0.0.1:8080; put a TLS reverse proxy (Caddy, nginx)
+# in front of it. State lives in ./data; the config is mounted read-only.
+# Optional TURN for calls: see deploy/coturn/README.md.
+services:
+  fastchat:
+    image: ghcr.io/i-panov/fast_chat:latest
+    build:
+      context: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/data
+      - ./config/docker.prod.yaml:/etc/fastchat/config.yaml:ro
+    environment:
+      # Override with TZ in docker-compose.override.yml when needed.
+      TZ: Europe/Moscow
+    user: "1000:1000"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    mem_limit: 512m
+    cpus: "2"
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+  # Group-calls SFU. Media ports must be reachable directly; 7880 stays on the
+  # loopback interface and the TLS reverse proxy publishes it as
+  # wss://livekit.<domain>. The server config is the mounted file; the API
+  # key/secret pair comes from LIVEKIT_KEYS in the local override. The profile
+  # keeps the SFU out of a plain `docker compose up` until the secret is set:
+  #   docker compose --profile livekit up -d
+  livekit:
+    profiles: ["livekit"]
+    image: livekit/livekit-server:v1.13.11
+    command: ["--config", "/etc/livekit/config.yaml"]
+    restart: unless-stopped
+    volumes:
+      - ./deploy/livekit/config.yaml:/etc/livekit/config.yaml:ro
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "7881:7881"
+      # UDP mux ports from deploy/livekit/config.yaml. A single 7882 works;
+      # four ports match the Pi's cores and avoid ten thousand docker-proxy
+      # processes from the old 50000-60000 range.
+      - "7882-7885:7882-7885/udp"
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - "ALL"
+    mem_limit: 1g
+    cpus: "3"

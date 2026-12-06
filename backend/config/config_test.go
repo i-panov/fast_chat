@@ -1145,8 +1145,8 @@ livekit:
 }
 
 // The livekit section must be configurable from the environment in the Docker
-// setup: the API secret stays in .env and never has to be written into the
-// mounted config file.
+// setup: the API secret stays in the local compose override and never has to
+// be written into the mounted config file.
 func TestLoadLiveKitFromEnv(t *testing.T) {
 	clearLiveKitEnv(t)
 

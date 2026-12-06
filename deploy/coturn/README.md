@@ -5,14 +5,14 @@ This compose is intentionally independent of the Matrix coturn. It uses
 
 ## Setup
 
-1. Create the environment file:
+1. Create the local override:
 
    ```sh
-   cp .env.example .env
-   chmod 600 .env
+   cp docker-compose.override.example.yml docker-compose.override.yml
+   chmod 600 docker-compose.override.yml
    ```
 
-2. Fill in all three values:
+2. Fill in the `TURN_*` values there:
 
    - `TURN_SECRET` — shared TURN REST secret, also used by Fast Chat.
      Generate it with `openssl rand -hex 32` (alphanumeric only; the
@@ -24,12 +24,17 @@ This compose is intentionally independent of the Matrix coturn. It uses
    - `TURN_RELAY_IP=<private>` — a host interface address; on a NAT host this
      is the private LAN address. Use a DHCP reservation or a static address:
      a changed lease silently breaks relay and the router forward. The values
-     in `.env.example` are examples, not defaults.
+     in `docker-compose.override.example.yml` are examples, not defaults.
 
    `TURN_LISTEN_IP` is optional and defaults to `TURN_RELAY_IP`. Set it to a
    comma-separated list to choose the listening addresses explicitly (for
    example to add a second LAN address). Loopback always stays enabled for
    local checks.
+
+   Abuse limits are defaults in `entrypoint.sh`: `user-quota=8`,
+   `total-quota=40`, `max-bps=1000000` bytes/s and `stale-nonce=600`. Override
+   them in the same override file; zero means unlimited, an empty
+   `TURN_STALE_NONCE` disables the nonce lifetime.
 
 3. Start it:
 
@@ -39,9 +44,9 @@ This compose is intentionally independent of the Matrix coturn. It uses
    docker compose ps
    ```
 
-`entrypoint.sh` copies `turnserver.conf` to a container-private file and
-appends `TURN_SECRET` there, so the secret does not appear in `ps` or
-`/proc/<pid>/cmdline`. It also listens only on loopback and the configured
+`entrypoint.sh` copies the shared `turnserver.conf` to a container-private
+file, appends `TURN_SECRET` and the limits there, so the secret does not appear
+in `ps` or `/proc/<pid>/cmdline` and the tracked config stays generic. It also listens only on loopback and the configured
 address(es), and it strips the private part of `TURN_EXTERNAL_IP` so the
 relay cannot reach the host's LAN despite `denied-peer-ip`. The healthcheck
 probes STUN on `TURN_RELAY_IP`.
