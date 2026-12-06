@@ -13,6 +13,7 @@ import type {
 	FileInfo,
 	InlineKeyboardMarkup,
 	Location,
+	Message,
 	MessageDeliveryStatus,
 	ReactionSummary,
 	ReplyToInfo,
@@ -74,6 +75,7 @@ export interface MessageBubbleProps {
 	showAuthorNick?: boolean;
 	encrypted?: boolean;
 	undecryptable?: boolean;
+	undecryptableReason?: Message["undecryptableReason"];
 	// fileKeys maps file ID to decryption key for encrypted files.
 	fileKeys?: Record<string, FileKey>;
 	reactions?: ReactionSummary[];
@@ -136,7 +138,8 @@ function primitivePropsEqual(
 		prev.showAuthorNick === next.showAuthorNick &&
 		prev.isPinned === next.isPinned &&
 		prev.encrypted === next.encrypted &&
-		prev.undecryptable === next.undecryptable
+		prev.undecryptable === next.undecryptable &&
+		prev.undecryptableReason === next.undecryptableReason
 	);
 }
 
@@ -346,6 +349,7 @@ export const MessageBubble = memo(function MessageBubble({
 	showAuthorNick,
 	encrypted,
 	undecryptable,
+	undecryptableReason,
 	fileKeys,
 	reactions,
 	replyMarkup,
@@ -600,6 +604,7 @@ export const MessageBubble = memo(function MessageBubble({
 						locale={locale}
 						encrypted={encrypted}
 						undecryptable={undecryptable}
+						undecryptableReason={undecryptableReason}
 					/>
 					{replyMarkup !== undefined && (
 						<InlineKeyboard

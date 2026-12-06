@@ -1,10 +1,14 @@
 import { ActionIcon, Group, Paper, Stack, Text } from "@mantine/core";
 import { ArrowLeft } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatContext } from "../../context/ChatContext.tsx";
 import { useAuthorNames } from "./bubble/MessageAuthor.tsx";
 import { resolveAuthorName } from "./bubble/MessageReplyPreview.tsx";
+import {
+	collectIdentityChanges,
+	IdentityChangeBanner,
+} from "./IdentityChangeBanner.tsx";
 import { InputBar } from "./InputBar.tsx";
 import { MessageList } from "./MessageList.tsx";
 
@@ -44,6 +48,11 @@ export function ThreadView() {
 		handleRemoveExistingFile,
 		handleRemoveExistingLocation,
 	} = useChatContext();
+
+	const identityChanges = useMemo(
+		() => collectIdentityChanges(activeThreadMessages),
+		[activeThreadMessages],
+	);
 
 	const handleDelete = useCallback(
 		(_chatId: string, messageId: string) => {
@@ -118,6 +127,7 @@ export function ThreadView() {
 					{activeThread.parentMessageText}
 				</Text>
 			</Paper>
+			<IdentityChangeBanner changes={identityChanges} />
 			<MessageList
 				messages={activeThreadMessages}
 				userId={user?.id ?? ""}

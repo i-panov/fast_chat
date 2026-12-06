@@ -44,6 +44,7 @@ import {
 import { decryptMessage } from "../../e2ee/message.ts";
 import { useAuth } from "../../hooks/useAuth.tsx";
 import { useFileUrl } from "../../hooks/useFileUrl.ts";
+import { useIdentityTrustRevision } from "../../hooks/useIdentityTrustRevision.ts";
 import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
 import { getCurrentLocale } from "../../i18n.ts";
 import type { Chat, ChatLastMessageKind } from "../../types/api.ts";
@@ -102,8 +103,11 @@ function useLocalPreviews(
 	const [previews, setPreviews] = useState<Map<string, LocalPreview>>(
 		() => new Map(),
 	);
+	const identityTrustRevision = useIdentityTrustRevision();
 
 	useEffect(() => {
+		// Re-decrypt previews after a peer identity confirmation.
+		void identityTrustRevision;
 		let alive = true;
 
 		const resolve = async () => {
@@ -172,7 +176,7 @@ function useLocalPreviews(
 			alive = false;
 			unsubscribe();
 		};
-	}, [messageIds, userId]);
+	}, [messageIds, userId, identityTrustRevision]);
 
 	return previews;
 }

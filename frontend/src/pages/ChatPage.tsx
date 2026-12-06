@@ -52,6 +52,10 @@ import { CreateGroupModal } from "../components/chat/CreateGroupModal.tsx";
 import { ForwardModal } from "../components/chat/ForwardModal.tsx";
 import { GroupCallBanner } from "../components/chat/GroupCallBanner.tsx";
 import { GroupSettingsModal } from "../components/chat/GroupSettingsModal.tsx";
+import {
+	collectIdentityChanges,
+	IdentityChangeBanner,
+} from "../components/chat/IdentityChangeBanner.tsx";
 import { InputBar } from "../components/chat/InputBar.tsx";
 import { LocationPickerModal } from "../components/chat/LocationPickerModal.tsx";
 import { MessageList } from "../components/chat/MessageList.tsx";
@@ -525,6 +529,10 @@ function ActiveChatView({
 	const pinnedIds = new Set(chat?.pinnedMessageIds ?? []);
 	const canPin =
 		chat !== undefined && (chat.type !== "group" || chat.ownerId === userId);
+	const identityChanges = useMemo(
+		() => collectIdentityChanges(s.activeMessages),
+		[s.activeMessages],
+	);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: chat?.id is the reset trigger, not a value read in the effect.
 	useEffect(() => {
@@ -698,6 +706,7 @@ function ActiveChatView({
 					}
 				/>
 			)}
+			<IdentityChangeBanner changes={identityChanges} hidden={selectionMode} />
 			<MessageSelectionProvider value={selection}>
 				<MessageList
 					key={s.activeChatId ?? "none"}

@@ -9,7 +9,7 @@ import {
 	signSenderBinding,
 	verifySenderBinding,
 } from "../e2ee/crypto.ts";
-import { pinSenderIdentity } from "../e2ee/message.ts";
+import { pinSenderIdentity } from "../e2ee/identityTrust.ts";
 
 // GroupCallEnvelope is one call key sealed to one account. senderKey is the
 // public half of the publisher's X25519 key: without it a recipient cannot

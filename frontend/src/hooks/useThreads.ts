@@ -22,6 +22,7 @@ import type { Message, Thread } from "../types/api.ts";
 import { stripMeta } from "../utils/helpers.ts";
 import { emitNotification } from "../utils/notify.ts";
 import { useAuth } from "./useAuth.tsx";
+import { useIdentityTrustRevision } from "./useIdentityTrustRevision.ts";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
 
 interface UseThreadsParams {
@@ -69,11 +70,14 @@ function useDecryptedThreadMessages(
 		Message[]
 	>([]);
 	const lockRevision = useLocalLockRevision();
+	const identityTrustRevision = useIdentityTrustRevision();
 
 	useEffect(() => {
 		let alive = true;
-		// Recompute cached undecryptable rows after a local lock change.
+		// Recompute cached undecryptable rows after a local lock change or a
+		// confirmed peer identity.
 		void lockRevision;
+		void identityTrustRevision;
 
 		void (async () => {
 			let locked = false;
@@ -120,7 +124,7 @@ function useDecryptedThreadMessages(
 		return () => {
 			alive = false;
 		};
-	}, [activeThreadMessagesStored, userId, lockRevision]);
+	}, [activeThreadMessagesStored, userId, lockRevision, identityTrustRevision]);
 
 	return decryptedThreadMessages;
 }
@@ -135,10 +139,12 @@ function useThreadParentText(
 		Record<string, string>
 	>({});
 	const lockRevision = useLocalLockRevision();
+	const identityTrustRevision = useIdentityTrustRevision();
 
 	useEffect(() => {
 		let alive = true;
 		void lockRevision;
+		void identityTrustRevision;
 
 		void (async () => {
 			let locked = false;
@@ -196,7 +202,7 @@ function useThreadParentText(
 		return () => {
 			alive = false;
 		};
-	}, [threadsMap, userId, lockRevision]);
+	}, [threadsMap, userId, lockRevision, identityTrustRevision]);
 
 	return threadParentText;
 }

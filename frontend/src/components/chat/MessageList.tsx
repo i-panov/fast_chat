@@ -375,6 +375,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 				showAuthorNick={entry.showAuthor}
 				encrypted={msg.encrypted}
 				undecryptable={msg.undecryptable}
+				undecryptableReason={msg.undecryptableReason}
 				fileKeys={msg.fileKeys}
 				replyMarkup={msg.replyMarkup}
 			/>

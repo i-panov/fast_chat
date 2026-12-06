@@ -1,8 +1,12 @@
 import { messagesRepo } from "../db/messagesRepo.ts";
-import { metaRepo } from "../db/metaRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import i18n from "../i18n.ts";
-import type { FileInfo, InlineKeyboardMarkup, Message } from "../types/api.ts";
+import type {
+	FileInfo,
+	IdentityChangeInfo,
+	InlineKeyboardMarkup,
+	Message,
+} from "../types/api.ts";
 import { fileTypeForMime } from "../utils/fileType.ts";
 import { messageAAD } from "./chat-encrypt.ts";
 import {
@@ -11,14 +15,14 @@ import {
 	type FileMeta,
 	type KeyPair,
 	openMessageKeyV2,
-	samePublicKey,
 	verifySenderBinding,
 } from "./crypto.ts";
 import type { FileKey } from "./file-crypto.ts";
 import {
-	getAccountScope,
-	getIdentityHistory,
-	getIdentityKeyPair,
+	pinSenderIdentity,
+	SenderIdentityChangedError,
+} from "./identityTrust.ts";
+import {
 	getKeyHistory,
 	getMyKeyVersion,
 	reportStaleEnvelopeVersion,
@@ -82,96 +86,6 @@ function sanitizeMarkup(value: unknown): InlineKeyboardMarkup | undefined {
 		out.push(buttons);
 	}
 	return { inline_keyboard: out };
-}
-
-const identityPin = (userId: string) => `e2ee.identity.${userId}`;
-const identityTrust = (userId: string) => `e2ee.identityTrust.${userId}`;
-
-// Trust-on-first-use for the account identity. The device key may change
-// (new browser, recovered backup); the identity is what must stay stable.
-export async function pinSenderIdentity(
-	fromId: string,
-	identityKey: string,
-	viewerId: string,
-	chain?: Array<{ from: string; to: string; signature: string }>,
-): Promise<void> {
-	const scope = getAccountScope();
-	// Own messages must still carry our identity (current or historical):
-	// otherwise the server could forge a message "from me" with its own key.
-	if (fromId === viewerId) {
-		const own = await getIdentityKeyPair(scope);
-		if (own !== null && samePublicKey(own.publicKey, identityKey)) return;
-		const history = await getIdentityHistory(scope);
-		if (history.some((key) => samePublicKey(key, identityKey))) return;
-		// Another device of this account may have rotated the signing key.
-		// Accept the same signed chain peers would use.
-		const starts = [...(own === null ? [] : [own.publicKey]), ...history];
-		for (const start of starts) {
-			let current = start;
-			for (const link of chain ?? []) {
-				if (!samePublicKey(link.from, current)) continue;
-				const valid = await verifySenderBinding(
-					current,
-					`identity-rotation:${current}`,
-					link.to,
-					link.signature,
-				);
-				if (!valid) throw new Error("invalid identity rotation");
-				current = link.to;
-				if (samePublicKey(current, identityKey)) return;
-			}
-		}
-		// No local identity at all (legacy or test state): nothing to compare.
-		if (own === null && history.length === 0) return;
-		throw new Error("own sender identity mismatch");
-	}
-
-	const pinned = await metaRepo.getFor(scope, identityPin(fromId));
-	if (typeof pinned === "string" && pinned !== "") {
-		if (samePublicKey(pinned, identityKey)) return;
-		const trusted = await metaRepo.getFor(scope, identityTrust(fromId));
-		if (
-			Array.isArray(trusted) &&
-			trusted.some(
-				(value): value is string =>
-					typeof value === "string" && samePublicKey(value, identityKey),
-			)
-		) {
-			return;
-		}
-		// Walk the sender-provided rotation chain from the pinned identity.
-		// Only cryptographically verified hops become trusted; unrelated links
-		// in the same (attacker-controlled) array are ignored.
-		let current = pinned;
-		const verified = [pinned];
-		for (const link of chain ?? []) {
-			if (!samePublicKey(link.from, current)) continue;
-			const valid = await verifySenderBinding(
-				current,
-				`identity-rotation:${current}`,
-				link.to,
-				link.signature,
-			);
-			if (!valid) throw new Error("invalid identity rotation");
-			current = link.to;
-			verified.push(current);
-			if (samePublicKey(current, identityKey)) {
-				const known = Array.isArray(trusted)
-					? trusted.filter(
-							(value): value is string => typeof value === "string",
-						)
-					: [];
-				await metaRepo.setNoNotifyFor(scope, identityPin(fromId), identityKey);
-				await metaRepo.setNoNotifyFor(scope, identityTrust(fromId), [
-					...new Set([...known, ...verified]),
-				]);
-				return;
-			}
-		}
-		throw new Error("sender identity changed");
-	}
-	await metaRepo.setNoNotifyFor(scope, identityPin(fromId), identityKey);
-	await metaRepo.setNoNotifyFor(scope, identityTrust(fromId), [identityKey]);
 }
 
 // openBoundV3 validates the identity signature and returns the AAD string.
@@ -268,20 +182,28 @@ export interface EncryptedContentSource {
 	threadId?: string;
 }
 
-// decryptMessageContent decrypts the full content (text, location, file keys)
-// from the message's encrypted payload. Returns null if there is no payload or
-// decryption fails.
-export async function decryptMessageContent(
-	msg: EncryptedContentSource,
-	userId: string,
-	key: KeyPair,
-): Promise<{
+export interface DecryptedContent {
 	text: string;
 	location?: { lat: number; lng: number };
 	fileKeys: Record<string, FileKey>;
 	fileMeta: Record<string, FileMeta>;
 	replyMarkup?: InlineKeyboardMarkup;
-} | null> {
+}
+
+type DecryptContentResult =
+	| { content: DecryptedContent }
+	| { identityChange: IdentityChangeInfo }
+	| null;
+
+// decryptMessageContentDetailed keeps an unconfirmed sender identity separate
+// from a broken ciphertext. The content decrypts either way; only the TOFU pin
+// decides whether the account may act on it, and that decision belongs to the
+// user, not to a silent fallback.
+async function decryptMessageContentDetailed(
+	msg: EncryptedContentSource,
+	userId: string,
+	key: KeyPair,
+): Promise<DecryptContentResult> {
 	if (!msg.encryptedPayload) return null;
 
 	// encryptedPayload carries the msgKey envelopes + content nonce.
@@ -292,32 +214,54 @@ export async function decryptMessageContent(
 	const aad = await openBoundV3(payload, msg);
 	const msgKey = await openAnyEnvelope(payload, userId, key);
 
+	let content: Awaited<ReturnType<typeof decryptContent>>;
 	try {
-		const content = await decryptContent(
+		content = await decryptContent(
 			{ v: 1, nonce: payload.nonce, ciphertext: msg.text },
 			msgKey,
 			aad,
 		);
+	} catch {
+		return null;
+	}
 
-		if (typeof content.text !== "string") return null;
-		if (msg.fromId !== undefined) {
+	if (typeof content.text !== "string") return null;
+	if (msg.fromId !== undefined) {
+		try {
 			await pinSenderIdentity(
 				msg.fromId,
 				payload.identityKey,
 				userId,
 				payload.identityChain,
 			);
+		} catch (err) {
+			if (err instanceof SenderIdentityChangedError) {
+				return { identityChange: err.change };
+			}
+			return null;
 		}
-		return {
+	}
+	return {
+		content: {
 			text: content.text,
 			location: sanitizeLocation(content.location),
 			fileKeys: content.fileKeys ?? {},
 			fileMeta: content.fileMeta ?? {},
 			replyMarkup: sanitizeMarkup(content.replyMarkup),
-		};
-	} catch {
-		return null;
-	}
+		},
+	};
+}
+
+// decryptMessageContent decrypts the full content (text, location, file keys)
+// from the message's encrypted payload. Returns null if there is no payload or
+// decryption fails; a peer identity change is reported separately to the UI.
+export async function decryptMessageContent(
+	msg: EncryptedContentSource,
+	userId: string,
+	key: KeyPair,
+): Promise<DecryptedContent | null> {
+	const result = await decryptMessageContentDetailed(msg, userId, key);
+	return result !== null && "content" in result ? result.content : null;
 }
 
 // applyFileMeta restores the type of the files the server could not classify.
@@ -468,8 +412,9 @@ export async function decryptMessage(
 
 	try {
 		// Try the new content format first (v2 with location + file keys).
-		const content = await decryptMessageContent(message, userId, key);
-		if (content !== null) {
+		const result = await decryptMessageContentDetailed(message, userId, key);
+		if (result !== null && "content" in result) {
+			const content = result.content;
 			out.text = content.text;
 			out.location = content.location;
 			out.replyMarkup = content.replyMarkup;
@@ -483,6 +428,17 @@ export async function decryptMessage(
 				authenticatedFiles.length > 0 ? authenticatedFiles : undefined,
 				content.fileMeta ?? {},
 			);
+		} else if (result !== null && "identityChange" in result) {
+			const change = result.identityChange;
+			out.undecryptable = true;
+			if (change.own) {
+				out.undecryptableReason = "own-identity-changed";
+				out.text = i18n.t("message.ownIdentityChanged");
+			} else {
+				out.undecryptableReason = "identity-changed";
+				out.text = i18n.t("message.identityPending");
+				out.identityChange = change;
+			}
 		} else {
 			out.text = i18n.t(UNDECRYPTABLE_I18N_KEY);
 			out.undecryptable = true;

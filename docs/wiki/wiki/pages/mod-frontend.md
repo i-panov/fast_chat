@@ -3,9 +3,9 @@ title: Frontend (React SPA)
 category: Modules
 summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очередью, IndexedDB на аккаунт, локализация ru/en, клиентская расшифровка и поиск.
 tags: [module, frontend, react, pwa, indexeddb]
-sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx]
+sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx, raw/frontend-identity-change-banner-2026-12-06.tsx, raw/frontend-thread-view-2026-12-06.tsx, raw/frontend-identity-fingerprint-2026-12-06.tsx]
 created: 2026-11-30
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # Frontend (React SPA)
@@ -73,6 +73,13 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 - **Восстановление ключей:** окно `RecoveryModal` на мобильном открывается
   `fullScreen` с кнопками в колонке, на десктопе — компактной модалкой, где
   кнопки переносятся на новую строку вместо обрезки подписей.[^26]
+- **Смена ключа подписи собеседника:** если контакт пересоздал identity без
+  подписанной ротации, сообщения помечаются «ожидает подтверждения», а над
+  списком — и в основном чате, и в треде — появляется баннер по отправителю с
+  отпечатками и кнопкой. Одно подтверждение принимает все накопленные ключи
+  отправителя и открывает все его сообщения; баннер можно свернуть, но не
+  закрыть.[^27] Свой отпечаток для сверки показывается с копированием в
+  настройках резервной копии.[^28]
 - **Inline-кнопки ботов:** `url` и `callback_data` рисуются одинаковыми кнопками,
   а не ссылкой и кнопкой. Пока callback не завершился, вся клавиатура disabled;
   технического toast «Callback sent» нет — ответ бота приходит отдельным
@@ -128,3 +135,5 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 [^24]: raw/frontend-useSessionRefresh-2026-12-03.ts L1-50 — `refreshDue` и `useSessionRefresh`: окно 3 дня, проверка при монтировании, `visibilitychange` и `focus`; ошибки refresh не удаляют токен.
 [^25]: raw/frontend-inline-keyboard-2026-12-04.tsx §InlineKeyboard L41-89 — `aria-busy`, `component="a"` для URL с `href=undefined` во время busy, `disabled` на всей клавиатуре и `loading` только на нажатой кнопке; общего `callbackSent`-toast в компоненте нет.
 [^26]: raw/frontend-recovery-modal-2026-12-05.tsx §RecoveryModal L239-274 — `Flex` с `direction={isMobile ? "column-reverse" : "row"}`, `wrap="wrap"`, `fullWidth={isMobile}` и три recovery-действия.
+[^27]: raw/frontend-identity-change-banner-2026-12-06.tsx §collectIdentityChanges L36-66 — группировка по `fromId` и дедупликация нескольких ключей; §IdentityConfirmModal L79-198 — диалог со всеми новыми ключами, guard по scope и `trustSenderIdentity`; §IdentityChangeBanner L202-329 — баннер над списком, сворачивание без закрытия; raw/frontend-thread-view-2026-12-06.tsx §ThreadView L53, L130 — тот же сбор изменений и баннер в треде.
+[^28]: raw/frontend-identity-fingerprint-2026-12-06.tsx §IdentityFingerprint L12-76 — отпечаток собственной identity с копированием в настройках бэкапа; raw/frontend-e2ee-crypto-2026-12-06.ts §identityFingerprint L114-128 — 128-битный BLAKE2b-отпечаток.

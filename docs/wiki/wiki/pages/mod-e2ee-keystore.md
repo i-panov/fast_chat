@@ -3,9 +3,9 @@ title: E2EE keystore (client)
 category: Modules
 summary: Хранилище ключей на клиенте — мета-ключи IndexedDB на аккаунт, Web Locks с fallback-лизом, epoch лока, состояние серверного бэкапа и правила локального PIN.
 tags: [module, e2ee, keystore, indexeddb, web-locks, backup]
-sources: [raw/frontend-e2ee-keys-2026-11-30.ts, raw/frontend-e2ee-keys-2026-12-03.ts, raw/frontend-e2ee-localLock-2026-11-30.ts]
+sources: [raw/frontend-e2ee-keys-2026-11-30.ts, raw/frontend-e2ee-keys-2026-12-03.ts, raw/frontend-e2ee-localLock-2026-11-30.ts, raw/frontend-identity-trust-2026-12-06.ts]
 created: 2026-11-30
-updated: 2026-12-03
+updated: 2026-12-06
 ---
 
 # E2EE keystore (client)
@@ -41,6 +41,16 @@ passkey.[^3] Профиль аккаунта в scope важен: все опе�
 Identity генерируется под отдельным локом (`e2ee-identity:<scope>`), потому что
 первый upload включает обе публичные половины и может выполняться, пока лок
 device-ключа уже занят.[^8]
+
+## Contact identity pins
+
+Пины чужих identity лежат в мета-записях `e2ee.identity.<userId>` и
+`e2ee.identityTrust.<userId>` в scope аккаунта. Подписанная ротация обновляет пин
+автоматически; неподписанную замену можно подтвердить вручную — тогда новый ключ
+становится пином, а старая identity остаётся в списке доверенных, чтобы старые
+подписи проверялись. Подтверждение принимает все накопленные ключи отправителя, не откатывает пин на уже доверенный ключ, пишет мета-записи под ключевым локом без live-query уведомления,
+затем явно будит превью чатов и рассылает `e2ee:identity-trusted` (окно +
+`BroadcastChannel`), по которому кэш расшифровки перечитывает сообщения.[^20]
 
 ## Backup state machine
 
@@ -110,3 +120,4 @@ unlock.[^17] Включение и выключение лока идут под
 [^17]: raw/frontend-e2ee-localLock-2026-11-30.ts §removePlaintextKeys L137-142 — "async function removePlaintextKeys(scope: string): Promise<void> {" ... "metaRepo.setNoNotifyFor(scope, IDENTITY_PRIVATE_KEY_META, null),"
 [^18]: raw/frontend-e2ee-keys-2026-11-30.ts §withAccountKeyLock L419-425 — "Lock operations (PIN/passkey enable/disable/unlock) share this lock with" ... "return withKeyLock(scope, callback);"
 [^19]: raw/frontend-e2ee-keys-2026-12-03.ts §clearPendingKeyConfirmations L632-676 — "pendingNewKey" и "pendingIdentityReplacement" несут scope; §onNewKeyConfirmationNeeded L641-651 — replay позднему подписчику; §ensureIdentityKeys L500-545 — pending identity очищается после появления; §ensureAccountKeys L1630-1750 — pending new key очищается после появления; §clearLocalKeysLocked L1943-1947 — pending очищается при выходе.
+[^20]: raw/frontend-identity-trust-2026-12-06.ts §identityPin L12-13, §trustSenderIdentity L204-291, §subscribeIdentityTrust L293-326 — пины `e2ee.identity.<id>`/`e2ee.identityTrust.<id>`, старая identity остаётся в доверенных, `notify()` и `e2ee:identity-trusted` через окно и `BroadcastChannel`.

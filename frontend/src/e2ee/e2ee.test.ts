@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { setActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
+import { metaRepo } from "../db/metaRepo.ts";
 import type { Message } from "../types/api.ts";
 import { messageAAD } from "./chat-encrypt.ts";
 import {
@@ -18,6 +19,8 @@ import {
 	encryptFileStream,
 	generateFileKey,
 } from "./file-crypto.ts";
+import { trustSenderIdentity } from "./identityTrust.ts";
+import { IDENTITY_PRIVATE_KEY_META, IDENTITY_PUBLIC_KEY_META } from "./keys.ts";
 import { decryptMessage } from "./message.ts";
 
 interface Binding {
@@ -178,6 +181,119 @@ describe("v3 message encryption", () => {
 			alice,
 		);
 		expect(out.undecryptable).toBe(true);
+		expect(out.undecryptableReason).toBe("identity-changed");
+		expect(out.identityChange).toMatchObject({
+			fromId: "bob:test",
+			own: false,
+			pinnedIdentityKey: firstIdentity.publicKey,
+			receivedIdentityKey: secondIdentity.publicKey,
+		});
+	});
+
+	it("reads every message of a sender after the new identity is confirmed", async () => {
+		const scope = "alice:test";
+		setActiveAccountKey(scope);
+		const alice = await generateKeyPair();
+		const bob = await generateKeyPair();
+		const firstIdentity = await generateIdentityKeyPair();
+		const secondIdentity = await generateIdentityKeyPair();
+		const first = await encryptV3(
+			"first",
+			bob,
+			firstIdentity,
+			{ chatId: "c1", messageId: "p1", fromId: "bob:test" },
+			[{ keyId: "alice:test", publicKey: alice.publicKey, keyVersion: 1 }],
+		);
+		await decryptMessage(
+			message({ chatId: "c1", messageId: "p1", fromId: "bob:test" }, first),
+			"alice:test",
+			alice,
+		);
+
+		const changed = await encryptV3(
+			"changed",
+			bob,
+			secondIdentity,
+			{ chatId: "c1", messageId: "p2", fromId: "bob:test" },
+			[{ keyId: "alice:test", publicKey: alice.publicKey, keyVersion: 1 }],
+		);
+		const rejected = await decryptMessage(
+			message({ chatId: "c1", messageId: "p2", fromId: "bob:test" }, changed),
+			"alice:test",
+			alice,
+		);
+		expect(rejected.undecryptableReason).toBe("identity-changed");
+
+		await trustSenderIdentity(
+			scope,
+			"bob:test",
+			[secondIdentity.publicKey],
+			firstIdentity.publicKey,
+		);
+
+		const accepted = await decryptMessage(
+			message({ chatId: "c1", messageId: "p2", fromId: "bob:test" }, changed),
+			"alice:test",
+			alice,
+		);
+		expect(accepted.undecryptable).toBeUndefined();
+		expect(accepted.text).toBe("changed");
+
+		const next = await encryptV3(
+			"next",
+			bob,
+			secondIdentity,
+			{ chatId: "c1", messageId: "p3", fromId: "bob:test" },
+			[{ keyId: "alice:test", publicKey: alice.publicKey, keyVersion: 1 }],
+		);
+		const automatic = await decryptMessage(
+			message({ chatId: "c1", messageId: "p3", fromId: "bob:test" }, next),
+			"alice:test",
+			alice,
+		);
+		expect(automatic.text).toBe("next");
+
+		// The old identity stays trusted, so the first message keeps opening.
+		const oldAgain = await decryptMessage(
+			message({ chatId: "c1", messageId: "p1", fromId: "bob:test" }, first),
+			"alice:test",
+			alice,
+		);
+		expect(oldAgain.text).toBe("first");
+	});
+
+	it("marks a replaced identity of this account as own-identity-changed", async () => {
+		const scope = `own-identity-${Date.now()}:test`;
+		setActiveAccountKey(scope);
+		const alice = await generateKeyPair();
+		const localIdentity = await generateIdentityKeyPair();
+		await metaRepo.setNoNotifyFor(
+			scope,
+			IDENTITY_PUBLIC_KEY_META,
+			localIdentity.publicKey,
+		);
+		await metaRepo.setNoNotifyFor(
+			scope,
+			IDENTITY_PRIVATE_KEY_META,
+			localIdentity.privateKey,
+		);
+		const foreignIdentity = await generateIdentityKeyPair();
+		const binding = {
+			chatId: "c1",
+			messageId: "own-1",
+			fromId: scope,
+		};
+		const enc = await encryptV3(
+			"own changed",
+			alice,
+			foreignIdentity,
+			binding,
+			[{ keyId: scope, publicKey: alice.publicKey, keyVersion: 1 }],
+		);
+
+		const out = await decryptMessage(message(binding, enc), scope, alice);
+		expect(out.undecryptable).toBe(true);
+		expect(out.undecryptableReason).toBe("own-identity-changed");
 	});
 
 	it("decrypts a stored message and resolves its reply preview", async () => {

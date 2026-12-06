@@ -111,6 +111,24 @@ function senderBindingMessage(aad: string, senderKey: string): string {
 	return `${aad}|${senderKey}`;
 }
 
+// identityFingerprint renders a human-comparable digest of an Ed25519
+// identity. Users compare it out of band before trusting an unsigned
+// replacement, so it must not be derived from the message or the server.
+// BLAKE2b is used instead of WebCrypto because the latter is unavailable in
+// the non-secure test environment.
+export async function identityFingerprint(
+	identityPublicKey: string,
+): Promise<string> {
+	await ensureSodium();
+	const digest = sodium.crypto_generichash(
+		16,
+		decodeBase64(identityPublicKey),
+		null,
+	);
+	const hex = sodium.to_hex(digest).toUpperCase();
+	return hex.match(/.{4}/g)?.join(" ") ?? hex;
+}
+
 export async function generateKeyPair(): Promise<KeyPair> {
 	await ensureSodium();
 	const kp = sodium.crypto_box_keypair();

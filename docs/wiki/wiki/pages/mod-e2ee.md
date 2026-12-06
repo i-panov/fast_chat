@@ -3,9 +3,9 @@ title: E2EE layer (client-side crypto)
 category: Modules
 summary: Сквозное шифрование v3 — мастер-ключ аккаунта, конверты с keyVersion, AAD-привязка, бэкап v4, ротация и локальный PIN/passkey-лок.
 tags: [module, e2ee, crypto, x25519, ed25519, webauthn]
-sources: [raw/readme-2026-11-30.md, raw/session-state-2026-11-30b.md]
+sources: [raw/readme-2026-11-30.md, raw/session-state-2026-11-30b.md, raw/frontend-e2ee-message-2026-12-06.ts, raw/frontend-identity-trust-2026-12-06.ts, raw/frontend-e2ee-crypto-2026-12-06.ts, raw/frontend-identity-fingerprint-2026-12-06.tsx]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # E2EE layer (client-side crypto)
@@ -34,7 +34,21 @@ X25519 для шифрования и пара Ed25519 (identity) для под�
 
 Identity-подпись покрывает AAD и публичный ключ шифрования отправителя.
 Получатель пинит identity отправителя по TOFU и принимает смену ключа только по
-подписанной цепочке ротаций.[^7]
+подписанной цепочке ротаций.[^7] Неподписанную замену identity (например, после
+«Начать заново» на устройстве без старой identity) клиент не принимает молча:
+сообщение расшифровывается, но остаётся «ожидающим подтверждения ключа», пока
+пользователь не сверит отпечатки и не подтвердит новый ключ. Подтверждение
+действует однократно на аккаунт отправителя, пин обновляется, а старая identity
+остаётся в доверенном списке для проверки старых сообщений.[^23] Свой отпечаток
+показывается в настройках резервной копии с копированием — без него «сверить по
+другому каналу» было нечем.[^24] Если до подтверждения накопилось несколько
+новых ключей одного отправителя, диалог перечисляет их все и принимает одним
+действием, а пин не откатывается на уже доверенный старый ключ.[^25]
+
+Исторические identity остаются доверенными и для новых сообщений: v3 не несёт
+подписанной версии identity, поэтому ограничить старый ключ только старыми
+сообщениями протокол пока не позволяет. Это осознанный компромисс, а не
+свойство, которое можно проверить по `createdAt` (его назначает сервер).[^25]
 
 README честно фиксирует границу модели угроз: публичные ключи раздаёт сервер,
 поэтому его подмена остаётся возможной; цепочка identity и TOFU-пины позволяют
@@ -135,3 +149,6 @@ v3-клиент их не использует.[^22]
 [^20]: raw/session-state-2026-11-30b.md §Текущая сессия: v3 E2EE L133-136 — "Локальный lock: identity не создаётся при закрытом локе" ... "Автолок вынесен в корневой layout"
 [^21]: raw/readme-2026-11-30.md §Шифрование L179-181 — "Сервер принимает только payload `v = 3`; v1/v2 отклоняются." ... "серверную БД и IndexedDB клиентов нужно удалить при переходе."
 [^22]: raw/readme-2026-11-30.md §API L218 — "| `PUT` | `/api/users/device-key` | Bearer | Legacy: ключ устройства (v3-клиент не использует) |"
+[^23]: raw/frontend-identity-trust-2026-12-06.ts §SenderIdentityChangedError L24-36, §pinSenderIdentity L98-202, §trustSenderIdentity L204-291 — «The content decrypts either way; only the TOFU pin decides whether the account may act on it»; `trustSenderIdentity` оставляет старую identity в `e2ee.identityTrust.<id>`, пишет новый пин и рассылает `e2ee:identity-trusted`; raw/frontend-e2ee-message-2026-12-06.ts §decryptMessageContentDetailed L198-262 — неподтверждённая identity возвращается отдельно от `null`-расшифровки.
+[^24]: raw/frontend-e2ee-crypto-2026-12-06.ts §identityFingerprint L114-128 — BLAKE2b-128, 16 байт, группы по 4 hex; raw/frontend-identity-fingerprint-2026-12-06.tsx §IdentityFingerprint L12-76 — отпечаток собственной identity с копированием в настройках бэкапа.
+[^25]: raw/frontend-identity-trust-2026-12-06.ts §trustSenderIdentity L204-291 — один вызов принимает массив ключей, пин не откатывается на уже доверенный ключ, запись под `withAccountKeyLock`; §evaluatePeerIdentity L74-110 — подписанная цепочка по-прежнему принимается автоматически.

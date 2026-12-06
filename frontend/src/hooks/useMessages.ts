@@ -15,6 +15,7 @@ import type { Message, MessageStatus } from "../types/api.ts";
 import { stripMeta } from "../utils/helpers.ts";
 import { emitNotification } from "../utils/notify.ts";
 import { useAuth } from "./useAuth.tsx";
+import { useIdentityTrustRevision } from "./useIdentityTrustRevision.ts";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
 
 interface MessageWithStatus extends Message {
@@ -87,6 +88,7 @@ export function useMessages({
 	// so unrelated notify() cycles do not re-render the message list.
 	const [visible, setVisible] = useState<MessageWithStatus[]>([]);
 	const lockRevision = useLocalLockRevision();
+	const identityTrustRevision = useIdentityTrustRevision();
 	const decryptCacheRef = useRef<Map<string, MessageWithStatus>>(new Map());
 	// Revision index: message id → cache keys of its known revisions, so
 	// dropping a superseded revision is O(1) instead of scanning the whole
@@ -125,9 +127,10 @@ export function useMessages({
 				return;
 			}
 
-			const signature = `${chatId ?? "none"}|${lockRevision}|${(stored ?? [])
+			const revisions = (stored ?? [])
 				.map((s) => `${s.id}:${s.status}:${s._updatedAt}`)
-				.join("|")}`;
+				.join("|");
+			const signature = `${chatId ?? "none"}|${lockRevision}|${identityTrustRevision}|${revisions}`;
 			const prev = lastVisibleRef.current;
 			if (prev !== null && prev.key === signature) {
 				if (alive) setVisible(prev.value);
@@ -191,7 +194,7 @@ export function useMessages({
 		return () => {
 			alive = false;
 		};
-	}, [stored, userId, lockRevision, chatId]);
+	}, [stored, userId, lockRevision, identityTrustRevision, chatId]);
 	const loadMore = useCallback(async () => {
 		if (chatId === null || token === undefined) return;
 		const cursorKey = `${userId ?? ""}:${chatId}`;

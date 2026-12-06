@@ -11,7 +11,7 @@ import { isValidElement, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { MessageDeliveryStatus } from "../../../types/api.ts";
+import type { Message, MessageDeliveryStatus } from "../../../types/api.ts";
 import { extractCodeText } from "../../../utils/chat.ts";
 import { CodeBlock } from "../CodeBlock.tsx";
 import { MessageStatus } from "./MessageStatus.tsx";
@@ -59,6 +59,7 @@ interface Props {
 	locale: string;
 	encrypted?: boolean;
 	undecryptable?: boolean;
+	undecryptableReason?: Message["undecryptableReason"];
 }
 
 // SafeMarkdownImage renders a markdown image without leaking a read
@@ -106,8 +107,16 @@ export function MessageBody({
 	locale,
 	encrypted,
 	undecryptable,
+	undecryptableReason,
 }: Props) {
 	const { t } = useTranslation();
+
+	const undecryptableTitle =
+		undecryptableReason === "identity-changed"
+			? t("message.identityPending")
+			: undecryptableReason === "own-identity-changed"
+				? t("message.ownIdentityChanged")
+				: t("message.undecryptable");
 
 	const editedLabel =
 		editedAt !== undefined
@@ -191,7 +200,7 @@ export function MessageBody({
 							background: "var(--mantine-color-gray-0)",
 							borderRadius: "4px",
 						}}
-						title={t("message.undecryptable")}
+						title={undecryptableTitle}
 					>
 						<Lock size={14} aria-hidden />
 						<span>{text}</span>

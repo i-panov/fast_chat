@@ -18,6 +18,7 @@ import {
 	StaleKeyStateError,
 	uploadKeyBackup,
 } from "../../e2ee/keys.ts";
+import { IdentityFingerprint } from "./IdentityFingerprint.tsx";
 import { KeyRotationSettings } from "./KeyRotationSettings.tsx";
 import { LocalPinSettings } from "./LocalPinSettings.tsx";
 
@@ -279,6 +280,7 @@ export function BackupSettingsModal({
 				)}
 				{!required && (
 					<>
+						<IdentityFingerprint />
 						<LocalPinSettings token={token} />
 						<KeyRotationSettings token={token} />
 					</>

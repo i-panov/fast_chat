@@ -172,6 +172,15 @@ export interface GroupCallKeyEvent {
 	envelopes: GroupCallEnvelopes;
 }
 
+export interface IdentityChangeInfo {
+	fromId: string;
+	// own is set when another device of this account replaced the identity;
+	// such a change cannot be trusted from a peer confirmation banner.
+	own: boolean;
+	pinnedIdentityKey: string;
+	receivedIdentityKey: string;
+}
+
 export interface Message {
 	id: string;
 	chatId: string;
@@ -192,6 +201,12 @@ export interface Message {
 	// Set when the client could not decrypt this message (missing key,
 	// changed key, or envelope mismatch). The UI renders it distinctly.
 	undecryptable?: boolean;
+	// identity-changed marks a peer identity that needs explicit confirmation;
+	// own-identity-changed means another device of this account replaced it.
+	undecryptableReason?: "identity-changed" | "own-identity-changed";
+	// identityChange carries the pinned and received identities for the
+	// confirmation banner. Only set together with "identity-changed".
+	identityChange?: IdentityChangeInfo;
 	// fileKeys maps file ID to its decryption key for encrypted files.
 	// Populated during decryption. Absent for plaintext messages.
 	fileKeys?: Record<string, FileKey>;
