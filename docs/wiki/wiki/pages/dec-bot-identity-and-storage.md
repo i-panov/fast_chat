@@ -5,7 +5,7 @@ summary: Почему бот — это пользовательская стр�
 tags: [decision, bots, security, identity, tokens]
 sources: [raw/backend-service-bots-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-12-01
+updated: 2026-12-06
 ---
 
 # Decision: bot identity and token storage
@@ -83,6 +83,8 @@ Bot API, но строки `users`, `chats` и `messages` остаются: ис
 - [[api-bot-api](pages/api-bot-api.md)] — как токен используется в запросах.
 - [[flow-bot-message](pages/flow-bot-message.md)] — что происходит после аутентификации.
 - [[dec-user-id-scheme](pages/dec-user-id-scheme.md)] — почему id — `username:domain` и когда переходим на UUID.
+- [[dec-bots-are-1-1-only](pages/dec-bots-are-1-1-only.md)] — следствие «бот — пользовательская строка» для членства.
+- [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — токен как единственный креденшел с точки зрения API.
 
 [^1]: raw/backend-service-bots-2026-11-30.go §CreateBot L150-157 — "bot := &model.Bot{" ... "if err := s.store.CreateBotAccount(ctx, user, bot); err != nil {"
 [^2]: raw/backend-service-bots-2026-11-30.go §CreateBot L141-148 — "s.ServerDomain()" и "IsBot"

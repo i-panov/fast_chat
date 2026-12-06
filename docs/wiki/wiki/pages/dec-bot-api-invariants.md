@@ -5,7 +5,7 @@ summary: Три инварианта Bot API — один активный long-
 tags: [decision, bot-api, long-poll, e2ee, security, reconstructed]
 sources: [raw/backend-transport-bots-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Decision: Bot API invariants (single poll, client id, hardened files)
@@ -76,6 +76,7 @@ requires id».[^4] Коллизия занятого id не выдаётся з
 - [[api-bot-api](pages/api-bot-api.md)] — контракт, в котором эти инварианты видны снаружи.
 - [[mod-bots](pages/mod-bots.md)] — presence и bot-чаты на уровне платформы.
 - [[mod-e2ee](pages/mod-e2ee.md)] — AAD-привязка, из-за которой id обязан быть клиентским.
+- [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — где хранится и как ротируется токен.
 
 [^1]: raw/backend-transport-bots-2026-11-30.go §bot-get-updates L276-279 — "The rate limiter counts requests on entry, so one token could" ... "every 100ms. A second concurrent long poll answers 409 like"
 [^2]: raw/backend-transport-bots-2026-11-30.go §bot-get-updates L280-284 — "acquireBotPoll" и "terminated by another getUpdates request"

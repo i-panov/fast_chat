@@ -5,7 +5,7 @@ summary: Путь сообщения через сервис — валидац�
 tags: [flow, messages, validation, limits, tombstones]
 sources: [raw/backend-service-messages-2026-11-30.go, raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Flow: send, edit and delete a message
@@ -75,10 +75,12 @@ updated: 2026-11-30
 ## Related Concepts
 
 - [[mod-store](pages/mod-store.md)] — таблицы сообщений и tombstone'ов, в которые пишет этот путь.
-- [[mod-store](pages/mod-store.md)] — таблицы сообщений и tombstone'ов, в которые пишет этот путь.
 - [[mod-backend](pages/mod-backend.md)] — слой, в котором живёт этот путь.
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — как tombstone'ы и правки доезжают офлайн-клиенту.
 - [[mod-reactions](pages/mod-reactions.md)] — соседняя механика сообщений.
+- [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — как клиент применяет tombstone к очереди.
+- [[flow-bot-message](pages/flow-bot-message.md)] — тот же путь отправки для ботов.
+- [[flow-offline-sync](pages/flow-offline-sync.md)] — как tombstone уезжает в дельту.
 
 [^1]: raw/backend-service-messages-2026-11-30.go §ValidateSendInput L322-327 — "input.Text = strings.TrimSpace(input.Text)" ... "return ErrMessageIDInvalid"
 [^2]: raw/backend-service-messages-2026-11-30.go §const L57-65 — "DefaultMessagesLimit = 30" ... "MaxReadByMembers = 100"

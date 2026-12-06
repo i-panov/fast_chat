@@ -5,7 +5,7 @@ summary: Локальное хранилище клиента — база на 
 tags: [module, indexeddb, cache, service-worker, outbox]
 sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Client storage (IndexedDB)
@@ -55,6 +55,8 @@ Sync и Periodic Sync. Токен зеркалится в IndexedDB (`background
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — как это хранилище участвует в догоне состояния.
 - [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — правила, по которым чистится очередь.
 - [[mod-frontend](pages/mod-frontend.md)] — где живут хуки и репозитории, владеющие этим хранилищем.
+- [[mod-e2ee-keystore](pages/mod-e2ee-keystore.md)] — локальный замок, который чистит расшифрованный кэш.
+- [[mod-e2ee](pages/mod-e2ee.md)] — почему расшифрованное не должно оставаться на диске.
 
 [^1]: raw/readme-2026-11-30.md §PWA L364 — "Сообщения, файлы и треды сохраняются в IndexedDB (одна база на аккаунт)."
 [^2]: raw/session-state-2026-11-30b.md §Остаток L201-202 — "Persistent decrypted cache: стор `decryptedFiles` (DB_VERSION 4), LRU, ключ включает file key; `useDecryptedFileUrl` читает кэш до сети."

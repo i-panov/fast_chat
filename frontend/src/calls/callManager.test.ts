@@ -3,6 +3,7 @@ import { createCallManager } from "./callManager.ts";
 import {
 	FakePeerConnection,
 	fakeApi,
+	fakeStream,
 	getUserMediaMock,
 	incoming,
 	stubMedia,
@@ -551,5 +552,58 @@ describe("callManager", () => {
 		} finally {
 			FakePeerConnection.prototype.addIceCandidate = original;
 		}
+	});
+});
+
+describe("callManager camera switch", () => {
+	beforeEach(() => {
+		FakePeerConnection.instances = [];
+		vi.stubGlobal("RTCPeerConnection", FakePeerConnection);
+		stubMedia();
+	});
+
+	it("replaces the video sender and keeps a disabled camera disabled", async () => {
+		const manager = createCallManager(fakeApi());
+		await manager.start("chat-1");
+		const peer = FakePeerConnection.instances[0];
+		const replacement = fakeStream(vi.fn(), "back", "environment");
+		getUserMediaMock.mockResolvedValueOnce(replacement);
+
+		manager.toggleCamera();
+		expect(manager.state().cameraOn).toBe(false);
+
+		await manager.switchCamera();
+
+		const videoSender = peer.senders.find(
+			(sender) => (sender.track as { kind: string }).kind === "video",
+		);
+		expect(videoSender?.replaceTrack).toHaveBeenCalledWith(
+			replacement.videoTrack,
+		);
+		expect(replacement.videoTrack.enabled).toBe(false);
+		expect(replacement.videoTrack.stop).not.toHaveBeenCalled();
+	});
+
+	it("stops the replacement when the call ends during the switch", async () => {
+		const manager = createCallManager(fakeApi());
+		await manager.start("chat-1");
+
+		let resolveCapture: ((stream: MediaStream) => void) | undefined;
+		const capture = new Promise<MediaStream>((resolve) => {
+			resolveCapture = resolve;
+		});
+		getUserMediaMock.mockReturnValueOnce(capture);
+
+		const switching = manager.switchCamera();
+		await vi.waitFor(() => {
+			expect(getUserMediaMock).toHaveBeenCalledTimes(2);
+		});
+		manager.end();
+
+		const stop = vi.fn();
+		resolveCapture?.(fakeStream(stop));
+		await switching;
+
+		expect(stop).toHaveBeenCalled();
 	});
 });

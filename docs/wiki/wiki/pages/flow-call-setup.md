@@ -5,7 +5,7 @@ summary: Путь звонка — ringing через SSE и push, accept, об�
 tags: [flow, calls, webrtc, federation, signaling, group-calls]
 sources: [raw/service-calls_federated-2026-11-30.go, raw/calls-calls-2026-11-30.go, raw/readme-2026-11-30.md, backend/service/group_calls_federated.go]
 created: 2026-11-30
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # Flow: call setup (local and federated)
@@ -154,8 +154,8 @@ catch-up.[^28]
 [^14]: raw/calls-calls-2026-11-30.go §Sweep L394-403 — "A participant that is gone for good cannot be on the line." ... "if _, err := m.EndCall(id, ReasonPeerLeft); err != nil {"
 [^15]: raw/calls-federated-2026-11-30.go §FederatedInbound L5-9 — "owner's ended report removes it."
 [^16]: raw/service-calls_federated-2026-11-30.go §startFederatedCall L59-67 — "The callee's server refused because the callee blocked the" ... "return nil, ErrUserBlocked"
-[^17]: backend/service/calls.go §StartCall/AcceptCall — `userInGroupCall` перед созданием/принятием; backend/service/group_calls.go §JoinGroupCall — проверка `s.calls.Current`.
-[^18]: backend/service/push.go §PushPayloadData; backend/service/calls.go §sendCallPush; backend/service/group_calls_webhook.go §pushGroupCallStarted; frontend/src/sw.ts §callPushBody.
+[^17]: backend/service/calls.go §StartCall L93-174, §AcceptCall L180-213 — `userInGroupCall` перед созданием/принятием; backend/service/group_calls.go §JoinGroupCall L148-176 — проверка `s.calls.Current`.
+[^18]: backend/service/push.go §PushPayloadData L56-67; backend/service/calls.go §sendCallPush L459-487; backend/service/group_calls_webhook.go §pushGroupCallStarted L188-225; frontend/src/sw.ts §callPushBody L178.
 [^19]: backend/transport/transport.go §isCallSignalMutation/limitKey; backend/main.go §newLimiters — `callSignal` 120/мин.
 [^20]: frontend/src/pages/ChatPage.tsx §EndedCallNotice — плашка привязана к `call.chatId`; frontend/src/sw.ts §callPushTitle — generic для неизвестного имени.
 [^21]: backend/service/calls_federated.go §HandleFederatedInvite/acceptFederatedCall — `userInGroupCall`; backend/service/group_calls.go §JoinGroupCall — `CurrentCall` включает федеративную тень.
@@ -165,4 +165,4 @@ catch-up.[^28]
 [^25]: backend/service/group_calls.go §PutGroupCallKey/LatestGroupCallKey L485-565 — прокси реплики; backend/service/group_calls_federated.go §ApplyFederatedGroupCallKeyEvent L720-748 и §putFederatedGroupCallKey/getFederatedGroupCallKey L750-791.
 [^26]: backend/service/federation.go §FederatedChatDTO и §federatedChats L820-875; backend/service/group_calls_federated.go §applyFederatedChatGroupCall L24-94.
 [^27]: backend/service/group_calls.go §userInGroupCallExcept L299-357 — реплика по `ParticipantIDs`, owned-звонок по SFU; §checkGroupCallCallerBusy — прямой звонок и текущий чат.
-[^28]: backend/service/group_calls_federated.go §joinFederatedGroupCall L172-197 — недоступный владелец; backend/service/group_calls.go §chatHasRemoteMembers L262-271 — пустой аватар; backend/service/federation.go — 30-секундный catch-up в `main.go`.
+[^28]: backend/service/group_calls_federated.go §joinFederatedGroupCall L172-197 — недоступный владелец; backend/service/group_calls.go §chatHasRemoteMembers L262-271 — пустой аватар; backend/main.go §federationCatchupInterval L42 — 30-секундный catch-up.

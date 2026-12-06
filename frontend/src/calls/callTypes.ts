@@ -76,6 +76,9 @@ export interface CallContext {
 	outgoingCandidates: RTCIceCandidateInit[];
 	muted: boolean;
 	cameraOn: boolean;
+	// The local camera capability is refreshed after the media is acquired.
+	canSwitchCamera?: boolean;
+	facingMode?: "user" | "environment";
 	iceServers: RTCIceServer[];
 	// remoteIce are the servers of the peer of a federated call. The
 	// connection is built with the union of both sides: each side only

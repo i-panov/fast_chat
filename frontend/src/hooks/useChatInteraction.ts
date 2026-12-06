@@ -204,6 +204,7 @@ interface ChatPageStateParts {
 		switcherOpen: ChatPageState["switcherOpen"];
 		setSwitcherOpen: ChatPageState["setSwitcherOpen"];
 		config: ChatPageState["config"];
+		configLoaded: ChatPageState["configLoaded"];
 		inputText: ChatPageState["inputText"];
 		setInputText: ChatPageState["setInputText"];
 		handleSend: ChatPageState["handleSend"];
@@ -278,6 +279,7 @@ function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 		switcherOpen: parts.ui.switcherOpen,
 		setSwitcherOpen: parts.ui.setSwitcherOpen,
 		config: parts.ui.config,
+		configLoaded: parts.ui.configLoaded,
 		inputText: parts.ui.inputText,
 		setInputText: parts.ui.setInputText,
 		handleSend: parts.ui.handleSend,
@@ -368,6 +370,7 @@ function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 		hangupCall: parts.call.hangup,
 		toggleCallMute: parts.call.toggleMute,
 		toggleCallCamera: parts.call.toggleCamera,
+		switchCallCamera: parts.call.switchCamera,
 		dismissCall: parts.call.dismiss,
 		isOnline: parts.status.isOnline,
 		syncState: parts.status.syncState,
@@ -377,12 +380,13 @@ function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 // Cap for per-conversation input drafts kept in memory.
 const MAX_DRAFTS = 50;
 
+// eslint-disable-next-line max-lines-per-function -- the page hook composes chat list, composer, threads and calls; decomposition is a tracked follow-up.
 export function useChatPage(): ChatPageState {
 	const { activeAccount, logout, sessionExpired, refreshAccountToken } =
 		useAuth();
 	const user = activeAccount?.user ?? null;
 	const token = activeAccount?.token;
-	const { config } = useServerConfig(token);
+	const { config, loaded: configLoaded } = useServerConfig(token);
 	const [switcherOpen, setSwitcherOpen] = useState(false);
 	const [inputText, setInputTextState] = useState("");
 	// Per-chat/per-account (+thread) drafts so switching chats or accounts
@@ -600,6 +604,7 @@ export function useChatPage(): ChatPageState {
 			switcherOpen,
 			setSwitcherOpen,
 			config,
+			configLoaded,
 			inputText,
 			setInputText,
 			handleSend: handleSubmit,

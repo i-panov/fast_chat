@@ -3,9 +3,9 @@ title: Bot API
 category: APIs
 summary: Полный контракт Bot API — 21 операция, два вида креденшелов, payload sendMessage, таблица кодов ошибок и защита файлового эндпоинта.
 tags: [api, bot-api, long-poll, idempotency, e2ee, endpoints]
-sources: [raw/backend-transport-bots-2026-11-30.go, raw/session-state-2026-11-30b.md]
+sources: [raw/backend-transport-bots-2026-12-06.go, raw/backend-transport-bots-2026-11-30.go, raw/session-state-2026-11-30b.md]
 created: 2026-11-30
-updated: 2026-12-01
+updated: 2026-12-06
 ---
 
 # Bot API
@@ -114,7 +114,7 @@ TypeScript — `keyVersion`; `botID` подгружается лениво, а s
 
 ## Appearances in Sources
 
-- `raw/backend-transport-bots-2026-11-30.go` §registerBots L27-525 — все 19 операций.
+- `raw/backend-transport-bots-2026-12-06.go` §registerBots L31-566 — все 21 операция: 6 management + 15 методов `/api/bot-api/*`.
 - `raw/backend-transport-bots-2026-11-30.go` §botFromContext L527-546 — авторизация по токену бота.
 - `raw/backend-transport-bots-2026-11-30.go` §botError L548-597 — таблица кодов.
 - `raw/session-state-2026-11-30b.md` §Текущая сессия: v3 E2EE L140-145 — SDK и идемпотентность.
@@ -126,8 +126,9 @@ TypeScript — `keyVersion`; `botID` подгружается лениво, а s
 - [[mod-bots](pages/mod-bots.md)] — бот-платформа: root-бот, presence, bot-чаты.
 - [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — почему эти инварианты устроены именно так.
 - [[mod-e2ee](pages/mod-e2ee.md)] — конверты и ключи, на которых держится E2EE-отправка.
+- [[api-rest-conventions](pages/api-rest-conventions.md)] — общие конвенции `/api/*`: коды ошибок, лимиты и пагинация, на которых стоит Bot API.
 
-[^1]: raw/backend-transport-bots-2026-11-30.go §registerBots [synthesis] L27-525 — в функции зарегистрированы 19 операций: создание/список/ротация бота, открытие bot-чата, нажатие inline-кнопки и 14 методов `/api/bot-api/*`
+[^1]: raw/backend-transport-bots-2026-12-06.go §registerBots [synthesis] L31-566 — в функции зарегистрирована 21 операция: создание/список/ротация бота, открытие bot-чата, нажатие inline-кнопки и 15 методов `/api/bot-api/*`
 [^2]: raw/backend-transport-bots-2026-11-30.go §registerBots L31 — "/api/bots"
 [^3]: raw/backend-transport-bots-2026-11-30.go §registerBots L33 — "Security:    []map[string][]string{{bearerScheme: {}}},"
 [^4]: raw/backend-transport-bots-2026-11-30.go §botFromContext L534-539 — "bot token required" и "invalid bot token"

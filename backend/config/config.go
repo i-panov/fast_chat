@@ -94,10 +94,16 @@ type LiveKitConfig struct {
 	APIKey          string `json:"-"               yaml:"api_key"`
 	APISecret       string `json:"-"               yaml:"api_secret"`
 	MaxParticipants int    `json:"maxParticipants" yaml:"max_participants"`
+	// ConnectSrc lists extra CSP connect-src origins for federated group
+	// calls hosted by another server (for example the owner's wss:// URL).
+	// The local URL is added automatically when Enabled is true.
+	ConnectSrc []string `json:"-" yaml:"connect_src"`
 }
 
 // LogValue keeps the API key and secret out of structured logs while still
 // showing whether group calls are enabled and where the browser connects.
+//
+//nolint:gocritic // read-only config snapshot; the slice header is cheap to copy.
 func (l LiveKitConfig) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.Bool("enabled", l.Enabled),

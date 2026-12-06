@@ -24,11 +24,14 @@ export interface UseGroupCallResult {
 	activeSpeakerIds: string[];
 	videoCap: number;
 	videoParticipantIds: string[];
+	canSwitchCamera?: boolean;
+	facingMode?: "user" | "environment";
 	toggleAudioOnly: () => Promise<void>;
 	join: () => Promise<void>;
 	leave: () => Promise<void>;
 	setMicEnabled: (enabled: boolean) => Promise<void>;
 	setCameraEnabled: (enabled: boolean) => Promise<void>;
+	switchCamera?: () => Promise<void>;
 	handleCallUpdate: (call: GroupCall, event: string) => Promise<void>;
 	handleKeyEvent: (payload: GroupCallKeyEvent) => Promise<void>;
 }

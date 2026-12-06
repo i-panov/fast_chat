@@ -3,9 +3,9 @@ title: Group calls (LiveKit)
 category: Modules
 summary: Групповые E2EE аудио/видеозвонки на LiveKit — группы до 16 участников; комнату хостит сервер-владелец чата, участники других серверов входят через свой сервер. Карточка-системное сообщение, версионированные конверты ключа, webhook/reconcile и деградация качества.
 tags: [module, calls, livekit, e2ee, sfu, group-calls, federation]
-sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-03.yaml, raw/frontend-groupCallKeys-2026-12-03.ts, raw/frontend-groupCallManager-2026-12-03.ts, raw/frontend-useGroupCall-2026-12-03.ts, raw/frontend-groupCallOverlay-2026-12-03.tsx, backend/service/group_calls_federated.go, backend/transport/federated_group_calls.go]
+sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-03.yaml, raw/frontend-groupCallKeys-2026-12-03.ts, raw/frontend-groupCallManager-2026-12-03.ts, raw/frontend-useGroupCall-2026-12-03.ts, raw/frontend-callStage-2026-12-06b.tsx, raw/frontend-callOverlay-2026-12-06b.tsx, raw/frontend-callSurfaces-2026-12-06.tsx, raw/frontend-callParticipants-2026-12-06.ts, raw/frontend-groupCallAudio-2026-12-06.tsx, backend/service/group_calls_federated.go, backend/transport/federated_group_calls.go]
 created: 2026-12-02
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # Group calls (LiveKit)
@@ -148,7 +148,12 @@ admin-delete проверяют `groupCallIsReplica` и для реплики р
 официальным `webhook.ReceiveWebhookEvent` по точным байтам тела.[^14]
 
 - `participant_joined`/`participant_left` пересчитывают участников и peak,
-  рассылают `group_call_updated`;
+  рассылают `group_call_updated`; уход последнего сразу завершает звонок с
+  причиной `empty` и закрывает опустевшую комнату;
+- завершение по `participant_left` требует, чтобы комната была создана не
+  раньше старта текущего звонка: имя комнаты переиспользуется, и запоздавшее
+  событие прошлой комнаты не должно оборвать новый звонок (без creation time
+  событие доверяется, страхует `room_finished`);
 - `room_finished` завершает звонок с причиной `empty` и рассылает
   `group_call_ended`;
 - неизвестная комната игнорируется, завершение идемпотентно и не переписывает
@@ -175,32 +180,32 @@ Reconcile раз в минуту завершает звонки, у котор�
 без звука. Карточка в таймлайне показывает стартера, число участников и join; в
 списке чатов есть badge «Идёт звонок».[^16]
 
-Полноэкранный overlay показывает до 9 видео в сетке, остальных — аудио-аватарами,
-E2EE/DTLS badge и управление микрофоном/камерой/выходом; сворачивается в плашку.
-Кнопка выхода подписана «Выйти», а не «Завершить»: участник не может завершить
-звонок для всех. Если звонок идёт в другом чате, плашка остаётся видимой
-глобально, а звук продолжается вне overlay. Кнопка Join при уже идущем звонке
-открывает подтверждение «Выйти и присоединиться»: устройство не может держать
-две медиасессии, но пользователь может переключиться осознанно. Активный
-говорящий, кроме цветного outline, объявляется скринридеру. Escape сворачивает
-overlay (у кнопки minimize есть tooltip), фокус остаётся внутри Modal; сама
-композиция call-слоя вынесена в `components/call/CallSurfaces.tsx`. При
+Полноэкранный `CallOverlay` общий для 1-1 и групп. Один участник — на весь
+экран; двое — собеседник на весь экран и локальный PiP с обменом по тапу;
+трое и более — выбранный участник на весь экран и горизонтальная лента
+карточек внизу (локальная первая, выбранная подсвечена, тап меняет фокус).
+Управление иконками: микрофон, камера, смена камеры, audio-only, участники,
+свернуть, выйти; подписи только в `aria-label`/tooltip. 1-1 тоже сворачивается
+в плашку, звук при этом остаётся. Кнопка выхода — «Выйти»: звонок завершается,
+когда выходит последний. Активный говорящий подсвечивается и объявляется
+скринридеру, Escape сворачивает overlay, фокус остаётся внутри Modal.
+Композиция — `components/call/CallStage.tsx` и `CallOverlay.tsx`; при
 отсутствии encoded transforms клиент отказывается входить в звонок с
-`e2eeUnsupported`.[^17]
+`e2eeUnsupported`.[^17][^37]
 
 ## UI and degradation
 
-Сетка показывает не больше девяти видео; менеджер не просто скрывает плитки, а
-отписывается от камер сверх лимита, оставляя audio-подписки и ставя активных
-говорящих первыми. При плохом качестве связи лестница снижает лимит до 4 и 1,
-просит у simulcast слой 320×180, а кнопка «Только звук» отключает удалённое видео
-и локальную камеру. E2EE при этом не выключается ни на одном шаге.[^19][^20]
+Менеджер по-прежнему отписывается от камер сверх лимита, оставляя
+audio-подписки и ставя активных говорящих первыми. При плохом качестве связи
+лестница снижает лимит до 4 и 1, просит у simulcast слой 320×180, а кнопка
+«Только звук» отключает удалённое видео и локальную камеру. E2EE при этом не
+выключается ни на одном шаге.[^19][^20]
 
-Сетка рендерит только тех remote-участников, которых менеджер вернул в
-`videoParticipantIds`; это состояние обновляется на каждое изменение топологии,
-а не только в конце join. Иначе новый участник или смена cap не доезжают до UI,
-хотя подписки уже переключены. Аудио всех remote-участников живёт в отдельных
-`<audio>` вне модалки, поэтому звук сохраняется при cap, minimize и audio-only.[^24]
+Лента и фокус используют `videoParticipantIds`, чтобы по умолчанию выбрать
+участника с подписанным видео; состояние обновляется на каждое изменение
+топологии, а не только в конце join. Участники без подписки остаются в ленте
+аватарами. Аудио всех remote-участников живёт в отдельных `<audio>` вне
+модалки, поэтому звук сохраняется при cap, minimize и audio-only.[^24]
 
 Badge `E2EE` берётся из фактического `localParticipant.isE2EEEnabled`, а не из
 константы. Отказ в доступе к камере или микрофону не срывает звонок: он
@@ -258,6 +263,16 @@ federation protocol v3: пир на v2 получает `group-call-not-federate
   неотличим от обычного TOFU сообщений; последующие смены требуют подписанной
   цепочки ротации.[^23]
 
+## Related Concepts
+
+- [[flow-call-setup](pages/flow-call-setup.md)] — сквозной путь звонка, включая федеративную групповую ветку.
+- [[api-federation-protocol](pages/api-federation-protocol.md)] — join/events/key-event и семантика реплики.
+- [[mod-call-registry](pages/mod-call-registry.md)] — persisted-реплика `group_calls`, `replica_stale` и лимиты.
+- [[mod-e2ee-crypto](pages/mod-e2ee-crypto.md)] — примитивы конвертов ключа и sender-binding.
+- [[mod-e2ee-keystore](pages/mod-e2ee-keystore.md)] — где хранятся identity-пины.
+- [[mod-e2ee](pages/mod-e2ee.md)] — модель ключей и модель угроз, на которых стоит звонок.
+- [[mod-build-deploy](pages/mod-build-deploy.md)] — деплой LiveKit и coturn.
+
 [^1]: raw/group-calls-spec-2026-12-02.md §6 [synthesis] L118-215 — архитектура и модель данных звонка.
 [^2]: raw/backend-service-group_calls-2026-12-03.go §ensureLocalGroupCall L198-210 — боты и удалённые участники отклоняются.
 [^3]: raw/livekit-config-2026-12-02.yaml §room L10-19 — таймауты и `max_participants`.
@@ -279,12 +294,12 @@ federation protocol v3: пир на v2 получает `group-call-not-federate
 [^19]: raw/frontend-groupCallManager-2026-12-03.ts §connect L129-176 — E2EE до публикации, независимые mic/camera.
 [^20]: raw/frontend-groupCallManager-2026-12-03.ts §applyQuality/applyVideoPolicy L262-328 — лимит 9/4/1 и низкий слой.
 [^21]: raw/frontend-useGroupCall-2026-12-03.ts §join L228-336 — повторный join после обрыва; §attachManager L107-127 — `DUPLICATE_IDENTITY` → moved.
-[^22]: raw/frontend-groupCallOverlay-2026-12-03.tsx §GroupCallAudio L155-172 и grid L196-207 — независимое аудио, cap, active speaker и audio-only.
+[^22]: raw/frontend-groupCallAudio-2026-12-06.tsx [synthesis] L1-39 — независимое аудио remote-участников вне модалки; raw/frontend-callStage-2026-12-06b.tsx [synthesis] L1-434 — audio-only и cap.
 [^23]: raw/frontend-groupCallKeys-2026-12-03.ts §openGroupCallKey L77-116 — проверка `senderId`, подписи и пиннинг identity.
-[^24]: raw/frontend-useGroupCall-2026-12-03.ts §attachManager L107-127; raw/frontend-groupCallOverlay-2026-12-03.tsx §GroupCallOverlay L177-207 — обновление `videoParticipantIds` и фильтр плиток.
+[^24]: raw/frontend-useGroupCall-2026-12-03.ts §attachManager L107-127; raw/frontend-callStage-2026-12-06b.tsx [synthesis] L1-434 — фокус, PiP и лента; raw/frontend-callParticipants-2026-12-06.ts [synthesis] L1-98 — адаптеры direct/group; raw/frontend-callSurfaces-2026-12-06.tsx [synthesis] L1-238 — композиция direct/group поверх общего overlay.
 [^25]: raw/frontend-useGroupCall-2026-12-03.ts §openRoom L254-283 — один повтор транспортной ошибки, кроме `e2eeUnsupported`.
-[^26]: backend/service/group_calls.go §JoinGroupCall/userInGroupCall; backend/service/calls.go §StartCall/AcceptCall; frontend/src/calls/callUi.ts §directCallSession/groupCallSession.
-[^27]: backend/service/group_calls.go §ensureGroupCallable L360-369 — отклоняется только бот; backend/transport/errors.go §sentinelErrors — `group-call-has-bot`.
+[^26]: backend/service/group_calls.go §JoinGroupCall L148-176, §userInGroupCall L302-304; backend/service/calls.go §StartCall L93-174, §AcceptCall L180-213; frontend/src/calls/callUi.ts §directCallSession L156-165, §groupCallSession L167-173.
+[^27]: backend/service/group_calls.go §ensureGroupCallable L360-369 — отклоняется только бот; backend/transport/errors.go §sentinelErrors L173-585 — `group-call-has-bot`.
 [^28]: backend/service/group_calls_federated.go §joinFederatedGroupCall L169-204 — прокси join, нормализация и кэш; backend/transport/federated_group_calls.go §federated-group-call-join L26-52 — owner-only и `UserIdBelongsToServer`.
 [^29]: backend/service/group_calls_federated.go §federatedGroupCallForChat L256-298 — ленивое чтение, кэш и broadcast; §normalizeFederatedGroupCallView L206-227 — локальные `chatId`/`room` авторитетны.
 [^30]: backend/service/group_calls.go §groupCallIsReplica L128-131; backend/service/group_calls_webhook.go §reconcileReplicaGroupCall L303-325; backend/service/chat.go §DeleteChat/RemoveChatMember и backend/service/admin.go §AdminDeleteChat — SFU трогает только владелец.
@@ -292,5 +307,6 @@ federation protocol v3: пир на v2 получает `group-call-not-federate
 [^32]: backend/service/group_calls_federated.go §federateGroupCallStarted/federateGroupCallEvent L380-449 — durable vs ephemeral, timeout и семафор; §applyFederatedGroupCallStarted L538-604 — карточка, retry и `started` старше двух минут.
 [^33]: backend/service/group_calls.go §PutGroupCallKey L485-535 и §LatestGroupCallKey L538-565 — прокси для реплики; backend/service/group_calls_federated.go §ApplyFederatedGroupCallKeyEvent L720-748 и §putFederatedGroupCallKey/getFederatedGroupCallKey L750-791.
 [^34]: backend/service/group_calls_webhook.go §groupCallStarterName L154-165 — display name, затем ник карточки; frontend/src/hooks/useSseEvents.ts §startedByName — удалённый стартер без локальной строки.
-[^35]: frontend/src/calls/groupCallAvailability.ts L5-33 — `hostedRemotely` или `livekitEnabled`, бот блокирует; backend/transport/errors.go §group-call-not-federated — 503; README.md §Federation — заметка о деплое.
+[^35]: frontend/src/calls/groupCallAvailability.ts L5-33 — `hostedRemotely` или `livekitEnabled`, бот блокирует; backend/transport/errors.go §group-call-not-federated L444-449 — 503; README.md §Federation L28 — заметка о деплое.
 [^36]: backend/service/group_calls_federated.go §joinFederatedGroupCall L172-197 и §mapFederatedGroupCallError L300-360 — недоступный владелец даёт `ErrGroupCallUnavailable`; backend/service/group_calls.go §chatHasRemoteMembers L262-271 — `avatarURL` очищается для федеративного состава.
+[^37]: raw/frontend-callStage-2026-12-06b.tsx [synthesis] L1-434 — общий CallStage: 1/2/3+, PiP, лента; raw/frontend-callOverlay-2026-12-06b.tsx [synthesis] L1-215 — шапка, иконки, minimize, aria-live; raw/frontend-callParticipants-2026-12-06.ts [synthesis] L1-98 — адаптеры direct/group.

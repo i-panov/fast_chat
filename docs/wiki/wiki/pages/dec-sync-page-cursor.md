@@ -5,7 +5,7 @@ summary: Почему дельта синхронизации режется н�
 tags: [decision, sync, pagination, sqlite, offline]
 sources: [raw/backend-store-sync-2026-11-30.go, raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Decision: keyset-paged sync deltas
@@ -83,6 +83,7 @@ Read-статусы дельты не имеют вовсе — это тот ж
 - [[mod-store](pages/mod-store.md)] — индексы и схема, на которых держатся страницы.
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — как клиент применяет эти страницы.
 - [[dec-offline-conflict-resolution](pages/dec-offline-conflict-resolution.md)] — что клиент делает с tombstone'ами.
+- [[api-rest-conventions](pages/api-rest-conventions.md)] — общие конвенции пагинации и ошибок `/api/*`.
 
 [^1]: raw/backend-store-sync-2026-11-30.go §messagesChangedSince L26-35 — "Rows are ordered by the cursor (updated_at, id) so LIMIT cuts at a" ... "never sees a row twice nor skips one"
 [^2]: raw/backend-store-sync-2026-11-30.go §DefaultSyncPageLimit L10-15 — "DefaultSyncPageLimit bounds one sync-delta page per list." ... "idempotent (upsert by id), so the"

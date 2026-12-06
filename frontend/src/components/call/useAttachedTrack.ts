@@ -33,8 +33,10 @@ export function useAttachedTrack<T extends HTMLMediaElement>(
 // MediaStream is assigned to srcObject and the explicit play() keeps the
 // remote audio going when autoPlay is refused before a user gesture
 // (iOS/Safari). A rejected play() is not an error the call can act on.
-export function useAttachedStream(stream: MediaStream | undefined) {
-	const ref = useRef<HTMLVideoElement | null>(null);
+export function useAttachedStream<
+	T extends HTMLMediaElement = HTMLVideoElement,
+>(stream: MediaStream | undefined) {
+	const ref = useRef<T | null>(null);
 
 	useEffect(() => {
 		const element = ref.current;

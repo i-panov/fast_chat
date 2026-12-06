@@ -647,3 +647,119 @@ func TestFinishGroupCallDoesNotBroadcastWhenAlreadyEnded(t *testing.T) {
 		t.Fatalf("closed rooms = %v, want none", admin.closed)
 	}
 }
+
+func TestLastParticipantLeavingEndsGroupCall(t *testing.T) {
+	s, admin, alice, bob, chatID := newGroupCallService(t)
+	recorder := &eventRecorder{}
+	s.events = recorder
+	ctx := context.Background()
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
+		t.Fatal(err)
+	}
+	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	if !ok {
+		t.Fatal("call is not active")
+	}
+	room := call.Room
+	admin.rooms[room] = []calls.LiveKitParticipant{
+		{Identity: alice.ID},
+		{Identity: bob.ID},
+	}
+
+	// One of two leaves: the call must stay active.
+	admin.rooms[room] = []calls.LiveKitParticipant{{Identity: alice.ID}}
+	if err := s.HandleLiveKitWebhook(ctx, &livekit.WebhookEvent{
+		Event: "participant_left",
+		Room:  &livekit.Room{Name: room},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.store.GetActiveGroupCall(ctx, chatID); !ok {
+		t.Fatal("call ended while one participant was still connected")
+	}
+	if len(admin.closed) != 0 {
+		t.Fatalf("room closed with a participant still connected: %v", admin.closed)
+	}
+
+	// The last participant leaves: end immediately and release the room name.
+	delete(admin.rooms, room)
+	if err := s.HandleLiveKitWebhook(ctx, &livekit.WebhookEvent{
+		Event: "participant_left",
+		Room:  &livekit.Room{Name: room},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ended, ok := s.store.GetGroupCall(ctx, call.ID)
+	if !ok || ended.Status != model.GroupCallStatusEnded || ended.EndReason != "empty" {
+		t.Fatalf("call = %+v, %v", ended, ok)
+	}
+	if !slices.Contains(admin.closed, room) {
+		t.Fatalf("room %q was not closed: %v", room, admin.closed)
+	}
+	endedEvents := 0
+	for _, event := range recorder.all() {
+		if event.Event.Event == eventGroupCallEnded {
+			endedEvents++
+		}
+	}
+	if endedEvents != 2 {
+		t.Fatalf("ended events = %d, want one per member", endedEvents)
+	}
+}
+
+func TestParticipantLeftKeepsCallWhenLiveKitIsUnavailable(t *testing.T) {
+	s, admin, alice, _, chatID := newGroupCallService(t)
+	ctx := context.Background()
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
+		t.Fatal(err)
+	}
+	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	admin.err = errLiveKitDown
+
+	if err := s.HandleLiveKitWebhook(ctx, &livekit.WebhookEvent{
+		Event: "participant_left",
+		Room:  &livekit.Room{Name: call.Room},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if active, ok := s.store.GetActiveGroupCall(ctx, chatID); !ok || active.ID != call.ID {
+		t.Fatalf("call was ended after a LiveKit read error: %+v, %v", active, ok)
+	}
+	if len(admin.closed) != 0 {
+		t.Fatalf("room closed after a LiveKit read error: %v", admin.closed)
+	}
+}
+
+func TestStaleParticipantLeftDoesNotEndNewCall(t *testing.T) {
+	s, admin, alice, _, chatID := newGroupCallService(t)
+	ctx := context.Background()
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
+		t.Fatal(err)
+	}
+	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	if !ok {
+		t.Fatal("call is not active")
+	}
+	// The previous room of the same chat was created shortly before this
+	// call started: inside the forgiving stats window, but not this room.
+	admin.rooms[call.Room] = nil
+	if err := s.HandleLiveKitWebhook(ctx, &livekit.WebhookEvent{
+		Event: "participant_left",
+		Room: &livekit.Room{
+			Name:         call.Room,
+			CreationTime: call.StartedAt.Add(-2 * time.Second).Unix(),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if active, ok := s.store.GetActiveGroupCall(ctx, chatID); !ok || active.ID != call.ID {
+		t.Fatalf("stale participant_left ended the active call: %+v, %v", active, ok)
+	}
+	if len(admin.closed) != 0 {
+		t.Fatalf("stale participant_left closed the room: %v", admin.closed)
+	}
+}

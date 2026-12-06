@@ -5,7 +5,7 @@ summary: In-memory реестр звонков — состояния ringing/ac
 tags: [module, calls, webrtc, state-machine, federation]
 sources: [raw/calls-calls-2026-11-30.go, raw/calls-federated-2026-11-30.go, backend/service/group_calls_federated.go]
 created: 2026-11-30
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 # Call registry
@@ -170,6 +170,6 @@ trickle ICE не упирался в лимит. Источник:
 [^10]: raw/calls-calls-2026-11-30.go §Sweep L349-422 — "Sweep ends the calls that cannot go on and forgets the ones that are old" ... "delete(m.calls, id)"
 [^11]: raw/calls-calls-2026-11-30.go §errBusy L62-68 — "ErrBusyCaller and ErrBusyCallee name the side of the call that is" ... "busy in both roles at once."
 [^12]: raw/calls-federated-2026-11-30.go §TryReserveFederated L21-26 — "reserves the local callee for an inbound federated" ... "extends it on accept for the whole active call"
-[^13]: backend/service/group_calls.go §userInGroupCallExcept L299-357 — реплика читает `ParticipantIDs`, owned-звонок — SFU; §JoinGroupCall L145-181 — `checkGroupCallCallerBusy` исключает текущий чат; backend/service/federation.go — catch-up раз в 30 секунд (`backend/main.go`).
+[^13]: backend/service/group_calls.go §userInGroupCallExcept L299-357 — реплика читает `ParticipantIDs`, owned-звонок — SFU; §JoinGroupCall L145-181 — `checkGroupCallCallerBusy` исключает текущий чат; backend/main.go §federationCatchupInterval L42 — catch-up раз в 30 секунд.
 [^14]: backend/transport/errors.go §sentinelErrors — коды `group-call-has-bot`, `group-call-not-federated`, `group-call-key-not-found`, `invalid-group-call-event`; backend/service/group_calls_federated.go §mapFederatedGroupCallError L300-360 — трансляция ошибок владельца.
-[^15]: backend/service/group_calls_federated.go §applyFederatedChatGroupCall L24-94 и §federatedGroupCallForChat L256-298 — persisted-реплика из catch-up и ленивого чтения; backend/store/group_calls.go §UpsertFederatedGroupCall; backend/service/group_calls_webhook.go §reconcileReplicaGroupCall L303-325.
+[^15]: backend/service/group_calls_federated.go §applyFederatedChatGroupCall L24-94 и §federatedGroupCallForChat L256-298 — persisted-реплика из catch-up и ленивого чтения; backend/store/group_calls.go §UpsertFederatedGroupCall L459-518; backend/service/group_calls_webhook.go §reconcileReplicaGroupCall L303-325.

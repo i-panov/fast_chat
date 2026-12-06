@@ -208,8 +208,6 @@
 	"call.selfBusy": "Вы уже в звонке",
 	"call.remote": "Звонки между серверами не поддерживаются",
 	"call.remoteBadge": "удалённый",
-	"call.remoteVideo": "Видео собеседника",
-	"call.localVideo": "Своё видео",
 	"call.transportEncrypted": "DTLS-SRTP",
 	"call.groupStarted": "{{nick}} начал(а) звонок",
 	"call.groupEnded": "Групповой звонок завершён",
@@ -541,5 +539,8 @@
 	"rotation.error.stale": "Ключ на этом устройстве устарел: сначала восстановите актуальный ключ из резервной копии.",
 	"rotation.error.publish": "Новый ключ создан локально, но сервер его не принял. Повторите позже или восстановите резервную копию.",
 	"rotation.error.backupNotSaved": "Ключ сменён, но резервная копия не сохранилась. Откройте настройки резервной копии и сохраните пароль заново.",
-	"rotation.error.failed": "Не удалось сменить ключ."
+	"rotation.error.failed": "Не удалось сменить ключ.",
+	"call.switchCamera": "Сменить камеру",
+	"call.focusParticipant": "Показать участника {{name}}",
+	"call.you": "Вы"
 }

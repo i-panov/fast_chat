@@ -48,6 +48,23 @@ describe("CallControls", () => {
 		expect(screen.queryByRole("button", { name: "call.cameraOff" })).toBeNull();
 	});
 
+	it("shows the camera switch only when another camera exists", () => {
+		const onSwitchCamera = vi.fn();
+		renderControls({ canSwitchCamera: true, onSwitchCamera });
+
+		fireEvent.click(screen.getByRole("button", { name: "call.switchCamera" }));
+
+		expect(onSwitchCamera).toHaveBeenCalledTimes(1);
+	});
+
+	it("hides the camera switch when there is only one camera", () => {
+		renderControls({ canSwitchCamera: false });
+
+		expect(
+			screen.queryByRole("button", { name: "call.switchCamera" }),
+		).toBeNull();
+	});
+
 	it("ends a direct call", () => {
 		const onEnd = vi.fn();
 		renderControls({ onEnd });

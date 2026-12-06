@@ -73,4 +73,11 @@ describe("GroupCallBanner", () => {
 		expect(screen.getByText("call.error.livekitDown")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "call.join" })).toBeNull();
 	});
+
+	it("stays quiet while the server config is still loading", () => {
+		renderBanner({ enabled: false, configReady: false });
+
+		expect(screen.queryByText("call.error.livekitDown")).toBeNull();
+		expect(screen.queryByRole("button", { name: "call.join" })).toBeNull();
+	});
 });

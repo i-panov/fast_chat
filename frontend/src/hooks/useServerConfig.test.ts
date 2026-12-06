@@ -26,6 +26,7 @@ describe("useServerConfig", () => {
 		const { result } = renderHook(() => useServerConfig(null));
 
 		expect(result.current.config).toBeNull();
+		expect(result.current.loaded).toBe(false);
 		expect(mockGetConfig()).not.toHaveBeenCalled();
 	});
 
@@ -42,6 +43,7 @@ describe("useServerConfig", () => {
 				messageEditTTL: 60,
 				messageDeleteTTL: 120,
 			});
+			expect(result.current.loaded).toBe(true);
 		});
 	});
 
@@ -56,6 +58,7 @@ describe("useServerConfig", () => {
 		// Let the rejection settle; the hook swallows it.
 		await waitFor(() => {
 			expect(result.current.config).toBeNull();
+			expect(result.current.loaded).toBe(true);
 		});
 	});
 
@@ -123,6 +126,57 @@ describe("useServerConfig", () => {
 				messageEditTTL: 5,
 				messageDeleteTTL: 6,
 			});
+		});
+	});
+});
+
+describe("useServerConfig account switch", () => {
+	it("does not serve the previous server's config for a new token", async () => {
+		mockGetConfig().mockResolvedValueOnce({
+			messageEditTTL: 60,
+			messageDeleteTTL: 120,
+			livekitEnabled: false,
+		});
+
+		const initialProps: { token: string | null } = { token: "first" };
+		const { result, rerender } = renderHook(
+			({ token }) => useServerConfig(token),
+			{ initialProps },
+		);
+
+		await waitFor(() => {
+			expect(result.current.loaded).toBe(true);
+		});
+
+		let resolve!: (cfg: {
+			messageEditTTL: number;
+			messageDeleteTTL: number;
+			livekitEnabled?: boolean;
+		}) => void;
+		mockGetConfig().mockReturnValueOnce(
+			new Promise((res) => {
+				resolve = res;
+			}),
+		);
+
+		rerender({ token: "second" });
+
+		// The old config must not leak while the new request is in flight.
+		expect(result.current.config).toBeNull();
+		expect(result.current.loaded).toBe(false);
+
+		resolve({
+			messageEditTTL: 5,
+			messageDeleteTTL: 6,
+			livekitEnabled: true,
+		});
+		await waitFor(() => {
+			expect(result.current.config).toEqual({
+				messageEditTTL: 5,
+				messageDeleteTTL: 6,
+				livekitEnabled: true,
+			});
+			expect(result.current.loaded).toBe(true);
 		});
 	});
 });

@@ -97,9 +97,9 @@ unlock.[^17] Включение и выключение лока идут под
 
 - [[mod-e2ee-crypto](pages/mod-e2ee-crypto.md)] — примитивы, которыми оперирует это хранилище.
 - [[dec-account-master-key](pages/dec-account-master-key.md)] — почему бэкап и ротация устроены именно так.
-- [[dec-account-master-key](pages/dec-account-master-key.md)] — почему бэкап и ротация устроены именно так.
 - [[mod-e2ee](pages/mod-e2ee.md)] — E2EE v3 на уровне системы и модели угроз.
 - [[mod-client-storage](pages/mod-client-storage.md)] — остальные сторы IndexedDB и кэш расшифрованных файлов.
+- [[mod-frontend](pages/mod-frontend.md)] — RecoveryModal и подтверждение смены ключа подписи.
 
 [^1]: raw/frontend-e2ee-keys-2026-11-30.ts §imports L10-31 — "metaRepo" и "e2ee.privateKey"
 [^2]: raw/frontend-e2ee-localLock-2026-11-30.ts §imports L1-32 — "metaRepo" и "keys.ts"

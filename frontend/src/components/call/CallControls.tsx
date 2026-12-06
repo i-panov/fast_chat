@@ -1,5 +1,12 @@
-import { Button, Group } from "@mantine/core";
-import { Mic, MicOff, PhoneOff, Video, VideoOff } from "lucide-react";
+import { ActionIcon, Group, Tooltip } from "@mantine/core";
+import {
+	Mic,
+	MicOff,
+	PhoneOff,
+	SwitchCamera,
+	Video,
+	VideoOff,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 export interface CallControlsProps {
@@ -9,54 +16,91 @@ export interface CallControlsProps {
 	canToggleCamera?: boolean;
 	onToggleMic: () => void;
 	onToggleCamera: () => void;
+	canSwitchCamera?: boolean;
+	onSwitchCamera?: () => void;
 	onEnd: () => void;
 	// endKind names what the red button does. A direct call is hung up; a
-	// group call can only be left, because no participant can end it for
-	// everyone.
+	// group call is left.
 	endKind?: "hangup" | "leave";
 	justify?: "flex-start" | "center";
 }
 
-// CallControls is the microphone, camera and hang-up row shared by the 1-1
-// panel and the group-call overlay. The icon and the state-dependent label
-// live here once, so both surfaces behave the same way.
+// CallControls is the compact icon row shared by the 1-1 and group call
+// overlays. Labels live in aria-label and the desktop tooltip; the call
+// surface itself stays icon-only on small screens.
 export function CallControls({
 	micEnabled,
 	cameraEnabled,
 	canToggleCamera = true,
 	onToggleMic,
 	onToggleCamera,
+	canSwitchCamera = false,
+	onSwitchCamera,
 	onEnd,
 	endKind = "hangup",
 	justify = "flex-start",
 }: CallControlsProps) {
 	const { t } = useTranslation();
+	const micLabel = micEnabled ? t("call.mute") : t("call.unmute");
+	const cameraLabel = cameraEnabled ? t("call.cameraOff") : t("call.cameraOn");
+	const endLabel = endKind === "leave" ? t("call.leave") : t("call.hangup");
 
 	return (
 		<Group justify={justify} gap="sm">
-			<Button
-				variant={micEnabled ? "light" : "filled"}
-				color={micEnabled ? "gray" : "red"}
-				leftSection={micEnabled ? <Mic size={16} /> : <MicOff size={16} />}
-				onClick={onToggleMic}
-			>
-				{micEnabled ? t("call.mute") : t("call.unmute")}
-			</Button>
-			{canToggleCamera && (
-				<Button
-					variant={cameraEnabled ? "light" : "filled"}
-					color={cameraEnabled ? "gray" : "red"}
-					leftSection={
-						cameraEnabled ? <Video size={16} /> : <VideoOff size={16} />
-					}
-					onClick={onToggleCamera}
+			<Tooltip label={micLabel}>
+				<ActionIcon
+					size="xl"
+					radius="xl"
+					variant={micEnabled ? "light" : "filled"}
+					color={micEnabled ? "gray" : "red"}
+					aria-label={micLabel}
+					aria-pressed={!micEnabled}
+					onClick={onToggleMic}
 				>
-					{cameraEnabled ? t("call.cameraOff") : t("call.cameraOn")}
-				</Button>
+					{micEnabled ? <Mic size={22} /> : <MicOff size={22} />}
+				</ActionIcon>
+			</Tooltip>
+			{canToggleCamera && (
+				<Tooltip label={cameraLabel}>
+					<ActionIcon
+						size="xl"
+						radius="xl"
+						variant={cameraEnabled ? "light" : "filled"}
+						color={cameraEnabled ? "gray" : "red"}
+						aria-label={cameraLabel}
+						aria-pressed={!cameraEnabled}
+						onClick={onToggleCamera}
+					>
+						{cameraEnabled ? <Video size={22} /> : <VideoOff size={22} />}
+					</ActionIcon>
+				</Tooltip>
 			)}
-			<Button color="red" leftSection={<PhoneOff size={16} />} onClick={onEnd}>
-				{endKind === "leave" ? t("call.leave") : t("call.hangup")}
-			</Button>
+			{canSwitchCamera && onSwitchCamera !== undefined && (
+				<Tooltip label={t("call.switchCamera")}>
+					<ActionIcon
+						size="xl"
+						radius="xl"
+						variant="light"
+						color="gray"
+						aria-label={t("call.switchCamera")}
+						onClick={onSwitchCamera}
+					>
+						<SwitchCamera size={22} />
+					</ActionIcon>
+				</Tooltip>
+			)}
+			<Tooltip label={endLabel}>
+				<ActionIcon
+					size="xl"
+					radius="xl"
+					variant="filled"
+					color="red"
+					aria-label={endLabel}
+					onClick={onEnd}
+				>
+					<PhoneOff size={22} />
+				</ActionIcon>
+			</Tooltip>
 		</Group>
 	);
 }

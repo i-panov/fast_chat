@@ -67,6 +67,8 @@ type groupCallTokenMetadata struct {
 // newGroupCallToken signs a short-lived join token for one identity. The room
 // is fixed by the grant, so a leaked token cannot be replayed into another
 // chat's call.
+//
+//nolint:gocritic // read-only config snapshot; the slice header is cheap to copy.
 func newGroupCallToken(cfg config.LiveKitConfig, userID, room, displayName, avatarURL string) (string, error) {
 	metadata, err := json.Marshal(groupCallTokenMetadata{DisplayName: displayName, AvatarURL: avatarURL})
 	if err != nil {

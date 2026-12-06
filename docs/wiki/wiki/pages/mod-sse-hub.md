@@ -5,7 +5,7 @@ summary: Реестр SSE-соединений — индексы по поль�
 tags: [module, sse, realtime, concurrency, presence]
 sources: [raw/backend-sse-hub-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-06
 ---
 
 # SSE hub
@@ -118,6 +118,7 @@ durable-активность из `sessions.last_seen_at`) только полу
 - [[flow-request-auth](pages/flow-request-auth.md)] — как поток регистрируется до аутентификации и авторизуется отдельным запросом.
 - [[mod-store](pages/mod-store.md)] — счётчики соединений и presence на стороне store.
 - [[mod-backend](pages/mod-backend.md)] — место хаба среди слоёв.
+- [[mod-chat-domain](pages/mod-chat-domain.md)] — presence и маскировка `lastSeenAt` блокировкой.
 
 [^1]: raw/backend-sse-hub-2026-11-30.go §Hub L64-72 — "connections  map[string]*Connection" ... "lastTyping   sync.Map"
 [^2]: raw/backend-sse-hub-2026-11-30.go §Connection L47-59 — "Authorized bool" ... "CreatedAt time.Time"

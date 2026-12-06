@@ -18,4 +18,9 @@ export interface CallView {
 	remoteStream?: MediaStream;
 	muted: boolean;
 	cameraOn: boolean;
+	// canSwitchCamera is true when the device exposes more than one camera.
+	canSwitchCamera?: boolean;
+	// facingMode is the facing mode of the active local camera; the local
+	// preview is mirrored only for the front camera.
+	facingMode?: "user" | "environment";
 }

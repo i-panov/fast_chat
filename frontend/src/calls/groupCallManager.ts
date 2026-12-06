@@ -66,6 +66,8 @@ export class GroupCallManager {
 	private lowQuality = false;
 	private audioOnly = false;
 	private videoParticipantIds: string[] = [];
+	private canSwitchCamera = false;
+	private facingMode: "user" | "environment" = "user";
 
 	readonly room: Room;
 
@@ -160,6 +162,7 @@ export class GroupCallManager {
 			cameraEnabled = false;
 		}
 
+		await this.refreshCameraCapability();
 		this.applyVideoPolicy();
 		this.emit();
 
@@ -185,7 +188,49 @@ export class GroupCallManager {
 
 	async setCameraEnabled(enabled: boolean): Promise<void> {
 		await this.room.localParticipant.setCameraEnabled(enabled);
+		if (enabled) await this.refreshCameraCapability();
 		this.emit();
+	}
+
+	// switchCamera cycles the active video input. switchActiveDevice keeps
+	// the published track and its E2EE pipeline intact.
+	async switchCamera(): Promise<void> {
+		const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+			(device) => device.kind === "videoinput",
+		);
+		if (devices.length < 2) return;
+
+		const publication = this.room.localParticipant.getTrackPublication(
+			Track.Source.Camera,
+		);
+		const currentId =
+			publication?.track?.mediaStreamTrack.getSettings().deviceId;
+		const index = Math.max(
+			0,
+			devices.findIndex((device) => device.deviceId === currentId),
+		);
+		const next = devices[(index + 1) % devices.length];
+
+		await this.room.switchActiveDevice("videoinput", next.deviceId);
+		await this.refreshCameraCapability();
+		this.emit();
+	}
+
+	private async refreshCameraCapability(): Promise<void> {
+		const publication = this.room.localParticipant.getTrackPublication(
+			Track.Source.Camera,
+		);
+		const settings = publication?.track?.mediaStreamTrack.getSettings();
+		this.facingMode =
+			settings?.facingMode === "environment" ? "environment" : "user";
+
+		try {
+			const devices = await navigator.mediaDevices.enumerateDevices();
+			this.canSwitchCamera =
+				devices.filter((device) => device.kind === "videoinput").length > 1;
+		} catch {
+			this.canSwitchCamera = false;
+		}
 	}
 
 	async setAudioOnly(enabled: boolean): Promise<void> {
@@ -234,6 +279,14 @@ export class GroupCallManager {
 
 	isCameraEnabled(): boolean {
 		return this.room.localParticipant.isCameraEnabled;
+	}
+
+	getCanSwitchCamera(): boolean {
+		return this.canSwitchCamera;
+	}
+
+	getFacingMode(): "user" | "environment" {
+		return this.facingMode;
 	}
 
 	// isE2EEEnabled is true only while the local participant and every remote

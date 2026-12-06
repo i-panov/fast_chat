@@ -5,7 +5,7 @@ summary: Админка fast_chat — server.admins с подтверждени�
 tags: [module, admin, ban, audit]
 sources: [raw/session-state-2026-11-30b.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Admin and bans
@@ -52,6 +52,7 @@ Audit log пишется в той же транзакции, что и изме
 - [[mod-bots](pages/mod-bots.md)] — бан выключает ботов владельца.
 - [[mod-backend](pages/mod-backend.md)] — где живут `/api/admin/*` и общие middleware.
 - [[mod-e2ee](pages/mod-e2ee.md)] — что именно отзывается вместе с устройством.
+- [[mod-frontend](pages/mod-frontend.md)] — `/admin` UI и клиентская реакция на `user_role_updated`.
 
 [^1]: raw/session-state-2026-11-30b.md §Остаток L208-210 — "Админка: `users.is_admin`/`users.banned`, `server.admins` (e-mail, проверенный кодом) + `FASTCHAT_ADMINS`, audit log в той же транзакции, endpoints `/api/admin/*`, UI `/admin`."
 [^2]: raw/session-state-2026-11-30b.md §Остаток L210 — "endpoints `/api/admin/*`, UI `/admin`"

@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the manager owns signalling, media, peer and camera lifecycles; decomposition is a tracked follow-up. */
 import type { ICEConfig } from "../types/api.ts";
 import {
 	endRemoteCall,
@@ -55,6 +56,9 @@ export interface CallManager {
 	handleIce(payload: unknown): void;
 	toggleMute(): void;
 	toggleCamera(): void;
+	// switchCamera cycles the local video input without renegotiating the
+	// connection.
+	switchCamera(): Promise<void>;
 	// end stops the call on this side: it releases the media and the
 	// connection, but it does not tell the server. Use hangup to end the
 	// call for both sides.
@@ -66,6 +70,7 @@ export interface CallManager {
 	subscribe(listener: () => void): () => void;
 }
 
+// eslint-disable-next-line max-lines-per-function -- the manager owns the whole call lifecycle; decomposition is a tracked follow-up.
 export function createCallManager(
 	api: CallApi,
 	initialIceServers: RTCIceServer[] = [],
@@ -78,6 +83,8 @@ export function createCallManager(
 		outgoingCandidates: [],
 		muted: false,
 		cameraOn: true,
+		canSwitchCamera: false,
+		facingMode: "user",
 		iceServers: initialIceServers,
 		generation: 0,
 	};
@@ -341,6 +348,10 @@ export function createCallManager(
 			notify();
 		},
 
+		async switchCamera() {
+			await switchLocalCamera(ctx, notify);
+		},
+
 		end: endCall,
 
 		dismiss() {
@@ -372,6 +383,8 @@ export function createCallManager(
 				remoteStream: ctx.remoteStream,
 				muted: ctx.muted,
 				cameraOn: ctx.cameraOn,
+				canSwitchCamera: ctx.canSwitchCamera,
+				facingMode: ctx.facingMode,
 			};
 		},
 
@@ -398,6 +411,8 @@ function resetContext(ctx: CallContext) {
 	ctx.accepting = false;
 	ctx.muted = false;
 	ctx.cameraOn = true;
+	ctx.canSwitchCamera = false;
+	ctx.facingMode = undefined;
 }
 
 // startCall asks the server for a call and offers the local media. When the
@@ -466,6 +481,7 @@ async function startCall(
 		// preview must not claim a camera that is not there.
 		ctx.cameraOn = stream.getVideoTracks().length > 0;
 		ctx.localStream = stream;
+		void refreshCameraCapability(ctx, notify, generation);
 		ctx.iceServers = unionIceServers(localIce, ctx.remoteIce);
 		peer = createPeer(ctx, api, notify, generation);
 		ctx.peer = peer;
@@ -563,6 +579,7 @@ async function acceptIncomingCall(
 		// preview and no "turn the camera off" control.
 		ctx.cameraOn = stream.getVideoTracks().length > 0;
 		ctx.localStream = stream;
+		void refreshCameraCapability(ctx, notify, generation);
 		ctx.iceServers = unionIceServers(localIce, ctx.remoteIce);
 		peer = createPeer(ctx, api, notify, generation);
 		ctx.peer = peer;
@@ -642,6 +659,120 @@ async function acquireMedia(): Promise<MediaStream> {
 	} catch {
 		return await navigator.mediaDevices.getUserMedia(AUDIO_ONLY_CONSTRAINTS);
 	}
+}
+
+// switchLocalCamera cycles to the next video input and replaces the video
+// sender's track. replaceTrack keeps the same m-line, so no renegotiation is
+// needed while the call is active.
+async function switchLocalCamera(
+	ctx: CallContext,
+	notify: () => void,
+): Promise<void> {
+	const stream = ctx.localStream;
+	if (stream === undefined) return;
+
+	// The call may end while the browser waits for permission or for the
+	// device: every await below has to prove the call is still the one this
+	// switch started for, otherwise the fresh capture leaks past hangup.
+	const generation = ctx.generation;
+	const stillActive = () =>
+		ctx.generation === generation && ctx.localStream === stream;
+
+	const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+		(device) => device.kind === "videoinput",
+	);
+	if (!stillActive()) return;
+	if (devices.length < 2) return;
+
+	const current = stream.getVideoTracks()[0];
+	const currentId = current?.getSettings().deviceId;
+	const index = Math.max(
+		0,
+		devices.findIndex((device) => device.deviceId === currentId),
+	);
+	const next = devices[(index + 1) % devices.length];
+
+	const wasEnabled = ctx.cameraOn;
+	const replacement = await navigator.mediaDevices.getUserMedia({
+		video: { deviceId: { exact: next.deviceId } },
+		audio: false,
+	});
+	if (!stillActive()) {
+		for (const track of replacement.getTracks()) track.stop();
+
+		return;
+	}
+	const newTrack = replacement.getVideoTracks()[0];
+	if (newTrack === undefined) {
+		for (const track of replacement.getTracks()) track.stop();
+
+		return;
+	}
+	newTrack.enabled = wasEnabled;
+
+	const sender = ctx.peer
+		?.getSenders()
+		.find((candidate) => candidate.track?.kind === "video");
+	if (sender !== undefined) {
+		try {
+			await sender.replaceTrack(newTrack);
+		} catch (error) {
+			newTrack.stop();
+			throw error;
+		}
+		if (!stillActive()) {
+			newTrack.stop();
+
+			return;
+		}
+	}
+
+	for (const track of stream.getVideoTracks()) {
+		stream.removeTrack(track);
+		track.stop();
+	}
+	stream.addTrack(newTrack);
+
+	ctx.cameraOn = wasEnabled;
+	ctx.facingMode =
+		newTrack.getSettings().facingMode === "environment"
+			? "environment"
+			: "user";
+	notify();
+}
+
+// refreshCameraCapability updates the controls after the camera permission is
+// known. enumerateDevices needs that permission for the full device list.
+async function refreshCameraCapability(
+	ctx: CallContext,
+	notify: () => void,
+	generation: number,
+): Promise<void> {
+	if (ctx.generation !== generation) return;
+
+	if (ctx.localStream?.getVideoTracks().length === 0) {
+		ctx.canSwitchCamera = false;
+		ctx.facingMode = undefined;
+		notify();
+
+		return;
+	}
+
+	try {
+		const devices = await navigator.mediaDevices.enumerateDevices();
+		if (ctx.generation !== generation) return;
+		ctx.canSwitchCamera =
+			devices.filter((device) => device.kind === "videoinput").length > 1;
+		const settings = ctx.localStream
+			?.getVideoTracks()[0]
+			?.getSettings() as MediaTrackSettings & { facingMode?: string };
+		ctx.facingMode =
+			settings?.facingMode === "environment" ? "environment" : "user";
+	} catch {
+		if (ctx.generation !== generation) return;
+		ctx.canSwitchCamera = false;
+	}
+	notify();
 }
 
 // attachLocalTracks puts the microphone and the camera into the connection.

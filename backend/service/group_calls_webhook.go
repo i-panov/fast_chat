@@ -56,7 +56,24 @@ func (s *Service) HandleLiveKitWebhook(ctx context.Context, event *livekit.Webho
 
 	switch event.GetEvent() {
 	case "participant_joined", "participant_left":
-		s.groupCallParticipantsChanged(ctx, call)
+		count, ok := s.groupCallParticipantsChanged(ctx, call)
+		if ok && event.GetEvent() == "participant_left" && count == 0 {
+			// Ending a call is destructive and the room name is reused, so a
+			// delayed leave from the previous room must not trigger it. The
+			// forgiving window above covers clock skew for stats only; a
+			// destructive action requires the room to be created no earlier
+			// than this call started. Without a creation time, trust the event
+			// and keep the room_finished fallback.
+			if created := event.GetRoom().GetCreationTime(); created > 0 &&
+				time.Unix(created, 0).Before(call.StartedAt) {
+
+				return nil
+			}
+			// Close the room before ending the row: the room name is reused by
+			// the next call, and an idle room would collide with it.
+			s.closeEmptyGroupCallRoom(ctx, call)
+			s.finishGroupCall(ctx, call, "empty")
+		}
 	case "room_finished":
 		s.finishGroupCall(ctx, call, "empty")
 	}
@@ -64,19 +81,19 @@ func (s *Service) HandleLiveKitWebhook(ctx context.Context, event *livekit.Webho
 	return nil
 }
 
-func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.GroupCall) {
+func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.GroupCall) (int, bool) {
 	if s.livekit == nil || s.cfg == nil || !s.cfg.LiveKit.Enabled {
-		return
+		return 0, false
 	}
 
 	chat, ok := s.store.GetChat(ctx, call.ChatID)
 	if !ok {
-		return
+		return 0, false
 	}
 	participants, err := s.groupCallLiveParticipants(ctx, chat, call.Room)
 	if err != nil {
 		log().Warn("failed to read livekit participants after a webhook", "room", call.Room, "err", err)
-		return
+		return 0, false
 	}
 
 	if err := s.store.SetGroupCallPeak(ctx, call.ID, len(participants)); err != nil {
@@ -85,7 +102,7 @@ func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.
 
 	updated, ok := s.store.GetGroupCall(ctx, call.ID)
 	if !ok {
-		return
+		return 0, true
 	}
 
 	view := groupCallView(updated)
@@ -99,6 +116,20 @@ func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.
 		log().Warn("failed to persist group call rekey owner", "call", updated.ID, "err", err)
 	}
 	s.broadcastGroupCall(ctx, updated.ChatID, eventGroupCallUpdated, view)
+
+	return len(participants), true
+}
+
+// closeEmptyGroupCallRoom releases the reused room name before the call row is
+// marked ended. A failure is only logged: the room_finished fallback still
+// clears the call after LiveKit's departure timeout.
+func (s *Service) closeEmptyGroupCallRoom(ctx context.Context, call *model.GroupCall) {
+	if s.livekit == nil || s.cfg == nil || !s.cfg.LiveKit.Enabled {
+		return
+	}
+	if err := s.livekit.CloseRoom(ctx, call.Room); err != nil {
+		log().Warn("failed to close the empty group call room", "room", call.Room, "err", err)
+	}
 }
 
 // finishGroupCall ends a call and tells the members. A call that is already

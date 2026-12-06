@@ -5,7 +5,7 @@ summary: Почему id пользователя — `username:domain`, чем 
 tags: [decision, identity, federation, users, migration]
 sources: [raw/user-id-scheme-2026-12-01.md]
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-06
 ---
 
 # Decision: user identity scheme
@@ -74,6 +74,7 @@ updated: 2026-12-01
 - [[mod-backend](pages/mod-backend.md)] — слой, в котором живут идентификаторы.
 - [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — почему username бота неизменяем.
 - [[mod-sdk](pages/mod-sdk.md)] — клиенты, которые видят `user.id`.
+- [[mod-chat-domain](pages/mod-chat-domain.md)] — проверка `nick:domain` при добавлении в чат.
 
 [^1]: raw/user-id-scheme-2026-12-01.md §Current shape L9-17 — "A user id is `username + \":\" + serverDomain`… The same string is the primary key everywhere"
 [^2]: raw/user-id-scheme-2026-12-01.md §Current shape L22-25 — "The root-bot rename migration … rewrote the id in 18 tables in one transaction"

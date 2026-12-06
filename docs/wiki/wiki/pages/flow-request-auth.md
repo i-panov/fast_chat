@@ -5,7 +5,7 @@ summary: Путь запроса от chi до обработчика — рей
 tags: [flow, auth, middleware, huma, sse]
 sources: [raw/backend-transport-auth-2026-11-30.go, raw/backend-transport-transport-2026-11-30.go, raw/backend-transport-errors-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Flow: request authentication
@@ -63,7 +63,8 @@ Middleware включается только для операций, объяв
 SSE-поток регистрируется **до** аутентификации: клиент сначала открывает поток,
 затем отдельным запросом `POST /api/auth/sse-auth` привязывает к нему сессию.
 Чтобы анонимный клиент не держал потоки вечно, есть дедлайн 30 секунд и общий кап
-1024 потока; повторная привязка к уже авторизованному `connectionId` даёт 409.[^9]
+1024 потока; повторная привязка к `connectionId`, уже занятому другим пользователем или
+сессией, даёт 409, а retry той же привязки идемпотентен.[^9]
 
 `BindSession` атомарен и сообщает, создал ли он новую привязку: только реальная
 новая привязка инкрементит presence.[^10] На heartbeat сессия перепроверяется в
@@ -88,6 +89,8 @@ SSE-поток регистрируется **до** аутентификаци�
 - [[api-federation-protocol](pages/api-federation-protocol.md)] — подпись, которую проверяет федеративная ветка.
 - [[mod-sse-hub](pages/mod-sse-hub.md)] — реестр потоков, который стоит за SSE-веткой.
 - [[mod-admin](pages/mod-admin.md)] — модерация поверх этой схемы авторизации.
+- [[mod-backend](pages/mod-backend.md)] — модуль, в котором живёт эта middleware-цепочка.
+- [[flow-offline-sync](pages/flow-offline-sync.md)] — как клиент использует SSE-поток после авторизации.
 
 [^1]: raw/backend-transport-transport-2026-11-30.go §rateLimitMiddleware L143-162 — "bot-api" и "sse-auth"
 [^2]: raw/backend-transport-transport-2026-11-30.go §New L89-95 — "api.UseMiddleware(AuthMiddleware(deps.Store))" ... "api.UseMiddleware(requestStashMiddleware(ipExtractor))"

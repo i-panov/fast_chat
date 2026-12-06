@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -126,23 +127,83 @@ const contentSecurityPolicy = "default-src 'self'; " +
 	"form-action 'self'; " +
 	"frame-ancestors 'none'"
 
-// contentSecurityPolicyForOrigin extends connect-src with the validated CORS
-// origin so a dev frontend on another port (e.g. :5173 → API :8080) is not
-// cut off by 'self'. An invalid origin yields the base policy unchanged,
-// so a malformed value can never inject into the header.
-func contentSecurityPolicyForOrigin(origin string) string {
-	if origin == "*" || !config.IsValidCORSOrigin(origin) {
+// contentSecurityPolicyForSources extends connect-src with the validated
+// origins the browser has to reach. It is used for the dev CORS origin and
+// for the LiveKit WebSocket/HTTP origin, so a remote SFU is not cut off by
+// 'self'. Invalid sources are ignored, so a malformed value cannot inject
+// into the header.
+func contentSecurityPolicyForSources(sources ...string) string {
+	var extra strings.Builder
+	seen := make(map[string]struct{}, len(sources))
+
+	for _, source := range sources {
+		if !validConnectSource(source) {
+			continue
+		}
+		if _, ok := seen[source]; ok {
+			continue
+		}
+		seen[source] = struct{}{}
+		extra.WriteString(" ")
+		extra.WriteString(source)
+	}
+
+	if extra.Len() == 0 {
 		return contentSecurityPolicy
 	}
 
-	return strings.Replace(contentSecurityPolicy, "connect-src 'self'", "connect-src 'self' "+origin, 1)
+	return strings.Replace(contentSecurityPolicy, "connect-src 'self'", "connect-src 'self'"+extra.String(), 1)
 }
 
-func securityHeadersMiddleware(ipExtractor *ratelimit.ClientIPExtractor, origins ...string) func(http.Handler) http.Handler {
-	csp := contentSecurityPolicy
-	if len(origins) > 0 {
-		csp = contentSecurityPolicyForOrigin(origins[0])
+// validConnectSource accepts an absolute origin with no path, query, fragment
+// or credentials. Both HTTP(S) and WebSocket schemes are valid CSP sources.
+func validConnectSource(source string) bool {
+	parsed, err := url.Parse(source)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return false
 	}
+	if parsed.Path != "" && parsed.Path != "/" {
+		return false
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+
+	switch parsed.Scheme {
+	case "http", "https", "ws", "wss":
+		return true
+	default:
+		return false
+	}
+}
+
+// liveKitConnectSources returns the CSP sources of the configured LiveKit
+// public URL. The client opens a WebSocket for signalling and may use the
+// matching HTTPS origin for its validation request, so both are allowed.
+func liveKitConnectSources(rawURL string) []string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return nil
+	}
+	if parsed.Path != "" && parsed.Path != "/" {
+		return nil
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil
+	}
+
+	switch parsed.Scheme {
+	case "wss":
+		return []string{"wss://" + parsed.Host, "https://" + parsed.Host}
+	case "ws":
+		return []string{"ws://" + parsed.Host, "http://" + parsed.Host}
+	default:
+		return nil
+	}
+}
+
+func securityHeadersMiddleware(ipExtractor *ratelimit.ClientIPExtractor, sources ...string) func(http.Handler) http.Handler {
+	csp := contentSecurityPolicyForSources(sources...)
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -660,11 +721,28 @@ func newHTTPServer(
 	ipExtractor *ratelimit.ClientIPExtractor,
 ) *http.Server {
 
+	cspSources := []string{cfg.CORS.Origin}
+	if cfg.LiveKit.Enabled {
+		cspSources = append(cspSources, liveKitConnectSources(cfg.LiveKit.URL)...)
+	}
+	// A member of a federated group call joins the owner's SFU even when its
+	// own LiveKit is disabled, so the operator can list those origins. A
+	// malformed entry is reported instead of being dropped silently by the
+	// CSP builder: the browser would otherwise block the SFU with no clue.
+	for _, source := range cfg.LiveKit.ConnectSrc {
+		if !validConnectSource(source) {
+			slog.Warn("ignoring invalid livekit connect_src", "source", source)
+
+			continue
+		}
+		cspSources = append(cspSources, source)
+	}
+
 	return &http.Server{
 		Addr: net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port)),
 		Handler: httputil.RequestIDMiddleware(
 			requestLogMiddleware(
-				securityHeadersMiddleware(ipExtractor, cfg.CORS.Origin)(
+				securityHeadersMiddleware(ipExtractor, cspSources...)(
 					rateLimitMiddleware(generalLimiter, ipExtractor)(
 						writeDeadlineMiddleware(
 							corsMiddleware(cfg.CORS.Origin)(

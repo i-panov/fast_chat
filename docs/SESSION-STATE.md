@@ -8,6 +8,41 @@
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
 
+## Текущая сессия: единый UI звонков 1-1 и групп
+
+`ActiveCallOverlay` и `GroupCallOverlay` заменены общим `CallOverlay` +
+`CallStage`; данные нормализуются в `CallParticipant` (direct — MediaStream,
+группа — LiveKit). Раскладка: 1 участник — весь экран; 2 — собеседник весь
+экран, своё видео в PiP с обменом по тапу; 3+ — выбранный участник весь экран
+и горизонтальная лента карточек (локальная первая, выбранная подсвечена,
+тап меняет фокус, автоскролл). Управление — иконками; смена камеры в нижней
+панели, всегда доступна при >1 камере. 1-1 тоже сворачивается в `CallBar`;
+звук direct-звонка идёт через отдельный `<audio>`, поэтому не пропадает в
+audio-only и при minimize. На десктопе центральное видео `contain`, на
+телефоне `cover`. Восстановлены aria-live активного говорящего, подсветка,
+Escape-подсказка и имя Modal.
+
+Review-фиксы: caller резолвит peer из чата (`peerId` у звонящего пуст),
+remote audio больше не зависит от video track, e2e direct/federated переведены
+на `local-video`/`remote-video`, добавлен `livekit.connect_src` для CSP
+федеративных SFU, сохранение фокуса при minimize, камера не включается
+переключателем, track не течёт при ошибке, refresh capability защищён
+generation. Тесты: `make lint`, frontend **1191**, backend `go test ./...`.
+
+Второй раунд ревью (read-only субагент) закрыт: `switchLocalCamera` защищён
+generation и останавливает replacement при hangup; завершение группового звонка
+по `participant_left` больше не срабатывает на запоздавшее событие прошлой
+комнаты; фокус переходит на первого remote при 1→2; диалог получает доступное
+имя через скрытый title; `loaded`/`config` в `useServerConfig` привязаны к
+токену; список участников закрывается при minimize/leave; невалидный
+`livekit.connect_src` логируется; комментарий direct-аудио приведён к коду.
+Добавлены тесты: camera switch (включая hangup), `groupParticipants`,
+`GroupCallAudio`, `CallSurfaces`, доступное имя диалога, смена токена, stale
+webhook. Тесты: `make lint`, frontend **1203**, backend `go test ./...`.
+
+Образ задеплоен как `master (9fc0798-dirty)`; новые правки не задеплоены,
+коммита нет.
+
 ## Текущая сессия: YAML-оверрайды и hardening деплоя
 
 `.env` больше не используется: локальные значения живут в

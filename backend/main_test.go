@@ -785,3 +785,62 @@ func TestContentSecurityPolicyAllowsMediaAndMapTiles(t *testing.T) {
 		t.Errorf("Content-Security-Policy = %q, tile origin was dropped", csp)
 	}
 }
+
+// The group-call client opens a WebSocket to the public LiveKit URL. Without
+// its origin in connect-src the browser refuses Room.connect before the
+// request reaches Caddy or the SFU, and the UI only shows a generic join
+// error. HTTP(S) is included too for the SDK's validation request.
+func TestContentSecurityPolicyIncludesLiveKit(t *testing.T) {
+	sources := append([]string{"https://fastchat.example.com"}, liveKitConnectSources("wss://livekit.example.com")...)
+	csp := contentSecurityPolicyForSources(sources...)
+
+	for _, want := range []string{
+		"connect-src 'self' https://fastchat.example.com wss://livekit.example.com https://livekit.example.com blob:",
+		mapTileOrigin,
+	} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("Content-Security-Policy = %q, want %q", csp, want)
+		}
+	}
+}
+
+func TestLiveKitConnectSources(t *testing.T) {
+	cases := []struct {
+		name string
+		url  string
+		want []string
+	}{
+		{
+			name: "secure",
+			url:  "wss://livekit.example.com",
+			want: []string{"wss://livekit.example.com", "https://livekit.example.com"},
+		},
+		{
+			name: "dev",
+			url:  "ws://127.0.0.1:7880",
+			want: []string{"ws://127.0.0.1:7880", "http://127.0.0.1:7880"},
+		},
+		{
+			name: "invalid scheme",
+			url:  "https://livekit.example.com",
+		},
+		{
+			name: "path is rejected",
+			url:  "wss://livekit.example.com/rtc",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := liveKitConnectSources(tc.url)
+			if len(got) != len(tc.want) {
+				t.Fatalf("liveKitConnectSources(%q) = %v, want %v", tc.url, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Errorf("liveKitConnectSources(%q)[%d] = %q, want %q", tc.url, i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
+}

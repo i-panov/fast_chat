@@ -15,6 +15,10 @@ export class FakePeerConnection {
 	addedCandidates: unknown[] = [];
 	sent: { sdp: string; type: string }[] = [];
 	tracks: unknown[] = [];
+	senders: Array<{
+		track: unknown;
+		replaceTrack: (next: unknown) => Promise<void>;
+	}> = [];
 	onicecandidate: ((event: { candidate: RTCIceCandidateInit }) => void) | null =
 		null;
 	ontrack: ((event: { streams: MediaStream[] }) => void) | null = null;
@@ -61,6 +65,14 @@ export class FakePeerConnection {
 
 	addTrack(track: unknown) {
 		this.tracks.push(track);
+		this.senders.push({
+			track,
+			replaceTrack: vi.fn().mockResolvedValue(undefined),
+		});
+	}
+
+	getSenders() {
+		return this.senders;
 	}
 
 	close() {
@@ -75,6 +87,8 @@ interface FakeTrack {
 	kind: "audio" | "video";
 	enabled: boolean;
 	stop: () => void;
+	getSettings: () => { deviceId: string; facingMode?: string };
+	readyState: MediaStreamTrackState;
 }
 
 export interface FakeStream extends MediaStream {
@@ -83,9 +97,25 @@ export interface FakeStream extends MediaStream {
 }
 
 // fakeStream builds a stream with real-looking audio and video tracks.
-function fakeStream(stop: () => void = () => {}): FakeStream {
-	const audioTrack: FakeTrack = { kind: "audio", enabled: true, stop };
-	const videoTrack: FakeTrack = { kind: "video", enabled: true, stop };
+export function fakeStream(
+	stop: () => void = () => {},
+	deviceId = "front",
+	facingMode = "user",
+): FakeStream {
+	const audioTrack: FakeTrack = {
+		kind: "audio",
+		enabled: true,
+		stop,
+		getSettings: () => ({ deviceId }),
+		readyState: "live",
+	};
+	const videoTrack: FakeTrack = {
+		kind: "video",
+		enabled: true,
+		stop,
+		getSettings: () => ({ deviceId, facingMode }),
+		readyState: "live",
+	};
 	const tracks = [audioTrack, videoTrack];
 	const stream = {
 		audioTrack,
@@ -129,6 +159,10 @@ export function stubMedia(stop = vi.fn()): FakeStream {
 	vi.stubGlobal("navigator", {
 		mediaDevices: {
 			getUserMedia,
+			enumerateDevices: vi.fn().mockResolvedValue([
+				{ kind: "videoinput", deviceId: "front" },
+				{ kind: "videoinput", deviceId: "back" },
+			]),
 		},
 	});
 

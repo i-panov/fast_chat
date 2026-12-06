@@ -212,7 +212,7 @@ async function open(
 }
 
 async function expectMedia(page: Page): Promise<void> {
-	const video = page.getByLabel("Video of the peer");
+	const video = page.getByTestId("remote-video").first();
 
 	await expect(video).toBeVisible();
 	await expect
@@ -445,7 +445,7 @@ test("federated audio-only call connects without a camera", async ({
 
 			expect(kinds).toContain("audio");
 			expect(kinds).not.toContain("video");
-			await expect(page.getByLabel("Own video")).toBeHidden();
+			await expect(page.getByTestId("local-video")).toBeHidden();
 			await expect(
 				page.getByRole("button", { name: CAMERA_CONTROL }),
 			).toHaveCount(0);

@@ -5,7 +5,7 @@ summary: Путь изменения от клиента без сети до к
 tags: [flow, offline, sync, outbox, indexeddb]
 sources: [raw/readme-2026-11-30.md, raw/session-state-2026-11-30b.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Flow: offline-first message sync
@@ -85,6 +85,9 @@ edit/reaction/pin и staged blobs, 404 на edit убирает операцию
 - [[mod-frontend](pages/mod-frontend.md)] — где живут outbox и IndexedDB.
 - [[mod-backend](pages/mod-backend.md)] — кто отдаёт `/api/sync` и SSE.
 - [[api-federation-protocol](pages/api-federation-protocol.md)] — серверный catch-up между серверами.
+- [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — контракт `GET /api/sync?since=` и его keyset-страницы.
+- [[flow-request-auth](pages/flow-request-auth.md)] — авторизация SSE-потока, по которому приходит realtime.
+- [[flow-message-send](pages/flow-message-send.md)] — как удаление превращается в tombstone дельты.
 
 [^1]: raw/readme-2026-11-30.md §Реалтайм L131-133 — "Каждый клиент держит SSE-соединение со своим сервером." и "Heartbeat каждые 30 секунд."
 [^2]: raw/readme-2026-11-30.md §PWA L364 — "Сообщения, файлы и треды сохраняются в IndexedDB (одна база на аккаунт)."

@@ -75,6 +75,10 @@ export interface ChatPageState {
 		messageDeleteTTL: number;
 		livekitEnabled?: boolean;
 	} | null;
+	// configLoaded distinguishes "the request has not finished" from
+	// "LiveKit is disabled": the group-call banner must stay quiet while the
+	// config is in flight instead of flashing a red "SFU unavailable" alert.
+	configLoaded?: boolean;
 
 	searchQuery: string;
 	searchResults: User[];
@@ -162,5 +166,6 @@ export interface ChatPageState {
 	hangupCall: () => Promise<void>;
 	toggleCallMute: () => void;
 	toggleCallCamera: () => void;
+	switchCallCamera?: () => void;
 	dismissCall: () => void;
 }

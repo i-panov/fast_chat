@@ -206,8 +206,6 @@
 	"call.selfBusy": "You are already in a call",
 	"call.remote": "Calls between servers are not supported",
 	"call.remoteBadge": "remote",
-	"call.remoteVideo": "Video of the peer",
-	"call.localVideo": "Own video",
 	"call.transportEncrypted": "DTLS-SRTP",
 	"call.groupStarted": "{{nick}} started a call",
 	"call.groupEnded": "Group call ended",
@@ -539,5 +537,8 @@
 	"rotation.error.stale": "This device has an outdated key. Restore the current key from the backup first.",
 	"rotation.error.publish": "The new key was created locally but the server rejected it. Retry later or restore the backup.",
 	"rotation.error.backupNotSaved": "The key was rotated, but the backup was not saved. Open backup settings and save the password again.",
-	"rotation.error.failed": "Could not rotate the key."
+	"rotation.error.failed": "Could not rotate the key.",
+	"call.switchCamera": "Switch camera",
+	"call.focusParticipant": "Focus {{name}}",
+	"call.you": "You"
 }

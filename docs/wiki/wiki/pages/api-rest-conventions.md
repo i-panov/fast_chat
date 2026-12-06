@@ -5,7 +5,7 @@ summary: Конвенции /api/* — форма ошибки {"error"}, схе
 tags: [api, rest, huma, errors, pagination, auth]
 sources: [raw/backend-transport-errors-2026-11-30.go, raw/backend-transport-transport-2026-11-30.go, raw/backend-transport-messages-2026-11-30.go, raw/backend-transport-users-2026-12-02.go]
 created: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-06
 ---
 
 # REST API conventions
@@ -102,6 +102,8 @@ Chi-роутер помечает «настоящий промах» загол
 - [[flow-request-auth](pages/flow-request-auth.md)] — что происходит с запросом до и после middleware.
 - [[api-federation-protocol](pages/api-federation-protocol.md)] — контракт, который проверяет федеративная схема.
 - [[mod-backend](pages/mod-backend.md)] — место транспорта среди слоёв.
+- [[api-bot-api](pages/api-bot-api.md)] — контракт Bot API поверх этих конвенций.
+- [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — keyset-пагинация дельты, устроенная по тем же правилам.
 
 [^1]: raw/backend-transport-transport-2026-11-30.go §Package L1-3 — "Package transport provides the Huma v2 HTTP API serving every /api/*" ... "via the fallback handler."
 [^2]: raw/backend-transport-errors-2026-11-30.go §statusError L25-33 — "implements huma.StatusError" и "ErrorCode"

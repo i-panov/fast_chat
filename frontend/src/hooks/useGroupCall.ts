@@ -67,6 +67,8 @@ export function useGroupCall({
 	const [activeSpeakerIds, setActiveSpeakerIds] = useState<string[]>([]);
 	const [videoCap, setVideoCap] = useState(9);
 	const [videoParticipantIds, setVideoParticipantIds] = useState<string[]>([]);
+	const [canSwitchCamera, setCanSwitchCamera] = useState(false);
+	const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
 	const managerRef = useRef<GroupCallManager | null>(null);
 	const unsubscribeRef = useRef<(() => void) | null>(null);
 	const phaseRef = useRef<GroupCallPhaseState>("idle");
@@ -113,6 +115,8 @@ export function useGroupCall({
 			setActiveSpeakerIds(manager.getActiveSpeakerIds());
 			setVideoCap(manager.getVideoCap());
 			setVideoParticipantIds(manager.getVideoParticipantIds());
+			setCanSwitchCamera(manager.getCanSwitchCamera());
+			setFacingMode(manager.getFacingMode());
 
 			if (manager.getPhase() !== "disconnected") return;
 			if (
@@ -323,6 +327,8 @@ export function useGroupCall({
 			setActiveSpeakerIds(manager.getActiveSpeakerIds());
 			setVideoCap(manager.getVideoCap());
 			setVideoParticipantIds(manager.getVideoParticipantIds());
+			setCanSwitchCamera(manager.getCanSwitchCamera());
+			setFacingMode(manager.getFacingMode());
 		} catch (err) {
 			if (generation !== joinGenerationRef.current) return;
 			console.error("group call join failed", err);
@@ -505,6 +511,10 @@ export function useGroupCall({
 		[token, userId, leave],
 	);
 
+	const switchCamera = useCallback(async () => {
+		await managerRef.current?.switchCamera().catch(() => undefined);
+	}, []);
+
 	const setMic = useCallback(async (enabled: boolean) => {
 		await managerRef.current?.setMicrophoneEnabled(enabled);
 	}, []);
@@ -531,11 +541,14 @@ export function useGroupCall({
 		activeSpeakerIds,
 		videoCap,
 		videoParticipantIds,
+		canSwitchCamera,
+		facingMode,
 		toggleAudioOnly,
 		join,
 		leave,
 		setMicEnabled: setMic,
 		setCameraEnabled: setCamera,
+		switchCamera,
 		handleCallUpdate,
 		handleKeyEvent,
 	};

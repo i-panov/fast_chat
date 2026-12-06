@@ -5,7 +5,7 @@ summary: Официальные SDK для Bot API — одинаковый ме
 tags: [module, sdk, typescript, python, bots]
 sources: [raw/sdk-typescript-readme-2026-11-30.md, raw/sdk-python-readme-2026-11-30.md, raw/sdk-python-client-2026-12-01.py, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/ci-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/Makefile-2026-12-01.mk]
 created: 2026-11-30
-updated: 2026-12-01
+updated: 2026-12-06
 ---
 
 # Bot SDKs (TypeScript, Python)
@@ -83,6 +83,7 @@ Hermes, но ruff его разбирает и проверяет на security-
 - [[api-bot-api](pages/api-bot-api.md)] — серверный контракт, который эти SDK оборачивают.
 - [[mod-bots](pages/mod-bots.md)] — бот-платформа и Bot API.
 - [[mod-e2ee](pages/mod-e2ee.md)] — модель ключей, из которой следует ограничение проактивной отправки.
+- [[flow-bot-message](pages/flow-bot-message.md)] — long-poll цикл на серверной стороне.
 
 [^1]: raw/sdk-typescript-readme-2026-11-30.md L1-3 — "# @fastchat/bot" и "TypeScript SDK for the Fast Chat Bot API."
 [^2]: raw/sdk-typescript-readme-2026-11-30.md L20-38 — "## API" и "`start(signal?)`"

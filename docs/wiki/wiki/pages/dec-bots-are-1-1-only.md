@@ -5,7 +5,7 @@ summary: Почему бот не может стать участником г�
 tags: [decision, bots, groups, security]
 sources: [raw/backend-service-chat-2026-11-30.go, raw/session-state-2026-11-30b.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Decision: bots are 1-1 only
@@ -57,6 +57,7 @@ bot-чатами: `bot_chats` связывает бота с конкретны�
 - [[mod-chat-domain](pages/mod-chat-domain.md)] — правила членства и репликация групп.
 - [[mod-bots](pages/mod-bots.md)] — бот-платформа и bot-чаты.
 - [[api-bot-api](pages/api-bot-api.md)] — контракт, который работает только с bot-чатами.
+- [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — почему бот — пользовательская строка плюс профиль.
 
 [^1]: raw/backend-service-chat-2026-11-30.go §AddChatMember L532-534 — "Bot chats are 1-1 by design: a group bot has no bot_chats row," и "cannot read the group, and only leaks file access."
 [^2]: raw/backend-service-chat-2026-11-30.go §AddChatMember L535 — "return ChatView{}, ErrBotGroupMember"

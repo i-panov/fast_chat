@@ -407,9 +407,10 @@ test("two members join, one leaves, and the last leave ends the card", async ({
 				.getByText("1 in call", { exact: true }),
 		).toBeVisible();
 
-		// Alice is the last participant. The room finishes after the
-		// departure grace, LiveKit sends room_finished, and the card shows the
-		// ended state with a non-zero duration.
+		// Alice is the last participant. The server ends the call on the
+		// participant_left webhook and closes the empty room; room_finished is
+		// only the fallback. The card shows the ended state with a non-zero
+		// duration.
 		await aliceSession.page.getByRole("button", { name: "Leave call" }).click();
 		await expect(aliceSession.page.getByTestId("local-video")).toBeHidden();
 

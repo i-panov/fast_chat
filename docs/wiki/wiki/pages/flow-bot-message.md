@@ -5,7 +5,7 @@ summary: Сквозной путь сообщения бота — постан�
 tags: [flow, bots, long-poll, idempotency, federation]
 sources: [raw/backend-service-bots-2026-11-30.go, raw/backend-transport-bots-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Flow: message to and from a bot
@@ -94,6 +94,8 @@ Reply-markup ставится только при создании: повтор
 - [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — один поллер, клиентский id, песочница файлов.
 - [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — как заводится бот и где лежит токен.
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — как update-очередь соотносится с клиентским outbox.
+- [[mod-sdk](pages/mod-sdk.md)] — клиентские SDK, которые крутят этот long-poll.
+- [[flow-message-send](pages/flow-message-send.md)] — общий путь отправки, который переиспользует бот.
 
 [^1]: raw/backend-service-bots-2026-11-30.go §AppendBotMessageUpdate L542-555 — "update_id" и "msg.CreatedAt"
 [^2]: raw/backend-service-bots-2026-11-30.go §AppendBotMessageUpdate L537-541 — "msg.FromID" и "is_bot"

@@ -107,6 +107,8 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 - [[mod-backend](pages/mod-backend.md)] — сервер, который отдаёт SPA и API.
 - [[mod-e2ee](pages/mod-e2ee.md)] — вся криптография выполняется в клиенте.
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — как клиент догоняет состояние после офлайна.
+- [[mod-e2ee-keystore](pages/mod-e2ee-keystore.md)] — восстановление ключей и подтверждение смены identity.
+- [[mod-admin](pages/mod-admin.md)] — `/admin` UI и распространение `is_admin`.
 
 [^1]: raw/readme-2026-11-30.md §Стек L18 — "**Фронтенд:** React 19 + Mantine v9 + TanStack Router (file-based) + Tailwind v4 + react-i18next."
 [^2]: raw/readme-2026-11-30.md §Стек L20 — "Новый язык добавляется JSON-файлом в `frontend/src/locales` и записью в `RESOURCES` в `frontend/src/i18n.ts`."

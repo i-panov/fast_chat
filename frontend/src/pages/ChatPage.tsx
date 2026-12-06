@@ -29,10 +29,7 @@ import {
 import { directCallSession, groupCallSession } from "../calls/callUi.ts";
 import { groupCallAvailability } from "../calls/groupCallAvailability.ts";
 import { GroupCallManager } from "../calls/groupCallManager.ts";
-import {
-	CallOverlays,
-	DirectCallPanel,
-} from "../components/call/CallSurfaces.tsx";
+import { CallOverlays } from "../components/call/CallSurfaces.tsx";
 import {
 	PANEL_BACKGROUND,
 	PANEL_BORDER,
@@ -847,6 +844,7 @@ function ActiveChatView({
 							groupCallStatus.available ||
 							groupCallInProgress(s.groupCall.phase)
 						}
+						configReady={s.configLoaded}
 						onJoin={onRequestGroupJoin}
 					/>
 				)}
@@ -873,6 +871,7 @@ export function ChatPage() {
 	const [chatToDelete, setChatToDelete] = useState<Chat | null>(null);
 	const [deletingChat, setDeletingChat] = useState(false);
 	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
+	const [callMinimized, setCallMinimized] = useState(false);
 	const [switchTarget, setSwitchTarget] = useState<{
 		kind: "group" | "direct";
 		chatId: string | null;
@@ -920,6 +919,12 @@ export function ChatPage() {
 	useEffect(() => {
 		if (s.groupCall?.phase !== "active") setGroupCallMinimized(false);
 	}, [s.groupCall?.phase]);
+
+	useEffect(() => {
+		if (s.call.phase !== "active" && s.call.phase !== "outgoing") {
+			setCallMinimized(false);
+		}
+	}, [s.call.phase]);
 
 	usePushNotifications(s.activeAccount?.token ?? "");
 
@@ -1244,7 +1249,6 @@ export function ChatPage() {
 							)}
 						</Paper>
 					)}
-					<DirectCallPanel s={s} isMobile={isMobile} />
 				</div>
 				<CallOverlays
 					s={s}
@@ -1257,6 +1261,9 @@ export function ChatPage() {
 						setGroupCallMinimized(false);
 						void s.groupCall?.leave();
 					}}
+					callMinimized={callMinimized}
+					onMinimizeCall={() => setCallMinimized(true)}
+					onRestoreCall={() => setCallMinimized(false)}
 				/>
 				<Modal
 					opened={switchTarget !== null}

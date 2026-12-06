@@ -93,6 +93,9 @@ vi.mock("../calls/groupCallManager.ts", () => ({
 		isE2EEEnabled = () => true;
 		isMicrophoneEnabled = () => true;
 		isCameraEnabled = () => true;
+		getCanSwitchCamera = () => false;
+		getFacingMode = () => "user" as const;
+		switchCamera = vi.fn(async () => {});
 		onChange = (listener: () => void) => {
 			managerListeners.add(listener);
 			return () => {

@@ -130,6 +130,11 @@ livekit:
     api_secret: "<LIVEKIT_API_SECRET>"
     # Hard cap for one call (1..16); the product limit is 16.
     max_participants: 16
+    # Extra CSP connect-src origins for federated group calls hosted by
+    # another server (the owner's public LiveKit URL). The local livekit.url
+    # is added automatically when enabled.
+    # connect_src:
+    #     - "wss://owner.example.com"
 
 push:
     # VAPID subject for web push notifications (usually a mailto: link).

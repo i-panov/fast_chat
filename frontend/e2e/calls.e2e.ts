@@ -254,7 +254,7 @@ async function callAndAccept(pair: Pair): Promise<void> {
 // expectMedia waits for the frames of the other side: the width of the video
 // stays zero until the media flows.
 async function expectMedia(page: Page): Promise<void> {
-	const video = page.getByLabel("Video of the peer");
+	const video = page.getByTestId("remote-video").first();
 
 	await expect(video).toBeVisible();
 	await expect

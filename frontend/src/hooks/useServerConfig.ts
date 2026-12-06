@@ -9,8 +9,16 @@ interface ServerConfig {
 
 export function useServerConfig(token: string | null | undefined): {
 	config: ServerConfig | null;
+	loaded: boolean;
 } {
-	const [config, setConfig] = useState<ServerConfig | null>(null);
+	// The token is part of the state: switching accounts keeps the component
+	// mounted, and the previous server's config must not leak into the new
+	// one while its request is still in flight.
+	const [state, setState] = useState<{
+		token: string | null | undefined;
+		config: ServerConfig | null;
+		loaded: boolean;
+	}>({ token, config: null, loaded: false });
 
 	// getConfig is a public endpoint: the token only gates whether the page
 	// needs the config, it is never sent with the request. There is
@@ -24,14 +32,27 @@ export function useServerConfig(token: string | null | undefined): {
 		const ctrl = new AbortController();
 		getConfig(ctrl.signal)
 			.then((cfg) => {
-				if (!ctrl.signal.aborted) setConfig(cfg);
+				if (!ctrl.signal.aborted) {
+					setState({ token, config: cfg, loaded: true });
+				}
 			})
 			.catch(() => {
 				// The hook falls back to a null config; the next token change
-				// retries.
+				// retries. Mark the attempt finished so the UI can show the
+				// "SFU unavailable" state instead of treating it as loading.
+				if (!ctrl.signal.aborted) {
+					setState({ token, config: null, loaded: true });
+				}
 			});
 		return () => ctrl.abort();
 	}, [token]);
 
-	return { config: token ? config : null };
+	// Until the request of *this* token lands, the hook reports "not loaded"
+	// and no config, so the UI never mixes two accounts or servers.
+	const current = state.token === token ? state : null;
+
+	return {
+		config: token ? (current?.config ?? null) : null,
+		loaded: token ? (current?.loaded ?? false) : false,
+	};
 }

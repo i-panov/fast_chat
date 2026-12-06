@@ -1,0 +1,97 @@
+# Configuration for the Docker deployment.
+#
+#   cp config/docker.prod.yaml.example config/docker.prod.yaml
+#   # edit the placeholders below
+#   docker compose up -d --build
+#
+# Paths point into the /data volume mounted by docker-compose.yml. Keep this
+# file local (0600) and fill in the SMTP and TURN secrets; the LiveKit key pair
+# comes from docker-compose.override.yml.
+#
+# Bare-metal equivalent: config/prod.yaml.example.
+# Install guide: deploy/baremetal/README.md.
+
+server:
+    host: 0.0.0.0
+    port: 8080
+    # Must be the public host:port or hostname. It becomes the domain part of
+    # every user id (nick:domain) and the target of federation requests.
+    public_domain: chat.example.com
+    static_dir: /app/dist
+    # The reverse proxy network. Docker Compose usually uses 172.16.0.0/12;
+    # narrow it to your actual proxy subnet when possible.
+    trusted_proxies:
+        - "172.16.0.0/12"
+
+database:
+    path: /data/fastchat.db
+
+uploads:
+    dir: /data/uploads
+
+cors:
+    # Must match the public URL of the frontend (no trailing slash).
+    origin: https://chat.example.com
+
+ice:
+    stun:
+        - "stun:stun.l.google.com:19302"
+    # TURN is optional. Run deploy/coturn and put the same secret into
+    # ice.turn[].secret (or FASTCHAT_TURN_SECRET); see
+    # deploy/coturn/README.md. That compose listens on 3480, and turns: on 5350
+    # requires a mounted certificate.
+    # turn:
+    #     - urls:
+    #           - "turn:turn.example.com:3480?transport=udp"
+    #           - "turn:turn.example.com:3480?transport=tcp"
+    #       secret: ""
+
+livekit:
+    # Group audio/video calls over the LiveKit service in docker-compose.yml.
+    # Keep it off until the livekit service is configured and reachable.
+    enabled: false
+    # Public WebSocket URL behind the TLS reverse proxy.
+    # docker-compose.override.yml normally sets FASTCHAT_LIVEKIT_URL instead.
+    url: "wss://livekit.example.com"
+    # docker-compose.override.yml normally sets FASTCHAT_LIVEKIT_API_KEY and
+    # FASTCHAT_LIVEKIT_API_SECRET for the backend, and LIVEKIT_KEYS for the SFU.
+    # No real secret belongs in this tracked example.
+    api_key: "<LIVEKIT_API_KEY>"
+    api_secret: "<LIVEKIT_API_SECRET>"
+    # Hard cap for one call (1..16); the product limit is 16.
+    max_participants: 16
+    # Extra CSP connect-src origins for federated group calls hosted by
+    # another server (the owner's public LiveKit URL). The local livekit.url
+    # is added automatically when enabled.
+    # connect_src:
+    #     - "wss://owner.example.com"
+
+email:
+    debug_mode: false
+    allowed_emails:
+        - "admin@example.com"
+    smtp:
+        host: smtp.example.com
+        port: 587
+        username: <SMTP_USERNAME>
+        # Put the password here in the local 0600 config, or set
+        # FASTCHAT_SMTP_PASSWORD/FASTCHAT_SMTP_PASSWORD_FILE in the override.
+        password: ""
+        from: "Fast Chat <noreply@example.com>"
+
+federation:
+    scheme: https
+    timeout: 10
+    key_path: /data/federation
+    allow_private_addresses: false
+
+push:
+    key_path: /data/push
+    vapid_subject: "mailto:admin@example.com"
+
+auth:
+    # Session token lifetime. A longer value keeps devices signed in across
+    # restarts; the client refreshes it on app start when less than three days
+    # remain, and while an SSE stream is open. Example: 168h (7 days).
+    token_expiry: 24h
+    token_expiry_warning: 5m

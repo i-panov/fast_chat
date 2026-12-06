@@ -220,6 +220,7 @@ export interface UseCall {
 	hangup: () => Promise<void>;
 	toggleMute: () => void;
 	toggleCamera: () => void;
+	switchCamera: () => void;
 	dismiss: () => void;
 }
 
@@ -487,6 +488,10 @@ export function useCall(
 		manager?.toggleCamera();
 	}, [manager]);
 
+	const switchCamera = useCallback(() => {
+		void manager?.switchCamera().catch(() => undefined);
+	}, [manager]);
+
 	const dismiss = useCallback(() => {
 		manager?.dismiss();
 	}, [manager]);
@@ -500,6 +505,7 @@ export function useCall(
 		hangup,
 		toggleMute,
 		toggleCamera,
+		switchCamera,
 		dismiss,
 	};
 }

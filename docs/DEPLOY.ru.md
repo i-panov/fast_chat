@@ -231,6 +231,11 @@ docker compose ps
 docker compose logs -f livekit
 ```
 
+Если сервер участника федеративной группы не имеет своего LiveKit, добавь в
+`livekit` его конфига `connect_src` с WSS-адресом SFU владельца:
+`connect_src: ["wss://livekit.owner.example.com"]`. Без этого CSP браузера
+заблокирует подключение к чужому SFU.
+
 Без `LIVEKIT_KEYS` в `docker-compose.override.yml` контейнер упадёт с
 `ErrKeysNotSet` — это ожидаемо. Имя ключа в `LIVEKIT_KEYS` должно совпадать с
 `webhook.api_key` в `deploy/livekit/config.yaml` (по умолчанию `fastchat`).

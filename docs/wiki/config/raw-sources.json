@@ -96,7 +96,6 @@
   "frontend-useGroupCall-2026-12-03.ts": "frontend/src/hooks/useGroupCall.ts",
   "frontend-groupCallManager-2026-12-03.ts": "frontend/src/calls/groupCallManager.ts",
   "frontend-groupCallKeys-2026-12-03.ts": "frontend/src/calls/groupCallKeys.ts",
-  "frontend-groupCallOverlay-2026-12-03.tsx": "frontend/src/components/chat/GroupCallOverlay.tsx",
   "livekit-config-2026-12-03.yaml": "deploy/livekit/config.yaml",
   "docker-compose-2026-12-03.yml": "docker-compose.yml",
   "livekit-readme-2026-12-03.md": "deploy/livekit/README.md",
@@ -120,5 +119,17 @@
   "livekit-readme-2026-12-06.md": "deploy/livekit/README.md",
   "baremetal-caddyfile-2026-12-06": "deploy/baremetal/Caddyfile",
   "session-state-2026-12-06b.md": "docs/SESSION-STATE.md",
-  "livekit-config-2026-12-06.yaml": "deploy/livekit/config.yaml"
+  "livekit-config-2026-12-06.yaml": "deploy/livekit/config.yaml",
+  "frontend-callStage-2026-12-06.tsx": "frontend/src/components/call/CallStage.tsx",
+  "frontend-callOverlay-2026-12-06.tsx": "frontend/src/components/call/CallOverlay.tsx",
+  "frontend-callParticipants-2026-12-06.ts": "frontend/src/calls/callParticipants.ts",
+  "session-state-2026-12-06c.md": "docs/SESSION-STATE.md",
+  "prod-yaml-example-2026-12-06.yaml": "config/prod.yaml.example",
+  "frontend-groupCallAudio-2026-12-06.tsx": "frontend/src/components/call/GroupCallAudio.tsx",
+  "deploy-ru-2026-12-06b.md": "docs/DEPLOY.ru.md",
+  "docker-prod-yaml-example-2026-12-06b.yaml": "config/docker.prod.yaml.example",
+  "backend-transport-bots-2026-12-06.go": "backend/transport/bots.go",
+  "frontend-callStage-2026-12-06b.tsx": "frontend/src/components/call/CallStage.tsx",
+  "frontend-callOverlay-2026-12-06b.tsx": "frontend/src/components/call/CallOverlay.tsx",
+  "frontend-callSurfaces-2026-12-06.tsx": "frontend/src/components/call/CallSurfaces.tsx"
 }

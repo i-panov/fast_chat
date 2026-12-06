@@ -5,7 +5,7 @@ summary: Чаты fast_chat — приватные, групповые и «Из
 tags: [module, chats, groups, membership, federation, presence]
 sources: [raw/backend-service-chat-2026-11-30.go, raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-06
 ---
 
 # Chat domain
@@ -127,6 +127,9 @@ private и link-local адреса отклоняются, если не вкл�
 - [[dec-bots-are-1-1-only](pages/dec-bots-are-1-1-only.md)] — почему бот не может быть участником группы.
 - [[api-federation-protocol](pages/api-federation-protocol.md)] — контракт репликации групп.
 - [[mod-backend](pages/mod-backend.md)] — место сервисного слоя среди слоёв.
+- [[dec-user-id-scheme](pages/dec-user-id-scheme.md)] — формат `nick:domain`, который проверяет членство.
+- [[mod-bots](pages/mod-bots.md)] — бот как участник bot-чата.
+- [[mod-sse-hub](pages/mod-sse-hub.md)] — presence и `user_status_changed` для участников.
 
 [^1]: raw/backend-service-chat-2026-11-30.go §const L21-24 — "groupNameMaxLen = 60" и "chatTypeGroup"
 [^2]: raw/backend-service-chat-2026-11-30.go §ChatView L85-100 — "ChatView is the transport-neutral enriched chat descriptor." и "CreatedAt"

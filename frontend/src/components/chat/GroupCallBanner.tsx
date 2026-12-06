@@ -11,6 +11,10 @@ interface Props {
 	onRestore?: () => void;
 	supported?: boolean;
 	enabled?: boolean;
+	// configReady is false while /api/config is still in flight. Without it
+	// the banner treats the unknown livekitEnabled as "disabled" and flashes
+	// the red "SFU unavailable" alert for a frame on every page load.
+	configReady?: boolean;
 	onJoin?: () => void;
 }
 
@@ -23,6 +27,7 @@ export function GroupCallBanner({
 	onRestore,
 	supported = true,
 	enabled = true,
+	configReady = true,
 	onJoin,
 }: Props) {
 	const { t } = useTranslation();
@@ -33,6 +38,10 @@ export function GroupCallBanner({
 				{t("call.error.e2eeUnsupported")}
 			</Alert>
 		);
+	}
+
+	if (!configReady) {
+		return null;
 	}
 
 	if (!enabled) {

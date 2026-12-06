@@ -5,7 +5,7 @@ summary: Почему удаление на сервере отменяет ло
 tags: [decision, offline, tombstones, conflict-resolution]
 sources: [raw/session-state-2026-11-30b.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Decision: tombstones win over queued local operations
@@ -46,9 +46,10 @@ updated: 2026-11-30
   чат оставался скрытым. Исправлено очисткой tombstone'а в этих путях.[^6]
 - **Порядок операций важен.** Помимо tombstone, приходится соблюдать порядок
   «tombstone/чаты» в `Sync` и очищать staged blob'ы до revoke.[^7]
-- **Остаточный разрыв.** Реакции и readBy ещё не входят в клиентский delta-sync,
-  поэтому tombstone для них приходит только по SSE — офлайн-клиент может не
-  узнать об удалении до следующей полной сверки.[^8]
+- **Остаточный разрыв.** Реакции в клиентскую дельту отдельным списком не входят:
+  они приходят «прицепом» к сообщениям, уже попавшим на страницу. Поэтому изменение
+  реакции на сообщение вне текущей страницы, а также read-статусы (у них дельты нет
+  вовсе) офлайн-клиент увидит только по SSE или после следующей выборки.[^8]
 
 ## Evidence
 
@@ -61,6 +62,8 @@ updated: 2026-11-30
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — сквозной путь, в котором действует это правило.
 - [[mod-client-storage](pages/mod-client-storage.md)] — очередь, blobs и кэш, которые чистятся.
 - [[mod-frontend](pages/mod-frontend.md)] — клиентские репозитории, реализующие очистку.
+- [[flow-message-send](pages/flow-message-send.md)] — серверная сторона: удаление пишет tombstone.
+- [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — что именно приходит в клиентской дельте.
 
 [^1]: raw/session-state-2026-11-30b.md §Остаток L198-199 — "Conflict resolution: tombstone удаляет queued edit/reaction/pin и staged blobs"
 [^2]: raw/session-state-2026-11-30b.md §Остаток L199 — "404 на edit убирает op/локальную строку/блобы"
