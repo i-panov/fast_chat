@@ -40,8 +40,11 @@ generation и останавливает replacement при hangup; заверш
 `GroupCallAudio`, `CallSurfaces`, доступное имя диалога, смена токена, stale
 webhook. Тесты: `make lint`, frontend **1203**, backend `go test ./...`.
 
-Образ задеплоен как `master (9fc0798-dirty)`; новые правки не задеплоены,
-коммита нет.
+Закоммичено и запушено: `a013477`. Задеплоено на оба хоста: прод
+`fastchat.ithub24.ru` (Docker, `master (a013477)`, LiveKit включён) и тестовый
+`fc-test.ithub24.ru` (systemd `fastchat-test`, версия `a013477`); на тестовом
+хосте в `config/fc-test.yaml` добавлен `livekit.connect_src` с origin'ами
+`livekit.ithub24.ru` для федеративных групповых звонков.
 
 ## Текущая сессия: YAML-оверрайды и hardening деплоя
 
