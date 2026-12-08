@@ -2,11 +2,11 @@ import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { CallParticipant } from "../../calls/callParticipants.ts";
-import { CallStage } from "./CallStage.tsx";
+import { CallStage, filmstripOrder } from "./CallStage.tsx";
 
 vi.mock("./VideoSurface.tsx", () => ({
-	VideoSurface: ({ testId }: { testId?: string }) => (
-		<div data-testid={testId} />
+	VideoSurface: ({ testId, fit }: { testId?: string; fit?: string }) => (
+		<div data-testid={testId} data-fit={fit} />
 	),
 }));
 
@@ -14,6 +14,7 @@ function participant(
 	id: string,
 	name: string,
 	isLocal: boolean,
+	extra: Partial<CallParticipant> = {},
 ): CallParticipant {
 	return {
 		id,
@@ -23,6 +24,7 @@ function participant(
 		isMicEnabled: true,
 		isCameraEnabled: true,
 		videoTrack: {} as never,
+		...extra,
 	};
 }
 
@@ -108,6 +110,36 @@ describe("CallStage", () => {
 		expect(cards[2].getAttribute("aria-pressed")).toBe("true");
 	});
 
+	it("keeps cover on the PiP", () => {
+		renderStage([
+			participant("me", "Me", true),
+			participant("bob", "Bob", false),
+		]);
+
+		const pip = screen.getByTestId("call-stage-pip");
+		expect(
+			within(pip).getByTestId("local-video").getAttribute("data-fit"),
+		).toBe("cover");
+	});
+
+	it("uses contain for the 3+ full stage and cover for the cards", () => {
+		renderStage([
+			participant("bob", "Bob", false),
+			participant("me", "Me", true),
+			participant("carol", "Carol", false),
+		]);
+
+		const full = screen.getByTestId("call-stage-full");
+		expect(full.querySelector("[data-fit]")?.getAttribute("data-fit")).toBe(
+			"contain",
+		);
+		for (const card of screen.getAllByTestId("call-stage-card")) {
+			expect(card.querySelector("[data-fit]")?.getAttribute("data-fit")).toBe(
+				"cover",
+			);
+		}
+	});
+
 	it("renders avatars in audio-only mode", () => {
 		renderStage(
 			[participant("me", "Me", true), participant("bob", "Bob", false)],
@@ -116,5 +148,53 @@ describe("CallStage", () => {
 
 		expect(screen.queryByTestId("remote-video")).toBeNull();
 		expect(screen.queryByTestId("local-video")).toBeNull();
+	});
+});
+
+describe("filmstripOrder", () => {
+	it("puts participants with a subscribed video first", () => {
+		const order = filmstripOrder(
+			[
+				participant("bob", "Bob", false),
+				participant("me", "Me", true),
+				participant("carol", "Carol", false),
+			],
+			["carol"],
+		);
+
+		expect(order.map((p) => p.id)).toEqual(["carol", "me", "bob"]);
+	});
+
+	it("puts the speaking ones before the silent ones", () => {
+		const order = filmstripOrder([
+			participant("bob", "Bob", false),
+			participant("me", "Me", true),
+			participant("carol", "Carol", false, { isSpeaking: true }),
+		]);
+
+		expect(order.map((p) => p.id)).toEqual(["carol", "me", "bob"]);
+	});
+
+	it("prefers video over speaking and keeps the rest stable", () => {
+		const order = filmstripOrder(
+			[
+				participant("a", "A", false, { isSpeaking: true }),
+				participant("b", "B", false),
+				participant("c", "C", false),
+			],
+			["c"],
+		);
+
+		expect(order.map((p) => p.id)).toEqual(["c", "a", "b"]);
+	});
+
+	it("keeps the incoming order for equal ranks", () => {
+		const order = filmstripOrder([
+			participant("a", "A", false),
+			participant("b", "B", false),
+			participant("c", "C", false),
+		]);
+
+		expect(order.map((p) => p.id)).toEqual(["a", "b", "c"]);
 	});
 });

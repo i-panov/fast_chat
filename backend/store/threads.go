@@ -163,3 +163,66 @@ func (s *Store) GetThreadMessagesPaginated(ctx context.Context, threadID string,
 func (s *Store) GetThreadMessagesPaginatedE(ctx context.Context, threadID string, limit int, before string) ([]model.Message, string, bool, error) {
 	return s.paginateMessagesE(ctx, threadScope(threadID), limit, before)
 }
+
+// threadIDIsEmpty matches rows that are not thread messages.
+//
+// NULL counts as chat level on purpose: a row whose thread_id was never
+// populated must still appear in the chat feed and in the sync delta, so
+// comparing against the empty string alone is not safe here.
+const threadIDIsEmpty = "(thread_id = '' OR thread_id IS NULL)"
+
+// threadIDIsNotEmpty matches the messages that belong to a thread.
+const threadIDIsNotEmpty = "(thread_id != '' AND thread_id IS NOT NULL)"
+
+// threadScope selects the messages of one thread.
+func threadScope(threadID string) messageScope {
+	return messageScope{where: "thread_id = ?", args: []any{threadID}}
+}
+
+// adjustThreadMessageCount keeps the denormalized counter in sync with the
+// thread's actual messages. Counters are client-visible, so a stale value is
+// a user-facing bug; a failed update is logged by the caller.
+func adjustThreadMessageCount(tx *gorm.DB, threadID string, delta int) error {
+	if threadID == "" {
+		return nil
+	}
+
+	expr := "message_count + 1"
+	if delta < 0 {
+		expr = "CASE WHEN message_count > 0 THEN message_count - 1 ELSE 0 END"
+	}
+
+	return tx.Model(&model.Thread{}).
+		Where("id = ?", threadID).
+		UpdateColumn("message_count", gorm.Expr(expr)).Error
+}
+
+// deleteThreadOfParentTx deletes the thread rooted at messageID, if any, and
+// all of its messages. Each removed message keeps its tombstone so offline
+// clients drop it from the thread view.
+func (s *Store) deleteThreadOfParentTx(tx *gorm.DB, chatID, messageID string) error {
+	var thread model.Thread
+
+	err := tx.Where("chat_id = ? AND parent_message_id = ?", chatID, messageID).First(&thread).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+
+	var threadMessageIDs []string
+	if err := tx.Model(&model.Message{}).
+		Where("chat_id = ? AND thread_id = ?", chatID, thread.ID).
+		Pluck("id", &threadMessageIDs).Error; err != nil {
+		return err
+	}
+
+	for _, id := range threadMessageIDs {
+		if err := s.deleteMessageRowsTx(tx, chatID, id); err != nil {
+			return err
+		}
+	}
+
+	return tx.Where("id = ?", thread.ID).Delete(&model.Thread{}).Error
+}

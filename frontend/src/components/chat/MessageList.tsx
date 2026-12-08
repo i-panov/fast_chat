@@ -1,6 +1,14 @@
 /* eslint-disable max-lines -- the timeline owns rows, separators, virtual scrolling and the group-call card branch. */
 import { Loader, Text } from "@mantine/core";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	memo,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { useMarkLoadedAsRead } from "../../hooks/useMarkLoadedAsRead.ts";
@@ -193,6 +201,13 @@ function jumpToMessage(
 // otherwise the viewport jumps to a different message after loadMore.
 const INITIAL_ITEM_INDEX = 100_000;
 
+// useFirstItemIndex derives the decreasing firstItemIndex Virtuoso needs
+// when a history page is prepended, otherwise the viewport jumps to a
+// different message after loadMore. The bookkeeping lives in a layout effect
+// (a set-state-in-effect, consciously kept: the alternative is a setState in
+// render, which the hooks lint forbids): it runs before paint, so the
+// corrected index commits without a visible jump, and the functional update
+// bails out when nothing shifted.
 function useFirstItemIndex(entries: DatedEntry[]): number {
 	const [state, setState] = useState<{
 		firstMessageId: string | null;
@@ -200,34 +215,41 @@ function useFirstItemIndex(entries: DatedEntry[]): number {
 		index: number;
 	}>({ firstMessageId: null, length: 0, index: INITIAL_ITEM_INDEX });
 
-	const firstMessage = entries.find((e) => e.type === "message");
-	if (firstMessage === undefined) {
-		if (state.firstMessageId !== null) {
-			setState({ firstMessageId: null, length: 0, index: state.index });
-		}
-		return state.index;
-	}
-	const firstId = firstMessage.msg.id;
-	// The date separator of the previous first row may be shared by the
-	// prepended page, so the shift is detected by the first message id.
-	if (
-		state.firstMessageId !== null &&
-		firstId !== state.firstMessageId &&
-		entries.some(
-			(e) => e.type === "message" && e.msg.id === state.firstMessageId,
-		)
-	) {
-		const index = state.index - (entries.length - state.length);
-		setState({ firstMessageId: firstId, length: entries.length, index });
-		return index;
-	}
-	if (firstId !== state.firstMessageId || entries.length !== state.length) {
-		setState({
-			firstMessageId: firstId,
-			length: entries.length,
-			index: state.index,
+	const firstId = entries.find((e) => e.type === "message")?.msg.id ?? null;
+	useLayoutEffect(() => {
+		setState((prev) => {
+			if (firstId === null) {
+				return prev.firstMessageId !== null
+					? { firstMessageId: null, length: 0, index: prev.index }
+					: prev;
+			}
+			// The date separator of the previous first row may be shared by
+			// the prepended page, so the shift is detected by the first
+			// message id.
+			if (
+				prev.firstMessageId !== null &&
+				firstId !== prev.firstMessageId &&
+				entries.some(
+					(e) => e.type === "message" && e.msg.id === prev.firstMessageId,
+				)
+			) {
+				return {
+					firstMessageId: firstId,
+					length: entries.length,
+					index: prev.index - (entries.length - prev.length),
+				};
+			}
+			if (firstId !== prev.firstMessageId || entries.length !== prev.length) {
+				return {
+					firstMessageId: firstId,
+					length: entries.length,
+					index: prev.index,
+				};
+			}
+			return prev;
 		});
-	}
+	}, [entries, firstId]);
+
 	return state.index;
 }
 

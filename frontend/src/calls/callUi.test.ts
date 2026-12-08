@@ -7,6 +7,7 @@ import {
 	fromGroupCall,
 	type GroupCallUiSource,
 	groupCallSession,
+	toUiPhase,
 } from "./callUi.ts";
 
 describe("callErrorKey", () => {
@@ -160,3 +161,22 @@ const groupSource: GroupCallUiSource = {
 	cameraEnabled: true,
 	encrypted: true,
 };
+
+describe("toUiPhase", () => {
+	it("maps every direct phase onto the shared union", () => {
+		expect(toUiPhase("idle")).toBe("idle");
+		expect(toUiPhase("outgoing")).toBe("outgoing");
+		expect(toUiPhase("incoming")).toBe("incoming");
+		expect(toUiPhase("active")).toBe("active");
+		expect(toUiPhase("ended")).toBe("ended");
+	});
+
+	it("maps every group phase onto the shared union", () => {
+		expect(toUiPhase("idle")).toBe("idle");
+		expect(toUiPhase("joining")).toBe("joining");
+		expect(toUiPhase("active")).toBe("active");
+		expect(toUiPhase("moved")).toBe("moved");
+		expect(toUiPhase("ended")).toBe("ended");
+		expect(toUiPhase("error")).toBe("error");
+	});
+});

@@ -288,3 +288,44 @@ func (s *Store) GetMessagesByIDs(ctx context.Context, messageIDs []string, chatI
 
 	return messages, nil
 }
+
+// UnreadCountsByChats counts messages newer than the member's read mark and
+// written by someone else. A nil last_read_at counts as zero: chats that
+// predate the read mark must not show their whole history as unread. System
+// cards do not count; kind is NOT NULL, so the filter cannot drop legacy rows.
+func (s *Store) UnreadCountsByChats(ctx context.Context, userID string, chatIDs []string) (map[string]int, error) {
+	out := make(map[string]int, len(chatIDs))
+	for _, chatID := range chatIDs {
+		out[chatID] = 0
+	}
+	if len(chatIDs) == 0 {
+		return out, nil
+	}
+
+	type unreadRow struct {
+		ChatID string
+		Count  int
+	}
+
+	for start := 0; start < len(chatIDs); start += deleteBatchIDs {
+		end := min(start+deleteBatchIDs, len(chatIDs))
+
+		var rows []unreadRow
+		if err := s.db.WithContext(ctx).Model(&model.Message{}).
+			Select("messages.chat_id AS chat_id, COUNT(*) AS count").
+			Joins("JOIN chat_members ON chat_members.chat_id = messages.chat_id AND chat_members.user_id = ?", userID).
+			Where("messages.chat_id IN ? AND messages.from_id <> ? AND messages.kind <> ? "+
+				"AND chat_members.last_read_at IS NOT NULL "+
+				"AND messages.created_at > chat_members.last_read_at", chatIDs[start:end], userID, model.MessageKindGroupCall).
+			Group("messages.chat_id").
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+
+		for _, row := range rows {
+			out[row.ChatID] = row.Count
+		}
+	}
+
+	return out, nil
+}

@@ -1,6 +1,7 @@
 import { Button, Group, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { pressBotCallback } from "../../../api.ts";
 import { useAuth } from "../../../hooks/useAuth.tsx";
 import type {
@@ -16,6 +17,7 @@ interface Props {
 
 export function InlineKeyboard({ chatId, messageId, markup }: Props) {
 	const { activeAccount } = useAuth();
+	const { t } = useTranslation();
 	const [busy, setBusy] = useState<string | null>(null);
 
 	async function press(key: string, data: string) {
@@ -24,8 +26,11 @@ export function InlineKeyboard({ chatId, messageId, markup }: Props) {
 		try {
 			await pressBotCallback(activeAccount.token, chatId, messageId, data);
 		} catch (err) {
+			// The user gets the generic send-failure text: the raw error
+			// (address, token fragment, transport detail) stays in the log.
+			console.error("bot callback failed", err);
 			notifications.show({
-				message: err instanceof Error ? err.message : String(err),
+				message: t("error.send"),
 				color: "red",
 			});
 		} finally {

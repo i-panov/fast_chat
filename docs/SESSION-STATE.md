@@ -3,10 +3,74 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-06 (YAML-оверрайды и hardening прод-деплоя).
-- База: `master` @ `80cd46d` (identity confirmation; YAML/hardening — незакоммичено).
+- Обновлено: 2026-12-08 (Фаза 3: распилы god-objects 3A/3B/3C).
+- База: `master` @ `9ce1ced`; ветка `review-followup-phase1` (worktree
+  `.worktrees/review-phase1`) — Фазы 1+2 закоммичены (25c9c88, e8baca9).
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
+
+## Текущая сессия: Фаза 3 (распилы god-objects) — готова, коммитится третьей
+
+3A бэкенд (чистые перемещения, ноль поведения): service/chat+messages (+threads/read/reactions),
+store/chats+messages (+members/delete/pins/query), transport/bots → 5 файлов,
+main.go 1189 → 48 строк + internal/server/* (тесты переехали вместе с кодом),
+backend-монстры все ≤800 (макс. 797, множества тестов сверены с HEAD).
+
+3B фронтенд-механика (barrel, ноль churn'а импортёров): keys.ts 1998 → 5 модулей
+(76/76 имён, циклов нет), api.ts 934 → 8 модулей (85 экспортов, хеш тел совпал),
+ChatPage 1352 → 299 + 5 компонентов + useChatPageState (26/26 тестов).
+
+3C поведение+UI (с pin-тестами): useCallMediaControls (стабильные колбэки,
+group-only), единый Outbox-класс (старые тесты нетронуты + pin-кейсы),
+useAuth 665 → auth/session+refresh + сборка 83, UI-батч 11 шт (toast id,
+filmstrip, snooze, contain, keepMounted-коммент, EndedCallNotice, MessageList
+без setState-в-рендере, ChatPage search в роутер, preload 30s, InlineKeyboard
+i18n, единый toUiPhase). Гейты: make test 🟢 (1249 vitest), e2e 🟢 15/15,
+lint 🟢 кроме отсутствующего uvx (Python-файлов в диффе 0).
+
+Удалён мёртвый код: frontend/src/components/chat/GroupCallOverlay*.tsx
+(ничего не импортировало) и idx_diff.txt (артефакт).
+
+## Текущая сессия: Фаза 2 (библиотеки и общие ядра) — закоммичена (e8baca9)
+
+Ветка `review-followup-phase1`, worktree `.worktrees/review-phase1`.
+
+- P2.1 chi RequestID — DROPPED с доказательствами: chi принимает любой
+  inbound ID без валидации, не ставит response-header, хранит свой ключ
+  контекста, генерирует ID с hostname. Свой middleware оставлен.
+- P2.2 goose v3.30.2: `backend/store/migrations` (8 версий, Tx-based —
+  NoTx давал deadlock при MaxOpenConns(1)), `InitDB` → только `goose.Up`.
+  По пути пойман реальный дефект порядка (baseline перед rename ломал
+  `ADD COLUMN username NOT NULL` на nick-эре) — исправлен свопом 00001↔00002.
+  Побочка `go mod tidy`: modernc sqlite 1.23→1.62 (+otel/moby/x-exp) — тесты
+  зелёные. Вики `mod-store.md` обновлена.
+- P2.3 единый `mediaBusy` (`backend/service/call_busy.go`): CurrentCall
+  non-ended + userInGroupCallExcept; StartCall caller/callee и
+  HandleFederatedInvite мигрированы, коды сохранены; Accept-сайты сознательно
+  на group-only (self-match). Вики `mod-call-registry.md` обновлена.
+- P2.4 единый маппер `mapFederatedGroupCallError(err, bool)` (19→21 кейс),
+  хелпер `doSignedGroupCall` (nil-guard+URL+Request, 4 сайта), passthrough
+  локального NotFederated (регрессию поймал существующий тест).
+  calls_federated.go и event fan-out не тронуты (другая семантика).
+- Гейты на финальном дереве: `make test` 🟢 (backend race + 1214 vitest +
+  SDK 14 + python 21 + hermes 19), `make frontend:e2e` 🟢 15/15,
+  `make lint` 🟢 backend/frontend/sdk (python-часть — нет uvx в окружении,
+  Python-файлов в диффе 0).
+- Осталось `[manual]`: коммит/пуш по команде (НЕ `git add -A` — подтянет
+  симлинк `frontend/node_modules`; явный список путей).
+
+## Текущая сессия: Фаза 1 (ревью-баги) — закоммичена (25c9c88)
+
+В той же ветке `review-followup-phase1` (ниже — история; см. spec
+`docs/superpowers/specs/2026-12-07-review-followup-design.md` и план
+`docs/superpowers/plans/2026-12-07-review-followup-phase1.md`).
+
+B1 closeAll (все 11 лимитеров + Closed-probe), B4 ended-репорт в outbox,
+B5 квота под fileMu (+dedup-hit), B6 generation-guard flush, B7 откат
+switchCamera без мутации ctx, B8 очистка group-call (fallback: transient =
+конец звонка), B9 CSP-пин + call.error.csp, B10 батчинг decrypt (~3×),
+fail-closed CORS */static TURN, fileKeys-тест (утечки нет), B2 in-memory
+by design. Гейты Фазы 1: lint/test/e2e зелёные (те же оговорки про uvx).
 
 ## Текущая сессия: единый UI звонков 1-1 и групп
 

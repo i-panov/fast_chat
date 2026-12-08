@@ -10,7 +10,9 @@ declare module "@tanstack/react-router" {
 export const router = createRouter({
 	routeTree,
 	defaultPreload: "intent",
-	defaultPreloadStaleTime: 0,
+	// Preloaded route data stays fresh for 30 s: going back and forth
+	// between chats must not refetch on every intent preload.
+	defaultPreloadStaleTime: 30_000,
 });
 
 export function getRouter() {

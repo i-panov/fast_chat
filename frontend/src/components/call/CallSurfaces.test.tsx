@@ -67,6 +67,58 @@ describe("CallOverlays", () => {
 		expect(screen.getAllByText("call.with").length).toBeGreaterThan(0);
 	});
 
+	it("shows the ended notice in the chat the call ended in", () => {
+		renderOverlays(
+			directState({
+				phase: "ended",
+				reason: "timeout",
+				role: "callee",
+				chatId: "chat-1",
+			}),
+		);
+
+		expect(screen.getByText("call.missed")).toBeTruthy();
+	});
+
+	it("hides the ended notice in a foreign open chat", () => {
+		renderOverlays(
+			directState({
+				phase: "ended",
+				reason: "timeout",
+				role: "callee",
+				chatId: "chat-9",
+			}),
+		);
+
+		expect(screen.queryByText("call.missed")).toBeNull();
+	});
+
+	it("shows an adopted notice without a chat only with no chat open", () => {
+		const s = directState({
+			phase: "ended",
+			reason: "timeout",
+			role: "callee",
+			chatId: undefined,
+		});
+		s.activeChatId = null;
+		renderOverlays(s);
+
+		expect(screen.getByText("call.missed")).toBeTruthy();
+	});
+
+	it("hides an adopted notice without a chat in a foreign open chat", () => {
+		renderOverlays(
+			directState({
+				phase: "ended",
+				reason: "timeout",
+				role: "callee",
+				chatId: undefined,
+			}),
+		);
+
+		expect(screen.queryByText("call.missed")).toBeNull();
+	});
+
 	it("renders the shared overlay for a group call", () => {
 		const s = directState({
 			phase: "idle",

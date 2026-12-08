@@ -96,19 +96,28 @@ describe("InlineKeyboard", () => {
 		expect(docs.getAttribute("href")).toBe("https://example.com/docs");
 	});
 
-	it("reports a failed callback and unlocks the keyboard", async () => {
-		vi.mocked(pressBotCallback).mockRejectedValue(new Error("network down"));
+	it("reports a failed callback with the generic text and logs the cause", async () => {
+		const failure = new Error("network down");
+		vi.mocked(pressBotCallback).mockRejectedValue(failure);
+		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
 		renderKeyboard();
 		const approve = screen.getByRole("button", { name: "Approve" });
 		fireEvent.click(approve);
 
-		await waitFor(() => {
-			expect(showNotification).toHaveBeenCalledWith({
-				message: "network down",
-				color: "red",
+		try {
+			await waitFor(() => {
+				// The raw transport error must not reach the user: it may
+				// carry an address or a token fragment.
+				expect(showNotification).toHaveBeenCalledWith({
+					message: "error.send",
+					color: "red",
+				});
 			});
-		});
+			expect(logged).toHaveBeenCalledWith("bot callback failed", failure);
+		} finally {
+			logged.mockRestore();
+		}
 		expect(approve).not.toBeDisabled();
 	});
 });

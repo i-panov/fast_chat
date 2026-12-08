@@ -1,0 +1,344 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+
+	"fast_chat/model"
+	"fast_chat/sse"
+	"fast_chat/store"
+)
+
+// GroupMemberNotFoundError carries the offending member ID so the transport
+// can echo it back verbatim ("user not found: <id>").
+type GroupMemberNotFoundError struct{ ID string }
+
+func (e *GroupMemberNotFoundError) Error() string { return "user not found: " + e.ID }
+
+// CreatePrivateChat builds a direct chat between two users. Federated peers
+// are resolved by their ID; local peers are validated to exist. The returned
+// view is the enriched chat ready for the transport response.
+func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID string, isBot bool) (ChatView, error) {
+	if withUserID == "" {
+		return ChatView{}, ErrWithUserRequired
+	}
+
+	if withUserID == userID {
+		return ChatView{}, ErrChatWithSelf
+	}
+	if s.IsBlockedBetween(ctx, userID, withUserID) {
+		return ChatView{}, ErrUserBlocked
+	}
+
+	remoteServer := s.remoteServerFromID(withUserID)
+	if remoteServer == s.cfg.Server.Domain {
+		remoteServer = ""
+	}
+
+	if remoteServer == "" {
+		target, ok := s.store.GetUserByID(ctx, withUserID)
+		if !ok {
+			return ChatView{}, ErrUserNotFound
+		}
+		if target.IsBot {
+			return s.OpenBotChat(ctx, userID, target.Username)
+		}
+	}
+
+	chat, err := s.store.CreateChat(ctx, userID, withUserID, remoteServer)
+	if err != nil {
+		return ChatView{}, err
+	}
+
+	// Only the opener's own tombstone is cleared. The other side keeps the
+	// chat hidden until a real message arrives: merely opening a dialog must
+	// not resurrect it in their list.
+	if err := s.store.ClearChatDeletes(ctx, chat.ID, userID); err != nil {
+		return ChatView{}, err
+	}
+
+	// isBot is a client hint, not proof: only an authoritative lookup (a local
+	// bot account or the peer's bot metadata) may mark a chat as a bot chat.
+	// Trusting the flag would let a caller downgrade a normal E2EE dialog to
+	// plaintext by claiming the peer is a server-mode bot.
+	if isBot && remoteServer != "" {
+		if mode, ok := s.remoteBotEncryptionMode(ctx, withUserID, remoteServer); ok {
+			if err := s.store.SetChatBot(ctx, chat.ID, withUserID, mode); err != nil {
+				return ChatView{}, err
+			}
+			chat.BotID = withUserID
+			chat.BotEncryptionMode = mode
+		}
+	}
+
+	view := s.ChatViewFor(ctx, chat, userID)
+	s.sendEvent(userID, sse.Event{Event: eventChatCreated, Data: view})
+
+	if remoteServer == "" {
+		s.sendEvent(withUserID, sse.Event{Event: eventChatCreated, Data: s.EnrichChat(ctx, chat)})
+	}
+
+	return view, nil
+}
+
+// CreateGroupChat validates and creates a group chat, then notifies all
+// members over the realtime hub. Group members must be local to this server.
+func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, memberIDs []string) (ChatView, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > groupNameMaxLen {
+		return ChatView{}, ErrGroupNameInvalid
+	}
+
+	// Reject before the per-member block checks and lookups below.
+	if len(memberIDs) > MaxGroupMembers {
+		return ChatView{}, ErrTooManyMembers
+	}
+
+	seen := make(map[string]struct{}, len(memberIDs)+1)
+	cleaned := make([]string, 0, len(memberIDs)+1)
+
+	for _, memberID := range memberIDs {
+		if memberID == "" {
+			continue
+		}
+
+		if _, ok := seen[memberID]; ok {
+			continue
+		}
+
+		if s.IsBlockedBetween(ctx, ownerID, memberID) {
+			return ChatView{}, ErrUserBlocked
+		}
+
+		seen[memberID] = struct{}{}
+		cleaned = append(cleaned, memberID)
+	}
+
+	remoteDomains := make(map[string]struct{})
+	for _, memberID := range cleaned {
+		remoteServer := s.remoteServerFromID(memberID)
+		if remoteServer != "" && remoteServer != s.cfg.Server.Domain {
+			if s.fed == nil {
+				return ChatView{}, ErrGroupRemoteMemb
+			}
+			remoteDomains[remoteServer] = struct{}{}
+			continue
+		}
+
+		if _, ok := s.store.GetUserByID(ctx, memberID); !ok {
+			return ChatView{}, &GroupMemberNotFoundError{ID: memberID}
+		}
+	}
+
+	chat, err := s.store.CreateGroupChat(ctx, name, ownerID, cleaned, "")
+	if err != nil {
+		return ChatView{}, err
+	}
+
+	view := s.ChatViewFor(ctx, chat, ownerID)
+	eventView := s.EnrichChat(ctx, chat)
+	for _, memberID := range chat.Members {
+		s.sendEvent(memberID, sse.Event{Event: eventChatCreated, Data: eventView})
+	}
+	for domain := range remoteDomains {
+		body := map[string]any{
+			"chatId":       chat.ID,
+			groupNameField: chat.Name,
+			"ownerId":      ownerID,
+			"members":      chat.Members,
+		}
+		s.queueFederation(ctx, domain, "POST", "/api/federated/groups", body)
+	}
+
+	return view, nil
+}
+
+// AddChatMember validates the invitee, adds them to the group and notifies
+// all members.
+func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (ChatView, error) {
+	if userID == "" {
+		return ChatView{}, ErrUserIDRequired
+	}
+
+	chat, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return ChatView{}, ErrChatNotFound
+	}
+
+	// Adding is the same reach as creating: a group must not become a way
+	// around a block, so the owner's pair with the invitee is checked here
+	// like CreateGroupChat does.
+	if s.IsBlockedBetween(ctx, chat.OwnerID, userID) {
+		return ChatView{}, ErrUserBlocked
+	}
+
+	remoteServer := s.remoteServerFromID(userID)
+	if remoteServer != "" && remoteServer != s.cfg.Server.Domain {
+		if s.fed == nil {
+			return ChatView{}, ErrRemoteMember
+		}
+	} else if target, ok := s.store.GetUserByID(ctx, userID); !ok {
+		return ChatView{}, ErrUserNotFound
+	} else if target.IsBot {
+		// Bot chats are 1-1 by design: a group bot has no bot_chats row,
+		// cannot read the group, and only leaks file access.
+		return ChatView{}, ErrBotGroupMember
+	}
+
+	if err := s.store.AddChatMember(ctx, chatID, userID, 0); err != nil {
+		return ChatView{}, err
+	}
+
+	updated, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return ChatView{}, ErrChatNotFound
+	}
+
+	view := s.ChatViewFor(ctx, updated, updated.OwnerID)
+	eventView := s.EnrichChat(ctx, updated)
+	for _, memberID := range updated.Members {
+		s.sendEvent(memberID, sse.Event{Event: eventChatMemberAdded, Data: map[string]any{
+			keyChatID: chatID,
+			keyUserID: userID,
+			keyChat:   eventView,
+		}})
+	}
+	s.groupCallMembershipChanged(ctx, chatID)
+
+	if s.fed != nil {
+		if updated.RemoteServer != "" {
+			// A replica must tell the owner; the owner is authoritative for
+			// the membership and relays it to the other servers. Sending the
+			// whole member snapshot here would let a replica remove members,
+			// so only the addition is reported.
+			s.queueFederation(ctx, updated.RemoteServer, "POST",
+				"/api/federated/groups/"+url.PathEscape(chatID)+"/members",
+				map[string]any{keyUserID: userID})
+		} else {
+			// Any membership change on a locally owned group goes to every
+			// peer, not only when the added user is remote: a locally added
+			// member must be visible to the neighbours too.
+			seen := make(map[string]struct{})
+			for _, memberID := range updated.Members {
+				domain := s.remoteServerFromID(memberID)
+				if domain == "" || domain == s.cfg.Server.Domain {
+					continue
+				}
+				if _, ok := seen[domain]; ok {
+					continue
+				}
+				seen[domain] = struct{}{}
+				s.replicateGroupMembership(ctx, updated, domain)
+			}
+		}
+	}
+
+	return view, nil
+}
+
+// RemoveChatMember removes a member (or lets them leave) and notifies the
+// group; the removed peer also receives a chat_deleted tombstone.
+func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, actorID string) (ChatView, error) {
+	before, _ := s.store.GetChat(ctx, chatID)
+
+	if err := s.store.RemoveChatMember(ctx, chatID, targetUserID); err != nil {
+		if errors.Is(err, store.ErrNotMember) {
+			return ChatView{}, ErrUserNotFound
+		}
+
+		return ChatView{}, err
+	}
+
+	updated, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return ChatView{}, ErrChatNotFound
+	}
+
+	// A removed member must leave the SFU immediately, not when the token
+	// expires. The participant_left webhook updates the count afterwards.
+	// A replica's room is hosted by its owner: only the owner may evict.
+	if s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
+		if call, ok := s.store.GetActiveGroupCall(ctx, chatID); ok && !s.groupCallIsReplica(call) {
+			if err := s.livekit.RemoveParticipant(ctx, call.Room, targetUserID); err != nil {
+				log().Warn("failed to remove the member from the group call", "room", call.Room, "user", targetUserID, "err", err)
+			}
+		}
+	}
+
+	view := s.ChatViewFor(ctx, updated, actorID)
+	eventView := s.EnrichChat(ctx, updated)
+	for _, memberID := range updated.Members {
+		s.sendEvent(memberID, sse.Event{Event: eventChatMemberRemoved, Data: map[string]any{
+			keyChatID: chatID,
+			keyUserID: targetUserID,
+			keyChat:   eventView,
+			"isLeave": targetUserID == actorID,
+		}})
+	}
+
+	s.sendEvent(targetUserID, sse.Event{Event: eventChatDeleted, Data: map[string]string{keyChatID: chatID}})
+	s.groupCallMembershipChanged(ctx, chatID)
+
+	if s.fed != nil && before != nil {
+		if before.RemoteServer != "" {
+			// A replica has to tell the owner about a leave/removal too;
+			// otherwise the owner keeps federating the group to a user who
+			// left and the next membership sync re-adds them.
+			s.queueFederation(ctx, before.RemoteServer, "DELETE",
+				"/api/federated/groups/"+chatID+"/members/"+url.PathEscape(targetUserID), nil)
+		} else {
+			seen := make(map[string]struct{})
+			for _, memberID := range before.Members {
+				domain := s.remoteServerFromID(memberID)
+				if domain == "" || domain == s.cfg.Server.Domain {
+					continue
+				}
+				if _, ok := seen[domain]; ok {
+					continue
+				}
+				seen[domain] = struct{}{}
+				s.queueFederation(ctx, domain, "DELETE",
+					"/api/federated/groups/"+chatID+"/members/"+url.PathEscape(targetUserID), nil)
+			}
+		}
+	}
+	return view, nil
+}
+
+// replicateGroupMembership sends the authoritative member list to one peer.
+// The peer creates the replica or adds the members it is missing.
+func (s *Service) replicateGroupMembership(ctx context.Context, chat *model.Chat, domain string) {
+	if s.fed == nil {
+		return
+	}
+	body := map[string]any{
+		"chatId":       chat.ID,
+		groupNameField: chat.Name,
+		"ownerId":      chat.OwnerID,
+		"members":      chat.Members,
+	}
+	s.queueFederation(ctx, domain, "POST", "/api/federated/groups", body)
+}
+
+func (s *Service) remoteBotEncryptionMode(ctx context.Context, userID, remoteServer string) (string, bool) {
+	if s.fed == nil {
+		return "", false
+	}
+	urlStr := s.fed.URL(remoteServer, "/api/federated/users/"+url.PathEscape(userID)+"/public-key")
+	data, err := s.fed.Request(ctx, http.MethodGet, urlStr, nil)
+	if err != nil {
+		return "", false
+	}
+	var body struct {
+		EncryptionMode string `json:"encryptionMode"`
+	}
+	if err := json.Unmarshal(data, &body); err != nil {
+		return "", false
+	}
+	return body.EncryptionMode, body.EncryptionMode != ""
+}

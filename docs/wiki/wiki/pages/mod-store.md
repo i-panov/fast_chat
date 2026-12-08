@@ -30,27 +30,34 @@ updated: 2026-12-02
 
 ## Schema and migrations
 
-Схема создаётся `AutoMigrate` по 25 моделям — пользователи, сессии, чаты и
-участники, сообщения, реакции, закрепления, блокировки, устройства, треды,
-файлы и связи сообщение-файл, tombstone'ы (`deleted_messages`, `deleted_chats`),
-read-status, push-подписки, федеративные операции и курсоры, боты и их чаты,
-обновления и callback-запросы, состояние bot-father и audit log админов.[^5]
+Схема версионируется через goose (`backend/store/migrations`, 8 версий,
+`goose_db_version`): 00001 — переименование legacy-колонки `users.nick` →
+`users.username`, 00002 — baseline (весь AutoMigrate-список ниже + индексы),
+далее те же one-way шаги, что раньше гонялись в `InitDB` при каждом старте.
+`InitDB` делает только `goose.Up` — повторный прогон no-op, upgrade со старой
+БД идёт по версиям, тела миграций заморожены вербатим и не следуют за
+рефакторами store.[^6]
 
-Порядок в `InitDB` важен и зафиксирован явно:[^6]
+Порядок версий повторяет старый `InitDB`:
 
-1. переименование legacy-колонки `users.nick` → `users.username` (до
-   `AutoMigrate`, пока `username` ещё нет);
-2. `AutoMigrate`;
-3. `createIndexes`;
+1. переименование legacy-колонки `users.nick` → `users.username`;
+2. baseline: AutoMigrate по 25 моделям (ниже) + `createIndexes`;
+3. backfill `ChatMember.LastReadAt`;
 4. удаление пользователей без e-mail (наследие старой регистрации);
 5. one-way миграция `users.token` → `sessions` с удалением колонок;
 6. backfill `messages.thread_id` (когда-то id треда лежал в `chat_id`);
 7. нормализация всех timestamp-колонок к UTC;
 8. починка «замёрзших» `updated_at`.
 
+Модели baseline: пользователи, сессии, чаты и
+участники, сообщения, реакции, закрепления, блокировки, устройства, треды,
+файлы и связи сообщение-файл, tombstone'ы (`deleted_messages`, `deleted_chats`),
+read-status, push-подписки, федеративные операции и курсоры, боты и их чаты,
+обновления и callback-запросы, состояние bot-father и audit log админов.[^5]
+
 ## Indexes
 
-`AutoMigrate` создаёт только индексы первичных ключей, поэтому `createIndexes`
+Baseline-миграция (через `AutoMigrate`) создаёт только индексы первичных ключей, поэтому `createIndexes`
 добавляет составные индексы под горячие чтения: `messages(chat_id, created_at,
 id)` для пагинации, `messages(thread_id, created_at, id)` для тредов,
 `chat_members(user_id)` и `(chat_id)` для списка чатов и его N+1-фикса,

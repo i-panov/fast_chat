@@ -2,8 +2,6 @@
 import { useCallback } from "react";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
-import { outboxRepo } from "../db/outboxRepo.ts";
-import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
 import type { StoredMessage, StoredThreadMessage } from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import { threadsRepo } from "../db/threadsRepo.ts";
@@ -19,6 +17,7 @@ import type { FileMeta } from "../e2ee/crypto.ts";
 import type { FileKey } from "../e2ee/file-crypto.ts";
 import { getMyKeyPair } from "../e2ee/keys.ts";
 import { recoverKeptFileKeys } from "../e2ee/message.ts";
+import { outbox } from "../sync/outbox.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type {
 	FileInfo,
@@ -116,27 +115,6 @@ interface SenderDeps {
 	token: string | undefined;
 }
 
-// removeSendOrEditOp removes the pending send/edit op for a message together
-// with its staged blobs (shared by the failed-delete and cancel paths).
-async function removeSendOrEditOp(
-	chatId: string,
-	messageId: string,
-): Promise<void> {
-	const ops = await outboxRepo.list();
-	const op = ops.find(
-		(o) =>
-			o.chatId === chatId &&
-			((o.kind === "send" && o.msgId === messageId) ||
-				(o.kind === "edit" && o.messageId === messageId)),
-	);
-	if (op !== undefined && (op.kind === "send" || op.kind === "edit")) {
-		if (op.pendingFileClientIds.length > 0) {
-			await pendingBlobsRepo.deleteMany(op.pendingFileClientIds);
-		}
-		await outboxRepo.remove(op.opId);
-	}
-}
-
 // encryptContentOrCleanup encrypts via deps and, when encryption throws,
 // drops the staged blobs before rethrowing so failures leave no orphans.
 async function encryptContentOrCleanup(request: {
@@ -222,7 +200,7 @@ async function doSendMessage(
 		} else {
 			await messagesRepo.upsert(stored, "queued");
 		}
-		await outboxRepo.enqueue({
+		await outbox.enqueue({
 			kind: "send",
 			opId: genId(),
 			chatId,
@@ -308,7 +286,7 @@ async function doSendMessage(
 		await messagesRepo.upsert(stored, "queued");
 	}
 
-	await outboxRepo.enqueue({
+	await outbox.enqueue({
 		kind: "send",
 		opId: genId(),
 		chatId,
@@ -453,7 +431,7 @@ async function doEditMessage(
 		} else {
 			await messagesRepo.upsert(updated, nextStatus);
 		}
-		await outboxRepo.enqueue({
+		await outbox.enqueue({
 			kind: "edit",
 			opId: genId(),
 			chatId,
@@ -519,7 +497,7 @@ async function doEditMessage(
 		await messagesRepo.upsert(updated, nextStatus);
 	}
 
-	await outboxRepo.enqueue({
+	await outbox.enqueue({
 		kind: "edit",
 		opId: genId(),
 		chatId,
@@ -554,14 +532,7 @@ async function doDeleteMessage(
 	// A failed *edit* does not mean the message never reached the server: the
 	// row was delivered earlier and must be deleted server-side. Only a failed
 	// or queued send is still local and can be cancelled outright.
-	const ops = await outboxRepo.list();
-	const sendOp = ops.find(
-		(o) => o.kind === "send" && o.msgId === messageId && o.chatId === chatId,
-	);
-	const editOp = ops.find(
-		(o) =>
-			o.kind === "edit" && o.messageId === messageId && o.chatId === chatId,
-	);
+	const { sendOp, editOp } = await outbox.findSendOrEdit(chatId, messageId);
 	const failedEditOnly =
 		current?.status === "failed" &&
 		sendOp === undefined &&
@@ -574,7 +545,7 @@ async function doDeleteMessage(
 		(current?.status === "queued" || current?.status === "failed") &&
 		!failedEditOnly
 	) {
-		await removeSendOrEditOp(chatId, messageId);
+		await outbox.cancel(chatId, messageId);
 		if (threadId !== undefined) {
 			await threadMessagesRepo.remove(threadId, messageId);
 		} else {
@@ -584,7 +555,7 @@ async function doDeleteMessage(
 		if (failedEditOnly) {
 			// The edit is dead (its target is being deleted); drop it together
 			// with its staged blobs before queueing the real delete.
-			await removeSendOrEditOp(chatId, messageId);
+			await outbox.cancel(chatId, messageId);
 		}
 		if (current !== undefined) {
 			if (threadId !== undefined) {
@@ -593,7 +564,7 @@ async function doDeleteMessage(
 				await messagesRepo.applyDelete(chatId, messageId);
 			}
 		}
-		await outboxRepo.enqueue({
+		await outbox.enqueue({
 			kind: "delete",
 			opId: genId(),
 			chatId,
@@ -617,19 +588,7 @@ async function doRetryMessage(
 		: await messagesRepo.getById(chatId, messageId);
 	if (current === undefined) return;
 
-	const ops = await outboxRepo.list();
-	const op = ops.find(
-		(o) =>
-			o.status === "failed" &&
-			o.chatId === chatId &&
-			((o.kind === "send" && o.msgId === messageId) ||
-				(o.kind === "edit" && o.messageId === messageId)),
-	);
-	if (op !== undefined) {
-		op.status = undefined;
-		op.attempts = 0;
-		await outboxRepo.update(op);
-	}
+	await outbox.resetFailed(chatId, messageId);
 
 	if (threadId !== undefined) {
 		await threadMessagesRepo.markStatus(threadId, messageId, "queued");
@@ -650,7 +609,7 @@ async function doCancelSendMessage(
 	if (current === undefined) return;
 	if (current.status !== "queued" && current.status !== "failed") return;
 
-	await removeSendOrEditOp(chatId, messageId);
+	await outbox.cancel(chatId, messageId);
 
 	if (threadId !== undefined) {
 		await threadMessagesRepo.remove(threadId, messageId);

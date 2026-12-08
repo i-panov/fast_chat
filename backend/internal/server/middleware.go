@@ -1,0 +1,226 @@
+package server
+
+import (
+	"bufio"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"fast_chat/config"
+	"fast_chat/internal/httputil"
+	"fast_chat/ratelimit"
+)
+
+func corsMiddleware(origin string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// "*" is kept for backward compatibility (tests/dev); a missing
+			// or malformed origin sets no header instead of an empty one.
+			// A "*" origin with credentials never works in the browser, so
+			// production must set the exact frontend origin.
+			if origin == "*" || config.IsValidCORSOrigin(origin) {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+			}
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			addVaryOrigin(w)
+
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// addVaryOrigin marks responses as varying by Origin so shared caches do not
+// serve one origin's CORS answer to another.
+func addVaryOrigin(w http.ResponseWriter) {
+	for _, v := range w.Header().Values("Vary") {
+		for part := range strings.SplitSeq(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), "Origin") {
+				return
+			}
+		}
+	}
+
+	w.Header().Add("Vary", "Origin")
+}
+
+// rateLimitMiddleware counts every request — including CORS preflights, which
+// sit behind it in the chain — so an anonymous OPTIONS flood cannot bypass the
+// general bucket.
+func rateLimitMiddleware(rl *ratelimit.RateLimiter, ipExtractor *ratelimit.ClientIPExtractor) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := ipExtractor.ClientIP(r)
+			if !rl.Allow(ip) {
+				httputil.WriteRateLimited(w, rl.Window())
+
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+const (
+	// responseWriteTimeout bounds one ordinary response. The server-wide
+	// WriteTimeout has to stay 0 for the SSE stream, so without a per-response
+	// deadline a client that opens a file download and stops reading pins the
+	// goroutine and its descriptor until the process restarts.
+	responseWriteTimeout = 30 * time.Minute
+	// sseStreamPath is exempt from the write deadline: an event stream lives
+	// for hours by design.
+	sseStreamPath = "/api/events"
+)
+
+// writeDeadlineMiddleware gives every response except the SSE stream an
+// absolute write deadline (see responseWriteTimeout).
+func writeDeadlineMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, sseStreamPath) {
+			if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(responseWriteTimeout)); err != nil {
+				slog.Debug("cannot set response write deadline", "path", r.URL.Path, "err", err)
+			}
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// errHijackNotSupported is returned when a handler behind requestLogMiddleware
+// tries to hijack a connection whose writer cannot be hijacked.
+var errHijackNotSupported = errors.New("statusWriter: underlying writer does not support hijacking")
+
+// requestLogMiddleware records method, path, status, duration, and client IP for
+// every request. It logs at Info level for success (status < 400) and Warn for
+// client/server errors, giving operators a complete traffic trail via slog.
+func requestLogMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+
+		// Capture the response status without buffering the whole body.
+		wrapped := &statusWriter{ResponseWriter: w}
+		next.ServeHTTP(wrapped, r)
+
+		elapsed := time.Since(start)
+		id := httputil.GetRequestID(r.Context())
+
+		level := slog.LevelInfo
+		if wrapped.status >= http.StatusBadRequest {
+			level = slog.LevelWarn
+		}
+
+		slog.LogAttrs(
+			r.Context(),
+			level,
+			"request completed",
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.Int("status", wrapped.status),
+			slog.Duration("duration", elapsed),
+			slog.String("remote_addr", r.RemoteAddr),
+			slog.String("request_id", id),
+		)
+	})
+}
+
+// statusWriter intercepts WriteHeader calls so the middleware can read the final
+// status code after the handler has finished.
+//
+// It forwards the optional interfaces of the underlying writer (Flusher,
+// Hijacker, Pusher, CloseNotifier, ReaderFrom) so handlers behind the logging
+// middleware keep working: without this the SSE stream would fail its
+// http.Flusher assertion and hijacked transports (websockets) would break.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+// Write ensures the status defaults to 200 if the handler only wrote a body
+// without an explicit WriteHeader — otherwise we'd log status 0.
+func (s *statusWriter) Write(payload []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+
+	// Middleware passthrough: the body is produced by downstream handlers (JSON
+	// via httputil.WriteJSON or file streaming); this wrapper only forwards
+	// bytes so status logging sees them.
+	// codeql[go/reflected-xss]
+	return s.ResponseWriter.Write(payload)
+}
+
+// Flush forwards flush calls to the underlying writer. Without this, handlers
+// that type-assert http.Flusher (the SSE stream does) would break behind the
+// logging middleware.
+func (s *statusWriter) Flush() {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+
+	if f, ok := s.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Hijack forwards websocket-style hijacking to the underlying writer.
+func (s *statusWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := s.ResponseWriter.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+
+	return nil, nil, errHijackNotSupported
+}
+
+// Push forwards HTTP/2 server push to the underlying writer.
+func (s *statusWriter) Push(target string, opts *http.PushOptions) error {
+	if p, ok := s.ResponseWriter.(http.Pusher); ok {
+		return p.Push(target, opts)
+	}
+
+	return http.ErrNotSupported
+}
+
+// CloseNotify forwards client-close notification to the underlying writer.
+// The CloseNotifier interface is deprecated in favour of Request.Context,
+// but forwarding it is the only way to keep handlers that still assert it
+// working behind the logging middleware.
+//
+//nolint:staticcheck // intentional compat forwarding of a deprecated interface
+func (s *statusWriter) CloseNotify() <-chan bool {
+	if n, ok := s.ResponseWriter.(http.CloseNotifier); ok {
+		return n.CloseNotify()
+	}
+
+	return nil
+}
+
+// ReadFrom forwards sendfile-style copies to the underlying writer when it
+// supports them.
+func (s *statusWriter) ReadFrom(src io.Reader) (int64, error) {
+	if rf, ok := s.ResponseWriter.(io.ReaderFrom); ok {
+		return rf.ReadFrom(src)
+	}
+
+	return io.Copy(s.ResponseWriter, src)
+}
+
+// Unwrap returns the underlying writer for http.ResponseController.
+func (s *statusWriter) Unwrap() http.ResponseWriter {
+	return s.ResponseWriter
+}

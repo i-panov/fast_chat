@@ -341,6 +341,47 @@ describe("message list scrolling", () => {
 		);
 	});
 
+	it("compensates a prepended history page exactly and stays stable", () => {
+		// A prepended page must move firstItemIndex down by exactly the
+		// number of added rows: then Virtuoso keeps the viewport on the
+		// same message instead of jumping. Same-day messages add no date
+		// separator, so two messages shift the index by two.
+		function list(messages: Message[]) {
+			return (
+				<MantineProvider>
+					<MessageList
+						messages={messages}
+						userId="alice:test"
+						chatId="chat-1"
+						token="test-token"
+						onDelete={() => {}}
+						onStartEdit={() => {}}
+						editTTL={300}
+						deleteTTL={300}
+					/>
+				</MantineProvider>
+			);
+		}
+
+		const { rerender } = render(list([msg("m3")]));
+		const first = virtuosoPropsHolder.current.firstItemIndex;
+		expect(first).toBeTypeOf("number");
+
+		rerender(list([msg("m1"), msg("m2"), msg("m3")]));
+		const shifted = (first as number) - 2;
+		expect(virtuosoPropsHolder.current.firstItemIndex).toBe(shifted);
+
+		// The same entries again: the bookkeeping must bail out instead of
+		// drifting or cascading another update.
+		rerender(list([msg("m1"), msg("m2"), msg("m3")]));
+		expect(virtuosoPropsHolder.current.firstItemIndex).toBe(shifted);
+
+		// A live message appended at the end keeps the first row, so the
+		// index stays put.
+		rerender(list([msg("m1"), msg("m2"), msg("m3"), msg("m4")]));
+		expect(virtuosoPropsHolder.current.firstItemIndex).toBe(shifted);
+	});
+
 	it("jumps to the replied message on preview click", async () => {
 		await messagesRepo.upsertMany([
 			msg("parent"),

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -44,35 +43,6 @@ func rejectSystemMessage(msg *model.Message) error {
 
 	return nil
 }
-
-// GetMessageByID loads a message by its globally unique id. Federation
-// deltas carry reaction rows without a chat id, so this is how the receiver
-// resolves the chat they belong to.
-func (s *Store) GetMessageByID(ctx context.Context, messageID string) (model.Message, error) {
-	var msg model.Message
-	if err := s.db.WithContext(ctx).First(&msg, "id = ?", messageID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return model.Message{}, ErrMessageNotFound
-		}
-		return model.Message{}, err
-	}
-	return msg, nil
-}
-
-func (s *Store) GetMessage(ctx context.Context, chatID, messageID string) (model.Message, error) {
-	var msg model.Message
-
-	if err := s.db.WithContext(ctx).Where("chat_id = ? AND id = ?", chatID, messageID).First(&msg).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return model.Message{}, ErrMessageNotFound
-		}
-
-		return model.Message{}, err
-	}
-
-	return msg, nil
-}
-
 func (s *Store) EditMessage(
 	ctx context.Context,
 	chatID, threadID, messageID, userID, newText string,
@@ -178,50 +148,6 @@ func (s *Store) EditMessage(
 
 	return msg, nil
 }
-
-// threadIDIsEmpty matches rows that are not thread messages.
-//
-// NULL counts as chat level on purpose: a row whose thread_id was never
-// populated must still appear in the chat feed and in the sync delta, so
-// comparing against the empty string alone is not safe here.
-const threadIDIsEmpty = "(thread_id = '' OR thread_id IS NULL)"
-
-// threadIDIsNotEmpty matches the messages that belong to a thread.
-const threadIDIsNotEmpty = "(thread_id != '' AND thread_id IS NOT NULL)"
-
-// messageScope is the predicate selecting the messages of one container: a
-// chat's top-level messages, or the messages of a single thread.
-type messageScope struct {
-	where string
-	args  []any
-}
-
-// chatScope selects the top-level messages of a chat.
-//
-// thread_id must be excluded explicitly: chat_id now always names the chat,
-// so without this filter every thread message would also show up in the chat
-// feed and in the chat message list.
-func chatScope(chatID string) messageScope {
-	return messageScope{where: "chat_id = ? AND " + threadIDIsEmpty, args: []any{chatID}}
-}
-
-// threadScope selects the messages of one thread.
-func threadScope(threadID string) messageScope {
-	return messageScope{where: "thread_id = ?", args: []any{threadID}}
-}
-
-// and returns a new scope narrowed by an extra condition. args is copied so a
-// later append can never write into an array another query is still reading
-// from, which a bare append(scope.args, ...) would allow whenever the backing
-// array had spare capacity.
-func (s messageScope) and(cond string, args ...any) messageScope {
-	nested := make([]any, 0, len(s.args)+len(args))
-	nested = append(nested, s.args...)
-	nested = append(nested, args...)
-
-	return messageScope{where: s.where + " AND " + cond, args: nested}
-}
-
 func (s *Store) SetMessageFiles(ctx context.Context, messageID string, fileIDs []string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Same existence gate as AddMessageFiles: link rows must not
@@ -516,17 +442,6 @@ func (s *Store) AddRawMessageOnce(
 
 	return true, nil
 }
-
-func (s *Store) GetMessagesPaginated(ctx context.Context, chatID string, limit int, before string) ([]model.Message, string, bool) {
-	return s.paginateMessages(ctx, chatScope(chatID), limit, before)
-}
-
-// GetMessagesPaginatedE reports database failures to the caller instead of
-// collapsing them into an empty page.
-func (s *Store) GetMessagesPaginatedE(ctx context.Context, chatID string, limit int, before string) ([]model.Message, string, bool, error) {
-	return s.paginateMessagesE(ctx, chatScope(chatID), limit, before)
-}
-
 func (s *Store) DeleteMessage(ctx context.Context, chatID, messageID, userID string) error {
 	var msg model.Message
 
@@ -567,25 +482,6 @@ func (s *Store) DeleteMessageAsAdmin(ctx context.Context, chatID, messageID stri
 
 	return s.deleteMessageTx(s.db.WithContext(ctx), chatID, messageID, audit)
 }
-
-// adjustThreadMessageCount keeps the denormalized counter in sync with the
-// thread's actual messages. Counters are client-visible, so a stale value is
-// a user-facing bug; a failed update is logged by the caller.
-func adjustThreadMessageCount(tx *gorm.DB, threadID string, delta int) error {
-	if threadID == "" {
-		return nil
-	}
-
-	expr := "message_count + 1"
-	if delta < 0 {
-		expr = "CASE WHEN message_count > 0 THEN message_count - 1 ELSE 0 END"
-	}
-
-	return tx.Model(&model.Thread{}).
-		Where("id = ?", threadID).
-		UpdateColumn("message_count", gorm.Expr(expr)).Error
-}
-
 func (s *Store) deleteMessageTx(db *gorm.DB, chatID, messageID string, audit *model.AdminAuditLog) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		// Deleting a parent removes its thread together with every thread
@@ -601,36 +497,6 @@ func (s *Store) deleteMessageTx(db *gorm.DB, chatID, messageID string, audit *mo
 
 		return insertAuditTx(tx, audit)
 	})
-}
-
-// deleteThreadOfParentTx deletes the thread rooted at messageID, if any, and
-// all of its messages. Each removed message keeps its tombstone so offline
-// clients drop it from the thread view.
-func (s *Store) deleteThreadOfParentTx(tx *gorm.DB, chatID, messageID string) error {
-	var thread model.Thread
-
-	err := tx.Where("chat_id = ? AND parent_message_id = ?", chatID, messageID).First(&thread).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	var threadMessageIDs []string
-	if err := tx.Model(&model.Message{}).
-		Where("chat_id = ? AND thread_id = ?", chatID, thread.ID).
-		Pluck("id", &threadMessageIDs).Error; err != nil {
-		return err
-	}
-
-	for _, id := range threadMessageIDs {
-		if err := s.deleteMessageRowsTx(tx, chatID, id); err != nil {
-			return err
-		}
-	}
-
-	return tx.Where("id = ?", thread.ID).Delete(&model.Thread{}).Error
 }
 
 // deleteMessageRowsTx removes one message row and everything attached to it,
@@ -685,7 +551,6 @@ func (s *Store) deleteMessageRowsTx(tx *gorm.DB, chatID, messageID string) error
 		DeletedAt: time.Now().UTC(),
 	}).Error
 }
-
 func (s *Store) EditRawMessage(
 	ctx context.Context,
 	chatID, messageID, text string,
@@ -754,7 +619,6 @@ func (s *Store) EditRawMessage(
 
 	return nil
 }
-
 func (s *Store) DeleteRawMessage(ctx context.Context, chatID, messageID string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var msg model.Message
@@ -778,183 +642,4 @@ func (s *Store) DeleteRawMessage(ctx context.Context, chatID, messageID string) 
 
 		return s.deleteMessageRowsTx(tx, chatID, messageID)
 	})
-}
-
-func (s *Store) paginateMessages(ctx context.Context, scope messageScope, limit int, before string) ([]model.Message, string, bool) {
-	msgs, next, hasMore, err := s.paginateMessagesE(ctx, scope, limit, before)
-	if err != nil {
-		slog.Warn("paginateMessages failed", "err", err)
-		return nil, "", false
-	}
-
-	return msgs, next, hasMore
-}
-
-// paginateMessagesE is the error-returning core of paginateMessages. The
-// public wrappers keep the legacy (msgs, cursor, hasMore) shape for the
-// service callers; new code should use this variant so a database failure is
-// distinguishable from an empty history.
-func (s *Store) paginateMessagesE(ctx context.Context, scope messageScope, limit int, before string) ([]model.Message, string, bool, error) {
-	query := s.db.WithContext(ctx).Where(scope.where, scope.args...)
-
-	if before != "" {
-		cursorTime, cursorID, encoded := decodeMessageCursor(before)
-		if !encoded {
-			// Legacy cursor (bare message id): resolve its timestamp. A
-			// deleted row would otherwise end the history silently; new
-			// cursors carry the timestamp themselves.
-			var beforeMsg struct {
-				CreatedAt time.Time
-			}
-
-			// The cursor row must belong to the same container, otherwise a
-			// client could page past the end of a chat using an id from
-			// elsewhere.
-			cursorScope := scope.and("id = ?", before)
-
-			if err := s.db.WithContext(ctx).Model(&model.Message{}).
-				Select(fieldCreatedAt).
-				Where(cursorScope.where, cursorScope.args...).
-				First(&beforeMsg).Error; err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return nil, "", false, nil
-				}
-
-				return nil, "", false, err
-			}
-
-			cursorTime = beforeMsg.CreatedAt
-			cursorID = before
-		}
-
-		query = query.Where("(created_at < ? OR (created_at = ? AND id < ?))",
-			cursorTime, cursorTime, cursorID)
-	}
-
-	// Fetch limit+1 in one query and use the extra row as a hasMore
-	// signal — saves a separate COUNT round-trip per page.
-	var msgs []model.Message
-
-	if err := query.Order("created_at DESC, id DESC").Limit(limit + 1).Find(&msgs).Error; err != nil {
-		return nil, "", false, err
-	}
-
-	hasMore := len(msgs) > limit
-	if hasMore {
-		msgs = msgs[:limit]
-	}
-
-	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-		msgs[i], msgs[j] = msgs[j], msgs[i]
-	}
-
-	if len(msgs) == 0 {
-		return nil, "", false, nil
-	}
-
-	nextCursor := ""
-
-	if hasMore {
-		nextCursor = encodeMessageCursor(&msgs[0])
-	}
-
-	return msgs, nextCursor, hasMore, nil
-}
-
-const messageCursorSeparator = "|"
-
-// encodeMessageCursor keeps the timestamp in the cursor, so deleting the
-// boundary message does not turn the next page into a silent end of history.
-func encodeMessageCursor(msg *model.Message) string {
-	return msg.CreatedAt.UTC().Format(time.RFC3339Nano) + messageCursorSeparator + msg.ID
-}
-
-func decodeMessageCursor(cursor string) (time.Time, string, bool) {
-	rawTime, id, ok := strings.Cut(cursor, messageCursorSeparator)
-	if !ok || rawTime == "" || id == "" {
-		return time.Time{}, "", false
-	}
-
-	parsed, err := time.Parse(time.RFC3339Nano, rawTime)
-	if err != nil {
-		return time.Time{}, "", false
-	}
-
-	return parsed, id, true
-}
-
-// LastMessagesByChats returns the newest message of every chat in one query
-// per chunk. Thread replies count: the unread counter includes them too, so
-// the preview and the counter stay consistent. System cards are skipped; the
-// kind column is NOT NULL, so the comparison cannot drop legacy rows through
-// three-valued logic.
-func (s *Store) LastMessagesByChats(ctx context.Context, chatIDs []string) (map[string]*model.Message, error) {
-	out := make(map[string]*model.Message, len(chatIDs))
-	if len(chatIDs) == 0 {
-		return out, nil
-	}
-
-	const query = `
-		SELECT id, chat_id, from_id, created_at, encrypted, text, location, kind FROM (
-			SELECT id, chat_id, from_id, created_at, encrypted, text, location, kind,
-				ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, id DESC) AS rn
-			FROM messages
-			WHERE chat_id IN ? AND kind <> ?
-		) WHERE rn = 1`
-
-	for start := 0; start < len(chatIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(chatIDs))
-
-		var messages []model.Message
-		if err := s.db.WithContext(ctx).Raw(query, chatIDs[start:end], model.MessageKindGroupCall).Scan(&messages).Error; err != nil {
-			return nil, err
-		}
-
-		for i := range messages {
-			out[messages[i].ChatID] = &messages[i]
-		}
-	}
-
-	return out, nil
-}
-
-// UnreadCountsByChats counts messages newer than the member's read mark and
-// written by someone else. A nil last_read_at counts as zero: chats that
-// predate the read mark must not show their whole history as unread. System
-// cards do not count; kind is NOT NULL, so the filter cannot drop legacy rows.
-func (s *Store) UnreadCountsByChats(ctx context.Context, userID string, chatIDs []string) (map[string]int, error) {
-	out := make(map[string]int, len(chatIDs))
-	for _, chatID := range chatIDs {
-		out[chatID] = 0
-	}
-	if len(chatIDs) == 0 {
-		return out, nil
-	}
-
-	type unreadRow struct {
-		ChatID string
-		Count  int
-	}
-
-	for start := 0; start < len(chatIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(chatIDs))
-
-		var rows []unreadRow
-		if err := s.db.WithContext(ctx).Model(&model.Message{}).
-			Select("messages.chat_id AS chat_id, COUNT(*) AS count").
-			Joins("JOIN chat_members ON chat_members.chat_id = messages.chat_id AND chat_members.user_id = ?", userID).
-			Where("messages.chat_id IN ? AND messages.from_id <> ? AND messages.kind <> ? "+
-				"AND chat_members.last_read_at IS NOT NULL "+
-				"AND messages.created_at > chat_members.last_read_at", chatIDs[start:end], userID, model.MessageKindGroupCall).
-			Group("messages.chat_id").
-			Scan(&rows).Error; err != nil {
-			return nil, err
-		}
-
-		for _, row := range rows {
-			out[row.ChatID] = row.Count
-		}
-	}
-
-	return out, nil
 }

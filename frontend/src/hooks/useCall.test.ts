@@ -263,6 +263,27 @@ describe("useCall", () => {
 		});
 	});
 
+	it("carries the chatId from reconcile into the adopted ended state", async () => {
+		stubMedia();
+		getCurrentCall.mockResolvedValueOnce({
+			callId: "c-9",
+			chatId: "chat-2",
+			peer: "bob:test",
+			state: "ended",
+			reason: "timeout",
+			role: "callee",
+		});
+
+		const { result } = renderHook(() => useCall("tok", "alice:test"));
+
+		await waitFor(() => {
+			expect(result.current.state.phase).toBe("ended");
+		});
+
+		expect(result.current.state.chatId).toBe("chat-2");
+		expect(result.current.state.peerId).toBe("bob:test");
+	});
+
 	it("ignores the call the user ended before the page was opened", async () => {
 		stubMedia();
 		getCurrentCall.mockResolvedValueOnce({

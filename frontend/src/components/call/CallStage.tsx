@@ -228,6 +228,26 @@ function FilmstripCard({
 	);
 }
 
+// filmstripOrder sorts the 3+ filmstrip: participants with a subscribed
+// video track first, then the speaking ones, then local-first. The rest
+// keeps the incoming order (Array.prototype.sort is stable).
+export function filmstripOrder(
+	participants: CallParticipant[],
+	preferredIds: readonly string[] = [],
+): CallParticipant[] {
+	const preferred = new Set(preferredIds);
+
+	return [...participants].sort((a, b) => {
+		const preferredRank =
+			(preferred.has(a.id) ? 0 : 1) - (preferred.has(b.id) ? 0 : 1);
+		if (preferredRank !== 0) return preferredRank;
+		const speakingRank = (a.isSpeaking ? 0 : 1) - (b.isSpeaking ? 0 : 1);
+		if (speakingRank !== 0) return speakingRank;
+
+		return Number(b.isLocal) - Number(a.isLocal);
+	});
+}
+
 // CallStage owns the video layout only: 1 participant fills the stage, 2 use
 // a full-screen remote with a local PiP, and 3+ use a focused participant
 // with a horizontally scrolling filmstrip. The controls live in CallOverlay.
@@ -370,13 +390,16 @@ export function CallStage({
 				data-testid="call-stage-full"
 				style={{ position: "absolute", inset: 0 }}
 			>
+				{/* The 3+ full stage is always contain on both platforms: with
+				a filmstrip below, a cover crop would cut heads on narrow
+				phones. The PiP and the filmstrip cards stay cover. */}
 				<ParticipantVisual
 					participant={focused}
 					audioOnly={audioOnly}
 					muted
 					mirrored={focused.isLocal && localFront}
 					speaking={focused.isSpeaking}
-					fit={fullFit}
+					fit="contain"
 					testId={fullTestId}
 				/>
 			</Box>
@@ -394,40 +417,38 @@ export function CallStage({
 					scrollbarWidth: "none",
 				}}
 			>
-				{[...participants]
-					.sort((a, b) => Number(b.isLocal) - Number(a.isLocal))
-					.map((participant) => {
-						const selected = participant.id === focused.id;
+				{filmstripOrder(participants, preferredIds).map((participant) => {
+					const selected = participant.id === focused.id;
 
-						return (
-							<FilmstripCard
-								key={participant.id}
-								participant={participant}
-								audioOnly={audioOnly}
-								mirrored={participant.isLocal && localFront}
-								selected={selected}
-								onFocus={() => setFocusedId(participant.id)}
-								testId={
-									participant.isLocal
-										? focused.isLocal
-											? undefined
-											: LOCAL_VIDEO_TEST_ID
-										: focused.isLocal &&
-												participant.id ===
-													participants.find((p) => !p.isLocal)?.id
-											? REMOTE_VIDEO_TEST_ID
-											: undefined
-								}
-								cardRef={
-									selected
-										? (element) => {
-												focusedCardRef.current = element;
-											}
+					return (
+						<FilmstripCard
+							key={participant.id}
+							participant={participant}
+							audioOnly={audioOnly}
+							mirrored={participant.isLocal && localFront}
+							selected={selected}
+							onFocus={() => setFocusedId(participant.id)}
+							testId={
+								participant.isLocal
+									? focused.isLocal
+										? undefined
+										: LOCAL_VIDEO_TEST_ID
+									: focused.isLocal &&
+											participant.id ===
+												participants.find((p) => !p.isLocal)?.id
+										? REMOTE_VIDEO_TEST_ID
 										: undefined
-								}
-							/>
-						);
-					})}
+							}
+							cardRef={
+								selected
+									? (element) => {
+											focusedCardRef.current = element;
+										}
+									: undefined
+							}
+						/>
+					);
+				})}
 			</Box>
 		</Box>
 	);

@@ -1,6 +1,6 @@
 import { Alert } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { callErrorKey } from "../../calls/callUi.ts";
+import { callErrorKey, toUiPhase } from "../../calls/callUi.ts";
 import type { GroupCall } from "../../types/api.ts";
 import type { UseGroupCallResult } from "../../types/groupCall.ts";
 import { CallBar } from "../call/CallBar.tsx";
@@ -52,11 +52,12 @@ export function GroupCallBanner({
 		);
 	}
 
-	const inCall = state.phase === "active" || state.phase === "joining";
+	const phase = toUiPhase(state.phase);
+	const inCall = phase === "active" || phase === "joining";
 	const call = state.call ?? activeCall;
-	if (call === undefined && state.phase !== "error") return null;
+	if (call === undefined && phase !== "error") return null;
 
-	if (state.phase === "error") {
+	if (phase === "error") {
 		return (
 			<Alert color="red" variant="light">
 				{t(callErrorKey(state.error))}
@@ -64,7 +65,7 @@ export function GroupCallBanner({
 		);
 	}
 
-	if (state.phase === "moved") {
+	if (phase === "moved") {
 		return (
 			<Alert color="yellow" variant="light">
 				{t("call.moved")}
@@ -82,7 +83,7 @@ export function GroupCallBanner({
 		<CallBar
 			participants={participants}
 			inCall={inCall}
-			joining={state.phase === "joining"}
+			joining={phase === "joining"}
 			onRestore={onRestore}
 			onJoin={() => {
 				if (onJoin !== undefined) {

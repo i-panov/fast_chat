@@ -99,6 +99,13 @@ export function CallOverlay({
 			// The header is hidden: the visible chrome carries the title.
 			title={<VisuallyHidden>{title}</VisuallyHidden>}
 			withCloseButton={false}
+			// keepMounted keeps the mounted video decoders alive across a
+			// minimize: reopening the overlay reattaches the same tracks
+			// instead of renegotiating them. The remote audio of a direct
+			// call lives outside this modal on purpose (DirectCallAudio in
+			// CallSurfaces), so minimizing never drops the sound even when
+			// the overlay unmounts its video: sound and decoders are
+			// independent tradeoffs, not one flag.
 			keepMounted
 			closeOnClickOutside={false}
 			closeOnEscape={!listOpen}

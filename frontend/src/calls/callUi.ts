@@ -1,4 +1,6 @@
 import { ApiError } from "../api.ts";
+import type { CallPhase } from "../types/call.ts";
+import type { GroupCallPhaseState } from "../types/groupCall.ts";
 import type { CallView } from "./callTypes.ts";
 
 // CallUiKind separates the two call transports the interface renders. The
@@ -110,6 +112,16 @@ export function callErrorKey(error: unknown): string {
 	}
 }
 
+// toUiPhase maps a transport phase to the single UI phase union both call
+// surfaces compare. Direct and group transports keep their own narrow phase
+// types; the interface reads them only through this mapper, so a phase the
+// shared chrome does not know cannot leak into a comparison unnoticed.
+export function toUiPhase(phase: CallPhase): CallUiPhase;
+export function toUiPhase(phase: GroupCallPhaseState): CallUiPhase;
+export function toUiPhase(phase: CallPhase | GroupCallPhaseState): CallUiPhase {
+	return phase;
+}
+
 // fromDirectCall turns the 1-1 call view into the shared shape.
 export function fromDirectCall(call: CallView): CallUiState {
 	return {
@@ -155,20 +167,19 @@ export interface CallSession {
 }
 
 export function directCallSession(call: CallView): CallSession {
+	const phase = toUiPhase(call.phase);
 	return {
 		kind: "direct",
 		state: fromDirectCall(call),
-		busy:
-			call.phase === "outgoing" ||
-			call.phase === "incoming" ||
-			call.phase === "active",
+		busy: phase === "outgoing" || phase === "incoming" || phase === "active",
 	};
 }
 
 export function groupCallSession(state: GroupCallUiSource): CallSession {
+	const phase = toUiPhase(state.phase);
 	return {
 		kind: "group",
 		state: fromGroupCall(state),
-		busy: state.phase === "joining" || state.phase === "active",
+		busy: phase === "joining" || phase === "active",
 	};
 }

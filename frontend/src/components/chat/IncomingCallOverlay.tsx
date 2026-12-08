@@ -1,6 +1,7 @@
 import { Button, Group, Modal, Stack, Text } from "@mantine/core";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toUiPhase } from "../../calls/callUi.ts";
 import type { ChatPageState } from "../../types/chat.ts";
 
 interface Props {
@@ -64,7 +65,12 @@ export function IncomingCallSection({
 	const { t } = useTranslation();
 	const [snoozedCallId, setSnoozedCallId] = useState<string | null>(null);
 	const incomingCallId =
-		s.call.phase === "incoming" ? (s.call.callId ?? null) : null;
+		toUiPhase(s.call.phase) === "incoming" ? (s.call.callId ?? null) : null;
+	// A new call must ring again: the snooze belongs to the previous callId
+	// and is dropped when the incoming call goes away.
+	useEffect(() => {
+		if (incomingCallId === null) setSnoozedCallId(null);
+	}, [incomingCallId]);
 	const showIncoming =
 		incomingCallId !== null && snoozedCallId !== incomingCallId;
 

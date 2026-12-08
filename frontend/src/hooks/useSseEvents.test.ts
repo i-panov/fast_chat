@@ -687,6 +687,7 @@ describe("group call events", () => {
 		});
 
 		expect(show).toHaveBeenCalledWith({
+			id: "group-call-started",
 			message: "Bob Remote started a call in g",
 		});
 		show.mockRestore();
@@ -704,6 +705,7 @@ describe("group call events", () => {
 		});
 
 		expect(show).toHaveBeenCalledWith({
+			id: "group-call-started",
 			message: "bob started a call in g",
 		});
 		show.mockRestore();
@@ -722,6 +724,7 @@ describe("group call events", () => {
 		});
 
 		expect(show).toHaveBeenCalledWith({
+			id: "group-call-started",
 			message: "bob started a call in g",
 		});
 		show.mockRestore();
@@ -740,9 +743,65 @@ describe("group call events", () => {
 		});
 
 		expect(show).toHaveBeenCalledWith({
+			id: "group-call-started",
 			message: "bob started a call in g",
 		});
 		show.mockRestore();
+	});
+
+	it("reuses one toast with fresh text for a repeated group call notice", async () => {
+		const show = vi.spyOn(notifications, "show");
+		const update = vi.spyOn(notifications, "update");
+		await seedCard();
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("group_call_started", {
+			call: call("active"),
+			cardMessageId: "card",
+			startedByName: "Bob Remote",
+		});
+		await h("group_call_started", {
+			call: call("active"),
+			cardMessageId: "card",
+			startedByName: "Bob Remote",
+		});
+
+		// The same id keeps Mantine from stacking toasts; the update
+		// refreshes the text instead.
+		expect(show).toHaveBeenCalledTimes(2);
+		expect(show).toHaveBeenCalledWith({
+			id: "group-call-started",
+			message: "Bob Remote started a call in g",
+		});
+		expect(update).toHaveBeenCalledWith({
+			id: "group-call-started",
+			message: "Bob Remote started a call in g",
+		});
+		show.mockRestore();
+		update.mockRestore();
+	});
+
+	it("dedups repeated bot answers into one toast", async () => {
+		const show = vi.spyOn(notifications, "show");
+		const update = vi.spyOn(notifications, "update");
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("bot_callback_answer", { text: "answer", showAlert: false });
+		await h("bot_callback_answer", { text: "answer", showAlert: false });
+
+		await waitFor(() => {
+			expect(show).toHaveBeenCalledTimes(2);
+		});
+		expect(show).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "bot-callback-answer" }),
+		);
+		expect(update).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "bot-callback-answer" }),
+		);
+		show.mockRestore();
+		update.mockRestore();
 	});
 
 	it("patches the chat badge and the card on start and end", async () => {

@@ -1,0 +1,840 @@
+/* eslint-disable max-lines -- the key lifecycle, backup and local-lock API share one module boundary. */
+import { getPublicKey } from "../api.ts";
+import { getActiveAccountKey, getDBFor } from "../db/init.ts";
+import { metaRepo } from "../db/metaRepo.ts";
+import type {
+	BackupData,
+	IdentityRotation,
+	KeyHistoryEntry,
+} from "./backup.ts";
+import { type IdentityKeyPair, type KeyPair, samePublicKey } from "./crypto.ts";
+import { clearDecryptedFileCache } from "./fileCache.ts";
+export const PRIVATE_KEY_META = "e2ee.privateKey";
+export const PUBLIC_KEY_META = "e2ee.publicKey";
+export const PUBLIC_KEY_UPLOADED_META = "e2ee.publicKeyUploaded";
+export const IDENTITY_PRIVATE_KEY_META = "e2ee.identityPrivateKey";
+export const IDENTITY_PUBLIC_KEY_META = "e2ee.identityPublicKey";
+export const KEY_VERSION_META = "e2ee.keyVersion";
+export const KEY_HISTORY_META = "e2ee.keyHistory";
+export const IDENTITY_HISTORY_META = "e2ee.identityHistory";
+export const IDENTITY_CHAIN_META = "e2ee.identityChain";
+export const LOCAL_LOCK_META = "e2ee.localLock";
+export const PASSKEY_LOCK_META = "e2ee.passkeyLock";
+export const LOCAL_LOCK_CHANGED_EVENT = "fastchat-local-lock-changed";
+
+// Key material changes (lock/unlock, creation, restore, rotation) invalidate
+// cached decryption results, so every such transition emits one event.
+export const KEY_MATERIAL_CHANNEL = "fastchat-key-material";
+// BroadcastChannel delivers to other objects in the same tab as well; a
+// per-tab id lets the listener ignore its own notifications.
+export const KEY_TAB_ID = crypto.randomUUID();
+
+function notifyLocalKeyMaterialChanged(): void {
+	keyVersionCache.clear();
+	window.dispatchEvent(new Event(LOCAL_LOCK_CHANGED_EVENT));
+}
+
+export function notifyKeyMaterialChanged(scope: string = accountScope()): void {
+	notifyLocalKeyMaterialChanged();
+	try {
+		if (typeof BroadcastChannel !== "undefined") {
+			const channel = new BroadcastChannel(KEY_MATERIAL_CHANNEL);
+			channel.postMessage({ scope, tabId: KEY_TAB_ID });
+			channel.close();
+		}
+	} catch {
+		// Best-effort cross-tab notification.
+	}
+}
+
+// invalidateKeyMaterialCaches drops this tab's in-memory mirrors after
+// another tab rotated/created/restored the key.
+export function invalidateKeyMaterialCaches(
+	scope: string = accountScope(),
+): void {
+	keyCacheByAccount.delete(scope);
+	identityCacheByAccount.delete(scope);
+	keyHistoryByAccount.delete(scope);
+	identityHistoryByAccount.delete(scope);
+	identityChainByAccount.delete(scope);
+	inFlightByAccount.delete(scope);
+	keyVersionCache.delete(scope);
+	window.dispatchEvent(new Event(LOCAL_LOCK_CHANGED_EVENT));
+}
+
+// Security trade-off: the private key is stored in plaintext in the
+// per-account IndexedDB (meta store) so messages stay decryptable across
+// reloads without asking for a password every time. IndexedDB is
+// same-origin: any XSS in the app can read it and with it the message
+// history. Mitigations in place: the DB is per-account (no cross-account
+// leak on switch), the in-memory mirror is scoped by account, and logout /
+// "clear all data" must delete the account's database (see resetAllDBs and
+// clearLocalKeys below). A stronger envelope (password-wrapped or
+// non-extractable CryptoKey) would remove offline decryption; documented
+// here instead of silently assuming IDB is safe.
+
+// Throw when the account has no local key pair but a backup exists on the
+// server, so the client asks the user to recover instead of silently
+// generating a divergent key pair (which would orphan their old messages).
+export class RecoveryRequiredError extends Error {
+	constructor() {
+		super("account keys are recoverable from a server backup");
+	}
+}
+
+// Raised for the first key on a single-device account. Generating it makes
+// old history unreadable, so the UI must ask before doing it.
+export class KeyBackupCheckFailedError extends Error {
+	constructor() {
+		super("could not check the server key backup");
+	}
+}
+
+export class NewKeyConfirmationRequiredError extends Error {
+	constructor() {
+		super("creating a new key pair needs an explicit confirmation");
+	}
+}
+
+// Raised when generating a key would replace the identity the server still
+// publishes. Contacts pin that identity, so without an explicit confirmation
+// they would reject every future message from this account while the user
+// keeps reading their own messages without noticing.
+export class IdentityReplacementRequiredError extends Error {
+	constructor() {
+		super("creating a new key would replace the account identity");
+	}
+}
+
+// Raised before any key access when the account has a local PIN lock and the
+// keys have not been unlocked in this session.
+export class LocalLockRequiredError extends Error {
+	constructor() {
+		super("local key lock is closed");
+	}
+}
+
+// Raised when a key operation cannot run while a local unlock factor is
+// configured, instead of silently bypassing that factor.
+export class LocalLockEnabledError extends Error {
+	constructor() {
+		super("disable PIN/passkey before rotating the key");
+	}
+}
+
+// Raised when a rotation would orphan the passkey wrapper of the server
+// backup: without the password the new key would be unrecoverable.
+export class PasskeyBackupEnabledError extends Error {
+	constructor() {
+		super("disable passkey backup before rotating the key");
+	}
+}
+
+// Raised when this device's local key does not correspond to the key the
+// server currently publishes (another device rotated or the backup is
+// newer). Rotating or saving a backup in this state would overwrite the
+// current master key, so the user has to recover first.
+export class StaleKeyStateError extends Error {
+	constructor() {
+		super("local key state is behind the server; restore the backup first");
+	}
+}
+
+// Raised when the new public key could not be published. The local key is
+// already persisted so a later retry can publish the same version.
+export class KeyPublishError extends Error {
+	readonly code: string | undefined;
+
+	constructor(cause?: unknown) {
+		super("could not publish the new public key");
+		this.code =
+			typeof cause === "object" && cause !== null && "code" in cause
+				? (cause as { code?: string }).code
+				: undefined;
+	}
+}
+
+// Raised when the key was published but its backup was not written. The
+// rotation itself succeeded; the user must save the backup again so another
+// device can recover the current key.
+export class KeyBackupSaveError extends Error {
+	readonly code: string | undefined;
+
+	constructor(cause?: unknown) {
+		super("key was rotated but the backup could not be saved");
+		this.code =
+			typeof cause === "object" && cause !== null && "code" in cause
+				? (cause as { code?: string }).code
+				: undefined;
+	}
+}
+
+// Identity rotations embedded in every message must stay bounded. Each link
+// adds to the payload; an unbounded chain eventually exceeds the server's
+// encrypted-payload limit and makes sending fail.
+const MAX_IDENTITY_CHAIN_LENGTH = 32;
+// Bound the recoverable history so the encrypted backup stays under the
+// server's 128 KiB limit even with password and passkey wrappers.
+const MAX_KEY_HISTORY_LENGTH = 64;
+const MAX_IDENTITY_HISTORY_LENGTH = 64;
+
+function pubKeyCacheKey(userId: string): string {
+	return `e2ee.pubkey.${userId}`;
+}
+
+// First-seen encryption key of a contact (TOFU). Separate from the TTL cache
+// so an expiring cache entry does not erase the pin.
+function recipientKeyPinKey(userId: string): string {
+	return `e2ee.pinnedRecipientKey.${userId}`;
+}
+
+// Cached recipient public keys live at most this long before they are
+// re-fetched, so a changed key on the server is picked up and the cache
+// is refreshed instead of silently encrypting to a stale key forever.
+const PUBKEY_CACHE_TTL_MS = 5 * 60 * 1000;
+
+interface CachedPubKey {
+	publicKey: string;
+	keyVersion: number;
+	fetchedAt: number;
+}
+
+function isFreshCachedPubKey(value: unknown): value is CachedPubKey {
+	if (value === null || typeof value !== "object") return false;
+	const c = value as CachedPubKey;
+	return (
+		typeof c.publicKey === "string" &&
+		c.publicKey !== "" &&
+		typeof c.keyVersion === "number" &&
+		typeof c.fetchedAt === "number" &&
+		Date.now() - c.fetchedAt < PUBKEY_CACHE_TTL_MS
+	);
+}
+
+// Per-account in-memory caches. The active account key scopes them so
+// switching accounts (a pure SPA transition, no reload) never leaks one
+// account's key pair into another's requests. IndexedDB is already
+// per-account; these mirrors keep repeated reads off the DB.
+const keyCacheByAccount = new Map<string, KeyPair>();
+const identityCacheByAccount = new Map<string, IdentityKeyPair>();
+// Key and identity history is secret (old private keys). When a local lock is
+// enabled it lives only inside the encrypted blob, so the decrypted copy is
+// kept in memory instead of being written back to IndexedDB.
+const keyHistoryByAccount = new Map<string, KeyHistoryEntry[]>();
+const identityHistoryByAccount = new Map<string, string[]>();
+const identityChainByAccount = new Map<string, IdentityRotation[]>();
+const keyVersionCache = new Map<string, number>();
+// A discarded recovery keeps the server's old version, so the replacement
+// key must start above it instead of colliding at version 1.
+const forcedVersionByAccount = new Map<string, number>();
+// Incremented when the lock closes (or local keys are cleared). A generation
+// started before that point must not write plaintext keys afterwards.
+const lockEpochByAccount = new Map<string, number>();
+const identityInFlightByAccount = new Map<string, Promise<IdentityKeyPair>>();
+const ACCOUNT_CHANGED = "account changed while creating the key";
+
+type KeyLockManager = {
+	request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+};
+
+// Web Locks is the only browser-level cross-tab serializer. Older iOS/WebView
+// builds lack it, and silently running the callback unserialized split the
+// account identity between tabs. The fallback below is a least-effort lease:
+// it serializes within the tab and best-effort across tabs through
+// localStorage, and it says out loud that the guarantee is weaker.
+const FALLBACK_LOCK_LEASE_MS = 10_000;
+const FALLBACK_LOCK_POLL_MS = 25;
+const fallbackLockQueues = new Map<string, Promise<void>>();
+let webLocksWarned = false;
+
+export function hasWebLocks(): boolean {
+	const locks = (navigator as Navigator & { locks?: KeyLockManager }).locks;
+	return typeof locks?.request === "function";
+}
+
+function warnWebLocksMissing(): void {
+	if (webLocksWarned) return;
+	webLocksWarned = true;
+	console.warn(
+		"Web Locks API is unavailable: cross-tab key operations fall back to a weaker localStorage lease. Keep a single tab open while creating, rotating or restoring keys.",
+	);
+	try {
+		window.dispatchEvent(new Event("fastchat-key-serialization-degraded"));
+	} catch {
+		// Non-browser environment (tests).
+	}
+}
+
+interface FallbackLockRecord {
+	owner?: string;
+	expiresAt?: number;
+}
+
+function readFallbackLock(key: string): FallbackLockRecord | null {
+	try {
+		const raw = localStorage.getItem(key);
+		if (raw === null) return null;
+		const parsed = JSON.parse(raw) as unknown;
+		return typeof parsed === "object" && parsed !== null ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+
+function removeFallbackLock(key: string, owner: string): void {
+	try {
+		if (readFallbackLock(key)?.owner === owner) localStorage.removeItem(key);
+	} catch {
+		// Storage blocked: the lease expires on its own.
+	}
+}
+
+async function acquireFallbackLock(name: string): Promise<() => void> {
+	warnWebLocksMissing();
+	const key = `fastchat.lock.${name}`;
+	const owner = `${KEY_TAB_ID}:${crypto.randomUUID()}`;
+	const deadline = Date.now() + FALLBACK_LOCK_LEASE_MS * 3;
+	for (;;) {
+		const held = readFallbackLock(key);
+		const free =
+			held === null ||
+			typeof held.expiresAt !== "number" ||
+			held.expiresAt <= Date.now() ||
+			held.owner === owner;
+		if (free) {
+			try {
+				localStorage.setItem(
+					key,
+					JSON.stringify({
+						owner,
+						expiresAt: Date.now() + FALLBACK_LOCK_LEASE_MS,
+					}),
+				);
+			} catch {
+				// Storage unavailable: in-tab serialization still applies.
+			}
+			if (readFallbackLock(key)?.owner === owner) {
+				return () => removeFallbackLock(key, owner);
+			}
+		}
+		// A broken storage backend must not dead-lock the app; proceed
+		// degraded after the lease window and keep the warning visible.
+		if (Date.now() >= deadline) return () => {};
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, FALLBACK_LOCK_POLL_MS);
+		});
+	}
+}
+
+function withFallbackLock<T>(
+	name: string,
+	callback: () => Promise<T>,
+): Promise<T> {
+	const previous = fallbackLockQueues.get(name) ?? Promise.resolve();
+	const run = previous.then(async () => {
+		const release = await acquireFallbackLock(name);
+		try {
+			return await callback();
+		} finally {
+			release();
+		}
+	});
+	fallbackLockQueues.set(
+		name,
+		run.then(
+			() => undefined,
+			() => undefined,
+		),
+	);
+	return run;
+}
+
+function withNamedLock<T>(
+	name: string,
+	callback: () => Promise<T>,
+): Promise<T> {
+	const locks = (navigator as Navigator & { locks?: KeyLockManager }).locks;
+	if (locks === undefined) return withFallbackLock(name, callback);
+	return locks.request(name, callback);
+}
+
+function withKeyLock<T>(scope: string, callback: () => Promise<T>): Promise<T> {
+	return withNamedLock(`e2ee-key:${scope}`, callback);
+}
+
+// Lock operations (PIN/passkey enable/disable/unlock) share this lock with
+// rotations so a blob cannot wrap a key that is being replaced concurrently.
+export function withAccountKeyLock<T>(
+	scope: string,
+	callback: () => Promise<T>,
+): Promise<T> {
+	return withKeyLock(scope, callback);
+}
+
+function lockEpoch(scope: string): number {
+	return lockEpochByAccount.get(scope) ?? 0;
+}
+
+// getLockEpoch lets async decryption detect a lock that closed before React
+// committed the state update.
+export function getLockEpoch(scope: string = accountScope()): number {
+	return lockEpoch(scope);
+}
+
+function assertLockEpoch(scope: string, epoch: number): void {
+	if (lockEpoch(scope) !== epoch) throw new LocalLockRequiredError();
+}
+
+// Identity generation may happen while the device-key lock is already held
+// (the first upload includes both public halves), so it uses its own lock.
+function withIdentityLock<T>(
+	scope: string,
+	callback: () => Promise<T>,
+): Promise<T> {
+	return withNamedLock(`e2ee-identity:${scope}`, callback);
+}
+const inFlightByAccount = new Map<string, Promise<KeyPair>>();
+const inFlightIdByAccount = new Map<string, object>();
+
+function accountScope(): string {
+	return getActiveAccountKey() ?? "";
+}
+
+// getAccountScope exposes the captured scope for modules that must pin
+// destructive lock operations to one account.
+export function getAccountScope(): string {
+	return accountScope();
+}
+
+const RECOVERY_NEEDED_EVENT = "e2ee:recovery-needed";
+const NEW_KEY_EVENT = "e2ee:new-key-confirmation-needed";
+const IDENTITY_REPLACEMENT_EVENT = "e2ee:identity-replacement-needed";
+const SERVER_BACKUP_CHANGED_EVENT = "e2ee:server-backup-changed";
+const RECIPIENT_KEY_CHANGED_EVENT = "e2ee:recipient-key-changed";
+const confirmedNewKey = new Set<string>();
+const confirmedIdentityReplacement = new Set<string>();
+// Scopes where the user explicitly declined the existing backup: the
+// generation path must not mistake that backup for a reason to stop.
+const discardingRecovery = new Set<string>();
+
+// Emitted when the active account has no local keys but a backup exists on
+// the server. The UI listens and shows a recovery prompt.
+function emitRecoveryNeeded(token: string) {
+	window.dispatchEvent(
+		new CustomEvent<string>(RECOVERY_NEEDED_EVENT, { detail: token }),
+	);
+}
+
+export function onRecoveryNeeded(fn: (token: string) => void): () => void {
+	const handler = (e: Event) => {
+		fn((e as CustomEvent<string>).detail);
+	};
+	window.addEventListener(RECOVERY_NEEDED_EVENT, handler);
+	return () => window.removeEventListener(RECOVERY_NEEDED_EVENT, handler);
+}
+
+// The confirmation can be requested before the modal mounts (the key check
+// runs from a hook, the modal subscribes from the render tree). Keep the last
+// request so a late subscriber still sees it instead of losing the prompt.
+interface KeyConfirmation {
+	token: string;
+	scope: string;
+}
+
+let pendingNewKey: KeyConfirmation | null = null;
+let pendingIdentityReplacement: KeyConfirmation | null = null;
+
+function emitNewKeyConfirmation(token: string, scope: string) {
+	pendingNewKey = { token, scope };
+	window.dispatchEvent(
+		new CustomEvent<KeyConfirmation>(NEW_KEY_EVENT, { detail: pendingNewKey }),
+	);
+}
+
+export function onNewKeyConfirmationNeeded(
+	fn: (token: string, scope?: string) => void,
+): () => void {
+	const handler = (e: Event) => {
+		const detail = (e as CustomEvent<KeyConfirmation>).detail;
+		fn(detail.token, detail.scope);
+	};
+	window.addEventListener(NEW_KEY_EVENT, handler);
+	if (pendingNewKey !== null) fn(pendingNewKey.token, pendingNewKey.scope);
+
+	return () => window.removeEventListener(NEW_KEY_EVENT, handler);
+}
+
+function clearPendingNewKey(scope: string): void {
+	if (pendingNewKey !== null && pendingNewKey.scope === scope) {
+		pendingNewKey = null;
+	}
+}
+
+function clearPendingIdentityReplacement(scope: string): void {
+	if (
+		pendingIdentityReplacement !== null &&
+		pendingIdentityReplacement.scope === scope
+	) {
+		pendingIdentityReplacement = null;
+	}
+}
+
+// clearPendingKeyConfirmations drops replayable prompts and their tokens.
+// With no scope it clears the currently shown modal's prompt.
+export function clearPendingKeyConfirmations(scope?: string): void {
+	if (scope === undefined) {
+		pendingNewKey = null;
+		pendingIdentityReplacement = null;
+		return;
+	}
+	clearPendingNewKey(scope);
+	clearPendingIdentityReplacement(scope);
+}
+
+// confirmNewKey records the user's explicit choice for the active account.
+// The next ensureAccountKeys call may generate the pair.
+export function confirmNewKey() {
+	const scope = accountScope();
+	confirmedNewKey.add(scope);
+	clearPendingNewKey(scope);
+}
+
+// confirmIdentityReplacement records a second, explicit confirmation for the
+// destructive case where a new key also replaces the published identity.
+export function confirmIdentityReplacement() {
+	const scope = accountScope();
+	confirmedIdentityReplacement.add(scope);
+	clearPendingIdentityReplacement(scope);
+}
+
+export function onIdentityReplacementNeeded(
+	fn: (token: string, scope?: string) => void,
+): () => void {
+	const handler = (e: Event) => {
+		const detail = (e as CustomEvent<KeyConfirmation>).detail;
+		fn(detail.token, detail.scope);
+	};
+	window.addEventListener(IDENTITY_REPLACEMENT_EVENT, handler);
+	if (pendingIdentityReplacement !== null) {
+		fn(pendingIdentityReplacement.token, pendingIdentityReplacement.scope);
+	}
+
+	return () => window.removeEventListener(IDENTITY_REPLACEMENT_EVENT, handler);
+}
+
+function emitIdentityReplacementNeeded(token: string, scope: string) {
+	pendingIdentityReplacement = { token, scope };
+	window.dispatchEvent(
+		new CustomEvent<KeyConfirmation>(IDENTITY_REPLACEMENT_EVENT, {
+			detail: pendingIdentityReplacement,
+		}),
+	);
+}
+
+// Server-backup state changes (saved, deleted, passkey wrapper added or
+// removed) are separate from key-material changes: they must refresh the
+// settings panels without dropping the in-memory master key.
+export function notifyServerBackupChanged(): void {
+	window.dispatchEvent(new Event(SERVER_BACKUP_CHANGED_EVENT));
+}
+
+export function onServerBackupChanged(listener: () => void): () => void {
+	window.addEventListener(SERVER_BACKUP_CHANGED_EVENT, listener);
+	return () =>
+		window.removeEventListener(SERVER_BACKUP_CHANGED_EVENT, listener);
+}
+
+export interface RecipientKeyChange {
+	userId: string;
+}
+
+export function onRecipientKeyChanged(
+	fn: (change: RecipientKeyChange) => void,
+): () => void {
+	const handler = (e: Event) => {
+		fn((e as CustomEvent<RecipientKeyChange>).detail);
+	};
+	window.addEventListener(RECIPIENT_KEY_CHANGED_EVENT, handler);
+	return () => window.removeEventListener(RECIPIENT_KEY_CHANGED_EVENT, handler);
+}
+
+// getMyKeyVersion returns the local master key version. Older state without
+// the marker is version 1.
+export async function getMyKeyVersion(
+	scope: string = accountScope(),
+): Promise<number> {
+	const cached = keyVersionCache.get(scope);
+	if (cached !== undefined) return cached;
+	const value = await metaRepo.getFor(scope, KEY_VERSION_META);
+	const version = typeof value === "number" && value >= 1 ? value : 1;
+	keyVersionCache.set(scope, version);
+	return version;
+}
+
+// getRecipientPublicKey returns another user's public key, fetching and
+// caching it from the server (transparently proxying federated users).
+// The cache expires after a few minutes so key changes are picked up.
+async function getRecipientPublicKey(
+	token: string,
+	userId: string,
+): Promise<{ publicKey: string; keyVersion: number }> {
+	const scope = accountScope();
+	const cached = await metaRepo.getFor(scope, pubKeyCacheKey(userId));
+	if (isFreshCachedPubKey(cached)) {
+		return { publicKey: cached.publicKey, keyVersion: cached.keyVersion };
+	}
+	const stale =
+		typeof cached === "object" &&
+		cached !== null &&
+		typeof (cached as CachedPubKey).publicKey === "string" &&
+		typeof (cached as CachedPubKey).keyVersion === "number"
+			? (cached as CachedPubKey)
+			: null;
+
+	let publicKey: string;
+	let masterKeyVersion: number;
+	try {
+		({ publicKey, masterKeyVersion } = await getPublicKey(token, userId));
+	} catch (err) {
+		// Offline/5xx: a slightly stale key is better than dropping the
+		// message as "no key". A 4xx means the server answered (404: user has
+		// no key, 401: session is invalid) and the stale key may be wrong.
+		const status =
+			typeof err === "object" && err !== null && "status" in err
+				? (err as { status?: unknown }).status
+				: undefined;
+		const transient = typeof status !== "number" || status >= 500;
+		if (stale !== null && transient) {
+			return {
+				publicKey: stale.publicKey,
+				keyVersion: stale.keyVersion,
+			};
+		}
+		throw err;
+	}
+	const keyVersion = masterKeyVersion >= 1 ? masterKeyVersion : 1;
+	// The directory is served by the same server that could swap the key, so
+	// pin the first key seen for this contact. A later change is exactly the
+	// signature of a one-sided read-MITM (or a legitimate rotation the UI
+	// cannot tell apart), and must be visible instead of silently trusted.
+	const pinKey = recipientKeyPinKey(userId);
+	const pinned = await metaRepo.getFor(scope, pinKey);
+	if (
+		typeof pinned === "string" &&
+		pinned !== "" &&
+		!samePublicKey(pinned, publicKey)
+	) {
+		console.warn("recipient encryption key changed", userId);
+		window.dispatchEvent(
+			new CustomEvent<RecipientKeyChange>(RECIPIENT_KEY_CHANGED_EVENT, {
+				detail: { userId },
+			}),
+		);
+	}
+	if (typeof pinned !== "string" || !samePublicKey(pinned, publicKey)) {
+		await metaRepo.setNoNotifyFor(scope, pinKey, publicKey);
+	}
+	await metaRepo.setNoNotifyFor(scope, pubKeyCacheKey(userId), {
+		publicKey,
+		keyVersion,
+		fetchedAt: Date.now(),
+	});
+
+	return { publicKey, keyVersion };
+}
+
+// hasPinLock reports whether this account's keys are wrapped by a PIN.
+export async function hasPinLock(
+	scope: string = accountScope(),
+): Promise<boolean> {
+	const blob = await metaRepo.getFor(scope, LOCAL_LOCK_META);
+	return typeof blob === "string" && blob !== "";
+}
+
+// Cached lock presence lets synchronous callers (media rendering) avoid an
+// IndexedDB read per attachment. hasLocalLock fills it on mount/events.
+const localLockConfiguredByScope = new Map<string, boolean>();
+
+export function isLocalLockConfigured(
+	scope: string = accountScope(),
+): boolean | undefined {
+	return localLockConfiguredByScope.get(scope);
+}
+
+// hasLocalLock reports whether any local unlock factor protects the keys.
+export async function hasLocalLock(
+	scope: string = accountScope(),
+): Promise<boolean> {
+	const passkey = await metaRepo.getFor(scope, PASSKEY_LOCK_META);
+	const configured =
+		(await hasPinLock(scope)) ||
+		(typeof passkey === "string" && passkey !== "");
+	localLockConfiguredByScope.set(scope, configured);
+	return configured;
+}
+
+// setUnlockedMasterKeys installs keys decrypted from the local lock. They
+// stay in memory only; nothing is written back to IndexedDB. expectedEpoch
+// makes a slow decrypt that finished after a remote/"lock now" request lose
+// to the lock instead of silently reopening the session.
+export async function setUnlockedMasterKeys(
+	data: BackupData,
+	scope: string = accountScope(),
+	expectedEpoch?: number,
+): Promise<void> {
+	if (expectedEpoch !== undefined) assertLockEpoch(scope, expectedEpoch);
+	if (data.keyVersion < (await getMyKeyVersion(scope))) {
+		throw new StaleKeyStateError();
+	}
+	if (expectedEpoch !== undefined) assertLockEpoch(scope, expectedEpoch);
+	keyCacheByAccount.set(scope, data.keyPair);
+	identityCacheByAccount.set(scope, data.identityKeyPair);
+	keyHistoryByAccount.set(scope, data.keyHistory ?? []);
+	identityHistoryByAccount.set(scope, data.identityHistory ?? []);
+	identityChainByAccount.set(scope, data.identityChain ?? []);
+	await metaRepo.setNoNotifyFor(scope, KEY_VERSION_META, data.keyVersion);
+	keyVersionCache.set(scope, data.keyVersion);
+	// History is secret: it stays in memory while the lock is closed and must
+	// not remain in plaintext IndexedDB.
+	await Promise.all([
+		metaRepo.setNoNotifyFor(scope, KEY_HISTORY_META, null),
+		metaRepo.setNoNotifyFor(scope, IDENTITY_HISTORY_META, null),
+		metaRepo.setNoNotifyFor(scope, IDENTITY_CHAIN_META, null),
+	]);
+}
+
+// isLocalLockUnlocked reports whether the keys are available in this session.
+export function isLocalLockUnlocked(scope: string = accountScope()): boolean {
+	return keyCacheByAccount.has(scope) && identityCacheByAccount.has(scope);
+}
+
+// lockLocalKeys forgets the in-memory master key without touching the lock.
+export function lockLocalKeys(scope: string = accountScope()): void {
+	lockEpochByAccount.set(scope, lockEpoch(scope) + 1);
+	keyCacheByAccount.delete(scope);
+	identityCacheByAccount.delete(scope);
+	keyHistoryByAccount.delete(scope);
+	identityHistoryByAccount.delete(scope);
+	identityChainByAccount.delete(scope);
+	identityInFlightByAccount.delete(scope);
+	inFlightByAccount.delete(scope);
+	void clearDecryptedFileCache(scope === "" ? null : scope);
+	notifyLocalKeyMaterialChanged();
+}
+
+export function requestRecoveryAfterForgotPin(token: string): void {
+	emitRecoveryNeeded(token);
+}
+
+// clearLocalKeys drops the cached key pair and removes both halves from the
+// active account's IndexedDB. Call it on logout / account removal so the next
+// user of the device cannot recover the previous account's private key from
+// the local database. strict makes a failed delete fatal: destructive paths
+// (discard recovery) must not continue with a half-wiped account.
+export function clearLocalKeys(
+	scope: string = accountScope(),
+	options?: { strict?: boolean },
+): Promise<void> {
+	return withKeyLock(scope, () => clearLocalKeysLocked(scope, options));
+}
+
+async function clearLocalKeysLocked(
+	scope: string,
+	options?: { strict?: boolean },
+): Promise<void> {
+	lockEpochByAccount.set(scope, lockEpoch(scope) + 1);
+	keyCacheByAccount.delete(scope);
+	keyVersionCache.delete(scope);
+	keyHistoryByAccount.delete(scope);
+	identityHistoryByAccount.delete(scope);
+	identityChainByAccount.delete(scope);
+	identityInFlightByAccount.delete(scope);
+	inFlightByAccount.delete(scope);
+	inFlightIdByAccount.delete(scope);
+	confirmedNewKey.delete(scope);
+	confirmedIdentityReplacement.delete(scope);
+	discardingRecovery.delete(scope);
+	clearPendingKeyConfirmations(scope);
+	const db = await getDBFor(scope);
+	const wipe = Promise.all([
+		db.delete("meta", PUBLIC_KEY_META),
+		db.delete("meta", PRIVATE_KEY_META),
+		db.delete("meta", PUBLIC_KEY_UPLOADED_META),
+		db.delete("meta", IDENTITY_PUBLIC_KEY_META),
+		db.delete("meta", IDENTITY_PRIVATE_KEY_META),
+		db.delete("meta", KEY_VERSION_META),
+		db.delete("meta", LOCAL_LOCK_META),
+		db.delete("meta", PASSKEY_LOCK_META),
+		db.delete("meta", KEY_HISTORY_META),
+		db.delete("meta", IDENTITY_HISTORY_META),
+		db.delete("meta", IDENTITY_CHAIN_META),
+	]);
+	// Logout is best-effort (the account database is deleted right after);
+	// a destructive reset must report a failed wipe instead of leaving
+	// wrappers around keys that are already gone.
+	if (options?.strict === true) await wipe;
+	else await wipe.catch(() => {});
+	identityCacheByAccount.delete(scope);
+}
+
+// getRecipientDeviceKeys returns the master key of every member. v3 keys a
+// message to the account, not to an individual browser session.
+export interface RecipientDeviceKey {
+	keyId: string;
+	publicKey: string;
+	keyVersion: number;
+}
+
+export async function getRecipientDeviceKeys(
+	token: string,
+	userIds: string[],
+): Promise<Map<string, RecipientDeviceKey[]>> {
+	const out = new Map<string, RecipientDeviceKey[]>();
+	await Promise.all(
+		userIds.map(async (userId) => {
+			try {
+				const { publicKey, keyVersion } = await getRecipientPublicKey(
+					token,
+					userId,
+				);
+				if (publicKey !== "") {
+					out.set(userId, [{ keyId: userId, publicKey, keyVersion }]);
+				}
+			} catch {
+				// The caller reports the missing key.
+			}
+		}),
+	);
+	return out;
+}
+
+// Shared with sibling key modules (identity.ts, keyBackup.ts, keyRotation.ts).
+// Not part of the keys.ts public API.
+export {
+	ACCOUNT_CHANGED,
+	accountScope,
+	assertLockEpoch,
+	clearPendingIdentityReplacement,
+	confirmedIdentityReplacement,
+	confirmedNewKey,
+	discardingRecovery,
+	emitIdentityReplacementNeeded,
+	emitNewKeyConfirmation,
+	emitRecoveryNeeded,
+	forcedVersionByAccount,
+	identityCacheByAccount,
+	identityChainByAccount,
+	identityHistoryByAccount,
+	identityInFlightByAccount,
+	inFlightByAccount,
+	inFlightIdByAccount,
+	keyCacheByAccount,
+	keyHistoryByAccount,
+	lockEpoch,
+	lockEpochByAccount,
+	MAX_IDENTITY_CHAIN_LENGTH,
+	MAX_IDENTITY_HISTORY_LENGTH,
+	MAX_KEY_HISTORY_LENGTH,
+	withIdentityLock,
+	withKeyLock,
+};

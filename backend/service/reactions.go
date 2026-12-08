@@ -208,3 +208,21 @@ func (s *Service) RelayReaction(
 		s.queueFederation(ctx, domain, "POST", path, body)
 	}
 }
+
+// reactionRowsFor loads the raw reaction rows of a message that carries an
+// aggregate, so per-viewer summaries can be rebuilt without one query per
+// member. A message without reactions needs none.
+func (s *Service) reactionRowsFor(ctx context.Context, message *model.Message) ([]model.MessageReaction, bool) {
+	if message == nil || len(message.Reactions) == 0 {
+		return nil, false
+	}
+
+	rows, err := s.store.GetMessageReactionRows(ctx, message.ID)
+	if err != nil {
+		log().Warn("failed to reload reactions for the broadcast", "messageID", message.ID, "err", err)
+
+		return nil, false
+	}
+
+	return rows, true
+}

@@ -1,10 +1,13 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	directParticipants,
 	groupParticipants,
 } from "../../calls/callParticipants.ts";
+import { toUiPhase } from "../../calls/callUi.ts";
+import { useCallMediaControls } from "../../calls/useCallMediaControls.ts";
 import type { ChatPageState } from "../../types/chat.ts";
+import type { UseGroupCallResult } from "../../types/groupCall.ts";
 import { EndedCallNotice } from "../chat/EndedCallNotice.tsx";
 import { GroupCallBanner } from "../chat/GroupCallBanner.tsx";
 import { IncomingCallSection } from "../chat/IncomingCallOverlay.tsx";
@@ -16,7 +19,8 @@ import { useAttachedStream } from "./useAttachedTrack.ts";
 // callPanelOpen tells whether a direct call owns the screen: it is ringing
 // out or already active.
 export function callPanelOpen(s: ChatPageState): boolean {
-	return s.call.phase === "outgoing" || s.call.phase === "active";
+	const phase = toUiPhase(s.call.phase);
+	return phase === "outgoing" || phase === "active";
 }
 
 // callPeerNick returns the nick of the other side of the direct call. The
@@ -74,6 +78,57 @@ function FloatingBar({
 		>
 			{children}
 		</div>
+	);
+}
+
+// GroupCallOverlaySurface renders the shared full-screen overlay for a group
+// call. Media callbacks come from useCallMediaControls, so their identity
+// survives parent re-renders while the toggled state does not change; the
+// previous inline arrows recreated all four handlers on every render and
+// forced the memoised overlay to re-render.
+function GroupCallOverlaySurface({
+	groupCall,
+	minimized,
+	onEnd,
+	onMinimize,
+}: {
+	groupCall: UseGroupCallResult;
+	minimized: boolean;
+	onEnd: () => void;
+	onMinimize: () => void;
+}) {
+	const { t } = useTranslation();
+	const media = useCallMediaControls(groupCall);
+	const { toggleAudioOnly: toggleGroupAudioOnly } = groupCall;
+	const toggleAudioOnly = useCallback(() => {
+		void toggleGroupAudioOnly();
+	}, [toggleGroupAudioOnly]);
+
+	return (
+		<CallOverlay
+			open={toUiPhase(groupCall.phase) === "active" && !minimized}
+			title={t("call.inProgress")}
+			participants={groupParticipants(groupCall.participants)}
+			participantCount={Math.max(
+				groupCall.participants.length,
+				groupCall.call?.participantCount ?? 0,
+			)}
+			preferredVideoIds={groupCall.videoParticipantIds}
+			encryption={groupCall.encrypted ? "e2ee" : "none"}
+			micEnabled={groupCall.micEnabled}
+			cameraEnabled={groupCall.cameraEnabled}
+			mediaWarning={groupCall.mediaWarning}
+			audioOnly={groupCall.audioOnly}
+			canSwitchCamera={groupCall.canSwitchCamera === true}
+			localFront={groupCall.facingMode !== "environment"}
+			endKind="leave"
+			onToggleMic={media.toggleMic}
+			onToggleCamera={media.toggleCamera}
+			onToggleAudioOnly={toggleAudioOnly}
+			onSwitchCamera={media.switchCamera}
+			onEnd={onEnd}
+			onMinimize={onMinimize}
+		/>
 	);
 }
 
@@ -167,7 +222,7 @@ export function CallOverlays({
 			)}
 
 			{groupCall !== undefined &&
-				groupCall.phase === "active" &&
+				toUiPhase(groupCall.phase) === "active" &&
 				groupCall.call?.chatId !== s.activeChatId && (
 					<FloatingBar isMobile={isMobile}>
 						<GroupCallBanner
@@ -188,42 +243,21 @@ export function CallOverlays({
 			)}
 
 			{groupCall !== undefined && (
-				<CallOverlay
-					open={groupCall.phase === "active" && !groupCallMinimized}
-					title={t("call.inProgress")}
-					participants={groupParticipants(groupCall.participants)}
-					participantCount={Math.max(
-						groupCall.participants.length,
-						groupCall.call?.participantCount ?? 0,
-					)}
-					preferredVideoIds={groupCall.videoParticipantIds}
-					encryption={groupCall.encrypted ? "e2ee" : "none"}
-					micEnabled={groupCall.micEnabled}
-					cameraEnabled={groupCall.cameraEnabled}
-					mediaWarning={groupCall.mediaWarning}
-					audioOnly={groupCall.audioOnly}
-					canSwitchCamera={groupCall.canSwitchCamera === true}
-					localFront={groupCall.facingMode !== "environment"}
-					endKind="leave"
-					onToggleMic={() => {
-						void groupCall.setMicEnabled(!groupCall.micEnabled);
-					}}
-					onToggleCamera={() => {
-						void groupCall.setCameraEnabled(!groupCall.cameraEnabled);
-					}}
-					onToggleAudioOnly={() => {
-						void groupCall.toggleAudioOnly();
-					}}
-					onSwitchCamera={() => {
-						void groupCall.switchCamera?.();
-					}}
+				<GroupCallOverlaySurface
+					groupCall={groupCall}
+					minimized={groupCallMinimized}
 					onEnd={onLeaveGroupCall}
 					onMinimize={onMinimizeGroupCall}
 				/>
 			)}
 
-			{s.call.phase === "ended" &&
-				(s.call.chatId === undefined || s.call.chatId === s.activeChatId) && (
+			{toUiPhase(s.call.phase) === "ended" &&
+				// The notice belongs to its chat: it shows in the chat the
+				// call ended in, or — when the ending was adopted from
+				// reconcile without a chatId — only with no chat open (the
+				// list), never under a foreign open chat.
+				(s.call.chatId === s.activeChatId ||
+					(s.call.chatId === undefined && s.activeChatId === null)) && (
 					<div style={{ padding: "8px 16px" }}>
 						<EndedCallNotice
 							reason={s.call.reason}

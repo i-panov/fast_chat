@@ -19,6 +19,9 @@ import type { Chat } from "../types/api.ts";
 import { ChatPage } from "./ChatPage.tsx";
 
 const navigate = vi.hoisted(() => vi.fn());
+const searchParams = vi.hoisted(() => ({
+	value: undefined as { chatId?: string; threadId?: string } | undefined,
+}));
 const media = vi.hoisted(() => ({ mobile: false }));
 const route = vi.hoisted(() => ({ pathname: "/chat" }));
 
@@ -38,7 +41,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 		...actual,
 		useNavigate: () => navigate,
 		useRouterState: () => route.pathname,
-		useSearch: () => undefined,
+		useSearch: () => searchParams.value,
 	};
 });
 
@@ -714,17 +717,24 @@ describe("chat page", () => {
 		}
 	});
 
-	it("picks a chat from URL params once", async () => {
+	it("picks a chat from the validated route search once", async () => {
 		seedAccount();
 		await chatsRepo.upsert(groupChat());
-		window.history.replaceState({}, "", "/chat?chatId=c1");
+		searchParams.value = { chatId: "c1" };
 		try {
 			renderPage();
 
 			expect(await screen.findAllByText(MEMBER_COUNT)).not.toHaveLength(0);
-			expect(window.location.search).toBe("");
+			await waitFor(() => {
+				expect(navigate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						to: "/group/$groupId",
+						params: { groupId: "c1" },
+					}),
+				);
+			});
 		} finally {
-			window.history.replaceState({}, "", "/");
+			searchParams.value = undefined;
 		}
 	});
 

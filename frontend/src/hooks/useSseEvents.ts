@@ -124,6 +124,19 @@ async function applyChatPinEvent(data: {
 	await chatsRepo.upsert({ ...chat, pinnedMessageIds: ids });
 }
 
+// upsertNotification keeps exactly one live toast per id with the latest
+// text. Mantine v9 show() drops a repeated id without refreshing the text,
+// and update() refreshes it but creates nothing once the toast auto-closed,
+// so both calls are needed on every event.
+function upsertNotification(notification: {
+	id: string;
+	message: string;
+	color?: string;
+}): void {
+	notifications.show(notification);
+	notifications.update(notification);
+}
+
 // groupCallFromEvent normalizes the two payload shapes: started wraps the
 // call, updated/ended send the view directly.
 function groupCallFromEvent(data: unknown): GroupCall | null {
@@ -192,7 +205,8 @@ async function applyGroupCallEvent(
 			startedByName(data, call.startedBy) ??
 			chat.members.find((member) => member.id === call.startedBy)?.nick ??
 			call.startedBy;
-		notifications.show({
+		upsertNotification({
+			id: "group-call-started",
 			message: i18n.t("call.startedNotification", {
 				nick: starter,
 				chat: chat.name,
@@ -384,7 +398,8 @@ async function showBotCallbackAnswer(
 			return;
 		}
 	}
-	notifications.show({
+	upsertNotification({
+		id: "bot-callback-answer",
 		message: text,
 		color: answer.showAlert === true ? "red" : "teal",
 	});
