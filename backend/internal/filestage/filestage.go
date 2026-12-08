@@ -36,8 +36,14 @@ var MaxUploadSize int64 = 50 << 20
 // ErrFileTooLarge is returned when the staged stream exceeds the limit.
 var ErrFileTooLarge = errors.New("file too large")
 
-// isHexString reports whether s is a non-empty lowercase hex string.
-func isHexString(s string) bool {
+// IsHexDigest reports whether s is a non-empty lowercase hex string. It is
+// the single canonical hex helper: uppercase is rejected here on purpose.
+// Every producer normalizes to lowercase before checking — ParseFileHash
+// applies strings.ToLower to the client value, StageAndHashFile lowercases
+// the client hash, computed digests come from hex.EncodeToString (always
+// lowercase) — so callers pass an already-normalized value and the helper
+// stays strict.
+func IsHexDigest(s string) bool {
 	if s == "" {
 		return false
 	}
@@ -70,7 +76,7 @@ func ParseFileHash(r *http.Request) (string, bool, string) {
 	}
 
 	if clientHash != "" {
-		if len(clientHash) != 64 || !isHexString(clientHash) {
+		if len(clientHash) != 64 || !IsHexDigest(clientHash) {
 			return "", encrypted, "invalid hash format"
 		}
 	}
@@ -294,6 +300,28 @@ func SweepStaleTempFiles(uploadsDir string, maxAge time.Duration) (int, error) {
 	}
 
 	return removed, nil
+}
+
+// IsInsideUploads reports whether the stored relative path resolves inside
+// the uploads root. It is the shared traversal guard for the file serve path
+// (user-facing and federated) and the orphan-GC delete path: a corrupted row
+// must become a refusal, never an arbitrary file read or delete.
+func IsInsideUploads(root, relativePath string) bool {
+	if relativePath == "" {
+		return false
+	}
+
+	cleanRoot := filepath.Clean(root)
+	full := filepath.Join(cleanRoot, relativePath)
+
+	rel, err := filepath.Rel(cleanRoot, full)
+	if err != nil || rel == ".." || filepath.IsAbs(rel) ||
+		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+
+		return false
+	}
+
+	return true
 }
 
 // IsInlinableMIME reports whether the given MIME type is safe to serve inline

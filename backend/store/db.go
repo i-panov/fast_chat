@@ -56,9 +56,11 @@ const maxOpenConns = 4
 // That gap is what exhausted the busy timeout under concurrent load and turned
 // waiting into "database is locked".
 //
-// busy_timeout is deliberately absent: the driver already applies 5000 to every
-// connection it opens. TestEveryPooledConnectionCarriesTheBusyTimeout pins that
-// dependency, so a driver change that drops it fails the suite.
+// busy_timeout(5000) is set explicitly so every pooled connection waits up
+// to 5s for a lock instead of failing immediately. The driver happens to
+// apply the same default today, but relying on that is implicit:
+// TestEveryPooledConnectionCarriesTheBusyTimeout pins the resulting value,
+// and the pragma below pins the cause.
 //
 // foreign_keys is enabled even though the schema declares no REFERENCES yet:
 // it is a no-op until constraints exist, and it guarantees any constraint
@@ -90,6 +92,7 @@ func withPragmas(dsn string) string {
 	addPragma("journal_mode(WAL)")
 	addPragma("synchronous(NORMAL)")
 	addPragma("foreign_keys(1)")
+	addPragma("busy_timeout(5000)")
 
 	// Deduplicate: an explicit DSN value wins, otherwise pin ours.
 	if _, ok := query["_txlock"]; !ok {

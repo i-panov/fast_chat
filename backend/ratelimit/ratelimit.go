@@ -8,8 +8,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// evictLogInterval throttles the overflow log: under a flood of one-off keys
+// eviction fires on every request, so logging each one would spam the log.
+const evictLogInterval = 60 * time.Second
 
 type RateLimiter struct {
 	mu         sync.Mutex
@@ -19,6 +24,13 @@ type RateLimiter struct {
 	maxEntries int
 	closeCh    chan struct{}
 	closeOnce  sync.Once
+
+	// evicted counts overflow evictions (evictOldest). Atomic because it is
+	// read via Evicted without holding mu; incremented under mu.
+	evicted atomic.Uint64
+	// lastEvictLog is the unix-nano time of the last overflow log line.
+	// Atomic for the same reason; CAS-guarded for the 1/minute throttle.
+	lastEvictLog atomic.Int64
 }
 
 // ClientIPExtractor resolves the client IP for rate limiting. Proxy
@@ -212,6 +224,13 @@ func (rl *RateLimiter) Window() time.Duration {
 	return rl.window
 }
 
+// Evicted reports how many overflow evictions have happened: the number of
+// times the map was at maxEntries with nothing expired, so the oldest entry
+// was dropped fail-open to make room. For metrics/tests; monotonic.
+func (rl *RateLimiter) Evicted() uint64 {
+	return rl.evicted.Load()
+}
+
 func (rl *RateLimiter) Allow(ip string) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
@@ -330,6 +349,28 @@ func (rl *RateLimiter) evictOldest() {
 	}
 
 	delete(rl.entries, victim)
+
+	total := rl.evicted.Add(1)
+	rl.logEvictionThrottled(total)
+}
+
+// logEvictionThrottled emits a restrained overflow notice at most once per
+// evictLogInterval, so a flood of one-off keys does not spam the log on
+// every request. Must be called with the eviction total after incrementing.
+func (rl *RateLimiter) logEvictionThrottled(total uint64) {
+	now := time.Now().UnixNano()
+	last := rl.lastEvictLog.Load()
+
+	if time.Duration(now-last) < evictLogInterval {
+		return
+	}
+
+	if !rl.lastEvictLog.CompareAndSwap(last, now) {
+		return
+	}
+
+	slog.Warn("ratelimit map at capacity, evicted oldest entry (fail-open)",
+		"evicted_total", total, "maxEntries", rl.maxEntries)
 }
 
 func (rl *RateLimiter) clean() {

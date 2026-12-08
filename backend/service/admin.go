@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
+	"fast_chat/federation"
 	"fast_chat/internal/textutil"
 	"fast_chat/model"
 	"fast_chat/sse"
@@ -468,6 +470,63 @@ func (s *Service) AdminListFederationPeers(ctx context.Context, actorID string) 
 	}
 
 	return s.store.AdminFederationPeers(ctx)
+}
+
+// AdminDeadLetterView is one dropped federation operation the outbox gave
+// up on, as the operator sees it. It carries no retry control: resending is
+// a manual operator action outside this endpoint's scope.
+type AdminDeadLetterView struct {
+	Peer      string    `json:"peer"`
+	Method    string    `json:"method"`
+	Path      string    `json:"path"`
+	Attempts  int       `json:"attempts"`
+	Reason    string    `json:"reason"`
+	DroppedAt time.Time `json:"droppedAt"`
+}
+
+// AdminDeadLettersPage is the read-only dead-letter listing: the inspectable
+// operations plus the overflow counter of entries evicted by the bound.
+type AdminDeadLettersPage struct {
+	Items           []AdminDeadLetterView `json:"items"`
+	DroppedOverflow int                   `json:"droppedOverflow"`
+}
+
+// deadLetterProvider is the optional interface of the federation client that
+// keeps the dropped operations. It is asserted, not added to
+// federationSender, so the existing fakes keep compiling and a service
+// without a dead-letter queue answers with an empty list.
+type deadLetterProvider interface {
+	DeadLetters() []federation.DeadLetter
+	DeadLetterDropped() int
+}
+
+// AdminListFederationDeadLetters returns the operations the federation outbox
+// gave up on. Read-only: it never reorders, retries or drops the queue.
+func (s *Service) AdminListFederationDeadLetters(ctx context.Context, actorID string) (AdminDeadLettersPage, error) {
+	if err := s.requireAdmin(ctx, actorID); err != nil {
+		return AdminDeadLettersPage{}, err
+	}
+
+	page := AdminDeadLettersPage{Items: []AdminDeadLetterView{}}
+	provider, ok := s.fed.(deadLetterProvider)
+	if !ok {
+		return page, nil
+	}
+	letters := provider.DeadLetters()
+	for i := range letters {
+		dl := &letters[i]
+		page.Items = append(page.Items, AdminDeadLetterView{
+			Peer:      dl.Op.RemoteServer,
+			Method:    dl.Op.Method,
+			Path:      dl.Op.Path,
+			Attempts:  dl.Op.Attempts,
+			Reason:    dl.Reason,
+			DroppedAt: dl.DroppedAt,
+		})
+	}
+	page.DroppedOverflow = provider.DeadLetterDropped()
+
+	return page, nil
 }
 
 // AdminListAudit returns the newest audit entries.

@@ -483,5 +483,5 @@ func (s *Service) sendCallPush(ctx context.Context, call *calls.Call) {
 		return
 	}
 
-	sendPushBounded(s.push, payload, subs)
+	sendPushBounded(ctx, s.push, payload, subs)
 }

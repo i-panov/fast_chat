@@ -219,6 +219,12 @@ func ParseEditPayload(req *DecodedEditRequest, storedEncrypted bool, storedPaylo
 
 // ValidateEncryptedPayload checks the structure and size of an encrypted
 // payload envelope. It never decrypts.
+//
+// Trust boundary: the server is an opaque courier for E2EE payloads —
+// identity pinning is a client-side check. Server-side verification of
+// identitySig would require a signed canonical format of the payload, which
+// does not exist yet (follow-up, not here): until then the server validates
+// shape and sizes only and never vouches for the sender identity.
 func ValidateEncryptedPayload(encrypted bool, payload string) error {
 	if !encrypted {
 		return nil

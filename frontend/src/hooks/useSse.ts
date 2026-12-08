@@ -179,6 +179,7 @@ export function useSse(token: string, onEvent: EventHandler) {
 				"group_call_key",
 				"token_expiring",
 				"token_expired",
+				"resync",
 			];
 
 			// Data events run strictly in arrival order: the handler is

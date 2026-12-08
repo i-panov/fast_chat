@@ -29,14 +29,31 @@ func DroppedPushes() int64 {
 }
 
 // sendPushBounded delivers a push payload without letting a burst of messages
-// spawn an unbounded number of goroutines. When all slots are busy the push
-// is dropped and counted instead of queued forever.
-func sendPushBounded(ps pushSender, payload []byte, subs []model.PushSubscription) {
+// spawn an unbounded number of goroutines. When all slots are busy — or the
+// caller is already gone — the push is dropped and counted instead of queued
+// forever.
+//
+// The delivery is detached from the caller's lifetime: the goroutine outlives
+// the request (whose context is cancelled when the handler returns), so it
+// runs on context.WithoutCancel(ctx) with its own budget from SendToUser's
+// overall deadline. Shutdown does not drain pushes (fire-and-forget,
+// best-effort). Cancellation observed here, before the spawn, still drops
+// the push immediately.
+func sendPushBounded(ctx context.Context, ps pushSender, payload []byte, subs []model.PushSubscription) {
+	select {
+	case <-ctx.Done():
+		droppedPushCount.Add(1)
+		log().Warn("push dropped: caller gone")
+
+		return
+	default:
+	}
+
 	select {
 	case pushSendSem <- struct{}{}:
 		go func() {
 			defer func() { <-pushSendSem }()
-			ps.SendToUser(payload, subs)
+			ps.SendToUser(context.WithoutCancel(ctx), payload, subs)
 		}()
 	default:
 		droppedPushCount.Add(1)
@@ -221,7 +238,7 @@ func (s *Service) SendPushForMessage(
 		return
 	}
 
-	sendPushBounded(s.push, raw, subs)
+	sendPushBounded(ctx, s.push, raw, subs)
 }
 
 var botTokenPattern = regexp.MustCompile(`fcb_[A-Za-z0-9_-]{8,}`)

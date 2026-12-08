@@ -230,7 +230,7 @@ func (s *Service) pushGroupCallStarted(ctx context.Context, chat *model.Chat, ca
 
 		subs := s.offlinePushSubscriptions(ctx, memberID)
 		if len(subs) > 0 {
-			sendPushBounded(s.push, raw, subs)
+			sendPushBounded(ctx, s.push, raw, subs)
 		}
 	}
 }

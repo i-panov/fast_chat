@@ -458,37 +458,90 @@ func (s *Store) ListSessions(ctx context.Context, userID string) ([]model.Sessio
 }
 
 // TrimSessions revokes the oldest sessions above limit, excluding keepID.
+//
+// The whole trim is a single transaction: the victims are selected and
+// revoked together with their push subscriptions and device rows, so a
+// concurrent trim or login either waits for the trim or sees its result.
+// A failed trim revokes nothing instead of leaving half-revoked rows
+// behind, and a retry simply converges to the limit.
 func (s *Store) TrimSessions(ctx context.Context, userID string, limit int, keepID string) ([]string, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 
-	var sessions []model.Session
-	if err := s.db.WithContext(ctx).
-		Where("user_id = ? AND revoked_at IS NULL AND expires_at > ?", userID, time.Now().UTC()).
-		Order("last_seen_at ASC").
-		Find(&sessions).Error; err != nil {
+	now := time.Now().UTC()
+
+	var revoked []string
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var total int64
+		if err := tx.Model(&model.Session{}).
+			Where("user_id = ? AND revoked_at IS NULL AND expires_at > ?", userID, now).
+			Count(&total).Error; err != nil {
+			return err
+		}
+		if total <= int64(limit) {
+			return nil
+		}
+
+		victims := tx.Model(&model.Session{}).
+			Where("user_id = ? AND revoked_at IS NULL AND expires_at > ?", userID, now)
+		if keepID != "" {
+			victims = victims.Where("id != ?", keepID)
+		}
+		// Tie-break by id: rows sharing last_seen_at previously yielded victims in arbitrary order.
+		var victimIDs []string
+		if err := victims.Order("last_seen_at ASC, id ASC").Limit(int(total-int64(limit))).
+			Pluck("id", &victimIDs).Error; err != nil {
+			return err
+		}
+
+		for _, id := range victimIDs {
+			// Drop the cached rotation first: a revocation must not leave
+			// a token the refresh path would happily hand out again.
+			s.forgetRotation(id)
+
+			res := tx.Model(&model.Session{}).
+				Where("id = ? AND user_id = ? AND revoked_at IS NULL", id, userID).
+				Updates(map[string]any{
+					fieldRevokedAt:  now,
+					fieldExpiresAt:  now,
+					fieldTokenHash:  hashToken(GenerateID()),
+					fieldPrevHash:   "",
+					fieldPrevExpiry: nil,
+				})
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				// Revoked by a concurrent trim after our selection: its
+				// transaction carries the same side effects, so there is
+				// nothing left to do on this row.
+				continue
+			}
+			revoked = append(revoked, id)
+		}
+		if len(revoked) == 0 {
+			return nil
+		}
+
+		// Delete the revoked devices' subscriptions and the legacy
+		// sessionless rows: after a logout no push must reach a row that
+		// cannot be attributed to an active session.
+		if err := tx.Where("user_id = ? AND (session_id IN ? OR session_id = '')", userID, revoked).
+			Delete(&model.PushSubscription{}).Error; err != nil {
+			return err
+		}
+
+		return tx.Model(&model.UserDevice{}).
+			Where("id IN ? AND user_id = ?", revoked, userID).
+			Update("revoked_at", now).Error
+	})
+	if err != nil {
+		// The transaction rolled back, so report no revocations rather than
+		// a partial count for rows that were never committed.
 		return nil, err
 	}
-	if len(sessions) <= limit {
-		return nil, nil
-	}
 
-	excess := len(sessions) - limit
-	revoked := make([]string, 0, excess)
-	for idx := range sessions {
-		if excess == 0 {
-			break
-		}
-		if sessions[idx].ID == keepID {
-			continue
-		}
-		if err := s.RevokeSession(ctx, userID, sessions[idx].ID); err != nil {
-			return revoked, err
-		}
-		revoked = append(revoked, sessions[idx].ID)
-		excess--
-	}
 	return revoked, nil
 }
 

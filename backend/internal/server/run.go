@@ -201,9 +201,14 @@ func Run(cfg *config.Config, version, commit string) error {
 }
 
 // newHTTPServer builds the server with the middleware chain: the request id
-// and the access log on the outside, then the security headers, the global
-// rate limit, the per-response write deadline, the CORS answer and the
+// and the access log on the outside, then the security headers, the CORS
+// answer, the global rate limit, the per-response write deadline and the
 // application itself.
+//
+// CORS sits outside the rate limit on purpose: a 429 must still carry the
+// CORS headers, or a cross-origin client cannot read it (not even its
+// Retry-After). Preflights are answered by the CORS layer before they can
+// reach the limiter, so an OPTIONS never spends the general budget.
 //
 // WriteTimeout stays 0 because the SSE stream holds its response open for
 // hours: any write deadline would kill every event stream on the first
@@ -240,9 +245,9 @@ func newHTTPServer(
 		Handler: httputil.RequestIDMiddleware(
 			requestLogMiddleware(
 				securityHeadersMiddleware(ipExtractor, cspSources...)(
-					rateLimitMiddleware(generalLimiter, ipExtractor)(
-						writeDeadlineMiddleware(
-							corsMiddleware(cfg.CORS.Origin)(
+					corsMiddleware(cfg.CORS.Origin)(
+						rateLimitMiddleware(generalLimiter, ipExtractor)(
+							writeDeadlineMiddleware(
 								spaFallbackMiddleware(staticDir)(handler),
 							),
 						),

@@ -50,3 +50,19 @@ func TestMustGenerateFormat(t *testing.T) {
 		t.Fatalf("length = %d, want 32", len(got))
 	}
 }
+
+func TestFallbackIDFormat(t *testing.T) {
+	// The fallback value is best-effort, not a contract: only assert the
+	// format (32 lowercase hex) and that the one-time warning does not
+	// panic. Call twice so the sync-once guard path is exercised too.
+	for range 2 {
+		got := fallbackID()
+		if len(got) != 32 {
+			t.Fatalf("length = %d, want 32", len(got))
+		}
+
+		if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(got) {
+			t.Fatalf("value %q is not 32 hex characters", got)
+		}
+	}
+}

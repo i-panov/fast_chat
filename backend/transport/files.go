@@ -311,7 +311,7 @@ func registerServeFile(api huma.API, st *store.Store, svc *service.Service, fed 
 		// stay inside the uploads directory, like the GC insists: a corrupted
 		// row must not turn a download into an arbitrary file read.
 		if remoteResp == nil {
-			if !isInsideUploads(cfg.Uploads.Dir, fileRecord.StoragePath) {
+			if !filestage.IsInsideUploads(cfg.Uploads.Dir, fileRecord.StoragePath) {
 				slog.Error("refusing to serve a file outside the uploads directory", "fileID", input.FileID)
 
 				return nil, &statusError{ErrorMessage: msgFileNotFound, code: http.StatusNotFound}
@@ -347,24 +347,6 @@ func registerServeFile(api huma.API, st *store.Store, svc *service.Service, fed 
 			},
 		}, nil
 	})
-}
-
-// isInsideUploads reports whether the stored relative path resolves inside the
-// uploads root.
-func isInsideUploads(root, relativePath string) bool {
-	if relativePath == "" {
-		return false
-	}
-
-	cleanRoot := filepath.Clean(root)
-	full := filepath.Join(cleanRoot, relativePath)
-
-	rel, err := filepath.Rel(cleanRoot, full)
-	if err != nil || rel == ".." || filepath.IsAbs(rel) {
-		return false
-	}
-
-	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // mimeCacheMaxAge matches the pre-migration file cache duration (one day).

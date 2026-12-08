@@ -35,6 +35,12 @@ func GenerateID() string {
 
 // hashToken returns the SHA-256 hex digest of a bearer token. Tokens are
 // stored hashed so that a leaked database does not expose live sessions.
+//
+// Deliberately unsalted and unpeppered (accepted risk, no migration):
+// tokens are 128-bit random values from ids.Generate, so offline brute
+// force of the hash is infeasible without the plaintext; if the database
+// leaks, a pepper kept in the server config would likely leak alongside
+// it. An HMAC pepper is a documented follow-up, not done here.
 func hashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 

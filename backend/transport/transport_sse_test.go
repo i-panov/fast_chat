@@ -456,3 +456,43 @@ func TestCallSignalPerIPLimitSurvivesTokenRotation(t *testing.T) {
 		}
 	}
 }
+
+// BB5 pin: the SSE stream must emit the same CORS headers as the normal
+// path (one shared helper, not a divergent duplicate) so a cross-origin
+// browser client can read Retry-After on 429s.
+func TestSSEStreamEmitsSharedCORSHeaders(t *testing.T) {
+	h, _, _ := newFallbackTestServer(t)
+
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/events?connectionId=cors-pin-conn", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream status = %d, want 200", resp.StatusCode)
+	}
+
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want * (same as the normal path)", got)
+	}
+
+	if got := resp.Header.Get("Access-Control-Expose-Headers"); got != "Retry-After" {
+		t.Errorf("Access-Control-Expose-Headers = %q, want Retry-After (same as the normal path)", got)
+	}
+
+	if got := resp.Header.Get("Access-Control-Max-Age"); got != "" {
+		t.Errorf("Access-Control-Max-Age = %q on the stream, want empty (preflight=false path)", got)
+	}
+}

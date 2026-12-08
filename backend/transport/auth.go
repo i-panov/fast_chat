@@ -487,7 +487,7 @@ func AuthMiddleware(st *store.Store) func(ctx huma.Context, next func(huma.Conte
 			return
 		}
 
-		token := strings.TrimSpace(strings.TrimPrefix(raw, "Bearer "))
+		token := bearerTokenValue(raw)
 		if token == "" {
 			// Header must precede SetStatus: the adapter commits headers on
 			// SetStatus, and net/http ignores later header writes.

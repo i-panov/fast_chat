@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"sync/atomic"
@@ -15,6 +16,10 @@ import (
 )
 
 var fallbackCounter atomic.Uint32
+
+// fallbackWarned ensures the crypto/rand failure warning is logged once;
+// the fallback path must stay usable under concurrency without spam.
+var fallbackWarned atomic.Bool
 
 // Generate returns a random 128-bit identifier in hex.
 //
@@ -54,7 +59,12 @@ func MustGenerate() string {
 
 // fallbackID builds a best-effort 128-bit hex identifier without entropy by
 // hashing time, pid and a counter. It only runs on the crypto/rand error path.
+// It logs a one-time warning: output stays predictable by design here, so the
+// failure must be visible, not silent. Behavior is unchanged otherwise.
 func fallbackID() string {
+	if fallbackWarned.CompareAndSwap(false, true) {
+		slog.Warn("crypto/rand failed, falling back to predictable IDs")
+	}
 	seed := strconv.FormatInt(time.Now().UnixNano(), 10) + "|" +
 		strconv.Itoa(os.Getpid()) + "|" +
 		strconv.FormatUint(uint64(fallbackCounter.Add(1)), 10)

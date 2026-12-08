@@ -10,26 +10,22 @@ import (
 	"strings"
 	"time"
 
-	"fast_chat/config"
 	"fast_chat/internal/httputil"
 	"fast_chat/ratelimit"
+	"fast_chat/transport"
 )
 
 func corsMiddleware(origin string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// "*" is kept for backward compatibility (tests/dev); a missing
-			// or malformed origin sets no header instead of an empty one.
-			// A "*" origin with credentials never works in the browser, so
-			// production must set the exact frontend origin.
-			if origin == "*" || config.IsValidCORSOrigin(origin) {
-				w.Header().Set("Access-Control-Allow-Origin", origin)
-			}
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			// The header set is shared with the SSE stream through
+			// transport.SetCORSHeaders: one place for both paths. The "*"
+			// origin guard (tests/dev) and Vary handling below are unchanged.
+			preflight := r.Method == http.MethodOptions
+			transport.SetCORSHeaders(w.Header().Set, origin, preflight)
 			addVaryOrigin(w)
 
-			if r.Method == http.MethodOptions {
+			if preflight {
 				w.WriteHeader(http.StatusNoContent)
 
 				return
@@ -54,9 +50,10 @@ func addVaryOrigin(w http.ResponseWriter) {
 	w.Header().Add("Vary", "Origin")
 }
 
-// rateLimitMiddleware counts every request — including CORS preflights, which
-// sit behind it in the chain — so an anonymous OPTIONS flood cannot bypass the
-// general bucket.
+// rateLimitMiddleware counts every request that reaches it. CORS preflights
+// are answered by corsMiddleware before this point, so an OPTIONS never
+// spends the general budget; everything else is counted, so an anonymous
+// flood cannot bypass the general bucket.
 func rateLimitMiddleware(rl *ratelimit.RateLimiter, ipExtractor *ratelimit.ClientIPExtractor) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

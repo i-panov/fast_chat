@@ -218,8 +218,17 @@ func (rl *RateLimiters) limitKey(r *http.Request) string {
 	return rl.Extractor.ClientIP(r)
 }
 
+// bearerTokenValue extracts the credential from an Authorization header
+// value. It is the single bearer-parsing helper for the package: the auth
+// middleware is the reference semantics (TrimSpace after TrimPrefix, so
+// "Bearer  x" authenticates), and the rate limiter and bot tokens must hash
+// and look up the same credential string.
+func bearerTokenValue(h string) string {
+	return strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+}
+
 func bearerToken(r *http.Request) string {
-	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return bearerTokenValue(r.Header.Get("Authorization"))
 }
 
 func tokenHash(token string) string {
@@ -491,6 +500,37 @@ func (t *Transport) registerSSE(api huma.API, hub *sse.Hub, st *store.Store, svc
 	})
 }
 
+// corsMaxAgeSeconds caps how long a browser may cache a CORS preflight: ten
+// minutes, so ordinary calls stop paying an OPTIONS round-trip each.
+const corsMaxAgeSeconds = "600"
+
+// corsExposedHeaders lists the response headers a cross-origin browser
+// client may read. Retry-After must be visible: api/client.ts backs off
+// from res.headers.get("Retry-After"), and without this header a 429 body
+// is the only signal the UI gets.
+const corsExposedHeaders = "Retry-After"
+
+// SetCORSHeaders writes the single shared CORS header set through set,
+// which abstracts the two header sinks of this codebase: net/http (the
+// server corsMiddleware) and huma.Context (the SSE stream below). The
+// origin guard ("*" for tests/dev, an exact valid origin in production,
+// nothing for a missing or malformed one) matches corsMiddleware; the
+// preflight-only Max-Age keeps ordinary responses, including the stream
+// itself, free of a meaningless cache directive.
+func SetCORSHeaders(set func(key, value string), origin string, preflight bool) {
+	if origin == "*" || config.IsValidCORSOrigin(origin) {
+		set("Access-Control-Allow-Origin", origin)
+	}
+
+	set("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+	set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	set("Access-Control-Expose-Headers", corsExposedHeaders)
+
+	if preflight {
+		set("Access-Control-Max-Age", corsMaxAgeSeconds)
+	}
+}
+
 type sseInput struct {
 	ConnectionID string `doc:"Unique connection identifier" query:"connectionId"`
 }
@@ -634,10 +674,11 @@ func runSSE(ctx context.Context, hctx huma.Context, hub *sse.Hub, st *store.Stor
 	hctx.SetHeader("Content-Type", "text/event-stream")
 	hctx.SetHeader("Cache-Control", "no-cache")
 	hctx.SetHeader("Connection", "keep-alive")
-	// Same guard as corsMiddleware: a missing or malformed origin sets no
-	// header instead of an empty one.
-	if cfg != nil && (cfg.CORS.Origin == "*" || config.IsValidCORSOrigin(cfg.CORS.Origin)) {
-		hctx.SetHeader("Access-Control-Allow-Origin", cfg.CORS.Origin)
+	// The stream answers from inside the Huma stack, so it shares the
+	// single CORS header set with corsMiddleware instead of duplicating
+	// the origin guard here.
+	if cfg != nil {
+		SetCORSHeaders(hctx.SetHeader, cfg.CORS.Origin, false)
 	}
 	hctx.SetStatus(http.StatusOK)
 

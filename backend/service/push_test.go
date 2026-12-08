@@ -54,7 +54,7 @@ type mockPushService struct {
 	subs chan []model.PushSubscription
 }
 
-func (m *mockPushService) SendToUser(payload []byte, subs []model.PushSubscription) {
+func (m *mockPushService) SendToUser(_ context.Context, payload []byte, subs []model.PushSubscription) {
 	if m.subs != nil {
 		select {
 		case m.subs <- subs:
@@ -374,5 +374,68 @@ func TestIsValidPushEndpoint(t *testing.T) {
 		if got := IsValidPushEndpoint(c.endpoint); got != c.want {
 			t.Errorf("IsValidPushEndpoint(%q) = %v, want %v", c.endpoint, got, c.want)
 		}
+	}
+}
+
+// A plaintext bot attachment caption lives in the message text, so it reaches
+// the push preview like any other bot text.
+func TestSendPushForMessageCaptionReachesPreview(t *testing.T) {
+	s := newPushTestService(t)
+
+	mock := &mockPushService{sent: make(chan []byte, 1)}
+	s.push = mock
+
+	alice := registerPushTestUser(t, s, "alice")
+	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/caption", "dGVzdA==", "aHVl"); err != nil {
+		t.Fatal(err)
+	}
+
+	chat := &model.Chat{ID: "c1", BotID: "bot:test"}
+	msg := &model.Message{ID: "m1", ChatID: "c1", FromID: "bot:test", FromNick: "bot", Text: "sunset over the bay"}
+	s.SendPushForMessage(context.Background(), chat, msg, "", alice.ID)
+
+	select {
+	case payload := <-mock.sent:
+		if !strings.Contains(string(payload), `"body":"sunset over the bay"`) {
+			t.Errorf("caption missing from push preview: %s", payload)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected SendToUser to be called for offline recipient with subscriptions")
+	}
+}
+
+// A location message without text carries no caption, and the payload must
+// not leak coordinates: PushPayloadData has no coordinate fields by design,
+// only the chat/message/thread deep-link target.
+func TestSendPushForMessageLocationLeaksNoCoords(t *testing.T) {
+	s := newPushTestService(t)
+
+	mock := &mockPushService{sent: make(chan []byte, 1)}
+	s.push = mock
+
+	alice := registerPushTestUser(t, s, "alice")
+	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/location", "dGVzdA==", "aHVl"); err != nil {
+		t.Fatal(err)
+	}
+
+	msg := &model.Message{
+		ID: "m2", ChatID: "c1", FromID: alice.ID, FromNick: "alice",
+		Location: &model.Location{Lat: 55.7558, Lng: 37.6173},
+	}
+	s.SendPushForMessage(context.Background(), &model.Chat{ID: "c1"}, msg, "", alice.ID)
+
+	select {
+	case payload := <-mock.sent:
+		raw := string(payload)
+		for _, leaked := range []string{"lat", "lng", "55.7558", "37.6173", "Location"} {
+			if strings.Contains(raw, leaked) {
+				t.Errorf("push payload leaks coordinates via %q: %s", leaked, raw)
+			}
+		}
+		if !strings.Contains(raw, `"messageId":"m2"`) || !strings.Contains(raw, `"chatId":"c1"`) {
+			t.Errorf("push payload lost its deep-link target: %s", raw)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected SendToUser to be called for offline recipient with subscriptions")
 	}
 }

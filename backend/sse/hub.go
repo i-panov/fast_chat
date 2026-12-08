@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,6 +45,14 @@ type Event struct {
 	Data  any
 }
 
+// ResyncEvent tells a client its stream lost events (the per-connection
+// channel overflowed) and it must catch up via /api/sync. It travels in the
+// SAME channel as regular events, after them, so it cannot overtake queued
+// data. Backward compatibility: EventSource clients dispatch by event name
+// and have no "resync" listener until updated, so old clients ignore it
+// without failing; Data carries {"dropped": uint64(N)} for observability.
+const ResyncEvent = "resync"
+
 type Connection struct {
 	mu         sync.Mutex
 	ID         string
@@ -56,10 +65,25 @@ type Connection struct {
 	// CreatedAt marks the Register time: an unauthenticated connection
 	// older than hubAuthTimeout is stale and may be reclaimed.
 	CreatedAt time.Time
+	// dropped counts events lost to a full Channel. Send increments it on
+	// every drop and resets it when a resync marker is queued, so the
+	// client learns about the gap from the next successful send instead
+	// of waiting for the heartbeat. Atomic: concurrent Send calls on the
+	// SAME connection are allowed (Send holds only Hub.RLock), so the
+	// counter must not be guarded by conn.mu. Limitation: with no live
+	// events after an overflow the client learns about the gap only at
+	// the next event — the heartbeat ping bypasses the channel.
+	dropped atomic.Uint64
 }
 
 func (c *Connection) Lock()   { c.mu.Lock() }
 func (c *Connection) Unlock() { c.mu.Unlock() }
+
+// droppedCount reports how many events were lost to a full channel and not
+// yet acknowledged by a queued resync marker.
+func (c *Connection) droppedCount() uint64 {
+	return c.dropped.Load()
+}
 
 type Hub struct {
 	mu           sync.RWMutex
@@ -352,8 +376,27 @@ func (h *Hub) Send(userID string, event Event) {
 
 		select {
 		case conn.Channel <- event:
+			// A previous overflow dropped events this client never saw.
+			// Queue a single resync marker behind the queued events so the
+			// client goes to /api/sync right away instead of waiting for
+			// the heartbeat. Same channel, non-blocking: when there is no
+			// room left the count stays and the next successful send
+			// retries, keeping the signal one-shot.
+			if claimed := conn.dropped.Swap(0); claimed > 0 {
+				select {
+				case conn.Channel <- Event{Event: ResyncEvent, Data: map[string]any{"dropped": claimed}}:
+					slog.Info("SSE channel overflow, queued resync marker", "connID", connID, "dropped", claimed)
+				default:
+					conn.dropped.Add(claimed)
+				}
+			}
 		default:
-			slog.Info("SSE channel full, dropping event", "userID", userID)
+			// One Warn per drop series (not per event): concurrent Sends
+			// racing on the same connection each Add exactly one, and only
+			// the one flipping 0->1 logs.
+			if conn.dropped.Add(1) == 1 {
+				slog.Warn("SSE channel full, dropping events", "connID", connID, "userID", userID)
+			}
 		}
 	}
 }

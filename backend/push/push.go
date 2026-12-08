@@ -76,14 +76,35 @@ func (s *Service) PublicKey() string {
 }
 
 // SendToUser sends a payload to all push subscriptions with bounded
-// concurrency and an overall deadline. Each delivery waits for a semaphore
-// slot; a subscription still waiting when the overall deadline expires is
-// dropped with a counter instead of holding the caller past the deadline.
-func (s *Service) SendToUser(payload []byte, subscriptions []model.PushSubscription) {
+// concurrency and a fresh 30s budget (parent deadline intentionally not
+// inherited — WithoutCancel at the spawn boundary): the budget still bounds
+// one call as a whole, and a cancelled ctx now aborts the fan-out instead of
+// running it to the deadline. The budget limits semaphore waiting plus
+// wg.Wait; in-flight HTTP is cut by the 10s client timeout instead. Each
+// delivery waits for a semaphore slot; a subscription still waiting when the
+// overall deadline expires (or the caller goes away) is dropped with a
+// counter instead of holding the caller past the deadline.
+func (s *Service) SendToUser(ctx context.Context, payload []byte, subscriptions []model.PushSubscription) {
+	if ctx.Err() != nil {
+		// The caller is already gone: drop everything without touching
+		// the network or waiting out the overall deadline.
+		s.dropped.Add(int64(len(subscriptions)))
+
+		return
+	}
+
 	if s.sem == nil {
 		// Zero-value Service (not built via NewService): no pool to
 		// bound with, deliver sequentially.
-		for _, sub := range subscriptions {
+		for i, sub := range subscriptions {
+			if ctx.Err() != nil {
+				// Same accounting as the pooled path: subscriptions
+				// never attempted count as dropped.
+				s.dropped.Add(int64(len(subscriptions) - i))
+
+				return
+			}
+
 			if err := s.sendOne(payload, sub.Endpoint, sub.P256DH, sub.Auth); err != nil {
 				slog.Warn("push send failed", "endpoint", hashEndpoint(sub.Endpoint), "err", err)
 			}
@@ -92,7 +113,7 @@ func (s *Service) SendToUser(payload []byte, subscriptions []model.PushSubscript
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), pushOverallTimeout)
+	ctx, cancel := context.WithTimeout(ctx, pushOverallTimeout)
 	defer cancel()
 
 	var wg sync.WaitGroup

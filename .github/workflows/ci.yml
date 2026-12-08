@@ -251,6 +251,11 @@ jobs:
       - name: Lint Dockerfile
         run: docker run --rm -i hadolint/hadolint:v2.12.0 < Dockerfile
 
+      # backend/.env was once committed by accident: it must stay untracked
+      # (only backend/.env.example is stored in git).
+      - name: Ensure no .env files are tracked
+        run: '! git ls-files | grep -E ''(^|/)\.env$'''
+
   build:
     name: Build (bare metal)
     runs-on: ubuntu-latest

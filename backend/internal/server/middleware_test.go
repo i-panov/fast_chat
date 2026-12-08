@@ -395,3 +395,155 @@ func TestWriteDeadlineMiddlewareSkipsOnlyTheEventStream(t *testing.T) {
 		t.Fatal("the event stream must not get a write deadline")
 	}
 }
+
+// BB5 pin: a preflight must tell the browser to cache the result, otherwise
+// every call pays an extra OPTIONS round-trip.
+func TestCORSMiddlewarePreflightCachesMaxAge(t *testing.T) {
+	t.Parallel()
+
+	h := corsMiddleware("*")(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("preflight must not reach the next handler")
+	}))
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodOptions, "/api/chats", http.NoBody)
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want 204", rec.Code)
+	}
+
+	if got := rec.Header().Get("Access-Control-Max-Age"); got != "600" {
+		t.Errorf("Access-Control-Max-Age = %q, want 600", got)
+	}
+
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want * (wildcard unchanged)", got)
+	}
+
+	if got := rec.Header().Get("Vary"); !strings.Contains(got, "Origin") {
+		t.Errorf("Vary = %q, want Origin (unchanged)", got)
+	}
+}
+
+// BB5 pin: 429 answers must expose Retry-After, otherwise the browser client
+// (api/client.ts reads res.headers.get("Retry-After")) cannot back off.
+func TestCORSMiddlewareExposesRetryAfterOnRateLimited(t *testing.T) {
+	t.Parallel()
+
+	h := corsMiddleware("*")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httputil.WriteRateLimited(w, time.Minute)
+	}))
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/chats", http.NoBody)
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", rec.Code)
+	}
+
+	if got := rec.Header().Get("Retry-After"); got == "" {
+		t.Error("429 response must carry Retry-After")
+	}
+
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "Retry-After" {
+		t.Errorf("Access-Control-Expose-Headers = %q, want Retry-After", got)
+	}
+}
+
+// BB5 pin: Max-Age is a preflight-only answer; ordinary responses must not
+// carry it, but still expose Retry-After with the origin and Vary intact.
+func TestCORSMiddlewareNoMaxAgeOnOrdinaryResponses(t *testing.T) {
+	t.Parallel()
+
+	h := corsMiddleware("*")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/chats", http.NoBody)
+	h.ServeHTTP(rec, req)
+
+	if got := rec.Header().Get("Access-Control-Max-Age"); got != "" {
+		t.Errorf("Access-Control-Max-Age = %q on a plain GET, want empty (preflight only)", got)
+	}
+
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "Retry-After" {
+		t.Errorf("Access-Control-Expose-Headers = %q, want Retry-After", got)
+	}
+
+	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("Access-Control-Allow-Origin = %q, want * (wildcard unchanged)", got)
+	}
+}
+
+// BB5 follow-up: the general limiter sits INSIDE the CORS middleware, so a
+// 429 still carries the CORS headers a cross-origin client needs to read
+// Retry-After — and a preflight never spends the rate-limit budget.
+func TestGeneralLimiter429CarriesCORSHeaders(t *testing.T) {
+	t.Parallel()
+
+	rl := newTestRateLimiter(1, time.Minute)
+	extractor := ratelimit.NewClientIPExtractor(nil)
+
+	h := securityHeadersMiddleware(extractor)(
+		corsMiddleware("*")(
+			rateLimitMiddleware(rl, extractor)(
+				http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusOK)
+				}),
+			),
+		),
+	)
+
+	do := func(method string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(context.Background(), method, "/api/chats", http.NoBody)
+		h.ServeHTTP(rec, req)
+
+		return rec
+	}
+
+	if rec := do(http.MethodGet); rec.Code != http.StatusOK {
+		t.Fatalf("first GET = %d, want 200", rec.Code)
+	}
+
+	// Budget spent: the next GET is limited, but must stay CORS-readable.
+	limited := do(http.MethodGet)
+	if limited.Code != http.StatusTooManyRequests {
+		t.Fatalf("second GET = %d, want 429", limited.Code)
+	}
+
+	if got := limited.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Errorf("429 Access-Control-Allow-Origin = %q, want *", got)
+	}
+
+	if got := limited.Header().Get("Retry-After"); got == "" {
+		t.Error("429 response must carry Retry-After")
+	}
+
+	if got := limited.Header().Get("Access-Control-Expose-Headers"); got != "Retry-After" {
+		t.Errorf("429 Access-Control-Expose-Headers = %q, want Retry-After", got)
+	}
+
+	// Security headers sit outside CORS and the limiter, so the 429
+	// carries them too (pins the security → cors → rateLimit order).
+	if got := limited.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("429 X-Content-Type-Options = %q, want nosniff", got)
+	}
+
+	// A preflight is answered by CORS without touching the limiter budget.
+	preflight := do(http.MethodOptions)
+	if preflight.Code != http.StatusNoContent {
+		t.Fatalf("preflight with an exhausted limiter = %d, want 204", preflight.Code)
+	}
+
+	if got := preflight.Header().Get("Access-Control-Max-Age"); got != "600" {
+		t.Errorf("preflight Access-Control-Max-Age = %q, want 600", got)
+	}
+
+	if got := preflight.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("preflight X-Content-Type-Options = %q, want nosniff", got)
+	}
+}

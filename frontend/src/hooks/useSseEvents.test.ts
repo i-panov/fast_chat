@@ -566,6 +566,15 @@ describe("useSseEvents", () => {
 		expect(vi.mocked(scheduleSync)).toHaveBeenCalledTimes(1);
 	});
 
+	it("schedules a sync on a hub resync marker", async () => {
+		renderHook(() => useSseEvents(baseParams()));
+		const h = handler();
+
+		await h("resync", { dropped: 3 });
+
+		expect(vi.mocked(scheduleSync)).toHaveBeenCalledTimes(1);
+	});
+
 	it("catches up with a sync after a silent reconnect", async () => {
 		renderHook(() => useSseEvents(baseParams()));
 		const h = handler();

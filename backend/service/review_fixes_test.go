@@ -711,7 +711,7 @@ func TestPushBoundedDropsWhenSaturated(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		sendPushBounded(blockingPush{ch: called}, []byte("x"), nil)
+		sendPushBounded(context.Background(), blockingPush{ch: called}, []byte("x"), nil)
 	}()
 
 	<-done
@@ -731,6 +731,6 @@ type blockingPush struct {
 	ch chan struct{}
 }
 
-func (b blockingPush) SendToUser(_ []byte, _ []model.PushSubscription) {
+func (b blockingPush) SendToUser(_ context.Context, _ []byte, _ []model.PushSubscription) {
 	close(b.ch)
 }

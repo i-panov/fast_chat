@@ -73,6 +73,33 @@ func TestCSPIncludesLiveKitSources(t *testing.T) {
 	}
 }
 
+// BB6 pin: the server declares which powerful features the served pages
+// may use. Camera and microphone stay available to our own pages via (self)
+// — group calls use getUserMedia() with the user's prompt — but are denied
+// to embedded third-party frames; geolocation is off for everyone.
+func TestSecurityHeadersPermissionsPolicy(t *testing.T) {
+	handler := securityHeadersMiddleware(
+		ratelimit.NewClientIPExtractor([]string{"10.0.0.0/8"}),
+	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
+	handler.ServeHTTP(rec, req)
+
+	policy := rec.Header().Get("Permissions-Policy")
+	if policy == "" {
+		t.Fatal("missing Permissions-Policy header")
+	}
+
+	for _, want := range []string{"camera=(self)", "microphone=(self)", "geolocation=()"} {
+		if !strings.Contains(policy, want) {
+			t.Errorf("Permissions-Policy = %q, want %q", policy, want)
+		}
+	}
+}
+
 func TestLiveKitConnectSources(t *testing.T) {
 	cases := []struct {
 		name string

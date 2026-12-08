@@ -840,6 +840,17 @@ func registerFederatedFiles(api huma.API, st *store.Store, svc *service.Service,
 			return nil, &statusError{ErrorMessage: msgFileNotFound, code: http.StatusNotFound}
 		}
 
+		slog.Debug("serving federated file", "peer", server, "fileID", input.FileID)
+
+		// The StoragePath comes from the database: a corrupted row must not
+		// turn the peer serve into an arbitrary file read. Same guard and
+		// 404 as the user-facing serve path.
+		if !filestage.IsInsideUploads(cfg.Uploads.Dir, file.StoragePath) {
+			slog.Error("refusing to serve a federated file outside the uploads directory", "fileID", input.FileID)
+
+			return nil, &statusError{ErrorMessage: msgFileNotFound, code: http.StatusNotFound}
+		}
+
 		fullPath := filepath.Join(cfg.Uploads.Dir, file.StoragePath)
 		return &huma.StreamResponse{
 			Body: func(hctx huma.Context) {

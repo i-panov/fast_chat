@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +13,9 @@ import (
 
 	"fast_chat/model"
 )
+
+// trimStormLimit is the MaxSessionsPerUser cap the trim storm tests hold.
+const trimStormLimit = 4
 
 func newSessionTestStore(t *testing.T) *Store {
 	t.Helper()
@@ -710,5 +715,356 @@ func TestLastSeenByUserIDsEmptyInput(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("empty input returned %d entries", len(got))
+	}
+}
+
+// TestTrimSessionsConcurrentTrimAndLogin storms TrimSessions and logins at
+// the same MaxSessionsPerUser cap: every trim must succeed (a row revoked by
+// a concurrent trim is a no-op for the loser, not ErrSessionNotFound), no
+// writer may fail with SQLITE_BUSY, exactly the limit newest sessions must
+// survive, and no revoked row may be left half-revoked (session revoked but
+// its push subscriptions or device row still alive). A second storm pins
+// keepID to the oldest session: it must survive while the next-oldest go
+// instead. A cancelled trim reports (nil, err) without touching any row,
+// and the retry afterwards still converges.
+func TestTrimSessionsConcurrentTrimAndLogin(t *testing.T) {
+	s, user := newTrimStormStore(t)
+
+	runTrimLoginStorm(t, s, user.ID, "", 8,
+		[]string{"trim-login-0", "trim-login-1", "trim-login-2", "trim-login-3"})
+	convergeTrim(t, s, user.ID, "")
+	assertNewestSurvive(t, s, user.ID)
+	assertNoPartialRevokes(t, s, user.ID)
+
+	// Phase 2: the same cap with keepID pinned to the oldest session. It
+	// must survive the storm while the next-oldest sessions go instead.
+	keepID := oldestActiveSessionID(t, s, user.ID)
+	seedTrimSession(t, s, user.ID, "trim-keep-0")
+	seedTrimSession(t, s, user.ID, "trim-keep-1")
+
+	// Error branch: a trim that cannot run reports (nil, err) and leaves
+	// every row untouched; the storm and the converging trim below are the
+	// retry that still converges afterwards.
+	assertCancelledTrimRevokesNothing(t, s, user.ID, keepID)
+
+	runTrimLoginStorm(t, s, user.ID, keepID, 4, []string{"trim-keep-login"})
+	finalRevoked := convergeTrim(t, s, user.ID, keepID)
+	assertKeepIDConverged(t, s, user.ID, keepID, finalRevoked)
+}
+
+// newTrimStormStore builds a file-backed store with production pragmas and
+// twenty staggered sessions carrying push subscriptions and device rows.
+// The in-memory test database is per connection, so concurrent writers
+// would not even share a schema there.
+func newTrimStormStore(t *testing.T) (*Store, *model.User) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	db, err := InitDB(filepath.Join(t.TempDir(), "trim-concurrent.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(db)
+	user := createTestUserWithoutSessions(t, s, "alice")
+
+	// Twenty staggered fixtures: every trim sees a long victim list, so the
+	// trims below overlap each other instead of serializing by accident.
+	base := time.Now().UTC().Add(-4 * time.Hour)
+	for i := range 20 {
+		sess, _, err := s.CreateSession(ctx, user.ID, fmt.Sprintf("trim-dev-%02d", i), "Chrome", "ua", 4*time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DB().Model(&model.Session{}).Where("id = ?", sess.ID).
+			Update("last_seen_at", base.Add(time.Duration(i)*10*time.Minute)).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AddPushSubscriptionForSession(ctx, user.ID, sess.ID,
+			"https://fcm.googleapis.com/fcm/send/trim-"+sess.ID, "p256dh", "auth"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpsertUserDevice(ctx, user.ID, sess.ID, "pk-"+sess.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.AddPushSubscriptionForSession(ctx, user.ID, "",
+		"https://fcm.googleapis.com/fcm/send/trim-legacy", "p256dh", "auth"); err != nil {
+		t.Fatal(err)
+	}
+
+	return s, user
+}
+
+// runTrimLoginStorm releases trimmers and logins at once and fails on any
+// error, calling out SQLITE_BUSY separately: writers must wait on each
+// other, never fail with "database is locked".
+func runTrimLoginStorm(t *testing.T, s *Store, userID, keepID string, trimmers int, loginDevices []string) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, 32)
+	for range trimmers {
+		wg.Go(func() {
+			<-start
+			if _, err := s.TrimSessions(ctx, userID, trimStormLimit, keepID); err != nil {
+				errs <- err
+			}
+		})
+	}
+	for _, dev := range loginDevices {
+		wg.Go(func() {
+			<-start
+			if _, _, err := s.CreateSession(ctx, userID, dev, "Chrome", "ua", 4*time.Hour); err != nil {
+				errs <- err
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	var failures []error
+	for err := range errs {
+		failures = append(failures, err)
+	}
+	for _, err := range failures {
+		msg := strings.ToLower(err.Error())
+		if strings.Contains(msg, "database is locked") || strings.Contains(msg, "busy") {
+			t.Errorf("concurrent writer hit SQLITE_BUSY: %v", err)
+		}
+	}
+	if len(failures) != 0 {
+		t.Fatalf("concurrent trim+login failed with %d errors, first: %v", len(failures), failures[0])
+	}
+}
+
+// convergeTrim runs one sequential trim over the final state.
+func convergeTrim(t *testing.T, s *Store, userID, keepID string) []string {
+	t.Helper()
+
+	ctx := context.Background()
+
+	revoked, err := s.TrimSessions(ctx, userID, trimStormLimit, keepID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return revoked
+}
+
+// assertNewestSurvive checks that exactly the cap newest sessions are
+// active: the logins landed after every fixture, so all of them survive.
+func assertNewestSurvive(t *testing.T, s *Store, userID string) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	active, err := s.ListSessions(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != trimStormLimit {
+		t.Fatalf("active sessions = %d, want exactly %d", len(active), trimStormLimit)
+	}
+
+	// The survivors must be the newest sessions by last_seen: the logins
+	// landed after every fixture, so all of them must be alive.
+	var ranked []model.Session
+	if err := s.DB().Where("user_id = ?", userID).Order("last_seen_at DESC, id DESC").Find(&ranked).Error; err != nil {
+		t.Fatal(err)
+	}
+	want := make(map[string]bool, trimStormLimit)
+	for i := range ranked[:trimStormLimit] {
+		want[ranked[i].ID] = true
+	}
+	for i := range active {
+		if !want[active[i].ID] {
+			t.Errorf("session %s (device %s) survived but is not among the %d newest", active[i].ID, active[i].DeviceID, trimStormLimit)
+		}
+	}
+}
+
+// assertNoPartialRevokes checks the atomicity invariant: a revoked row
+// never keeps side effects behind. Either the whole revocation (session
+// row, push subscriptions, device row) is applied, or nothing is.
+func assertNoPartialRevokes(t *testing.T, s *Store, userID string) {
+	t.Helper()
+
+	var rows []model.Session
+	if err := s.DB().Where("user_id = ?", userID).Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	revoked := 0
+	for i := range rows {
+		if rows[i].RevokedAt == nil {
+			continue
+		}
+		revoked++
+		var left int64
+		if err := s.DB().Model(&model.PushSubscription{}).
+			Where("user_id = ? AND session_id = ?", userID, rows[i].ID).
+			Count(&left).Error; err != nil {
+			t.Fatal(err)
+		}
+		if left != 0 {
+			t.Errorf("session %s is revoked but keeps %d push subscriptions", rows[i].ID, left)
+		}
+		var dev model.UserDevice
+		if err := s.DB().First(&dev, "id = ? AND user_id = ?", rows[i].ID, userID).Error; err == nil {
+			if dev.RevokedAt == nil {
+				t.Errorf("session %s is revoked but its device row is still alive", rows[i].ID)
+			}
+		}
+	}
+	if revoked == 0 {
+		t.Fatal("the storm revoked nothing, the test did not exercise the trim")
+	}
+	var legacy int64
+	if err := s.DB().Model(&model.PushSubscription{}).
+		Where("user_id = ? AND session_id = ''", userID).
+		Count(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	if legacy != 0 {
+		t.Errorf("legacy push subscriptions = %d, want 0: every revocation wipes them", legacy)
+	}
+}
+
+// oldestActiveSessionID returns the session the next trim would revoke
+// first: the keepID candidate for the pinned phase.
+func oldestActiveSessionID(t *testing.T, s *Store, userID string) string {
+	t.Helper()
+
+	var oldest model.Session
+	if err := s.DB().Where("user_id = ? AND revoked_at IS NULL AND expires_at > ?", userID, time.Now().UTC()).
+		Order("last_seen_at ASC, id ASC").First(&oldest).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	return oldest.ID
+}
+
+// seedTrimSession logs in one more device to push the user over the cap.
+func seedTrimSession(t *testing.T, s *Store, userID, deviceID string) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	if _, _, err := s.CreateSession(ctx, userID, deviceID, "Chrome", "ua", 4*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// assertCancelledTrimRevokesNothing fails a trim with a cancelled context
+// and checks it reports (nil, err) without touching any row.
+func assertCancelledTrimRevokesNothing(t *testing.T, s *Store, userID, keepID string) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	var beforeRevoked []string
+	if err := s.DB().Model(&model.Session{}).
+		Where("user_id = ? AND revoked_at IS NOT NULL", userID).
+		Pluck("id", &beforeRevoked).Error; err != nil {
+		t.Fatal(err)
+	}
+	beforeActive, err := s.ListSessions(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(beforeActive) <= trimStormLimit {
+		t.Fatalf("keepID setup left %d active sessions, want over the %d cap", len(beforeActive), trimStormLimit)
+	}
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	revokedIDs, err := s.TrimSessions(cancelCtx, userID, trimStormLimit, keepID)
+	if err == nil {
+		t.Fatal("a trim with a cancelled context must fail")
+	}
+	if len(revokedIDs) != 0 {
+		t.Fatalf("failed trim returned %d revocations, want none", len(revokedIDs))
+	}
+	afterActive, err := s.ListSessions(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterActive) != len(beforeActive) {
+		t.Fatalf("active sessions = %d after a failed trim, want %d: nothing may be revoked", len(afterActive), len(beforeActive))
+	}
+	var afterRevoked []string
+	if err := s.DB().Model(&model.Session{}).
+		Where("user_id = ? AND revoked_at IS NOT NULL", userID).
+		Pluck("id", &afterRevoked).Error; err != nil {
+		t.Fatal(err)
+	}
+	beforeSet := make(map[string]bool, len(beforeRevoked))
+	for _, id := range beforeRevoked {
+		beforeSet[id] = true
+	}
+	for _, id := range afterRevoked {
+		if !beforeSet[id] {
+			t.Errorf("session %s was revoked by a trim that reported failure", id)
+		}
+	}
+	if len(afterRevoked) != len(beforeRevoked) {
+		t.Errorf("revoked sessions = %d after a failed trim, want %d", len(afterRevoked), len(beforeRevoked))
+	}
+}
+
+// assertKeepIDConverged checks the retry converges to the cap with keepID
+// alive: every surviving non-keep session is newer (by last_seen_at, then
+// id) than every revoked one — keepID is the only row allowed to survive
+// while older rows are gone.
+func assertKeepIDConverged(t *testing.T, s *Store, userID, keepID string, finalRevoked []string) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	for _, id := range finalRevoked {
+		if id == keepID {
+			t.Fatalf("converging trim revoked keepID %s", keepID)
+		}
+	}
+	got, ok := s.GetSessionByID(ctx, keepID)
+	if !ok || got.RevokedAt != nil {
+		t.Fatal("keepID session must survive the storm and the converging trim")
+	}
+	final, err := s.ListSessions(ctx, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(final) != trimStormLimit {
+		t.Fatalf("active sessions = %d, want exactly %d", len(final), trimStormLimit)
+	}
+
+	// Ordering property: every surviving non-keep session is newer (by
+	// last_seen_at, then id) than every revoked one — keepID is the only
+	// row allowed to survive while older rows are gone.
+	var all []model.Session
+	if err := s.DB().Where("user_id = ?", userID).Find(&all).Error; err != nil {
+		t.Fatal(err)
+	}
+	newer := func(a, b model.Session) bool {
+		if a.LastSeenAt.Equal(b.LastSeenAt) {
+			return a.ID > b.ID
+		}
+		return a.LastSeenAt.After(b.LastSeenAt)
+	}
+	for i := range all {
+		if all[i].RevokedAt != nil || all[i].ID == keepID {
+			continue
+		}
+		for j := range all {
+			if all[j].RevokedAt == nil {
+				continue
+			}
+			if !newer(all[i], all[j]) {
+				t.Errorf("session %s (device %s) survived while older-or-equal revoked %s is gone", all[i].ID, all[i].DeviceID, all[j].ID)
+			}
+		}
 	}
 }

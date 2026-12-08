@@ -591,6 +591,103 @@ func TestBindSessionConcurrentReplaysCreateOneBinding(t *testing.T) {
 	}
 }
 
+func TestDropCounterTriggersResyncEvent(t *testing.T) {
+	h := NewHub(time.Hour)
+	defer h.Close()
+
+	conn := h.Register("c1")
+	if err := h.AuthenticateSession("c1", "u1", "s1", time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Fill the channel buffer without a reader.
+	for i := range channelBuffer {
+		h.Send("u1", Event{Event: "message", Data: i})
+	}
+	if got := len(conn.Channel); got != channelBuffer {
+		t.Fatalf("channel len = %d, want %d", got, channelBuffer)
+	}
+
+	// Overflow: these events are silently dropped today; they must be counted.
+	const drops = 5
+	for i := range drops {
+		h.Send("u1", Event{Event: "message", Data: "drop"})
+		_ = i
+	}
+	if got := conn.droppedCount(); got != drops {
+		t.Fatalf("droppedCount = %d, want %d", got, drops)
+	}
+
+	// Free several slots so the next successful send has room for the
+	// resync marker that must follow in the SAME channel (ordering: the
+	// marker must not overtake queued events out-of-band).
+	for range 10 {
+		<-conn.Channel
+	}
+	h.Send("u1", Event{Event: "message", Data: "after"})
+
+	// Drain everything: exactly one resync event must be present, carrying
+	// the drop count. Format contract (backward-compatible: old clients
+	// have no "resync" listener and ignore it, see frontend useSse.ts):
+	//   Event{Event: "resync", Data: map[string]any{"dropped": uint64(N)}}
+	// New clients must treat it as "state was lost, go to /api/sync".
+	var (
+		seenResync int
+		resyncDrop uint64
+		rest       int
+	)
+	for {
+		select {
+		case evt := <-conn.Channel:
+			if evt.Event == ResyncEvent {
+				seenResync++
+				m, ok := evt.Data.(map[string]any)
+				if !ok {
+					t.Fatalf("resync Data = %#v, want map[string]any", evt.Data)
+				}
+				n, ok := m["dropped"].(uint64)
+				if !ok {
+					t.Fatalf("resync dropped = %#v, want uint64", m["dropped"])
+				}
+				resyncDrop = n
+			} else {
+				rest++
+			}
+		default:
+			goto drained
+		}
+	}
+drained:
+	if seenResync != 1 {
+		t.Fatalf("resync events = %d, want exactly 1", seenResync)
+	}
+	if resyncDrop != drops {
+		t.Fatalf("resync dropped = %d, want %d", resyncDrop, drops)
+	}
+	if rest == 0 {
+		t.Fatal("queued events must still be delivered alongside resync")
+	}
+	if got := conn.droppedCount(); got != 0 {
+		t.Fatalf("droppedCount after resync = %d, want 0 (one-shot)", got)
+	}
+
+	// One-shot: further successful sends without drops produce no resync.
+	h.Send("u1", Event{Event: "message", Data: "next"})
+	select {
+	case evt := <-conn.Channel:
+		if evt.Event == ResyncEvent {
+			t.Fatal("unexpected second resync without new drops")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected the next event on the channel")
+	}
+	select {
+	case evt := <-conn.Channel:
+		t.Fatalf("unexpected extra event: %+v", evt)
+	default:
+	}
+}
+
 func TestSessionConnectionIndex(t *testing.T) {
 	h := NewHub(time.Minute)
 	t.Cleanup(h.Close)

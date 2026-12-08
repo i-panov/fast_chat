@@ -216,10 +216,10 @@ func TestReadThenWriteTransactionSurvivesAConcurrentCommit(t *testing.T) {
 	}
 }
 
-// TestEveryPooledConnectionCarriesTheBusyTimeout pins the dependency on the
-// driver applying a busy timeout to every connection it opens. A transaction
-// waiting for the write lock is only retried if that timeout is set, and this
-// package no longer sets it itself.
+// TestEveryPooledConnectionCarriesTheBusyTimeout pins that the explicit
+// busy_timeout(5000) pragma from withPragmas reaches every connection the
+// pool opens. A transaction waiting for the write lock is only retried if
+// that timeout is set on the connection itself.
 func TestEveryPooledConnectionCarriesTheBusyTimeout(t *testing.T) {
 	const want = 5000
 

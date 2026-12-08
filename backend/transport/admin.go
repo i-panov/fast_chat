@@ -81,6 +81,10 @@ type adminPeersOutput struct {
 	}
 }
 
+type adminDeadLettersOutput struct {
+	Body service.AdminDeadLettersPage
+}
+
 type adminAuditInput struct {
 	Limit int `query:"limit"`
 }
@@ -287,6 +291,30 @@ func RegisterAdmin(api huma.API, svc *service.Service) {
 		out.Body.Peers = peers
 
 		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-list-federation-dead-letters",
+		Method:      http.MethodGet,
+		Path:        "/api/admin/federation/dead-letters",
+		Summary:     "List dropped federation operations (administrators only)",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, _ *struct{}) (*adminDeadLettersOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		page, err := svc.AdminListFederationDeadLetters(ctx, user.ID)
+		if err != nil {
+			return nil, mapAdminError(err)
+		}
+		if page.Items == nil {
+			// An empty queue must serialize as []: the client maps the
+			// list and null would crash the moderation screen.
+			page.Items = []service.AdminDeadLetterView{}
+		}
+
+		return &adminDeadLettersOutput{Body: page}, nil
 	})
 
 	huma.Register(api, huma.Operation{

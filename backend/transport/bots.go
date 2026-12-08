@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -34,7 +33,7 @@ func botFromContext(ctx context.Context, svc *service.Service) (*model.Bot, *mod
 		return nil, nil, errUnauthorized
 	}
 	header := req.Header.Get("Authorization")
-	token := strings.TrimPrefix(header, "Bearer ")
+	token := bearerTokenValue(header)
 	if token == header || token == "" {
 		return nil, nil, &statusError{ErrorMessage: "bot token required", code: http.StatusUnauthorized}
 	}

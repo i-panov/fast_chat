@@ -29,6 +29,14 @@ import type {
 import { useAuth } from "./useAuth.tsx";
 import { useSse } from "./useSse.ts";
 
+// Events that carry no chat state themselves but mean the client may have
+// a gap in what it received: "sse_closed" fires when the stream dies,
+// "resync" arrives when the hub dropped events for this connection.
+const SYNC_CATCHUP_EVENTS: ReadonlySet<string> = new Set([
+	"sse_closed",
+	"resync",
+]);
+
 interface UseSseEventsParams {
 	token: string;
 	userId?: string;
@@ -491,7 +499,12 @@ export function useSseEvents({
 				}
 				return;
 			}
-			if (event === "sse_closed") {
+			// Events that prove nothing about chat state but mean the client
+			// may have a gap: "sse_closed" fires when the stream dies,
+			// "resync" arrives when the hub dropped events for this
+			// connection (see backend/sse: resync marker with a dropped
+			// count). Either way, catch up through a full sync immediately.
+			if (SYNC_CATCHUP_EVENTS.has(event)) {
 				scheduleSync();
 				return;
 			}

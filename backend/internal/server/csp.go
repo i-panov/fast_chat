@@ -132,6 +132,11 @@ func securityHeadersMiddleware(ipExtractor *ratelimit.ClientIPExtractor, sources
 			w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 			w.Header().Set("X-XSS-Protection", "0")
 			w.Header().Set("Content-Security-Policy", csp)
+			// (self) keeps getUserMedia() working on our own pages (still with
+			// the user's prompt) while () denies it to embedded third-party
+			// frames. Geolocation stays () for everyone: the app does not
+			// need it.
+			w.Header().Set("Permissions-Policy", "geolocation=(), camera=(self), microphone=(self)")
 
 			// The header is only meaningful on a secure connection. The
 			// typical deployment terminates TLS at a reverse proxy, so the

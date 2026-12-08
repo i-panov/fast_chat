@@ -5,6 +5,7 @@
 package service
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
@@ -28,7 +29,7 @@ func log() *slog.Logger {
 // pushSender abstracts the web-push delivery service so the service can be
 // tested without network access.
 type pushSender interface {
-	SendToUser(payload []byte, subscriptions []model.PushSubscription)
+	SendToUser(ctx context.Context, payload []byte, subscriptions []model.PushSubscription)
 }
 
 // Service aggregates every external dependency required by the business

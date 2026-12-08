@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"fast_chat/internal/filestage"
@@ -90,16 +89,12 @@ func (s *Service) sweepOrphanFiles(ctx context.Context) {
 // still resolves inside the uploads directory (a corrupted row must not become
 // an arbitrary file delete).
 func (s *Service) removeUploadedFile(relativePath string) {
-	root := filepath.Clean(s.cfg.Uploads.Dir)
-	full := filepath.Join(root, relativePath)
-
-	rel, err := filepath.Rel(root, full)
-	if err != nil || rel == ".." || filepath.IsAbs(rel) ||
-		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-
+	if !filestage.IsInsideUploads(s.cfg.Uploads.Dir, relativePath) {
 		log().Warn("orphan file GC: refusing path outside uploads", "path", relativePath)
 		return
 	}
+
+	full := filepath.Join(s.cfg.Uploads.Dir, relativePath)
 
 	if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log().Warn("orphan file GC: cannot remove file", "path", relativePath, "err", err)
@@ -161,20 +156,13 @@ func (s *Service) CreateUploadedFile(
 	return s.store.SaveFileEncrypted(ctx, hash, mimeType, size, originalName, storagePath, uploader, encrypted)
 }
 
-// IsHexString reports whether s consists solely of hexadecimal characters.
-// IsHexString reports whether s is a non-empty hex string. Empty is
-// rejected: like filestage's local helper, so the two helpers agree.
+// IsHexString reports whether s is a non-empty lowercase hex string. It is
+// a thin alias for filestage.IsHexDigest, kept for existing callers:
+// uppercase is rejected here — every production path lowercases the value
+// (strings.ToLower) before checking, so client-supplied uppercase still
+// validates after normalization.
 func IsHexString(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, c := range s {
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
-			return false
-		}
-	}
-
-	return true
+	return filestage.IsHexDigest(s)
 }
 
 // FileUploadCheck is the outcome of a deduplication lookup. When Deduped is
@@ -418,6 +406,11 @@ func (s *Service) ResolveMessageFiles(ctx context.Context, userID string, fileID
 // FileVisibleToServer reports whether a file is attached to a chat that has a
 // member on serverDomain. It is the access check for the federation file
 // proxy: the peer requests bytes on behalf of its local member.
+//
+// Trust boundary: the peer itself enforces per-user ACLs on its side, and the
+// sending server trusts it to do so. Inbound proxying here checks only chat
+// membership (a member of the peer server on one of the file's chats), not
+// which local user of the peer asked.
 func (s *Service) FileVisibleToServer(ctx context.Context, fileID, serverDomain string) bool {
 	if serverDomain == "" {
 		return false

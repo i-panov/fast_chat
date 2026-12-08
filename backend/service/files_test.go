@@ -60,13 +60,18 @@ func storeBlob(t *testing.T, s *Service, relativePath string) {
 }
 
 func TestIsHexString(t *testing.T) {
+	// Contract is lowercase-only (alias for filestage.IsHexDigest):
+	// production paths normalize client input with strings.ToLower before
+	// checking, so uppercase validates after normalization but the helper
+	// itself rejects it. "ABCDEF" == false pins that strictness — an
+	// uppercase-accepting helper would silently widen the digest contract.
 	cases := []struct {
 		in   string
 		want bool
 	}{
 		{"", false},
 		{"0123456789abcdef", true},
-		{"ABCDEF", true},
+		{"ABCDEF", false},
 		{"deadbeef", true},
 		{"zz", false},
 		{"abcdefg", false},

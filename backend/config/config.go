@@ -143,6 +143,14 @@ type ServerConfig struct {
 	// that falls inside a trusted range, so a client connecting from a trusted
 	// range is indistinguishable from a proxy: it gets skipped and the address
 	// it forged to its left becomes the rate limit key.
+	//
+	// Narrowing this list is the operator's job: only the deployment knows
+	// which hops are its own proxies. The same list gates the HSTS signal —
+	// Strict-Transport-Security is sent only when the request is known to be
+	// HTTPS (direct TLS or X-Forwarded-Proto from a trusted proxy). The HSTS
+	// value carries no preload directive deliberately: preloading is a
+	// one-way, domain-wide commitment the server must not opt into on the
+	// operator's behalf.
 	TrustedProxies []string `yaml:"trusted_proxies"`
 	// Admins lists the e-mail addresses that get the administrator role.
 	// E-mail is verified before an account exists, so a configured entry

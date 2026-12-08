@@ -3,11 +3,15 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-08 (Фаза 3: распилы god-objects 3A/3B/3C).
+- Обновлено: 2026-12-08 (Фаза 4: backend-Important батч BB1–BB12).
 - База: `master` @ `9ce1ced`; ветка `review-followup-phase1` (worktree
-  `.worktrees/review-phase1`) — Фазы 1+2 закоммичены (25c9c88, e8baca9).
+  `.worktrees/review-phase1`) — Фазы 1–3 закоммичены.
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
+
+## Текущая сессия: Фаза 4 (backend-Important батч) — в работе, не закоммичена
+
+BB1 TrimSessions одной транзакцией (bulk-паттерн revokeAllSessionsTx, keepID через ORDER BY EXCEPT). BB2 SSE drop counter + resync-маркер в том же канале + фронт-слушатель → scheduleSync. BB3 единый IsInsideUploads в filestage + guard в federated serve (404). BB4 bearerTokenValue + IsHexDigest (делегирующий alias). BB5 CORS Max-Age/Expose-Headers + cors снаружи rateLimit. BB6 Permissions-Policy (self-формы). BB7 untrack backend/.env + CI-gate. BB8 push ctx с WithoutCancel-спауном. BB9 hashToken-док + fallback-warn. BB10 eviction metric. BB11 GET /api/admin/federation/dead-letters. BB12 доки trust-boundary (I3/I4/L2) + busy_timeout pragma + webhook-замыкание + caption-тест. Вики: mod-sse-hub (resync), mod-admin (DLQ).
 
 ## Текущая сессия: Фаза 3 (распилы god-objects) — готова, коммитится третьей
 
