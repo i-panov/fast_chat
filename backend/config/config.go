@@ -43,7 +43,12 @@ var (
 	ErrLiveKitPlaceholderConfig      = errors.New("livekit.api_key/api_secret still contain <...> placeholders")
 	ErrInvalidCORSOrigin             = errors.New("cors.origin must be an http(s)://host[:port] origin or empty")
 	ErrUnsafeDebugEmail              = errors.New("email.debug_mode must be off when server.public_domain is set")
-	ErrUnsafeFederation              = errors.New(
+	ErrUnsafeCorsWildcard            = errors.New("cors.origin must not be \"*\" when server.public_domain is set (set the exact frontend origin)")
+	ErrStaticTurnWithPublicDomain    = errors.New(
+		"ice.turn must use a REST secret instead of static credentials " +
+			"when server.public_domain is set (set ice.turn[].secret or FASTCHAT_TURN_SECRET)",
+	)
+	ErrUnsafeFederation = errors.New(
 		"insecure federation settings (http scheme or private addresses) " +
 			"are not allowed when server.public_domain is set",
 	)
@@ -853,7 +858,7 @@ func validateConfig(cfg *Config) error {
 		slog.Warn("email.debug_mode is enabled: verification codes are returned in HTTP responses")
 	}
 
-	if err := validateTURN(cfg.ICE.TURN); err != nil {
+	if err := validateTURN(cfg.ICE.TURN, cfg.Server.PublicDomain); err != nil {
 		return err
 	}
 
@@ -861,10 +866,21 @@ func validateConfig(cfg *Config) error {
 		return err
 	}
 
+	// The env override is stored untrimmed (unlike host/public_domain), so
+	// normalize here: a padded wildcard must hit the fail-closed gate below,
+	// not slip into IsValidCORSOrigin or the middleware with padding.
+	cfg.CORS.Origin = strings.TrimSpace(cfg.CORS.Origin)
 	if cfg.CORS.Origin != "" && cfg.CORS.Origin != "*" && !isValidCORSOrigin(cfg.CORS.Origin) {
 		return fmt.Errorf("%w: got %q", ErrInvalidCORSOrigin, cfg.CORS.Origin)
 	}
 	if cfg.CORS.Origin == "*" {
+		// A wildcard lets any site read the public endpoints, so it must
+		// never be reachable through a public domain — the same fail-closed
+		// rule as email.debug_mode. Without a public domain it stays a
+		// dev/test convenience.
+		if cfg.Server.PublicDomain != "" {
+			return fmt.Errorf("%w: got %q", ErrUnsafeCorsWildcard, cfg.Server.PublicDomain)
+		}
 		slog.Warn("cors.origin is '*': any site can read public endpoints; set the exact frontend origin")
 	}
 
@@ -965,8 +981,13 @@ func isValidVAPIDSubject(subject string) bool {
 		strings.HasPrefix(subject, "http://")
 }
 
-// validateTURN checks that every relay entry lists a usable URL.
-func validateTURN(servers []TURNServer) error {
+// validateTURN checks that every relay entry lists a usable URL. A public
+// domain marks a production deployment, so static credentials (a password
+// that never expires and reaches every authorized client) are refused
+// unless the TURN REST API secret is configured — the same fail-closed rule
+// as email.debug_mode. Static credentials stay valid for the local setup
+// without a public domain.
+func validateTURN(servers []TURNServer, publicDomain string) error {
 	for idx, server := range servers {
 		if len(server.URLs) == 0 {
 			return fmt.Errorf("%w: ice.turn[%d]", ErrInvalidTURNConfig, idx)
@@ -976,6 +997,12 @@ func validateTURN(servers []TURNServer) error {
 			if strings.TrimSpace(rawURL) == "" {
 				return fmt.Errorf("%w: ice.turn[%d] has an empty url", ErrInvalidTURNConfig, idx)
 			}
+		}
+
+		if publicDomain != "" && strings.TrimSpace(server.Secret) == "" &&
+			(strings.TrimSpace(server.Username) != "" || strings.TrimSpace(server.Credential) != "") {
+
+			return fmt.Errorf("%w: ice.turn[%d]", ErrStaticTurnWithPublicDomain, idx)
 		}
 	}
 

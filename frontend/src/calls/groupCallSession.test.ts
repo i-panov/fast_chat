@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import en from "../locales/en.json";
+import ru from "../locales/ru.json";
 import { callErrorKey } from "./callUi.ts";
 import { errorCode } from "./groupCallSession.ts";
 
@@ -19,6 +21,19 @@ describe("errorCode", () => {
 		expect(errorCode({ code: "busy-callee" })).toBe("busy");
 	});
 
+	it("maps CSP SecurityError to csp", () => {
+		const err = new DOMException(
+			"Blocked by Content Security Policy",
+			"SecurityError",
+		);
+		expect(errorCode(err)).toBe("csp");
+	});
+
+	it("does not map a non-CSP SecurityError to csp", () => {
+		const err = new DOMException("The operation is insecure.", "SecurityError");
+		expect(errorCode(err)).toBe("failed");
+	});
+
 	it("maps every named suffix to a specific error message", () => {
 		const errors = [
 			{ code: "group-call-full" },
@@ -31,12 +46,16 @@ describe("errorCode", () => {
 			{ code: "busy-callee" },
 			new Error("e2eeUnsupported"),
 			new Error("noKeys"),
+			new DOMException("Blocked by Content Security Policy", "SecurityError"),
 		];
 
 		for (const error of errors) {
 			const suffix = errorCode(error);
 			expect(suffix).not.toBe("failed");
-			expect(callErrorKey(suffix)).not.toBe("call.error.failed");
+			const key = callErrorKey(suffix);
+			expect(key).not.toBe("call.error.failed");
+			expect(key in en, `${key} missing in en.json`).toBe(true);
+			expect(key in ru, `${key} missing in ru.json`).toBe(true);
 		}
 	});
 });

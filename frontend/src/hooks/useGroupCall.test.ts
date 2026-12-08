@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { DisconnectReason } from "livekit-client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { GroupCallMediaState } from "../calls/groupCallManager.ts";
 import type { GroupCall } from "../types/api.ts";
@@ -57,6 +58,11 @@ vi.mock("../calls/groupCallKeys.ts", async (importOriginal) => {
 	};
 });
 
+const mockRoomState = vi.hoisted(() => ({
+	phase: "connected",
+	disconnectReason: undefined as DisconnectReason | undefined,
+}));
+
 const connect = vi.fn(
 	(): Promise<GroupCallMediaState> =>
 		Promise.resolve({
@@ -84,8 +90,8 @@ vi.mock("../calls/groupCallManager.ts", () => ({
 		setMicrophoneEnabled = setMicrophoneEnabled;
 		setCameraEnabled = setCameraEnabled;
 		participants = () => [];
-		getPhase = () => "connected";
-		getDisconnectReason = () => undefined;
+		getPhase = () => mockRoomState.phase;
+		getDisconnectReason = () => mockRoomState.disconnectReason;
 		getActiveSpeakerIds = () => [];
 		getVideoCap = () => 9;
 		getVideoParticipantIds = () => currentVideoParticipantIds;
@@ -138,6 +144,8 @@ function options(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
 	vi.clearAllMocks();
 	managerListeners.clear();
+	mockRoomState.phase = "connected";
+	mockRoomState.disconnectReason = undefined;
 	currentVideoParticipantIds = [];
 	getMyKeyPair.mockResolvedValue({
 		publicKey: "cHVi",
@@ -375,6 +383,81 @@ describe("useGroupCall rekey", () => {
 		expect(setKey).toHaveBeenCalledWith(2, new Uint8Array([7]));
 		expect(disconnect).not.toHaveBeenCalled();
 		expect(result.current.phase).toBe("active");
+	});
+});
+
+describe("useGroupCall disconnect cleanup", () => {
+	it("ignores group_call_updated after the call ended", async () => {
+		const { result } = renderHook(() => useGroupCall(options()));
+
+		await act(async () => {
+			await result.current.join();
+		});
+		await waitFor(() => expect(result.current.phase).toBe("active"));
+		expect(result.current.call?.id).toBe("call-1");
+		joinGroupCall.mockClear();
+		putGroupCallKey.mockClear();
+
+		mockRoomState.phase = "disconnected";
+		mockRoomState.disconnectReason = DisconnectReason.SERVER_SHUTDOWN;
+		act(() => {
+			for (const listener of managerListeners) listener();
+		});
+
+		await waitFor(() => expect(result.current.phase).toBe("ended"));
+		expect(result.current.call).toBeNull();
+
+		await act(async () => {
+			await result.current.handleCallUpdate(
+				call({ participantCount: 5 }),
+				"group_call_updated",
+			);
+		});
+
+		expect(result.current.phase).toBe("ended");
+		expect(result.current.call).toBeNull();
+		expect(joinGroupCall).not.toHaveBeenCalled();
+		expect(putGroupCallKey).not.toHaveBeenCalled();
+		expect(disconnect).toHaveBeenCalledTimes(1);
+
+		setKey.mockClear();
+		await act(async () => {
+			await result.current.handleKeyEvent({
+				callId: "call-1",
+				version: 4,
+				envelopes: [],
+			});
+		});
+		expect(setKey).not.toHaveBeenCalled();
+	});
+
+	it("clears the call when another device takes over the identity", async () => {
+		const { result } = renderHook(() => useGroupCall(options()));
+
+		await act(async () => {
+			await result.current.join();
+		});
+		await waitFor(() => expect(result.current.phase).toBe("active"));
+
+		mockRoomState.phase = "disconnected";
+		mockRoomState.disconnectReason = DisconnectReason.DUPLICATE_IDENTITY;
+		act(() => {
+			for (const listener of managerListeners) listener();
+		});
+
+		await waitFor(() => expect(result.current.phase).toBe("moved"));
+		expect(result.current.call).toBeNull();
+
+		await act(async () => {
+			await result.current.handleCallUpdate(
+				call({ participantCount: 5 }),
+				"group_call_updated",
+			);
+		});
+
+		expect(result.current.phase).toBe("moved");
+		expect(result.current.call).toBeNull();
+		expect(disconnect).toHaveBeenCalledTimes(1);
 	});
 });
 

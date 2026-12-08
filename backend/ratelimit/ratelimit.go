@@ -285,6 +285,13 @@ func (rl *RateLimiter) Close() {
 	})
 }
 
+// Closed reports when the limiter is shut down: the returned channel is
+// closed by Close. The channel is read-only and safe to observe from any
+// goroutine; receiving from it never disturbs the limiter.
+func (rl *RateLimiter) Closed() <-chan struct{} {
+	return rl.closeCh
+}
+
 func (rl *RateLimiter) atCapacity() bool {
 	return rl.maxEntries > 0 && len(rl.entries) >= rl.maxEntries
 }

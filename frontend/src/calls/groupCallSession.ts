@@ -11,6 +11,8 @@ import {
 
 // errorCode maps a failed join or key publication to the translation suffix
 // the banner renders.
+const CSP_MESSAGE_PATTERN = /content security policy/i;
+
 export function errorCode(error: unknown): string {
 	if (typeof error === "object" && error !== null && "code" in error) {
 		const code = (error as { code?: unknown }).code;
@@ -31,6 +33,15 @@ export function errorCode(error: unknown): string {
 		if (error.message === "e2eeUnsupported") return "e2eeUnsupported";
 		if (error.message === "noKeys") return "noKeys";
 	}
+
+	if (
+		error instanceof DOMException &&
+		error.name === "SecurityError" &&
+		CSP_MESSAGE_PATTERN.test(error.message)
+	)
+		return "csp";
+	if (error instanceof Error && CSP_MESSAGE_PATTERN.test(error.message))
+		return "csp";
 
 	return "failed";
 }

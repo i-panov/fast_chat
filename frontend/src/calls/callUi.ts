@@ -68,6 +68,7 @@ const GROUP_ERROR_CODES = new Set([
 	"botMember",
 	"e2eeUnsupported",
 	"livekitDown",
+	"csp",
 	"keyUnavailable",
 	"noKeys",
 	"ended",

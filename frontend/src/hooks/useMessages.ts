@@ -140,50 +140,67 @@ export function useMessages({
 			const key = await getMyKeyPair();
 			const out: MessageWithStatus[] = [];
 
-			for (const sm of stored ?? []) {
-				// The effect may be superseded by a lock/account change while
-				// the previous loop is still decrypting.
-				if (!alive) return;
-				if (sm.status === "deleted") continue;
-				// The live query still holds the previous chat's array until the
-				// new IDB read lands: never render one chat's decrypted text
-				// under another chat's header.
-				if (chatId !== null && sm.chatId !== chatId) continue;
+			// Decrypts run in parallel chunks so a large history does not stall
+			// the main thread message-by-message. Promise.all preserves the
+			// chunk order and chunks are appended in sequence, so `out` keeps
+			// the stored order the UI depends on. The stale-revision eviction
+			// below stays a serial pass per chunk, in original order: mutating
+			// the shared revision sets from concurrent tasks would race.
+			const CHUNK = 20;
+			const items = stored ?? [];
+			for (let i = 0; i < items.length && alive; i += CHUNK) {
+				const chunk = await Promise.all(
+					items.slice(i, i + CHUNK).map(async (sm) => {
+						if (sm.status === "deleted") return null;
+						// The live query still holds the previous chat's array until the
+						// new IDB read lands: never render one chat's decrypted text
+						// under another chat's header.
+						if (chatId !== null && sm.chatId !== chatId) return null;
 
-				const cacheKey = `${sm.id}:${sm._updatedAt}:${sm.status}`;
-				const cached = decryptCacheRef.current.get(cacheKey);
-				if (cached !== undefined && !cached.undecryptable) {
-					out.push(cached);
-					continue;
-				}
-
-				const decrypted =
-					userId !== undefined ? await decryptMessage(sm, userId, key) : sm;
-				const client = toClientMessage({ ...sm, ...decrypted });
-				decryptCacheRef.current.set(cacheKey, client);
-				// Drop stale revisions of the same message so old plaintext
-				// does not linger in memory until the generic eviction.
-				let revs = decryptRevisionsRef.current.get(sm.id);
-				if (revs === undefined) {
-					// Bound the index itself: worst case a stale revision
-					// waits for the generic size eviction, as before.
-					if (decryptRevisionsRef.current.size > DECRYPT_CACHE_MAX * 2) {
-						decryptRevisionsRef.current.clear();
-					}
-					revs = new Set();
-					decryptRevisionsRef.current.set(sm.id, revs);
-				} else {
-					for (const k of revs) {
-						if (k !== cacheKey) {
-							decryptCacheRef.current.delete(k);
-							revs.delete(k);
+						const cacheKey = `${sm.id}:${sm._updatedAt}:${sm.status}`;
+						const cached = decryptCacheRef.current.get(cacheKey);
+						if (cached !== undefined && !cached.undecryptable) {
+							return { cacheKey, id: sm.id, fresh: false, client: cached };
 						}
+
+						const decrypted =
+							userId !== undefined ? await decryptMessage(sm, userId, key) : sm;
+						const client = toClientMessage({ ...sm, ...decrypted });
+						decryptCacheRef.current.set(cacheKey, client);
+						return { cacheKey, id: sm.id, fresh: true, client };
+					}),
+				);
+				for (const entry of chunk) {
+					if (entry === null) continue;
+					if (entry.fresh) {
+						// Drop stale revisions of the same message so old plaintext
+						// does not linger in memory until the generic eviction.
+						let revs = decryptRevisionsRef.current.get(entry.id);
+						if (revs === undefined) {
+							// Bound the index itself: worst case a stale revision
+							// waits for the generic size eviction, as before.
+							if (decryptRevisionsRef.current.size > DECRYPT_CACHE_MAX * 2) {
+								decryptRevisionsRef.current.clear();
+							}
+							revs = new Set();
+							decryptRevisionsRef.current.set(entry.id, revs);
+						} else {
+							for (const k of revs) {
+								if (k !== entry.cacheKey) {
+									decryptCacheRef.current.delete(k);
+									revs.delete(k);
+								}
+							}
+						}
+						revs.add(entry.cacheKey);
+						evictDecryptCache(decryptCacheRef.current);
 					}
+					out.push(entry.client);
 				}
-				revs.add(cacheKey);
-				evictDecryptCache(decryptCacheRef.current);
-				out.push(client);
 			}
+			// The effect may have been superseded by a lock/account change
+			// while a chunk was still decrypting.
+			if (!alive) return;
 
 			lastVisibleRef.current = { key: signature, value: out };
 			if (alive) setVisible(out);

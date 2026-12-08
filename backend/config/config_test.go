@@ -804,6 +804,231 @@ federation:
 	}
 }
 
+// A public domain marks a production deployment: a CORS wildcard lets any
+// site read the public endpoints, so it must fail closed like debug_mode.
+
+// A public domain marks a production deployment: a CORS wildcard lets any
+// site read the public endpoints, so it must fail closed like debug_mode.
+func TestLoadRejectsUnsafeCorsWildcardOnAPublicDomain(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		want bool
+	}{
+		{
+			name: "wildcard with a public domain",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+  public_domain: chat.example.com
+database:
+  path: /tmp/test.db
+cors:
+  origin: '*'
+`,
+			want: true,
+		},
+		{
+			name: "wildcard without a public domain",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+cors:
+  origin: '*'
+`,
+			want: false,
+		},
+		{
+			name: "exact origin with a public domain",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+  public_domain: chat.example.com
+database:
+  path: /tmp/test.db
+cors:
+  origin: https://chat.example.com
+`,
+			want: false,
+		},
+		{
+			name: "padded wildcard with a public domain",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+  public_domain: chat.example.com
+database:
+  path: /tmp/test.db
+cors:
+  origin: '* '
+`,
+			want: true,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			clearConfigEnv(t)
+			_, err := Load(writeTestConfig(t, c.yaml))
+			if c.want && !errors.Is(err, ErrUnsafeCorsWildcard) {
+				t.Fatalf("error = %v, want ErrUnsafeCorsWildcard", err)
+			}
+			if c.want && errors.Is(err, ErrInvalidCORSOrigin) {
+				t.Fatalf("error = %v, must be ErrUnsafeCorsWildcard, not ErrInvalidCORSOrigin", err)
+			}
+			if !c.want && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+// A public domain marks a production deployment: static TURN credentials
+// never expire and reach every authorized client, so they must fail closed
+// unless the TURN REST API secret is configured.
+
+// A public domain marks a production deployment: static TURN credentials
+// never expire and reach every authorized client, so they must fail closed
+// unless the TURN REST API secret is configured.
+func TestLoadRejectsStaticTurnOnAPublicDomain(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		want bool
+		env  string
+	}{
+		{
+			name: "static credentials with a public domain",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+  public_domain: chat.example.com
+database:
+  path: /tmp/test.db
+ice:
+  turn:
+    - urls:
+        - "turn:turn.example.com:3480?transport=udp"
+      username: "fastchat"
+      credential: "static-secret"
+`,
+			want: true,
+		},
+		{
+			name: "REST secret with a public domain",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+  public_domain: chat.example.com
+database:
+  path: /tmp/test.db
+ice:
+  turn:
+    - urls:
+        - "turn:turn.example.com:3480?transport=udp"
+      secret: "rest-secret"
+`,
+			want: false,
+		},
+		{
+			name: "static credentials without a public domain",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+ice:
+  turn:
+    - urls:
+        - "turn:turn.example.com:3480?transport=udp"
+      username: "fastchat"
+      credential: "static-secret"
+`,
+			want: false,
+		},
+		{
+			name: "whitespace REST secret with static credentials and a public domain",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+  public_domain: chat.example.com
+database:
+  path: /tmp/test.db
+ice:
+  turn:
+    - urls:
+        - "turn:turn.example.com:3480?transport=udp"
+      secret: "   "
+      username: "fastchat"
+      credential: "static-secret"
+`,
+			want: true,
+		},
+		{
+			name: "username-only credentials with a public domain",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+  public_domain: chat.example.com
+database:
+  path: /tmp/test.db
+ice:
+  turn:
+    - urls:
+        - "turn:turn.example.com:3480?transport=udp"
+      username: "fastchat"
+`,
+			want: true,
+		},
+		{
+			name: "static credentials with a public domain but env REST secret",
+			yaml: `
+server:
+  host: localhost
+  port: 8080
+  public_domain: chat.example.com
+database:
+  path: /tmp/test.db
+ice:
+  turn:
+    - urls:
+        - "turn:turn.example.com:3480?transport=udp"
+      username: "fastchat"
+      credential: "static-secret"
+`,
+			want: false,
+			env:  "env-rest-secret",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			clearConfigEnv(t)
+			if c.env != "" {
+				t.Setenv("FASTCHAT_TURN_SECRET", c.env)
+			}
+			_, err := Load(writeTestConfig(t, c.yaml))
+			if c.want && !errors.Is(err, ErrStaticTurnWithPublicDomain) {
+				t.Fatalf("error = %v, want ErrStaticTurnWithPublicDomain", err)
+			}
+			if !c.want && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
 func writeSecretFile(t *testing.T, content string) string {
 	t.Helper()
 

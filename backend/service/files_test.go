@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -362,4 +364,146 @@ func countFiles(t *testing.T, s *Service, hash string) int {
 	}
 
 	return int(n)
+}
+
+// A dedup-hit that would create a new record for the caller must respect
+// the quota too: the record counts toward the caller's unattached bytes
+// just like a fresh upload.
+func TestDedupHitRespectsQuota(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+
+	// Somebody else's bytes for the same content, still on disk.
+	existing, err := s.store.SaveFile(ctx, "shared-hash", "image/png", 10, "shared.png", "20060102/shared", "bob:local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeBlob(t, s, existing.StoragePath)
+
+	// Alice's quota is already exhausted by her own unattached upload.
+	if _, err := s.store.SaveFile(ctx, "prefill-hash", "video/mp4", maxUnattachedFileBytes, "prefill.mp4", "20060102/prefill", "alice:local"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, deduped, err := s.DedupFileByHash(ctx, &FileUpload{
+		Hash:         "shared-hash",
+		MimeType:     "image/png",
+		Size:         10,
+		OriginalName: "copy.png",
+		Uploader:     "alice:local",
+	})
+	if !errors.Is(err, ErrUploadQuotaExceeded) {
+		t.Fatalf("dedup-hit over the cap = %v (deduped=%v), want ErrUploadQuotaExceeded", err, deduped)
+	}
+	if deduped {
+		t.Fatal("a quota-rejected dedup-hit must not report deduped")
+	}
+	if count := countFiles(t, s, "shared-hash"); count != 1 {
+		t.Fatalf("quota rejection must not create a new record, got %d", count)
+	}
+}
+
+// Two uploads racing past a nearly-exhausted quota must not both succeed:
+// each fits on its own, together they exceed the cap, so exactly one must
+// get ErrUploadQuotaExceeded. Mirrors the production path (quota fast-path,
+// dedup-miss, direct store insert); the fix moves the final insert under
+// fileMu via CreateUploadedFile.
+func TestParallelUploadsRespectQuota(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	uploader := "alice:local"
+
+	// Single-pool SQLite: ":memory:" is private per connection, so
+	// concurrent goroutines would otherwise see different (empty) databases.
+	sqlDB, err := s.store.DB().DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+
+	const prefillSize = int64(400 << 20)
+	const uploadSize = int64(100 << 20)
+
+	if _, err := s.store.SaveFile(ctx, "prefill-hash", "video/mp4", prefillSize, "prefill.mp4", "20060102/prefill", uploader); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sanity: each upload fits into the remaining quota on its own.
+	if err := s.EnsureUploadQuota(ctx, uploader, uploadSize); err != nil {
+		t.Fatalf("a single upload must fit the remaining quota: %v", err)
+	}
+
+	type outcome struct {
+		file *model.File
+		err  error
+	}
+	results := make([]outcome, 2)
+	checked := make(chan struct{}, 2)
+	release := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			hash := fmt.Sprintf("parallel-hash-%d", i)
+			name := fmt.Sprintf("parallel-%d.mp4", i)
+			path := fmt.Sprintf("20060102/parallel-%d", i)
+
+			// Fast-path quota check, like the transport does before staging.
+			if err := s.EnsureUploadQuota(ctx, uploader, uploadSize); err != nil {
+				results[i].err = err
+				checked <- struct{}{}
+				return
+			}
+			checked <- struct{}{}
+			// Wait until both uploads passed the fast-path check: without
+			// an in-mutex recheck both proceed to insert.
+			<-release
+
+			check, deduped, err := s.DedupFileByHash(ctx, &FileUpload{
+				Hash:         hash,
+				MimeType:     "video/mp4",
+				Size:         uploadSize,
+				OriginalName: name,
+				Uploader:     uploader,
+			})
+			if err != nil {
+				results[i].err = err
+				return
+			}
+			if deduped {
+				results[i].file = check.File
+				return
+			}
+			// Final insert, like the transport does after staging: it must
+			// recheck the quota under fileMu.
+			saved, err := s.CreateUploadedFile(ctx, hash, "video/mp4", uploadSize, name, path, uploader, false)
+			if err != nil {
+				results[i].err = err
+				return
+			}
+			results[i].file = saved
+		}(i)
+	}
+
+	for range 2 {
+		<-checked
+	}
+	close(release)
+	wg.Wait()
+
+	var successes, quotaErrs int
+	for _, r := range results {
+		switch {
+		case r.err == nil:
+			successes++
+		case errors.Is(r.err, ErrUploadQuotaExceeded):
+			quotaErrs++
+		default:
+			t.Fatalf("unexpected upload error: %v", r.err)
+		}
+	}
+	if successes != 1 || quotaErrs != 1 {
+		t.Fatalf("expected exactly one success and one quota error, got %d successes and %d quota errors", successes, quotaErrs)
+	}
 }

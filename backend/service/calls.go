@@ -56,7 +56,11 @@ func (s *Service) SetCallManager(manager *calls.Manager) {
 	// participants: it must not end a call itself, or the participants would
 	// receive two reports about the same ending.
 	manager.SetOnEnded(func(call calls.Call, reason string) {
-		s.notifyEnded(&call, reason)
+		// The registry callback carries no request context: a timeout, the
+		// sweep and the shutdown end calls without one. queueFederation
+		// detaches the outbox insert with WithoutCancel anyway, so
+		// Background stays durable here.
+		s.notifyEnded(context.Background(), &call, reason)
 	})
 }
 
@@ -363,22 +367,22 @@ func (s *Service) participantCall(callID, userID string) (*calls.Call, error) {
 }
 
 // notifyEnded tells both sides that the call is over. When one side lives on
-// another server, the report is also forwarded there best-effort: a call that
-// ends by timeout or ActiveTTL has no client hangup to forward, so without
-// this the proxy side would ring until its own expiry.
-func (s *Service) notifyEnded(call *calls.Call, reason string) {
+// another server, the report is also forwarded there via the durable outbox:
+// a call that ends by timeout or ActiveTTL has no client hangup to forward,
+// so without this the proxy side would ring until its own expiry.
+func (s *Service) notifyEnded(ctx context.Context, call *calls.Call, reason string) {
 	data := map[string]any{callIDKey: call.ID, keyChatID: call.ChatID, keyReason: reason}
 
 	s.sendEvent(call.CallerID, sse.Event{Event: eventCallEnded, Data: data})
 	s.sendEvent(call.CalleeID, sse.Event{Event: eventCallEnded, Data: data})
 
-	s.forwardEndedToRemote(call, reason)
+	s.forwardEndedToRemote(ctx, call, reason)
 }
 
 // forwardEndedToRemote reports a locally ended call to the remote side, if
-// any. Failures only warn: the local events above are already delivered, and
-// the proxy expires the shadow on its own.
-func (s *Service) forwardEndedToRemote(call *calls.Call, reason string) {
+// any, through the durable federation outbox: the report survives a restart
+// and never holds the handler on the peer.
+func (s *Service) forwardEndedToRemote(ctx context.Context, call *calls.Call, reason string) {
 	if s == nil || s.cfg == nil || s.fed == nil {
 		return
 	}
@@ -401,19 +405,13 @@ func (s *Service) forwardEndedToRemote(call *calls.Call, reason string) {
 		// path, and huma rejects unknown properties.
 		body := map[string]any{keyReason: reason}
 
-		// The report is best-effort and must not hold shutdown or a request
-		// for the peer's full timeout: the proxy expires its shadow anyway.
-		ctx, cancel := context.WithTimeout(context.Background(), federationCallReportTimeout)
-		_, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, "/api/federated/calls/"+call.ID+"/ended"), body)
-		cancel()
-		if err != nil {
-			log().Warn("federated ended report failed", "callID", call.ID, "err", err)
-		}
+		// Durable delivery: the outbox insert survives a restart (the proxy
+		// side must not ring until its own expiry), and queueFederation
+		// detaches with WithoutCancel, so the handler never waits on the
+		// peer.
+		s.queueFederation(ctx, remote, http.MethodPost, "/api/federated/calls/"+call.ID+"/ended", body)
 	}
 }
-
-// federationCallReportTimeout bounds a best-effort call report to a peer.
-const federationCallReportTimeout = 3 * time.Second
 
 // domainOfUserID returns the server part of a user identifier ("nick:domain").
 func domainOfUserID(userID string) string {

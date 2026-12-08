@@ -87,8 +87,6 @@ export function useGroupCall({
 	// same next version (409).
 	const rekeyChainRef = useRef<Promise<void>>(Promise.resolve());
 	const joinRef = useRef<() => Promise<void>>(async () => {});
-	const rejoinAttemptsRef = useRef(0);
-	const rejoinScheduledRef = useRef(false);
 	const memberIdsRef = useRef(memberIds);
 	useEffect(() => {
 		memberIdsRef.current = memberIds;
@@ -104,32 +102,6 @@ export function useGroupCall({
 		phaseRef.current = phase;
 	}, [phase]);
 
-	const attachManager = useCallback((manager: GroupCallManager) => {
-		managerRef.current = manager;
-		unsubscribeRef.current = manager.onChange(() => {
-			setParticipants(manager.participants());
-			setMicEnabled(manager.isMicrophoneEnabled());
-			setCameraEnabled(manager.isCameraEnabled());
-			setEncrypted(manager.isE2EEEnabled());
-			setAudioOnly(manager.isAudioOnly());
-			setActiveSpeakerIds(manager.getActiveSpeakerIds());
-			setVideoCap(manager.getVideoCap());
-			setVideoParticipantIds(manager.getVideoParticipantIds());
-			setCanSwitchCamera(manager.getCanSwitchCamera());
-			setFacingMode(manager.getFacingMode());
-
-			if (manager.getPhase() !== "disconnected") return;
-			if (
-				manager.getDisconnectReason() === DisconnectReason.DUPLICATE_IDENTITY
-			) {
-				setPhase("moved");
-				setCall(null);
-				return;
-			}
-			setPhase("ended");
-		});
-	}, []);
-
 	const detachManager = useCallback(async () => {
 		unsubscribeRef.current?.();
 		unsubscribeRef.current = null;
@@ -137,6 +109,46 @@ export function useGroupCall({
 		managerRef.current = null;
 		if (manager !== null) await manager.disconnect();
 	}, []);
+
+	const attachManager = useCallback(
+		(manager: GroupCallManager) => {
+			managerRef.current = manager;
+			unsubscribeRef.current = manager.onChange(() => {
+				setParticipants(manager.participants());
+				setMicEnabled(manager.isMicrophoneEnabled());
+				setCameraEnabled(manager.isCameraEnabled());
+				setEncrypted(manager.isE2EEEnabled());
+				setAudioOnly(manager.isAudioOnly());
+				setActiveSpeakerIds(manager.getActiveSpeakerIds());
+				setVideoCap(manager.getVideoCap());
+				setVideoParticipantIds(manager.getVideoParticipantIds());
+				setCanSwitchCamera(manager.getCanSwitchCamera());
+				setFacingMode(manager.getFacingMode());
+
+				if (manager.getPhase() !== "disconnected") return;
+				if (
+					manager.getDisconnectReason() === DisconnectReason.DUPLICATE_IDENTITY
+				) {
+					callRef.current = null;
+					pendingKeyRef.current = null;
+					joiningCallIdRef.current = null;
+					void detachManager();
+					setParticipants([]);
+					setPhase("moved");
+					setCall(null);
+					return;
+				}
+				callRef.current = null;
+				pendingKeyRef.current = null;
+				joiningCallIdRef.current = null;
+				void detachManager();
+				setParticipants([]);
+				setCall(null);
+				setPhase("ended");
+			});
+		},
+		[detachManager],
+	);
 
 	useEffect(() => {
 		return () => {
@@ -313,7 +325,6 @@ export function useGroupCall({
 				pendingKeyRef.current = null;
 			}
 
-			rejoinAttemptsRef.current = 0;
 			callRef.current = joined.call;
 			joiningCallIdRef.current = null;
 			setCall(joined.call);
@@ -361,7 +372,6 @@ export function useGroupCall({
 		joiningCallIdRef.current = null;
 		callRef.current = null;
 		pendingKeyRef.current = null;
-		rejoinScheduledRef.current = false;
 		await detachManager();
 		setParticipants([]);
 		setCall(null);

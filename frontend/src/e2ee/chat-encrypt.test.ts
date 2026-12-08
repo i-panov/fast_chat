@@ -1,3 +1,4 @@
+import sodium from "libsodium-wrappers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { setActiveAccountKey } from "../db/init.ts";
@@ -5,6 +6,7 @@ import type { Message } from "../types/api.ts";
 import { encodeServerBackup, encryptBackupData } from "./backup.ts";
 import { type EncryptResult, encryptForChat } from "./chat-encrypt.ts";
 import {
+	decodeBase64,
 	generateIdentityKeyPair,
 	generateKeyPair,
 	type KeyPair,
@@ -168,6 +170,87 @@ describe("encryptForChat → decryptMessage roundtrip (v2 content format)", () =
 
 		expect(out.text).toBe("hello v2");
 		expect(out.location).toEqual({ lat: 10, lng: 20 });
+		expect(out.fileKeys).toEqual(fileKeys);
+	});
+
+	it("never exposes file keys outside the ciphertext", async () => {
+		// M2: fileKeys must travel ONLY inside the encrypted envelope. If
+		// key material ever appears next to fileHashes in a server-visible
+		// field, the server (or anyone with DB access) can decrypt the files.
+		const fileKey = await generateFileKey();
+		const fileKeys = { "hash-1": fileKey };
+
+		const encrypted = await encryptForChat(
+			"token",
+			"chat-v2",
+			{ text: "secret with file" },
+			fileKeys,
+			undefined,
+			{ messageId: "m-v2-noleak", fromId: "alice:test" },
+		);
+		if (encrypted === null) throw new Error("encryptForChat returned null");
+
+		// Serialize EXACTLY as the message goes on the wire: sendMessage
+		// posts { id, text, fileHashes, encrypted, encryptedPayload } where
+		// text carries the ciphertext and encryptedPayload the JSON envelope.
+		// Anchors: wire shape = api.ts SendMessageParams/sendMessage, posted
+		// by sync/outboxProcessor.ts, enqueued by hooks/useMessageSender.ts.
+		const payload = JSON.stringify({
+			v: encrypted.version,
+			nonce: encrypted.nonce,
+			senderKey: encrypted.senderKey,
+			identityKey: encrypted.identityKey,
+			identitySig: encrypted.identitySig,
+			identityChain: encrypted.identityChain,
+			envelopes: encrypted.envelopes,
+		});
+		const wireBody = JSON.stringify({
+			id: "m-v2-noleak",
+			text: encrypted.ciphertext,
+			fileHashes: Object.keys(fileKeys),
+			encrypted: true,
+			encryptedPayload: payload,
+		});
+
+		// Cut the ciphertext out: everything left is server-visible.
+		expect(wireBody).toContain(encrypted.ciphertext);
+		const outside = wireBody.split(encrypted.ciphertext).join("");
+
+		// Sanity: open fields really travel outside (the test is not
+		// vacuous — the inspected body does carry server-visible data).
+		expect(outside).toContain("hash-1");
+
+		// Every reasonable encoding of the key material must be absent
+		// outside the ciphertext: stored form, all base64 variants, hex.
+		const variants = [
+			sodium.base64_variants.ORIGINAL,
+			sodium.base64_variants.ORIGINAL_NO_PADDING,
+			sodium.base64_variants.URLSAFE,
+			sodium.base64_variants.URLSAFE_NO_PADDING,
+		];
+		const candidates: string[] = [];
+		for (const fk of Object.values(fileKeys)) {
+			candidates.push(fk.key, fk.nonce);
+			for (const field of [fk.key, fk.nonce]) {
+				const raw = decodeBase64(field);
+				for (const variant of variants) {
+					candidates.push(sodium.to_base64(raw, variant));
+				}
+				const hex = sodium.to_hex(raw);
+				candidates.push(hex, hex.toUpperCase());
+			}
+		}
+		for (const candidate of new Set(candidates)) {
+			expect(outside).not.toContain(candidate);
+		}
+
+		// The keys must still round-trip to the recipient (the pin does not
+		// break decryption).
+		const out = await decryptMessage(
+			toMessage("m-v2-noleak", encrypted),
+			"bob:test",
+			keyStore.bob,
+		);
 		expect(out.fileKeys).toEqual(fileKeys);
 	});
 

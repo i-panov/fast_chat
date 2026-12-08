@@ -17,6 +17,8 @@ Chi принимает запрос; первым делом срабатыва�
 лимитируются по IP, `/api/bot-api/*` — по SHA-256 хешу токена бота. Не
 подошедшие маршруты проходят дальше без изменений.[^1]
 
+Email codes are in-memory by design and do not survive restart — resend is the recovery path.
+
 ## 2. Huma и порядок middleware
 
 Дальше запрос попадает в Huma, где подключены три middleware: проверка

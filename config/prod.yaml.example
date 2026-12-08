@@ -108,8 +108,10 @@ ice:
         - urls:
               - "turn:turn.example.com:3480?transport=udp"
           secret: "<TURN_SECRET>"
-        # Static credentials work too, but they reach every authorized
-        # client and never expire: the server warns about them at startup.
+        # Static credentials are refused at startup when
+        # server.public_domain is set: they reach every authorized
+        # client and never expire. They only work for the local setup
+        # without a public_domain.
         # - urls:
         #       - "turn:turn.example.com:3480?transport=udp"
         #   username: "fastchat"

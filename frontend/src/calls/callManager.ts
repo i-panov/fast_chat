@@ -713,6 +713,7 @@ async function switchLocalCamera(
 	const sender = ctx.peer
 		?.getSenders()
 		.find((candidate) => candidate.track?.kind === "video");
+	const oldTrack = sender?.track ?? null;
 	if (sender !== undefined) {
 		try {
 			await sender.replaceTrack(newTrack);
@@ -721,6 +722,14 @@ async function switchLocalCamera(
 			throw error;
 		}
 		if (!stillActive()) {
+			// The switch outlived its call: a new one may already use
+			// this context, so it stays untouched. The sender is rolled
+			// back best-effort and the fresh capture is dropped.
+			try {
+				await sender.replaceTrack(oldTrack);
+			} catch {
+				// Best-effort: the peer is gone anyway.
+			}
 			newTrack.stop();
 
 			return;
@@ -866,11 +875,14 @@ async function flushPendingCandidates(ctx: CallContext) {
 async function flushOutgoingCandidates(ctx: CallContext, api: CallApi) {
 	if (ctx.callId === undefined) return;
 
+	const generation = ctx.generation;
 	const callId = ctx.callId;
 	const queued = ctx.outgoingCandidates;
 	ctx.outgoingCandidates = [];
 
 	for (const candidate of queued) {
+		// The call may have ended mid-flush: never send stale candidates.
+		if (ctx.generation !== generation) return;
 		try {
 			await api.sendCallIce(api.token, callId, candidate);
 		} catch {

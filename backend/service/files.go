@@ -108,8 +108,20 @@ func (s *Service) removeUploadedFile(relativePath string) {
 
 // EnsureUploadQuota rejects an upload that would push the user's unattached
 // files past maxUnattachedFileBytes. It is checked before the bytes hit the
-// disk, so a rejected upload costs nothing.
+// disk, so a rejected upload costs nothing. It is only a fast-path: the
+// final insert must recheck under fileMu via CreateUploadedFile, or two
+// uploads racing past a nearly-exhausted quota both succeed.
 func (s *Service) EnsureUploadQuota(ctx context.Context, userID string, size int64) error {
+	return s.checkUploadQuota(ctx, userID, size)
+}
+
+// checkUploadQuota reports whether size bytes still fit into the user's
+// remaining unattached-upload quota. Callers that go on to insert a file row
+// must call it while holding s.fileMu: the check and the insert have to be
+// atomic, or two concurrent uploads both pass. The only exception is the
+// EnsureUploadQuota fast-path, which deliberately runs without the lock
+// before any bytes hit the disk.
+func (s *Service) checkUploadQuota(ctx context.Context, userID string, size int64) error {
 	if size <= 0 {
 		return nil
 	}
@@ -124,6 +136,29 @@ func (s *Service) EnsureUploadQuota(ctx context.Context, userID string, size int
 	}
 
 	return nil
+}
+
+// CreateUploadedFile records an upload after rechecking the quota under
+// fileMu, so the check and the store.SaveFileEncrypted insert are atomic:
+// of two uploads that both passed the early EnsureUploadQuota fast-path,
+// the loser gets ErrUploadQuotaExceeded instead of silently exceeding the
+// cap.
+func (s *Service) CreateUploadedFile(
+	ctx context.Context,
+	hash, mimeType string,
+	size int64,
+	originalName, storagePath, uploader string,
+	encrypted bool,
+) (*model.File, error) {
+
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+
+	if err := s.checkUploadQuota(ctx, uploader, size); err != nil {
+		return nil, err
+	}
+
+	return s.store.SaveFileEncrypted(ctx, hash, mimeType, size, originalName, storagePath, uploader, encrypted)
 }
 
 // IsHexString reports whether s consists solely of hexadecimal characters.
@@ -196,6 +231,12 @@ func (s *Service) DedupFileByHash(ctx context.Context, upload *FileUpload) (File
 	}
 
 	if existing, ok := s.store.FindFileByHash(ctx, upload.Hash); ok && s.storedBlobExists(existing.StoragePath) {
+		// The new record counts toward the caller's unattached quota just
+		// like a fresh upload, so recheck under the same fileMu before
+		// inserting — otherwise a dedup-hit bypasses the quota entirely.
+		if err := s.checkUploadQuota(ctx, upload.Uploader, upload.Size); err != nil {
+			return FileUploadCheck{}, false, err
+		}
 		saved, err := s.store.SaveFile(
 			ctx, upload.Hash, upload.MimeType, upload.Size,
 			upload.OriginalName, existing.StoragePath, upload.Uploader,
@@ -205,6 +246,13 @@ func (s *Service) DedupFileByHash(ctx context.Context, upload *FileUpload) (File
 		}
 
 		return FileUploadCheck{File: saved}, true, nil
+	}
+
+	// Miss: the caller is about to stage a brand-new physical file, so the
+	// quota applies here too — without this a dedup-miss bypasses the
+	// check that CreateUploadedFile enforces on insert.
+	if err := s.checkUploadQuota(ctx, upload.Uploader, upload.Size); err != nil {
+		return FileUploadCheck{}, false, err
 	}
 
 	return FileUploadCheck{}, false, nil

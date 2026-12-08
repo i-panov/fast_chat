@@ -916,18 +916,22 @@ func newLimiters(cfg *config.Config) *limiters {
 }
 
 // closeAll stops every limiter's background cleanup. Called once, at shutdown.
-// Nil receivers and nil entries are skipped so tests with partial deps do not
-// panic.
+// Every field of the struct must be listed here: each ratelimit.New spawns a
+// background goroutine, so a missing entry leaks forever.
+// TestCloseAllClosesEveryLimiter fails if the struct gains a *RateLimiter
+// field that the test does not check. Nil receivers and nil entries are
+// skipped so tests with partial deps do not panic.
 func (l *limiters) closeAll() {
 	if l == nil {
 		return
 	}
 
-	limiters := []*ratelimit.RateLimiter{
+	all := []*ratelimit.RateLimiter{
 		l.general, l.sendCode, l.verifyCode, l.register,
 		l.sseAuth, l.botAPI, l.botManage, l.profile, l.groupCall,
+		l.callSignal, l.callSignalIP,
 	}
-	for _, rl := range limiters {
+	for _, rl := range all {
 		if rl != nil {
 			rl.Close()
 		}

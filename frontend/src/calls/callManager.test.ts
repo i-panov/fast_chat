@@ -99,6 +99,66 @@ describe("callManager", () => {
 		});
 	});
 
+	it("does not send queued candidates after hangup", async () => {
+		let answer: (value: { callId: string; state: string }) => void = () => {};
+		let releaseFirstIce: () => void = () => {};
+		const firstIceSent = new Promise<void>((resolve) => {
+			releaseFirstIce = resolve;
+		});
+		let iceCalls = 0;
+		const api = fakeApi({
+			startCall: vi.fn(
+				() =>
+					new Promise<{ callId: string; state: string }>((resolve) => {
+						answer = resolve;
+					}),
+			),
+			sendCallIce: vi.fn(() => {
+				iceCalls += 1;
+				if (iceCalls === 1) {
+					return firstIceSent.then(() => ({ status: "ok" }));
+				}
+
+				return Promise.resolve({ status: "ok" });
+			}),
+		});
+		const manager = createCallManager(api);
+
+		const started = manager.start("chat-1");
+
+		await vi.waitFor(() => {
+			expect(FakePeerConnection.instances.length).toBeGreaterThan(0);
+		});
+
+		// Two candidates are collected while the server request is in
+		// flight: they wait for the identifier of the call.
+		for (const name of ["first", "second"]) {
+			FakePeerConnection.instances[0].onicecandidate?.({
+				candidate: {
+					candidate: name,
+					toJSON: () => ({ candidate: name }),
+				} as unknown as RTCIceCandidate,
+			});
+		}
+
+		answer({ callId: "c-1", state: "ringing" });
+
+		// The flush started sending the first candidate, which is stuck on
+		// the network.
+		await vi.waitFor(() => {
+			expect(api.sendCallIce).toHaveBeenCalledTimes(1);
+		});
+
+		// The user hangs up while the first send is in flight: the second
+		// candidate belongs to a call that is over and must not go out.
+		await manager.hangup("hangup");
+
+		releaseFirstIce();
+		await started;
+
+		expect(api.sendCallIce).toHaveBeenCalledTimes(1);
+	});
+
 	it("waits for the user before taking the call", () => {
 		const api = fakeApi();
 		const manager = createCallManager(api);

@@ -20,6 +20,38 @@ vi.mock("./useAuth.tsx", () => ({
 	}),
 }));
 
+// Simulated crypto cost: every encrypted message pays a small delay per
+// decrypt so the serial-vs-chunked shape of the hook's decrypt loop shows
+// up in wall-clock time. Plaintext keeps the real fast path so the other
+// tests stay fast.
+vi.mock("../e2ee/message.ts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../e2ee/message.ts")>();
+	return {
+		...actual,
+		decryptMessage: vi.fn(
+			async (
+				message: Parameters<typeof actual.decryptMessage>[0],
+				userId: string,
+				key: Parameters<typeof actual.decryptMessage>[2],
+			) => {
+				if (message.encrypted === true) {
+					await new Promise((resolve) => setTimeout(resolve, 5));
+					return {
+						id: message.id,
+						chatId: message.chatId,
+						threadId: message.threadId,
+						fromId: message.fromId,
+						fromNick: message.fromNick,
+						text: `plain ${message.id}`,
+						createdAt: message.createdAt,
+					};
+				}
+				return actual.decryptMessage(message, userId, key);
+			},
+		),
+	};
+});
+
 const { getMessages } = await import("../api.ts");
 const { useMessages } = await import("./useMessages.ts");
 
@@ -198,6 +230,64 @@ describe("useMessages", () => {
 		});
 		off();
 	});
+
+	it("decrypts a large history in order and survives unmount mid-decrypt", async () => {
+		const N = 200;
+		// Distinct timestamps so the repo sort order is exactly insertion
+		// order regardless of the id tiebreak.
+		const many = Array.from({ length: N }, (_, i) =>
+			msg(`enc-${i}`, {
+				encrypted: true,
+				encryptedPayload: "bogus",
+				text: `cipher ${i}`,
+				createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+			}),
+		);
+		await messagesRepo.upsertMany(many);
+		const { result } = renderHook(() =>
+			useMessages({ token: "tok", chatId: "c1" }),
+		);
+
+		await waitFor(
+			() => {
+				expect(result.current.messages.length).toBe(N);
+			},
+			{ timeout: 15000 },
+		);
+		expect(result.current.messages.map((m) => m.id)).toEqual(
+			many.map((m) => m.id),
+		);
+		expect(
+			result.current.messages.every((m) => m.text === `plain ${m.id}`),
+		).toBe(true);
+
+		// A teardown while decrypts are still in flight must not surface as
+		// an unhandled rejection: the effect's trailing .catch() swallows it.
+		// The second hook instance has a cold cache, so it genuinely
+		// re-decrypts the same history.
+		const rejections: unknown[] = [];
+		const onUnhandled = (reason: unknown): void => {
+			rejections.push(reason);
+		};
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			const second = renderHook(() =>
+				useMessages({ token: "tok", chatId: "c1" }),
+			);
+			// Let the second hook get past key setup so real decrypts are
+			// in flight, then tear it down mid-decrypt.
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			});
+			second.unmount();
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 300));
+			});
+		} finally {
+			process.removeListener("unhandledRejection", onUnhandled);
+		}
+		expect(rejections).toEqual([]);
+	}, 30000);
 
 	it("evicts the decrypt cache past the limit", async () => {
 		const many = Array.from({ length: 1005 }, (_, i) =>

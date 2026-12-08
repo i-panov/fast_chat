@@ -430,7 +430,7 @@ func uploadFile(
 
 	if quotaErr := svc.EnsureUploadQuota(ctx, uploader, staged.Size); quotaErr != nil {
 		if errors.Is(quotaErr, service.ErrUploadQuotaExceeded) {
-			return nil, &statusError{ErrorMessage: "storage quota exceeded", code: http.StatusRequestEntityTooLarge}
+			return nil, &statusError{ErrorMessage: msgStorageQuotaExceeded, code: http.StatusRequestEntityTooLarge}
 		}
 		slog.Error("failed to check the upload quota", "err", quotaErr)
 
@@ -446,6 +446,11 @@ func uploadFile(
 		Encrypted:    encrypted,
 	})
 	if err != nil {
+		// A dedup/miss quota rejection is answered with 413, like the
+		// fast-path and the final insert — not a 500.
+		if errors.Is(err, service.ErrUploadQuotaExceeded) {
+			return nil, &statusError{ErrorMessage: msgStorageQuotaExceeded, code: http.StatusRequestEntityTooLarge}
+		}
 		slog.Error("failed to dedup file", "err", err)
 		return nil, &statusError{ErrorMessage: msgSaveFileMetadata, code: http.StatusInternalServerError}
 	}
@@ -467,12 +472,19 @@ func uploadFile(
 		return nil, &statusError{ErrorMessage: "failed to save file", code: http.StatusInternalServerError}
 	}
 
-	saved, err := st.SaveFileEncrypted(ctx, staged.Hash, staged.MimeType, staged.Size, header.Filename, staged.RelativePath, uploader, encrypted)
+	saved, err := svc.CreateUploadedFile(ctx, staged.Hash, staged.MimeType, staged.Size, header.Filename, staged.RelativePath, uploader, encrypted)
 	if err != nil {
 		// The rename already happened, so the deferred TempPath cleanup no
 		// longer applies: remove the renamed file best-effort instead of
 		// leaving an orphan with no DB row.
 		os.Remove(staged.FullPath) //nolint:errcheck,gosec // best-effort: already failing
+		// The early EnsureUploadQuota is only a fast-path: a concurrent
+		// upload may have filled the quota after it passed, and the
+		// in-mutex recheck reports it here.
+		if errors.Is(err, service.ErrUploadQuotaExceeded) {
+			return nil, &statusError{ErrorMessage: msgStorageQuotaExceeded, code: http.StatusRequestEntityTooLarge}
+		}
+		slog.Error("failed to save file metadata", "err", err)
 		return nil, &statusError{ErrorMessage: msgSaveFileMetadata, code: http.StatusInternalServerError}
 	}
 

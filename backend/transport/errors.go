@@ -13,13 +13,14 @@ import (
 )
 
 const (
-	msgFileNotFound      = "file not found"
-	msgInvalidPublicKey  = "invalid public key"
-	msgFailedParseRemote = "failed to parse remote response"
-	msgSessionRequired   = "session required"
-	msgInvalidBackup     = "invalid backup"
-	msgNotGroup          = "not a group"
-	msgInternalError     = "internal error"
+	msgFileNotFound         = "file not found"
+	msgStorageQuotaExceeded = "storage quota exceeded"
+	msgInvalidPublicKey     = "invalid public key"
+	msgFailedParseRemote    = "failed to parse remote response"
+	msgSessionRequired      = "session required"
+	msgInvalidBackup        = "invalid backup"
+	msgNotGroup             = "not a group"
+	msgInternalError        = "internal error"
 )
 
 // statusError implements huma.StatusError using the pre-migration error
@@ -276,7 +277,7 @@ var sentinelErrors = []sentinelErrPair{
 	},
 	{
 		sentinel: service.ErrUploadQuotaExceeded,
-		target:   &statusError{ErrorMessage: "storage quota exceeded", code: http.StatusRequestEntityTooLarge},
+		target:   &statusError{ErrorMessage: msgStorageQuotaExceeded, code: http.StatusRequestEntityTooLarge},
 	},
 
 	// Message domain.

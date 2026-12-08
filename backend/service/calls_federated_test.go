@@ -699,3 +699,65 @@ func TestStartFederatedCallMapsABlockedCalleeToErrUserBlocked(t *testing.T) {
 		t.Fatalf("error = %v, want ErrUserBlocked", err)
 	}
 }
+
+// The ended report must go through the durable outbox, not as an inline
+// HTTP request: the local handler must not wait on the peer, and the report
+// must survive a restart. postRecordingFed (see group_calls_federated_test.go)
+// implements federationEnqueuer, so queueFederation takes the durable Post
+// path with it; a direct Request would land in its requests log instead.
+func TestForwardEndedToRemoteEnqueuesDurably(t *testing.T) {
+	fed := &postRecordingFed{}
+	s, _ := newCallService(t)
+	s.SetFederationClient(fed)
+	ctx := context.Background()
+
+	chatID := createPrivateChat(t, s, "alice:localhost:8080", "bob:remote.test")
+
+	call, err := s.StartCall(ctx, "alice:localhost:8080", chatID, "offer")
+	if err != nil {
+		t.Fatalf("StartCall federated: %v", err)
+	}
+
+	postsBefore, requestsBefore := fed.counts()
+
+	if err := s.HangupCall(ctx, "alice:localhost:8080", call.ID, "whatever"); err != nil {
+		t.Fatalf("HangupCall: %v", err)
+	}
+
+	postsAfter, requestsAfter := fed.counts()
+
+	if got := postsAfter - postsBefore; got != 1 {
+		t.Fatalf("enqueued posts = %d, want 1 durable ended report", got)
+	}
+
+	if requestsAfter != requestsBefore {
+		t.Fatalf("inline requests = %d after hangup, want %d: the ended report must not be sent inline", requestsAfter, requestsBefore)
+	}
+
+	last := fed.lastPost()
+
+	if last.method != http.MethodPost {
+		t.Fatalf("method = %q, want POST", last.method)
+	}
+
+	if last.remoteServer != "remote.test" {
+		t.Fatalf("remoteServer = %q, want the remote domain", last.remoteServer)
+	}
+
+	if want := "/api/federated/calls/" + call.ID + "/ended"; last.path != want {
+		t.Fatalf("path = %q, want %q", last.path, want)
+	}
+
+	payload, ok := last.body.(map[string]any)
+	if !ok {
+		t.Fatalf("body = %#v, want a map", last.body)
+	}
+
+	if payload[keyReason] != calls.ReasonHangup {
+		t.Fatalf("body = %#v, want the normalized hangup reason", payload)
+	}
+
+	if len(payload) != 1 {
+		t.Fatalf("body = %#v, want only the reason: huma rejects unknown properties", payload)
+	}
+}

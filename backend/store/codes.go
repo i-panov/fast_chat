@@ -29,6 +29,10 @@ type SetupToken struct {
 	ExpiresAt time.Time
 }
 
+// CodeStore is intentionally in-memory: verification codes and setup tokens
+// are short-lived, and resending a code is the supported recovery path.
+// A restart invalidates pending codes by design; persist them only if a
+// second instance behind a load balancer ever appears.
 type CodeStore struct {
 	mu          sync.RWMutex
 	codes       map[string]*VerificationCode // email -> code

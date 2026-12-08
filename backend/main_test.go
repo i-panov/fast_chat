@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
@@ -842,5 +843,76 @@ func TestLiveKitConnectSources(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestCloseAllClosesEveryLimiter guards the shutdown path: every
+// ratelimit.New spawns a background cleanup goroutine, so a limiter missing
+// from closeAll leaks forever. The case list must stay in sync with the
+// limiters struct; the type-count guard below fails if a *RateLimiter field
+// is added without extending both closeAll and this test.
+func TestCloseAllClosesEveryLimiter(t *testing.T) {
+	lm := newLimiters(testConfig())
+
+	cases := []struct {
+		name string
+		rl   *ratelimit.RateLimiter
+	}{
+		{"general", lm.general},
+		{"sendCode", lm.sendCode},
+		{"verifyCode", lm.verifyCode},
+		{"register", lm.register},
+		{"sseAuth", lm.sseAuth},
+		{"botAPI", lm.botAPI},
+		{"botManage", lm.botManage},
+		{"profile", lm.profile},
+		{"groupCall", lm.groupCall},
+		{"callSignal", lm.callSignal},
+		{"callSignalIP", lm.callSignalIP},
+	}
+
+	// Guard without magic: count the *RateLimiter fields by type only
+	// (reading types needs no unsafe) and compare with the case list.
+	limiterType := reflect.TypeFor[*ratelimit.RateLimiter]()
+	limiterStruct := reflect.TypeFor[limiters]()
+	want := 0
+	for field := range limiterStruct.Fields() {
+		if field.Type == limiterType {
+			want++
+		}
+	}
+	if want != len(cases) {
+		t.Fatalf("limiters struct has %d *RateLimiter fields, test checks %d: update closeAll and this test", want, len(cases))
+	}
+
+	lm.closeAll()
+	lm.closeAll() // Idempotent: the second call must not panic.
+
+	for _, tc := range cases {
+		if tc.rl == nil {
+			t.Errorf("%s limiter is nil", tc.name)
+			continue
+		}
+		select {
+		case <-tc.rl.Closed():
+			// Closed as expected.
+		default:
+			t.Errorf("%s limiter was not closed by closeAll", tc.name)
+		}
+	}
+
+	var nilLimiters *limiters
+	nilLimiters.closeAll() // A nil receiver must not panic.
+}
+
+func TestCSPIncludesLiveKitSources(t *testing.T) {
+	csp := contentSecurityPolicyForSources("https://livekit.example", "wss://livekit.example")
+	for _, want := range []string{"https://livekit.example", "wss://livekit.example", "worker-src 'self' blob:"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP = %q, want %q", csp, want)
+		}
+	}
+	if got := contentSecurityPolicyForSources("not an origin"); strings.Contains(got, "not an origin") {
+		t.Errorf("invalid source must be dropped, got %q", got)
 	}
 }

@@ -235,6 +235,7 @@
 	"call.error.botMember": "The group has a bot, so group calls are unavailable",
 	"call.error.e2eeUnsupported": "This browser cannot encrypt a group call",
 	"call.error.livekitDown": "The call server is unavailable",
+	"call.error.csp": "The call server is blocked by the browser security policy",
 	"call.error.keyUnavailable": "The call key could not be distributed",
 	"call.error.noKeys": "Encryption keys are locked or missing",
 	"call.error.failed": "Could not join the call",
