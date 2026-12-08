@@ -185,19 +185,15 @@ func (s *Service) JoinFederatedGroupCall(ctx context.Context, peer, userID, chat
 // call view come back from the owner; the view is cached as a replica so the
 // card and the busy check work without another round trip.
 func (s *Service) joinFederatedGroupCall(ctx context.Context, userID string, chat *model.Chat) (GroupCallJoin, error) {
-	if s.fed == nil {
-		return GroupCallJoin{}, ErrGroupCallNotFederated
-	}
-
 	body := map[string]any{
 		keyUserID:     userID,
 		"displayName": s.nickOf(ctx, userID),
 	}
 	path := "/api/federated/groups/" + url.PathEscape(chat.ID) + "/call/join"
 
-	data, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(chat.RemoteServer, path), body)
+	data, _, err := s.doSignedGroupCall(ctx, chat.RemoteServer, http.MethodPost, path, body)
 	if err != nil {
-		return GroupCallJoin{}, mapFederatedGroupCallError(err)
+		return GroupCallJoin{}, mapFederatedGroupCallError(err, false)
 	}
 
 	var join GroupCallJoin
@@ -283,15 +279,11 @@ func (s *Service) cacheFederatedGroupCall(ctx context.Context, chat *model.Chat,
 // yet. Rely on the 30-second federated catch-up and revisit if polling becomes
 // a problem.
 func (s *Service) federatedGroupCallForChat(ctx context.Context, userID string, chat *model.Chat) (GroupCallView, bool, error) {
-	if s.fed == nil {
-		return GroupCallView{}, false, ErrGroupCallNotFederated
-	}
-
 	path := "/api/federated/groups/" + url.PathEscape(chat.ID) + "/call?userId=" + url.QueryEscape(userID)
 
-	data, err := s.fed.Request(ctx, http.MethodGet, s.fed.URL(chat.RemoteServer, path), nil)
+	data, _, err := s.doSignedGroupCall(ctx, chat.RemoteServer, http.MethodGet, path, nil)
 	if err != nil {
-		return GroupCallView{}, false, mapFederatedGroupCallError(err)
+		return GroupCallView{}, false, mapFederatedGroupCallError(err, false)
 	}
 
 	var body struct {
@@ -324,19 +316,16 @@ func (s *Service) federatedGroupCallForChat(ctx context.Context, userID string, 
 // sentinel the local client already understands. An unrecognised answer is
 // reported as "group calls are unavailable" rather than leaking federation
 // internals to the caller. Only key operations may treat an uncoded 404 as a
-// missing key version; see mapFederatedGroupCallKeyError.
-func mapFederatedGroupCallError(err error) error {
-	return mapFederatedGroupCallErrorFor(err, false)
-}
-
-// mapFederatedGroupCallKeyError keeps the legacy proxy semantics of a key
-// read/write: an owner that answers 404 without a code has no published key
-// version. Join and lazy read must not reinterpret a missing chat that way.
-func mapFederatedGroupCallKeyError(err error) error {
-	return mapFederatedGroupCallErrorFor(err, true)
-}
-
-func mapFederatedGroupCallErrorFor(err error, keyOperation bool) error {
+// missing key version: join and lazy read must not reinterpret a missing chat
+// that way.
+//
+// A local ErrGroupCallNotFederated passes through untouched: it is produced
+// by doSignedGroupCall when no federation client is configured, not by the
+// owner, so there is nothing to translate.
+func mapFederatedGroupCallError(err error, keyOperation bool) error {
+	if errors.Is(err, ErrGroupCallNotFederated) {
+		return ErrGroupCallNotFederated
+	}
 	statusErr, ok := errors.AsType[*federation.StatusError](err)
 	if ok {
 		var body struct {
@@ -824,17 +813,14 @@ func (s *Service) ApplyFederatedGroupCallKeyEvent(ctx context.Context, peer, cha
 
 // putFederatedGroupCallKey forwards a local participant's version to the owner.
 func (s *Service) putFederatedGroupCallKey(ctx context.Context, userID string, call *model.GroupCall, version int, envelopes string) error {
-	if s.fed == nil {
-		return ErrGroupCallNotFederated
-	}
 	body := map[string]any{
 		keyUserID:   userID,
 		"version":   version,
 		"envelopes": json.RawMessage(envelopes),
 	}
 	path := "/api/federated/group-calls/" + url.PathEscape(call.ID) + "/key"
-	if _, err := s.fed.Request(ctx, http.MethodPut, s.fed.URL(call.OwnerServer, path), body); err != nil {
-		return mapFederatedGroupCallKeyError(err)
+	if _, _, err := s.doSignedGroupCall(ctx, call.OwnerServer, http.MethodPut, path, body); err != nil {
+		return mapFederatedGroupCallError(err, true)
 	}
 
 	return nil
@@ -843,14 +829,11 @@ func (s *Service) putFederatedGroupCallKey(ctx context.Context, userID string, c
 // getFederatedGroupCallKey reads the latest version from the owner. The owner
 // checks that the user is one of its remote members.
 func (s *Service) getFederatedGroupCallKey(ctx context.Context, userID string, call *model.GroupCall) (*model.GroupCallKey, error) {
-	if s.fed == nil {
-		return nil, ErrGroupCallNotFederated
-	}
 	path := "/api/federated/group-calls/" + url.PathEscape(call.ID) +
 		"/key?userId=" + url.QueryEscape(userID)
-	data, err := s.fed.Request(ctx, http.MethodGet, s.fed.URL(call.OwnerServer, path), nil)
+	data, _, err := s.doSignedGroupCall(ctx, call.OwnerServer, http.MethodGet, path, nil)
 	if err != nil {
-		return nil, mapFederatedGroupCallKeyError(err)
+		return nil, mapFederatedGroupCallError(err, true)
 	}
 	var body struct {
 		Version   int             `json:"version"`

@@ -254,12 +254,7 @@ func (s *Service) joinGroupCall(ctx context.Context, chat *model.Chat, userID, d
 // chat is excluded: rejoining it is idempotent and must still refresh the
 // token. Any other live call blocks the caller.
 func (s *Service) checkGroupCallCallerBusy(ctx context.Context, userID, chatID string) error {
-	if s.calls != nil {
-		if current, ok := s.CurrentCall(ctx, userID); ok && current.State != calls.StateEnded {
-			return calls.ErrBusyCaller
-		}
-	}
-	if s.userInGroupCallExcept(ctx, userID, chatID) {
+	if s.mediaBusy(ctx, userID, chatID) {
 		return calls.ErrBusyCaller
 	}
 

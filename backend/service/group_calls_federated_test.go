@@ -529,53 +529,40 @@ func TestJoinGroupCallMapsFederationErrors(t *testing.T) {
 	}
 }
 
-func TestMapFederatedGroupCallError(t *testing.T) {
+func TestMapFederatedGroupCallErrorUnified(t *testing.T) {
 	cases := []struct {
-		name string
-		err  error
-		want error
+		name         string
+		err          error
+		keyOperation bool
+		want         error
 	}{
-		{"full", &federation.StatusError{Status: http.StatusConflict, Body: `{"code":"group-call-full"}`}, ErrGroupCallFull},
-		{"ended", &federation.StatusError{Status: http.StatusConflict, Body: `{"code":"group-call-ended"}`}, ErrGroupCallEnded},
-		{"not group", &federation.StatusError{Status: http.StatusBadRequest, Body: `{"code":"group-call-not-group"}`}, ErrGroupCallNotGroup},
-		{"unavailable", &federation.StatusError{Status: http.StatusServiceUnavailable, Body: `{"code":"group-call-unavailable"}`}, ErrGroupCallUnavailable},
-		{"bot", &federation.StatusError{Status: http.StatusForbidden, Body: `{"code":"group-call-has-bot"}`}, ErrGroupCallBotMember},
-		{"not federated", &federation.StatusError{Status: http.StatusServiceUnavailable, Body: `{"code":"group-call-not-federated"}`}, ErrGroupCallNotFederated},
-		{"busy", &federation.StatusError{Status: http.StatusConflict, Body: `{"code":"busy-caller"}`}, calls.ErrBusyCaller},
-		{"not participant", &federation.StatusError{Status: http.StatusForbidden, Body: `{"code":"not-participant"}`}, ErrNotParticipant},
-		{"key not found code", &federation.StatusError{Status: http.StatusNotFound, Body: `{"code":"group-call-key-not-found"}`}, ErrGroupCallKeyNotFound},
-		{"chat not found code", &federation.StatusError{Status: http.StatusNotFound, Body: `{"code":"chat-not-found"}`}, ErrGroupCallUnavailable},
-		{"chat not found 404", &federation.StatusError{Status: http.StatusNotFound, Body: `{"error":"chat not found"}`}, ErrGroupCallUnavailable},
-		{"key stale", &federation.StatusError{Status: http.StatusConflict, Body: `{"code":"group-call-key-stale"}`}, ErrGroupCallKeyStale},
-		{"no protocol", fmt.Errorf("protocol: %w", federation.ErrNoCommonProtocol), ErrGroupCallNotFederated},
-		{"unknown", errFederatedTestBoom, ErrGroupCallUnavailable},
+		{"full", &federation.StatusError{Status: http.StatusConflict, Body: `{"code":"group-call-full"}`}, false, ErrGroupCallFull},
+		{"ended", &federation.StatusError{Status: http.StatusConflict, Body: `{"code":"group-call-ended"}`}, false, ErrGroupCallEnded},
+		{"not group", &federation.StatusError{Status: http.StatusBadRequest, Body: `{"code":"group-call-not-group"}`}, false, ErrGroupCallNotGroup},
+		{"unavailable", &federation.StatusError{Status: http.StatusServiceUnavailable, Body: `{"code":"group-call-unavailable"}`}, false, ErrGroupCallUnavailable},
+		{"bot", &federation.StatusError{Status: http.StatusForbidden, Body: `{"code":"group-call-has-bot"}`}, false, ErrGroupCallBotMember},
+		{"not federated", &federation.StatusError{Status: http.StatusServiceUnavailable, Body: `{"code":"group-call-not-federated"}`}, false, ErrGroupCallNotFederated},
+		{"busy caller", &federation.StatusError{Status: http.StatusConflict, Body: `{"code":"busy-caller"}`}, false, calls.ErrBusyCaller},
+		{"not participant", &federation.StatusError{Status: http.StatusForbidden, Body: `{"code":"not-participant"}`}, false, ErrNotParticipant},
+		{"chat not found non-key", &federation.StatusError{Status: http.StatusNotFound, Body: `{"code":"chat-not-found"}`}, false, ErrGroupCallUnavailable},
+		{"chat not found legacy body", &federation.StatusError{Status: http.StatusNotFound, Body: `{"error":"chat not found"}`}, false, ErrGroupCallUnavailable},
+		{"chat not found key path", &federation.StatusError{Status: http.StatusNotFound, Body: `{"code":"chat-not-found"}`}, true, ErrGroupCallUnavailable},
+		{"key not found code", &federation.StatusError{Status: http.StatusNotFound, Body: `{"code":"group-call-key-not-found"}`}, true, ErrGroupCallKeyNotFound},
+		{"key not found code non-key", &federation.StatusError{Status: http.StatusNotFound, Body: `{"code":"group-call-key-not-found"}`}, false, ErrGroupCallKeyNotFound},
+		{"key stale", &federation.StatusError{Status: http.StatusConflict, Body: `{"code":"group-call-key-stale"}`}, true, ErrGroupCallKeyStale},
+		{"uncoded 404 non-key", &federation.StatusError{Status: http.StatusNotFound}, false, ErrGroupCallUnavailable},
+		{"uncoded 404 key", &federation.StatusError{Status: http.StatusNotFound}, true, ErrGroupCallKeyNotFound},
+		{"no protocol", fmt.Errorf("protocol: %w", federation.ErrNoCommonProtocol), false, ErrGroupCallNotFederated},
+		{"local not-federated passthrough", ErrGroupCallNotFederated, false, ErrGroupCallNotFederated},
+		{"local not-federated passthrough key", ErrGroupCallNotFederated, true, ErrGroupCallNotFederated},
+		{"non-status passthrough", errFederatedTestBoom, false, ErrGroupCallUnavailable},
+		{"non-status passthrough key", errFederatedTestBoom, true, ErrGroupCallUnavailable},
 	}
 
 	for _, c := range cases {
-		if got := mapFederatedGroupCallError(c.err); !errors.Is(got, c.want) {
-			t.Errorf("%s: mapFederatedGroupCallError(%v) = %v, want %v", c.name, c.err, got, c.want)
-		}
-		if errors.Is(mapFederatedGroupCallError(c.err), ErrGroupCallKeyNotFound) && !errors.Is(c.want, ErrGroupCallKeyNotFound) {
-			t.Errorf("%s: join/read error was misread as a missing key", c.name)
-		}
-	}
-}
-
-func TestMapFederatedGroupCallKeyErrorKeepsKeyNotFound(t *testing.T) {
-	cases := []struct {
-		name string
-		err  error
-		want error
-	}{
-		{"uncoded 404", &federation.StatusError{Status: http.StatusNotFound}, ErrGroupCallKeyNotFound},
-		{"key not found code", &federation.StatusError{Status: http.StatusNotFound, Body: `{"code":"group-call-key-not-found"}`}, ErrGroupCallKeyNotFound},
-		{"chat not found code", &federation.StatusError{Status: http.StatusNotFound, Body: `{"code":"chat-not-found"}`}, ErrGroupCallUnavailable},
-		{"key stale", &federation.StatusError{Status: http.StatusConflict, Body: `{"code":"group-call-key-stale"}`}, ErrGroupCallKeyStale},
-	}
-
-	for _, c := range cases {
-		if got := mapFederatedGroupCallKeyError(c.err); !errors.Is(got, c.want) {
-			t.Errorf("%s: mapFederatedGroupCallKeyError(%v) = %v, want %v", c.name, c.err, got, c.want)
+		if got := mapFederatedGroupCallError(c.err, c.keyOperation); !errors.Is(got, c.want) {
+			t.Errorf("%s: mapFederatedGroupCallError(%v, keyOperation=%v) = %v, want %v",
+				c.name, c.err, c.keyOperation, got, c.want)
 		}
 	}
 }

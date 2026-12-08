@@ -142,7 +142,7 @@ func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string)
 	// direct call next to it. The caller is checked before the federation
 	// branch because the registry is always local; the callee is checked
 	// only when it is local.
-	if s.userInGroupCall(ctx, callerID) {
+	if s.mediaBusy(ctx, callerID, "") {
 		return nil, calls.ErrBusyCaller
 	}
 
@@ -155,7 +155,7 @@ func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string)
 		return s.startFederatedCall(ctx, callerID, chatID, offer, calleeID, domain)
 	}
 
-	if s.userInGroupCall(ctx, calleeID) {
+	if s.mediaBusy(ctx, calleeID, "") {
 		return nil, calls.ErrBusyCallee
 	}
 
@@ -195,6 +195,8 @@ func (s *Service) AcceptCall(ctx context.Context, userID, callID, answer string)
 		return nil, ErrNotParticipant
 	}
 
+	// NB: not mediaBusy — the user takes part in this ringing call, so
+	// CurrentCall would self-match and every Accept would fail busy.
 	if s.userInGroupCall(ctx, userID) {
 		return nil, calls.ErrBusyCaller
 	}

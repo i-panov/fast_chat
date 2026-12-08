@@ -206,7 +206,7 @@ func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chat
 	// A federated call is a media session too. The callee may already sit
 	// in a group call: the owner must hear the same busy-callee refusal a
 	// local caller would get.
-	if s.userInGroupCall(ctx, calleeID) {
+	if s.mediaBusy(ctx, calleeID, "") {
 		return calls.ErrBusyCallee
 	}
 
@@ -510,6 +510,8 @@ func (s *Service) acceptFederatedCall(ctx context.Context, callID, userID, answe
 
 	// The local callee may have entered a group call after the invite was
 	// sent. Accepting the federated call would start a second media session.
+	// NB: not mediaBusy — the user is the callee of this shadow, so
+	// CurrentCall would self-match and every Accept would fail busy.
 	if s.userInGroupCall(ctx, userID) {
 		return nil, calls.ErrBusyCaller
 	}

@@ -2,6 +2,7 @@
 package store
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -13,7 +14,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"fast_chat/model"
+	"fast_chat/store/migrations"
 )
 
 type ChatMember struct {
@@ -115,89 +116,16 @@ func InitDB(dsn string) (*gorm.DB, error) {
 		return nil, err
 	}
 
-	if err := migrateLegacyUserColumnNames(db); err != nil {
-		return nil, fmt.Errorf("migrate username column: %w", err)
-	}
-
-	if err := db.AutoMigrate(
-		&model.User{},
-		&model.Session{},
-		&model.Chat{},
-		&ChatMember{},
-		&model.Message{},
-		&model.GroupCall{},
-		&model.GroupCallKey{},
-		&model.MessageReaction{},
-		&model.ReactionDeletion{},
-		&model.ChatPin{},
-		&model.PinnedChat{},
-		&model.UserBlock{},
-		&model.UserDevice{},
-		&model.Thread{},
-		&model.File{},
-		&model.MessageFile{},
-		&model.DeletedMessage{},
-		&model.DeletedChat{},
-		&model.MessageReadStatus{},
-		&model.PushSubscription{},
-		&model.FederationOp{},
-		&model.FederationCursor{},
-		&model.Bot{},
-		&model.BotChat{},
-		&model.BotUpdate{},
-		&model.BotCallbackQuery{},
-		&model.BotFatherState{},
-		&model.AdminAuditLog{},
-	); err != nil {
-		return nil, err
-	}
-
-	// The membership read marker is new: mark existing memberships as read
-	// once, otherwise a NULL would either turn the whole history unread or
-	// hide the badge for messages that arrive later.
-	if err := backfillChatLastReadAt(db); err != nil {
-		return nil, fmt.Errorf("backfill chat last read: %w", err)
-	}
-
-	if err := createIndexes(db); err != nil {
-		return nil, err
-	}
-
-	// Migration: delete users without email (from old registration system).
-	if err := db.Where("email = '' OR email IS NULL").Delete(&model.User{}).Error; err != nil {
-		return nil, fmt.Errorf("migrate users without email: %w", err)
-	}
-
-	// One-way migration away from the users.token mirror: backfill a
-	// session for legacy users and drop the columns. Must run after the
-	// sessions table exists and before createIndexes rebuilds indexes.
-	if err := migrateLegacyUserColumns(db); err != nil {
-		return nil, fmt.Errorf("migrate legacy user columns: %w", err)
-	}
-
-	// Split the overloaded messages.chat_id into chat_id + thread_id before
-	// anything queries messages by chat.
-	if err := backfillMessageThreadID(db); err != nil {
-		return nil, fmt.Errorf("backfill message thread ids: %w", err)
-	}
-
-	// Pin every stored timestamp to UTC before repairing: the repair compares
-	// instants, and a lexicographic comparison over mixed offsets would
-	// misclassify rows (e.g. an edit at 09:31-04:00 after a creation at
-	// 13:30+00:00 reads as "09:31" < "13:30"). Both must run before the
-	// server serves traffic: without them a catch-up sync silently omits
-	// messages on hosts that are not at or east of UTC.
-	if err := normalizeTimestampsToUTC(db); err != nil {
-		return nil, fmt.Errorf("normalize timestamps to UTC: %w", err)
-	}
-
-	if err := repairFrozenUpdatedAt(db); err != nil {
-		return nil, fmt.Errorf("repair frozen message timestamps: %w", err)
-	}
-
 	sqlDB, err := db.DB()
 	if err != nil {
 		return nil, err
+	}
+
+	// One-shot versioned migrations (goose): baseline schema plus the former
+	// sequence of backfills, cleanups and timestamp passes. A second boot on
+	// a migrated database applies nothing.
+	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
+		return nil, fmt.Errorf("apply migrations: %w", err)
 	}
 
 	sqlDB.SetMaxOpenConns(maxOpenConns)
