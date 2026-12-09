@@ -3,13 +3,17 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-08 (Фаза 4: backend-Important батч BB1–BB12).
+- Обновлено: 2026-12-09 (Фаза 5: тестовые пробелы + аудиты).
 - База: `master` @ `9ce1ced`; ветка `review-followup-phase1` (worktree
-  `.worktrees/review-phase1`) — Фазы 1–3 закоммичены.
+  `.worktrees/review-phase1`) — Фазы 1–4 закоммичены.
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
 
-## Текущая сессия: Фаза 4 (backend-Important батч) — в работе, не закоммичена
+## Текущая сессия: Фаза 5 (тестовые пробелы + аудиты) — в работе, не закоммичена
+
+5A тесты: transport/sync_test.go, crypto.vectors (XChaCha20-Poly1305 KAT), admin e2e (грант при регистрации если email ∈ FASTCHAT_ADMINS) + playwright env, backup-restore e2e, rekey-409 на hook-уровне (SFU нужен живой — e2e недетерминирован), распил InputBar + ChatList. 5B: service/bots.go → 5 файлов, config.go → 10 файлов, hermes adapter.py → 7 модулей, SDK conformance (матрица + node:test), ADR: Mantine-freeze, workbox-freeze, presence/GORM — не трогать (обоснование в mod-store). E2e 19/19, ruff чист (починены моки после сплита + восстановлены noqa).
+
+## Текущая сессия: Фаза 4 (backend-Important батч) — закоммичена четвёртой
 
 BB1 TrimSessions одной транзакцией (bulk-паттерн revokeAllSessionsTx, keepID через ORDER BY EXCEPT). BB2 SSE drop counter + resync-маркер в том же канале + фронт-слушатель → scheduleSync. BB3 единый IsInsideUploads в filestage + guard в federated serve (404). BB4 bearerTokenValue + IsHexDigest (делегирующий alias). BB5 CORS Max-Age/Expose-Headers + cors снаружи rateLimit. BB6 Permissions-Policy (self-формы). BB7 untrack backend/.env + CI-gate. BB8 push ctx с WithoutCancel-спауном. BB9 hashToken-док + fallback-warn. BB10 eviction metric. BB11 GET /api/admin/federation/dead-letters. BB12 доки trust-boundary (I3/I4/L2) + busy_timeout pragma + webhook-замыкание + caption-тест. Вики: mod-sse-hub (resync), mod-admin (DLQ).
 

@@ -105,6 +105,49 @@ Store считает соединения по пользователю и по 
 Ещё один кэш — последняя ротация токена сессии: параллельные refresh одного
 устройства не должны выпустить два разных токена и убить друг друга.[^15]
 
+## Decisions
+
+### Presence остаётся в `store`: в отдельный пакет не выделяем (2026-12-09)
+
+Контекст: предложение вынести presence-часть `backend/store/store.go`
+в `backend/store/presence`. Варианты: (а) выделить; (б) оставить.
+Факты: разрез почти чистый (6 методов — `AddConnectionForSession`,
+`RemoveConnectionForSession`, `IsSessionOnline`, `SetPresence`,
+`IsOnline`, `OfflineSince` — плюс 4 поля и 2 мьютекса), но объём
+переноса ~140 строк из 215 всего файла, то есть за порогом «тривиально»
+(<100 строк). Разрез не идеально чистый: `store/users.go` (SearchUsers)
+читает `s.onlineMu`/`s.online` напрямую, а читателей публичного API —
+11 файлов в трёх местах: `transport/` (`auth.go` — Add,
+`transport.go` — Remove, `users.go` — IsOnline), `service/` (7 файлов:
+`users.go`, `chat_views.go`, `sync.go`, `messages.go`, `push.go`,
+`bot_presence.go`, `bot_father.go`) и `internal/server/run.go`
+(`OfflineSince` → `calls.NewManager`).
+Выигрыш — ужатие файла 215 → ~70 строк — не окупает churn и риск
+рассинхрона прямых чтений карты. Покрытие уже есть
+(`store_presence_test.go`, `TestAddConnectionForSession`).
+Решение: не выделяем; пересмотр — если `store.go` вырастет
+за ~500 строк или появится второй потребитель presence помимо `Store`.
+
+### GORM hot paths: sqlc не внедряем, точечных оптимизаций не требуется (2026-12-09)
+
+Контекст: предложение переписать 2–3 самых горячих запроса на sqlc.
+Варианты: (а) точечная оптимизация с тестом; (б) не трогать.
+Факты по трём горячим путям: список чатов `GetUserChatsE` — N+1 уже
+убран (один батч-запрос memberships на все чаты + комментарий в коде),
+индексы `idx_chat_members_user`/`idx_chat_members_chat` есть; дельта
+синка (`MessagesChangedSince`, tombstones, лимит 500/страница) —
+индексы `idx_messages_chat_updated`, `idx_deleted_messages_chat_time`,
+`idx_deleted_chats_user_time` есть; пагинация сообщений
+(`message_query.go`, `ORDER BY created_at DESC, id DESC`) — композитный
+индекс `idx_messages_chat_created` есть. На уровне сервиса N+1 тоже
+закрыты батч-геттерами (`GetUsersFullByIDs`, `GetBotsByUserIDs`,
+`GetFilesByIDs`, `GetPinnedMessageIDsByChats`, `LastSeenByUserIDs`),
+а `IsOnline` в циклах — in-memory чтение под RLock, не запрос.
+EXPLAIN без БД не гонялся сознательно: код и индексы уже сходятся.
+Решение: «не подтверждено — не трогаем», полслоя не переписываем;
+пересмотр — только по данным профайлинга/медленных запросов
+с прода, а не по подозрениям.
+
 ## Appearances in Sources
 
 - `raw/backend-store-db-2026-11-30.go` L24-192 — пул, прагмы, `InitDB`.

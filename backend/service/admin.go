@@ -79,13 +79,56 @@ func (s *Service) requireAdmin(ctx context.Context, actorID string) error {
 	return nil
 }
 
+// configuredAdminEmail reports whether the operator listed the e-mail in
+// server.admins. The comparison is on the normalized address: the config
+// may carry case or whitespace the verified address never has.
+func (s *Service) configuredAdminEmail(email string) bool {
+	if s.cfg == nil {
+		return false
+	}
+	email = normalizeEmail(email)
+	for _, configured := range s.cfg.Server.Admins {
+		if normalizeEmail(configured) == email {
+			return true
+		}
+	}
+
+	return false
+}
+
+// grantConfiguredAdmin hands the administrator role to the account with the
+// configuration as the actor, so the change is auditable like a manual
+// grant. It reports whether the role was actually granted: a demotion made
+// in /admin wins over the configuration, and the caller must not assume the
+// account is an administrator afterwards.
+func (s *Service) grantConfiguredAdmin(ctx context.Context, userID, email string) (bool, error) {
+	revoked, err := s.store.AdminRoleRevokedInPanel(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	if revoked {
+		log().Warn("configured administrator was demoted in the panel: not granting the role again", "email", email)
+
+		return false, nil
+	}
+	// The grant is logged like a manual one, with the configuration as
+	// the actor: a silent role change cannot be audited afterwards.
+	entry := newAuditEntry("config", "user.admin", "user", userID, "granted from configuration")
+	if err := s.store.AdminSetUserAdmin(ctx, userID, true, entry); err != nil {
+		return false, err
+	}
+	log().Info("granted the administrator role from the configuration", "email", email)
+
+	return true, nil
+}
+
 // SyncConfiguredAdmins applies server.admins to accounts that already exist.
 // Entries are e-mail addresses, not usernames: an e-mail is proven by the
 // verification code before the account exists, so nobody can claim a
 // configured name by registering it first. A missing account is logged; the
-// administrator must register and the server restarts (the function runs at
-// startup). Removing an entry does not demote the account; another
-// administrator can revoke the role in /admin.
+// registration path grants the role without waiting for a restart (see
+// CompleteRegistration). Removing an entry does not demote the account;
+// another administrator can revoke the role in /admin.
 func (s *Service) SyncConfiguredAdmins(ctx context.Context) error {
 	if s.cfg == nil {
 		return nil
@@ -100,24 +143,9 @@ func (s *Service) SyncConfiguredAdmins(ctx context.Context) error {
 		if user.IsAdmin {
 			continue
 		}
-		revoked, err := s.store.AdminRoleRevokedInPanel(ctx, user.ID)
-		if err != nil {
+		if _, err := s.grantConfiguredAdmin(ctx, user.ID, email); err != nil {
 			return err
 		}
-		if revoked {
-			// A demotion in /admin wins over the configuration: otherwise
-			// every restart would hand the role back to an account another
-			// administrator just removed it from.
-			log().Warn("configured administrator was demoted in the panel: not granting the role again", "email", email)
-			continue
-		}
-		// The grant is logged like a manual one, with the configuration as
-		// the actor: a silent role change cannot be audited afterwards.
-		entry := newAuditEntry("config", "user.admin", "user", user.ID, "granted from configuration")
-		if err := s.store.AdminSetUserAdmin(ctx, user.ID, true, entry); err != nil {
-			return err
-		}
-		log().Info("granted the administrator role from the configuration", "email", email)
 	}
 
 	return nil

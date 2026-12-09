@@ -24,10 +24,12 @@ from fastchat_bot.crypto import generate_signing_key_pair
 
 
 def _load_adapter() -> types.ModuleType:
-    """Import adapter.py without a real Hermes installation.
+    """Import the plugin as a package without a real Hermes installation.
 
     The helpers under test do not need the gateway; the class definition only
     needs a minimal set of names from the modules imported at module scope.
+    Sibling modules are preloaded under a synthetic package name so the
+    relative imports in adapter.py resolve exactly like under Hermes.
     """
     gateway = types.ModuleType("gateway")
     gateway.__path__ = []
@@ -101,13 +103,22 @@ def _load_adapter() -> types.ModuleType:
 
     import importlib.util
 
-    path = Path(__file__).resolve().parents[1] / "adapter.py"
-    spec = importlib.util.spec_from_file_location("fastchat_adapter", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("cannot load the Fast Chat adapter module")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    plugin_dir = Path(__file__).resolve().parents[1]
+    package_name = "fastchat_plugin"
+    package = types.ModuleType(package_name)
+    package.__path__ = [str(plugin_dir)]
+    sys.modules[package_name] = package
+    for module_name in ("_sdk", "support", "storage", "approvals", "tools", "dispatch", "adapter"):
+        fullname = f"{package_name}.{module_name}"
+        spec = importlib.util.spec_from_file_location(
+            fullname, plugin_dir / f"{module_name}.py"
+        )
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"cannot load the Fast Chat {module_name} module")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[fullname] = module
+        spec.loader.exec_module(module)
+    return sys.modules[f"{package_name}.adapter"]
 
 
 class ApprovalClient:
@@ -150,8 +161,9 @@ class AdapterHelpersTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="fastchat-adapter-test-")
         self.home = Path(self._tmp.name)
-        self.adapter._get_hermes_home = lambda: str(self.home)
-        self.adapter._HERMES_HOME_CACHE = None
+        storage = sys.modules["fastchat_plugin.storage"]
+        storage._get_hermes_home = lambda: str(self.home)
+        storage._HERMES_HOME_CACHE = None
         self.adapter._CHAT_CREDENTIALS.clear()
 
     def tearDown(self) -> None:
@@ -305,7 +317,9 @@ class AdapterHelpersTest(unittest.TestCase):
             ) -> SimpleNamespace:
                 return SimpleNamespace(message_id="m1")
 
-        with patch.object(self.adapter, "BotClient", FakeClient):
+        with patch.object(
+            sys.modules["fastchat_plugin.tools"], "BotClient", FakeClient
+        ):
             result = asyncio.run(
                 self.adapter._send_location_tool(
                     {"chat_id": "c1", "latitude": 1.0, "longitude": 2.0}
@@ -520,7 +534,9 @@ class AdapterHelpersTest(unittest.TestCase):
             data=f"ea:once:{approval_id}",
         )
         with patch.object(
-            self.adapter, "_approval_language", return_value="ru"
+            sys.modules["fastchat_plugin.approvals"],
+            "_approval_language",
+            return_value="ru",
         ):
             asyncio.run(adapter._dispatch_callback(callback))
 

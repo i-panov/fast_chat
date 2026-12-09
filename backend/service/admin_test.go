@@ -167,10 +167,88 @@ func TestAdminDeletesAnotherUsersMessage(t *testing.T) {
 	}
 }
 
-func TestRegistrationDoesNotGrantAConfiguredAdmin(t *testing.T) {
+func TestRegistrationGrantsAConfiguredAdmin(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	// The comparison is on the normalized address: case or whitespace in
+	// the operator's entry must not block the grant.
+	s.cfg.Server.Admins = []string{"  ALICE@example.test "}
+	setup := s.store.CreateSetupToken("alice@example.test", time.Minute)
+
+	res, err := s.CompleteRegistration(ctx, setup, "alice", "", DeviceInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.User.IsAdmin {
+		t.Fatal("registration with a configured admin e-mail did not grant the administrator role")
+	}
+	stored, err := s.store.AdminGetUser(ctx, res.User.ID)
+	if err != nil || !stored.IsAdmin {
+		t.Fatalf("stored admin = %+v err=%v", stored, err)
+	}
+
+	// The grant leaves the same trail as the startup sync: the
+	// configuration as the actor, so the role change is auditable.
+	entries, err := s.store.AdminListAudit(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range entries {
+		if entry.ActorID != "config" || entry.Action != "user.admin" {
+			continue
+		}
+		if entry.TargetID == res.User.ID && entry.Detail == "granted from configuration" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no configuration grant in the audit log: %+v", entries)
+	}
+}
+
+func TestRegistrationWithoutConfiguredAdminStaysRegular(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	s.cfg.Server.Admins = []string{"admin@example.test"}
+	setup := s.store.CreateSetupToken("bob@example.test", time.Minute)
+
+	res, err := s.CompleteRegistration(ctx, setup, "bob", "", DeviceInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.User.IsAdmin {
+		t.Fatal("registration granted the administrator role without a configuration entry")
+	}
+	entries, err := s.store.AdminListAudit(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("audit entries = %+v, want none", entries)
+	}
+}
+
+func TestRegistrationWithRevokedConfiguredAdminStaysRegular(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 	s.cfg.Server.Admins = []string{"alice@example.test"}
+	// Another administrator demoted the account in /admin: the panel
+	// decision wins over the configuration, so the registration must not
+	// hand the role back. The future user ID is deterministic, so the
+	// revocation can predate the account.
+	userID := "alice:" + s.cfg.Server.Domain
+	revoked := &model.AdminAuditLog{
+		ID:         "revoked-entry",
+		ActorID:    "admin:" + s.cfg.Server.Domain,
+		Action:     "user.admin",
+		TargetType: "user",
+		TargetID:   userID,
+		Detail:     "revoked",
+	}
+	if err := s.store.DB().WithContext(ctx).Create(revoked).Error; err != nil {
+		t.Fatal(err)
+	}
 	setup := s.store.CreateSetupToken("alice@example.test", time.Minute)
 
 	res, err := s.CompleteRegistration(ctx, setup, "alice", "", DeviceInfo{})
@@ -178,7 +256,11 @@ func TestRegistrationDoesNotGrantAConfiguredAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	if res.User.IsAdmin {
-		t.Fatal("registration granted the administrator role by username")
+		t.Fatal("registration resurrected a role the panel revoked")
+	}
+	stored, err := s.store.AdminGetUser(ctx, res.User.ID)
+	if err != nil || stored.IsAdmin {
+		t.Fatalf("stored admin = %+v err=%v", stored, err)
 	}
 }
 

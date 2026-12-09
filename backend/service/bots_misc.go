@@ -1,0 +1,323 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"fast_chat/federation"
+	"fast_chat/internal/ids"
+	"fast_chat/model"
+	"fast_chat/sse"
+	"fast_chat/store"
+)
+
+// OpenBotChat creates or returns the 1-1 chat between a user and a bot.
+func (s *Service) OpenBotChat(ctx context.Context, userID, username string) (ChatView, error) {
+	username, ok := ParseBotUsername(username)
+	if !ok {
+		return ChatView{}, ErrBotUsernameInvalid
+	}
+	botUser, ok := s.store.GetUserByID(ctx, username+":"+s.ServerDomain())
+	if !ok || !botUser.IsBot {
+		return ChatView{}, ErrUserNotFound
+	}
+	if userID == botUser.ID {
+		return ChatView{}, ErrBotSelfChat
+	}
+	bot, ok := s.store.GetBot(ctx, botUser.ID)
+	if !ok || !bot.IsActive {
+		return ChatView{}, ErrBotNotActive
+	}
+	if bc, ok := s.store.GetBotChat(ctx, botUser.ID, userID); ok {
+		chat, ok := s.store.GetChat(ctx, bc.ChatID)
+		if ok {
+			if err := s.store.ClearChatDeletes(ctx, chat.ID, userID); err != nil {
+				return ChatView{}, err
+			}
+			return s.EnrichChat(ctx, chat), nil
+		}
+	}
+	chat, err := s.store.CreateChat(ctx, userID, botUser.ID, "")
+	if err != nil {
+		return ChatView{}, err
+	}
+	if err := s.store.SetChatBot(ctx, chat.ID, botUser.ID, bot.EncryptionMode); err != nil {
+		return ChatView{}, err
+	}
+	if err := s.store.CreateBotChat(ctx, botUser.ID, userID, chat.ID); err != nil {
+		return ChatView{}, err
+	}
+	chat.BotID = botUser.ID
+	view := s.EnrichChat(ctx, chat)
+	s.sendEvent(userID, sse.Event{Event: eventChatCreated, Data: view})
+	return view, nil
+}
+
+func (s *Service) PruneBotData(ctx context.Context) error {
+	return s.store.PruneBotData(ctx, time.Now().UTC().Add(-7*24*time.Hour))
+}
+
+func (s *Service) SetBotEncryptionKey(ctx context.Context, botID, publicKey, identityPublicKey string) error {
+	// Bots cannot rotate their key (checked below), so the version they are
+	// expected to be at and the version written are always the same. The
+	// store keeps both parameters for the account path, where they differ.
+	expectedVersion := 1
+	if user, ok := s.store.GetUserByID(ctx, botID); ok {
+		if user.KeyVersion >= 1 {
+			expectedVersion = user.KeyVersion
+		}
+	}
+	if bot, ok := s.store.GetBot(ctx, botID); ok && bot.EncryptionMode == EncryptionModeE2EE {
+		user, _ := s.store.GetUserByID(ctx, botID)
+		if user != nil && user.IdentityPublicKey != "" {
+			if user.IdentityPublicKey != identityPublicKey {
+				// Re-enabling with a different identity would make every
+				// client that pinned the old key reject the bot's messages.
+				return ErrBotKeysAlreadySet
+			}
+			if user.PublicKey == publicKey {
+				// A retried request with the exact same keys is not a
+				// rotation and must not inflate key_version.
+				return nil
+			}
+			// Bots have no key history: rotating the encryption key would
+			// make messages encrypted before recipients refresh their cached
+			// pubkey permanently unreadable.
+			return ErrBotKeysAlreadySet
+		}
+	}
+	if err := s.store.SetBotEncryptionKey(
+		ctx,
+		botID,
+		publicKey,
+		identityPublicKey,
+		expectedVersion,
+		expectedVersion,
+	); err != nil {
+		if errors.Is(err, store.ErrBotIdentityConflict) {
+			return ErrBotKeysAlreadySet
+		}
+		return err
+	}
+	chatIDs, err := s.store.ChatIDsByBotID(ctx, botID)
+	if err != nil {
+		return err
+	}
+	for _, chatID := range chatIDs {
+		chat, ok := s.store.GetChat(ctx, chatID)
+		if !ok {
+			continue
+		}
+		view := s.EnrichChat(ctx, chat)
+		for _, memberID := range chat.Members {
+			s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: view})
+		}
+	}
+	return nil
+}
+
+// CreateBotCallback records a button press and queues a callback_query update.
+func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, messageID, data string) (*model.BotCallbackQuery, error) {
+	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	if !ok || bc.UserID != userID {
+		return nil, ErrChatNotFound
+	}
+	msg, err := s.store.GetMessage(ctx, chatID, messageID)
+	if err != nil || msg.FromID != bc.BotID {
+		return nil, ErrMessageNotFound
+	}
+	if data == "" {
+		return nil, ErrBotMarkupInvalid
+	}
+	if msg.Encrypted {
+		// The markup lives inside the encrypted payload, so the server
+		// cannot validate it; the bot validates the decrypted data.
+		if len(data) > 256 || !strings.HasPrefix(data, "fcbenc:") {
+			return nil, ErrBotMarkupInvalid
+		}
+	} else {
+		if len(data) > 64 {
+			return nil, ErrBotMarkupInvalid
+		}
+		valid := false
+		if msg.ReplyMarkup != nil {
+			for _, row := range msg.ReplyMarkup.InlineKeyboard {
+				for _, button := range row {
+					if button.CallbackData == data {
+						valid = true
+					}
+				}
+			}
+		}
+		if !valid {
+			return nil, ErrBotMarkupInvalid
+		}
+	}
+	query := &model.BotCallbackQuery{
+		ID: ids.Generate(), BotID: bc.BotID, ChatID: chatID,
+		MessageID: messageID, UserID: userID, Data: data, CreatedAt: time.Now().UTC(),
+	}
+	// The root bot has no external polling client, so its buttons are
+	// handled in-process; queueing the update would leave it unanswered
+	// forever.
+	if s.isMasterBot(ctx, bc.BotID) {
+		if bot, ok := s.store.GetBot(ctx, bc.BotID); !ok || !bot.IsActive {
+			return nil, ErrBotNotActive
+		}
+		// Persist the query so the returned id is truthful for clients that
+		// later answer it; it is not queued in bot_updates because the root
+		// bot has no poller.
+		if err := s.store.CreateBotCallbackQuery(ctx, query); err != nil {
+			return nil, err
+		}
+		if err := s.HandleRootBotCallback(ctx, chatID, userID, messageID, data); err != nil {
+			return nil, err
+		}
+
+		return query, nil
+	}
+	user, _ := s.store.GetUserByID(ctx, userID)
+	// A deleted bot is gone and a disabled one polls nothing: queueing the
+	// press would make the button "work" while nothing ever answers it.
+	bot, ok := s.store.GetBot(ctx, bc.BotID)
+	if !ok || !bot.IsActive {
+		return nil, ErrBotNotActive
+	}
+	if err := s.store.CreateBotCallbackQuery(ctx, query); err != nil {
+		return nil, err
+	}
+	payload, err := json.Marshal(map[string]any{
+		"update_id": 0,
+		"callback_query": map[string]any{
+			"id": query.ID, "chat_id": chatID, "message_id": messageID, "data": data,
+			"from": map[string]any{"id": userID, "username": user.Username, "display_name": user.DisplayName},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.store.AppendBotUpdate(ctx, bc.BotID, "callback_query", string(payload)); err != nil {
+		return nil, err
+	}
+	return query, nil
+}
+
+// AnswerBotCallback records the bot's answer; v1 does not push it to the UI.
+func (s *Service) AnswerBotCallback(
+	ctx context.Context,
+	botID, callbackID, text string,
+	showAlert, encrypted bool,
+	payload string,
+) error {
+
+	query, ok := s.store.GetBotCallbackQuery(ctx, callbackID, botID)
+	if !ok {
+		return ErrMessageNotFound
+	}
+	// The user may have blocked the bot after pressing the button: the answer
+	// travels to that user over SSE, so the block applies here as well.
+	if s.IsBlockedBetween(ctx, botID, query.UserID) {
+		return ErrUserBlocked
+	}
+	if utf8.RuneCountInString(text) > maxBotCallbackAnswerRunes {
+		return ErrBotAnswerTooLong
+	}
+	bot, ok := s.store.GetBot(ctx, botID)
+	if !ok || !bot.IsActive {
+		return ErrBotNotActive
+	}
+	if bot.EncryptionMode == EncryptionModeE2EE {
+		if text != "" && !encrypted {
+			return ErrBotEncryptionRequired
+		}
+		if encrypted {
+			if err := ValidateEncryptedPayload(true, payload); err != nil {
+				return err
+			}
+		}
+	} else if encrypted {
+		return ErrBotEncryptionForbidden
+	}
+	if err := s.store.AnswerBotCallbackQuery(ctx, callbackID, botID, text, showAlert); err != nil {
+		return err
+	}
+	s.sendEvent(query.UserID, sse.Event{Event: eventBotCallbackAnswer, Data: map[string]any{
+		"callbackQueryId":  callbackID,
+		"text":             text,
+		"showAlert":        showAlert,
+		"encrypted":        encrypted,
+		"encryptedPayload": payload,
+		"botId":            query.BotID,
+		keyChatID:          query.ChatID,
+		"messageId":        query.MessageID,
+	}})
+	return nil
+}
+
+type DeviceKey struct {
+	ID         string `json:"id"`
+	PublicKey  string `json:"publicKey"`
+	KeyVersion int    `json:"keyVersion"`
+}
+
+// ListUserDeviceKeys returns the account's master key. The name is kept for
+// the Bot API shape; v3 keys messages to the account, not to a device.
+func (s *Service) ListUserDeviceKeys(ctx context.Context, userID string) ([]DeviceKey, error) {
+	remote := RemoteServerFromIDFor(userID, s.cfg.Federation.AllowPrivateAddresses)
+	if remote != "" && remote != s.cfg.Server.Domain {
+		if s.fed == nil {
+			return nil, ErrUserNotFound
+		}
+		data, err := s.fed.Request(ctx, "GET", s.fed.URL(remote, "/api/federated/users/"+url.PathEscape(userID)+"/public-key"), nil)
+		if err != nil {
+			var statusErr *federation.StatusError
+			if errors.As(err, &statusErr) && statusErr.Status == 404 {
+				return nil, ErrUserNotFound
+			}
+			return nil, err
+		}
+		var result struct {
+			PublicKey        string `json:"publicKey"`
+			MasterKeyVersion int    `json:"masterKeyVersion"`
+		}
+		if err := json.Unmarshal(data, &result); err != nil || result.PublicKey == "" {
+			return nil, ErrUserNotFound
+		}
+		if _, err := DecodePublicKey(result.PublicKey); err != nil {
+			return nil, ErrUserNotFound
+		}
+		if result.MasterKeyVersion < 1 {
+			result.MasterKeyVersion = 1
+		}
+		return []DeviceKey{{
+			ID: userID, PublicKey: result.PublicKey, KeyVersion: result.MasterKeyVersion,
+		}}, nil
+	}
+
+	publicKey, _, version, ok := s.store.GetUserMasterKey(ctx, userID)
+	if !ok {
+		return nil, ErrUserNotFound
+	}
+	return []DeviceKey{{ID: userID, PublicKey: publicKey, KeyVersion: version}}, nil
+}
+
+func (s *Service) GetBotChatForUser(ctx context.Context, botID, userID string) (*model.BotChat, bool) {
+	return s.store.GetBotChat(ctx, botID, userID)
+}
+
+func (s *Service) pruneBotDataOnce(ctx context.Context) {
+	s.botPruneMu.Lock()
+	defer s.botPruneMu.Unlock()
+	if time.Since(s.lastBotPrune) < time.Hour {
+		return
+	}
+	s.lastBotPrune = time.Now()
+	if err := s.PruneBotData(ctx); err != nil {
+		log().Warn("bot data prune failed", "err", err)
+	}
+}

@@ -479,3 +479,126 @@ describe("useGroupCall media fallback", () => {
 		expect(result.current.cameraEnabled).toBe(false);
 	});
 });
+
+describe("useGroupCall concurrent rekey race", () => {
+	// Hook-level, not e2e: the race needs a live LiveKit SFU (opt-in
+	// group-calls suite) and the two-publication simultaneity window is not
+	// deterministic without sleep hacks, so both publishers race here instead.
+	it("two concurrent publishers yield one winner, the loser adopts without leaving", async () => {
+		// Backend-faithful key store: versions are monotonic, the first
+		// writer of a version wins and every later one gets the stale
+		// conflict. Whatever the interleaving, exactly one publisher wins.
+		let stored: { version: number; envelopes: unknown[] } | null = null;
+		// Mirror of the latest published envelopes for the winner-key lookup
+		// below. Kept as plain `unknown` so narrowing on `stored` cannot leak
+		// into the assertion.
+		let lastEnvelopes: unknown;
+		// Every publisher generates its own distinct key, like production.
+		// The envelopes carry the sealed key: opening them yields the
+		// publisher's key, exactly as the real openGroupCallKey derives it
+		// from the winner's envelopes instead of inventing one.
+		const sealedByEnvelopes = new Map<unknown, Uint8Array>();
+		generateGroupCallKey.mockImplementation(() =>
+			Promise.resolve(crypto.getRandomValues(new Uint8Array(32))),
+		);
+		sealGroupCallKey.mockImplementation((key: Uint8Array) => {
+			const envelopes = [{ keyId: "alice:test" }, { keyId: "bob:test" }];
+			sealedByEnvelopes.set(envelopes, key);
+			return Promise.resolve(envelopes);
+		});
+		openGroupCallKey.mockImplementation((envelopes: unknown) =>
+			Promise.resolve(sealedByEnvelopes.get(envelopes) ?? null),
+		);
+		getGroupCallKey.mockImplementation(() => {
+			if (stored === null)
+				return Promise.reject(new ApiError(404, "not found"));
+			return Promise.resolve({
+				version: stored.version,
+				envelopes: stored.envelopes,
+			});
+		});
+		putGroupCallKey.mockImplementation(
+			(
+				_token: string,
+				_callId: string,
+				version: number,
+				envelopes: unknown,
+			) => {
+				if (stored !== null && version <= stored.version) {
+					return Promise.reject(
+						new ApiError(409, "stale", "group-call-key-stale"),
+					);
+				}
+				stored = { version, envelopes: envelopes as unknown[] };
+				lastEnvelopes = envelopes;
+				return Promise.resolve({ status: "ok" });
+			},
+		);
+		const deviceA = renderHook(() =>
+			useGroupCall(options({ userId: "alice:test" })),
+		);
+		const deviceB = renderHook(() =>
+			useGroupCall(options({ userId: "bob:test" })),
+		);
+
+		// Both devices join at once: both read "no key yet" and publish
+		// version 1. One wins, the other adopts the winner through the
+		// 409 path instead of failing the join.
+		await act(async () => {
+			await Promise.all([
+				deviceA.result.current.join(),
+				deviceB.result.current.join(),
+			]);
+		});
+		await waitFor(() => {
+			expect(deviceA.result.current.phase).toBe("active");
+			expect(deviceB.result.current.phase).toBe("active");
+		});
+
+		// Both devices rekey at once on the membership update: both read
+		// version 1 and publish version 2. The loser must adopt the winning
+		// key, not tear its room down.
+		await act(async () => {
+			await Promise.all([
+				deviceA.result.current.handleCallUpdate(
+					call({ rekeyBy: "alice:test" }),
+					"group_call_updated",
+				),
+				deviceB.result.current.handleCallUpdate(
+					call({ rekeyBy: "bob:test" }),
+					"group_call_updated",
+				),
+			]);
+		});
+
+		await waitFor(() => {
+			expect(deviceA.result.current.phase).toBe("active");
+			expect(deviceB.result.current.phase).toBe("active");
+		});
+
+		// Join race (1, 1) plus rekey race (2, 2): four publications, one
+		// stale loser per race. Order-insensitive: the point is exactly one
+		// winner per version, whichever device got there first.
+		const attempts: number[] = (
+			putGroupCallKey.mock.calls as unknown as unknown[][]
+		).map((args) => args[2] as number);
+		expect([...attempts].sort()).toEqual([1, 1, 2, 2]);
+
+		// Both rooms applied version 2: the winner its own key, the loser
+		// the adopted one. Neither device disconnected. Every version-2
+		// application must carry the winner's key material: the rooms
+		// converge instead of diverging onto different keys.
+		const winnerKey = sealedByEnvelopes.get(lastEnvelopes);
+		expect(winnerKey).toBeDefined();
+		const v2Keys: unknown[] = (setKey.mock.calls as unknown as unknown[][])
+			.filter((args) => (args[0] as number) === 2)
+			.map((args) => args[1]);
+		expect(v2Keys).toHaveLength(2);
+		for (const key of v2Keys) {
+			expect(key).toEqual(winnerKey);
+		}
+		expect(disconnect).not.toHaveBeenCalled();
+		expect(deviceA.result.current.error).toBeNull();
+		expect(deviceB.result.current.error).toBeNull();
+	});
+});

@@ -206,6 +206,22 @@ func (s *Service) CompleteRegistration(
 		return nil, err
 	}
 
+	// The e-mail was proven by the verification code before the account
+	// existed, so an address the operator listed in server.admins takes
+	// the role immediately: no restart is needed to pick it up. A demotion
+	// recorded in /admin wins over the configuration, so the flag is set
+	// only when the grant actually happened.
+	if s.configuredAdminEmail(email) {
+		granted, err := s.grantConfiguredAdmin(ctx, user.ID, email)
+		if err != nil {
+			log().Error("failed to grant the configured administrator role", "err", err)
+			return nil, err
+		}
+		if granted {
+			user.IsAdmin = true
+		}
+	}
+
 	return &RegistrationResult{User: user, Session: session, Token: token}, nil
 }
 

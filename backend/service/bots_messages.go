@@ -1,0 +1,464 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"fast_chat/model"
+	"fast_chat/sse"
+	"fast_chat/store"
+)
+
+// GetBotByToken resolves a Bot API bearer token.
+func (s *Service) GetBotByToken(ctx context.Context, token string) (*model.Bot, *model.User, bool) {
+	bot, ok := s.store.GetBotByTokenHash(ctx, hashBotToken(token))
+	if !ok {
+		return nil, nil, false
+	}
+	user, ok := s.store.GetUserByID(ctx, bot.UserID)
+	if !ok || !user.IsBot || !bot.IsActive {
+		return nil, nil, false
+	}
+	// A banned owner must not regain Bot API access just because an admin
+	// later re-enables the bot.
+	if owner, ok := s.store.GetUserByID(ctx, bot.OwnerID); !ok || owner.Banned {
+		return nil, nil, false
+	}
+	return bot, user, true
+}
+
+// PollBotUpdates implements long polling. A small DB poll is enough for the
+// single-process SQLite deployment; a notifier can replace it later.
+func (s *Service) PollBotUpdates(ctx context.Context, botID string, offset uint64, limit int, timeout time.Duration) ([]model.BotUpdate, error) {
+	s.pruneBotDataOnce(ctx)
+	if offset > 0 {
+		if err := s.store.DeleteBotUpdatesBefore(ctx, botID, offset); err != nil {
+			log().Warn("failed to acknowledge bot updates", "botID", botID, "offset", offset, "err", err)
+		}
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	if timeout > MaxBotPollTimeout {
+		timeout = MaxBotPollTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(botPollInterval)
+	defer ticker.Stop()
+
+	for {
+		updates, err := s.store.GetBotUpdates(ctx, botID, offset, limit)
+		if err != nil {
+			return nil, err
+		}
+		if len(updates) > 0 || timeout <= 0 || time.Now().After(deadline) {
+			return updates, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// SendBotMessage stores a plaintext bot message and pushes it to the human
+// participant when offline.
+func (s *Service) SendBotMessage(ctx context.Context, botID, chatID, text string, markup *model.InlineKeyboardMarkup) (*model.Message, error) {
+	return s.sendBotMessage(ctx, botID, chatID, text, markup, false, "", nil, nil, "")
+}
+
+// SendBotEncryptedMessageWithID uses the client-generated message id, so the
+// bot can bind its signature and AAD to the same id the server stores.
+func (s *Service) SendBotEncryptedMessageWithID(
+	ctx context.Context, botID, chatID, messageID, ciphertext, payload string,
+) (*model.Message, error) {
+
+	return s.sendBotMessage(ctx, botID, chatID, ciphertext, nil, true, payload, nil, nil, messageID)
+}
+
+func (s *Service) SendBotEncryptedMessageWithFilesID(
+	ctx context.Context, botID, chatID, messageID, ciphertext, payload string, fileIDs []string,
+) (*model.Message, error) {
+
+	return s.sendBotMessage(ctx, botID, chatID, ciphertext, nil, true, payload, fileIDs, nil, messageID)
+}
+
+// SendBotMessageWithFiles attaches already-uploaded files to a bot message.
+func (s *Service) SendBotMessageWithFiles(
+	ctx context.Context, botID, chatID, text string,
+	markup *model.InlineKeyboardMarkup, fileIDs []string,
+	encrypted bool, payload string, location *model.Location,
+) (*model.Message, error) {
+
+	return s.sendBotMessage(ctx, botID, chatID, text, markup, encrypted, payload, fileIDs, location, "")
+}
+
+type federationEnqueuer interface {
+	Post(ctx context.Context, remoteServer, path string, body any)
+	Patch(ctx context.Context, remoteServer, path string, body any)
+	Delete(ctx context.Context, remoteServer, path string)
+}
+
+func (s *Service) queueFederation(ctx context.Context, remoteServer, method, path string, body any) {
+	// The outbox INSERT must survive a dropped client connection: the
+	// operation is the durable half of the delivery guarantee.
+	ctx = context.WithoutCancel(ctx)
+	if fed, ok := s.fed.(federationEnqueuer); ok {
+		switch method {
+		case "POST":
+			fed.Post(ctx, remoteServer, path, body)
+		case "PATCH":
+			fed.Patch(ctx, remoteServer, path, body)
+		case "DELETE":
+			fed.Delete(ctx, remoteServer, path)
+		}
+		return
+	}
+	if s.fed == nil {
+		return
+	}
+	if _, err := s.fed.Request(ctx, method, s.fed.URL(remoteServer, path), body); err != nil {
+		log().Warn("federated bot message failed", "err", err)
+	}
+}
+
+//nolint:gocyclo,gocognit,cyclop // attachments, markup, push and federation share one send path.
+func (s *Service) sendBotMessage(
+	ctx context.Context,
+	botID, chatID, text string,
+	markup *model.InlineKeyboardMarkup,
+	encrypted bool,
+	payload string,
+	fileIDs []string,
+	location *model.Location,
+	messageID string,
+) (*model.Message, error) {
+
+	bot, ok := s.store.GetBot(ctx, botID)
+	if !ok || !bot.IsActive {
+		return nil, ErrBotNotActive
+	}
+	if chat, found := s.store.GetChat(ctx, chatID); found && chat.RemoteServer != "" && markup != nil {
+		return nil, ErrBotAttachmentRemote
+	}
+	if bot.EncryptionMode == EncryptionModeE2EE {
+		if !encrypted {
+			return nil, ErrBotEncryptionRequired
+		}
+		if err := ValidateEncryptedPayload(true, payload); err != nil {
+			return nil, err
+		}
+		if markup != nil || location != nil {
+			return nil, ErrBotMarkupInvalid
+		}
+	} else if encrypted {
+		return nil, ErrBotEncryptionForbidden
+	}
+	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	if !ok || bc.BotID != botID {
+		return nil, ErrChatNotFound
+	}
+	// Blocking a bot is the user's only way to stop unsolicited messages;
+	// the bot path must honour it just like a private user-to-user chat.
+	if s.IsBlockedBetween(ctx, botID, bc.UserID) {
+		return nil, ErrUserBlocked
+	}
+	user, ok := s.store.GetUserByID(ctx, botID)
+	if !ok {
+		return nil, ErrUserNotFound
+	}
+	chat, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return nil, ErrChatNotFound
+	}
+	text = strings.TrimSpace(text)
+	maxLen := MaxMessageLen
+	if encrypted {
+		maxLen = EncryptedMaxLen
+	}
+	if utf8.RuneCountInString(text) > maxLen {
+		return nil, ErrMessageTooLong
+	}
+	resolvedFiles := s.ResolveMessageFiles(ctx, botID, fileIDs, nil)
+	if encrypted && !s.filesEncrypted(ctx, resolvedFiles) {
+		return nil, ErrBotEncryptionRequired
+	}
+	if len(resolvedFiles) > MaxMessageFiles {
+		return nil, ErrTooManyFiles
+	}
+	if text == "" && len(resolvedFiles) == 0 && location == nil {
+		return nil, ErrEmptyMessage
+	}
+	if location != nil && !ValidCoords(location.Lat, location.Lng) {
+		return nil, ErrInvalidCoordinates
+	}
+	if encrypted && location != nil {
+		return nil, ErrBotMarkupInvalid
+	}
+	if chat.RemoteServer != "" && (location != nil || markup != nil) {
+		return nil, ErrBotAttachmentRemote
+	}
+	if err := validateInlineKeyboard(markup); err != nil {
+		return nil, err
+	}
+	msg, created, err := s.store.AddMessage(ctx, chatID, "", botID, user.DisplayName, text, messageID, "", location, encrypted, payload)
+	if err != nil {
+		return nil, err
+	}
+	// Attachments and markup are idempotent: a retry whose first attempt
+	// inserted the row but failed to attach files/markup must repair them.
+	if len(resolvedFiles) > 0 {
+		if err := s.store.AddMessageFiles(ctx, msg.ID, resolvedFiles); err != nil &&
+			(created || !errors.Is(err, store.ErrFileNotFound)) {
+
+			return nil, err
+		}
+		files, _ := s.store.GetMessageFiles(ctx, msg.ID) //nolint:errcheck // best-effort
+		msg.Files = files
+	}
+	// Never overwrite a markup that a later edit may have set on a replay.
+	if markup != nil && created {
+		if err := s.store.SetMessageReplyMarkup(ctx, msg.ID, markup); err != nil {
+			return nil, err
+		}
+		msg.ReplyMarkup = markup
+	}
+	if created {
+		// A bot message is still a new message: it must bring a hidden chat
+		// back, otherwise the push arrives while the chat stays invisible.
+		if err := s.store.ClearChatDeletes(ctx, chat.ID, bc.UserID); err != nil {
+			log().Warn("failed to unhide bot chat after a message", "chat", chat.ID, "err", err)
+		}
+		s.sendEvent(bc.UserID, sse.Event{Event: eventNewMessage, Data: msg})
+		s.SendPushForMessage(ctx, chat, msg, "", bc.UserID)
+		if chat.RemoteServer != "" && s.fed != nil {
+			s.queueFederation(ctx, chat.RemoteServer, "POST", "/api/federated/chats/"+chat.ID+"/messages", map[string]any{
+				"id": msg.ID, "fromId": botID, "fromNick": user.DisplayName,
+				keyText: msg.Text, keyEncrypted: encrypted, keyEncryptedPayload: payload, keyFiles: msg.Files,
+			})
+		}
+	}
+	return msg, nil
+}
+
+// AppendBotMessageUpdate queues a user message for the bot's getUpdates.
+func (s *Service) filesEncrypted(ctx context.Context, fileIDs []string) bool {
+	for _, id := range fileIDs {
+		file, err := s.store.GetFile(ctx, id)
+		if err != nil || !file.Encrypted {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) AppendBotMessageUpdate(ctx context.Context, chatID string, msg *model.Message) {
+	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	if !ok {
+		return
+	}
+	from := map[string]any{
+		"id": msg.FromID, "username": msg.FromNick, "display_name": msg.FromNick,
+		"is_bot": false,
+	}
+	if user, ok := s.store.GetUserByID(ctx, msg.FromID); ok {
+		from["username"] = user.Username
+		from["display_name"] = user.DisplayName
+		from["is_bot"] = user.IsBot
+	}
+	payload, err := json.Marshal(map[string]any{
+		"update_id": 0,
+		"message": map[string]any{
+			"message_id":        msg.ID,
+			"chat_id":           chatID,
+			keyFrom:             from,
+			keyText:             msg.Text,
+			keyEncrypted:        msg.Encrypted,
+			"encrypted_payload": msg.EncryptedPayload,
+			keyLocation:         msg.Location,
+			keyFiles:            msg.Files,
+			"date":              msg.CreatedAt,
+		},
+	})
+	if err != nil {
+		return
+	}
+	if _, err := s.store.AppendBotUpdate(ctx, bc.BotID, "message", string(payload)); err != nil {
+		log().Warn("failed to append bot update", "err", err)
+	}
+}
+
+func validateInlineKeyboard(markup *model.InlineKeyboardMarkup) error {
+	if markup == nil {
+		return nil
+	}
+	if len(markup.InlineKeyboard) > 8 {
+		return ErrBotMarkupInvalid
+	}
+	for _, row := range markup.InlineKeyboard {
+		if len(row) > 8 {
+			return ErrBotMarkupInvalid
+		}
+		for _, button := range row {
+			if button.Text == "" || len(button.Text) > 64 {
+				return ErrBotMarkupInvalid
+			}
+			if button.CallbackData != "" && len(button.CallbackData) > 64 {
+				return ErrBotMarkupInvalid
+			}
+			if button.CallbackData == "" && button.URL == "" {
+				return ErrBotMarkupInvalid
+			}
+			if button.CallbackData != "" && button.URL != "" {
+				return ErrBotMarkupInvalid
+			}
+			if button.URL != "" && !strings.HasPrefix(button.URL, "http://") && !strings.HasPrefix(button.URL, "https://") {
+				return ErrBotMarkupInvalid
+			}
+		}
+	}
+	return nil
+}
+
+//nolint:gocyclo,cyclop // mode, markup, reply markup and federation share one edit path.
+func (s *Service) EditBotMessage(
+	ctx context.Context,
+	botID, chatID, messageID, text string,
+	markup *model.InlineKeyboardMarkup,
+	encrypted bool,
+	payload string,
+) (*model.Message, error) {
+
+	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	if !ok || bc.BotID != botID {
+		return nil, ErrChatNotFound
+	}
+	msg, err := s.store.GetMessage(ctx, chatID, messageID)
+	if err != nil || msg.FromID != botID {
+		return nil, ErrMessageNotFound
+	}
+	bot, ok := s.store.GetBot(ctx, botID)
+	if !ok || !bot.IsActive {
+		return nil, ErrBotNotActive
+	}
+	if chat, found := s.store.GetChat(ctx, chatID); found && chat.RemoteServer != "" && markup != nil {
+		return nil, ErrBotAttachmentRemote
+	}
+	if bot.EncryptionMode == EncryptionModeE2EE {
+		if !encrypted {
+			return nil, ErrBotEncryptionRequired
+		}
+		if err := ValidateEncryptedPayload(true, payload); err != nil {
+			return nil, err
+		}
+		if markup != nil {
+			return nil, ErrBotMarkupInvalid
+		}
+	} else if encrypted {
+		return nil, ErrBotEncryptionForbidden
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, ErrEmptyMessage
+	}
+	maxLen := MaxMessageLen
+	if encrypted {
+		maxLen = EncryptedMaxLen
+	}
+	if utf8.RuneCountInString(text) > maxLen {
+		return nil, ErrMessageTooLong
+	}
+	if err := validateInlineKeyboard(markup); err != nil {
+		return nil, err
+	}
+	if !encrypted {
+		payload = ""
+	}
+	if err := s.store.EditRawMessage(ctx, chatID, messageID, text, time.Now().UTC(), nil, false, &encrypted, &payload); err != nil {
+		return nil, err
+	}
+	if err := s.store.SetMessageReplyMarkup(ctx, messageID, markup); err != nil {
+		return nil, err
+	}
+	updated, err := s.store.GetMessage(ctx, chatID, messageID)
+	if err != nil {
+		return nil, err
+	}
+	s.sendEvent(bc.UserID, sse.Event{Event: eventMessageUpdated, Data: updated})
+	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
+		s.queueFederation(ctx, chat.RemoteServer, "PATCH", "/api/federated/chats/"+chatID+"/messages/"+messageID, map[string]any{
+			"text": text, keyEncrypted: encrypted, keyEncryptedPayload: payload,
+		})
+	}
+	return &updated, nil
+}
+
+func (s *Service) DeleteBotMessage(ctx context.Context, botID, chatID, messageID string) error {
+	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	if !ok || bc.BotID != botID {
+		return ErrChatNotFound
+	}
+	msg, err := s.store.GetMessage(ctx, chatID, messageID)
+	if err != nil || msg.FromID != botID {
+		return ErrMessageNotFound
+	}
+	if err := s.store.DeleteRawMessage(ctx, chatID, messageID); err != nil {
+		return err
+	}
+	s.sendEvent(bc.UserID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{keyChatID: chatID, keyMessageID: messageID}})
+	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
+		s.queueFederation(ctx, chat.RemoteServer, "DELETE", "/api/federated/chats/"+chatID+"/messages/"+messageID, nil)
+	}
+	return nil
+}
+
+type BotChatInfo struct {
+	ID          string `json:"id"`
+	Type        string `json:"type"`
+	Username    string `json:"username"`
+	DisplayName string `json:"displayName"`
+}
+
+func (s *Service) GetBotChat(ctx context.Context, botID, chatID string) (BotChatInfo, error) {
+	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	if !ok || bc.BotID != botID {
+		return BotChatInfo{}, ErrChatNotFound
+	}
+	user, ok := s.store.GetUserByID(ctx, bc.UserID)
+	if !ok {
+		return BotChatInfo{}, ErrUserNotFound
+	}
+	return BotChatInfo{
+		ID: chatID, Type: callChatTypePrivate, Username: user.Username, DisplayName: user.DisplayName,
+	}, nil
+}
+
+func (s *Service) BotChatAction(ctx context.Context, botID, chatID, action string) error {
+	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	if !ok || bc.BotID != botID {
+		return ErrChatNotFound
+	}
+	// A blocked bot must not keep sending typing events either: they reach
+	// the user over the same hub as messages.
+	if s.IsBlockedBetween(ctx, botID, bc.UserID) {
+		return ErrUserBlocked
+	}
+	if action != "typing" {
+		return ErrBotActionInvalid
+	}
+	chat, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return ErrChatNotFound
+	}
+	user, ok := s.store.GetUserByID(ctx, botID)
+	if !ok {
+		return ErrUserNotFound
+	}
+	s.HandleTyping(ctx, chat, chatID, botID, user.DisplayName, true)
+	return nil
+}

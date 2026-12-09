@@ -95,6 +95,43 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 `make frontend:e2e` (Playwright, два настоящих браузера), `make frontend:size`
 (size-limit по бандлу).[^13]
 
+## Decisions
+
+### Freeze на Mantine 9.x + запрет новых Mantine-зависимостей (2026-12-09)
+
+Контекст: `frontend/package.json` — `@mantine/core`, `@mantine/hooks`,
+`@mantine/notifications` на `^9.8.3`, рядом `react`/`react-dom` `^19.3.1`.
+Варианты: (а) апгрейд на следующий мажор Mantine; (б) freeze на 9.x.
+Факты: установленный `@mantine/core@9.8.3` в своих peerDependencies
+заявляет `react ^19.2.0` — конфликта с React 19 нет, связка официально
+поддержана. Использование широкое, но поверхностное: 134 файла импортируют
+`@mantine/core` (лидеры — `MantineProvider` в `routes/__root.tsx`,
+`Text`, `Group`, `ActionIcon`, `Stack`, `Button`, `Modal` в 8 местах),
+а из `@mantine/hooks` используется ровно один хук — `useMediaQuery`
+(11 файлов); `TextInput` — 9 файлов, `Select`/`NumberInput` — по одному.
+То есть глубоких breaking-поверхностей (кастомные хуки, `use-form`,
+`Spotlight`, даты) в коде нет, но и выигрыша от мажорного апгрейда нет:
+он затронет `MantineProvider`, `styles.css` и `postcss-preset-mantine`
+во всех 134 местах ради нулевых продуктовых изменений.
+Решение: freeze на 9.x, новых пакетов `@mantine/*` не добавляем;
+пересмотр — только если понадобится компонент, которого нет в 9.x,
+или security-фикс, не покрытый патчем 9.x.
+
+### Freeze на workbox 7: новых стратегий не добавляем (2026-12-09)
+
+Контекст: `frontend/src/sw.ts` на `workbox-core`/`workbox-routing`/
+`workbox-strategies` `^7.3.0`; workbox 7 находится в maintenance-режиме
+(только фиксы, без новых фич). Варианты: (а) держать как есть;
+(б) расширять стратегии кэширования. Факты: используется минимальный
+набор — `setCacheNameDetails`/`cacheNames`/`registerRoute` плюс ровно две
+стратегии: `NetworkOnly` для API (комментарий в коде: ключ кэша — URL
+без Authorization, иначе один аккаунт прочитает байты другого) и
+`CacheFirst` для прекэша; навигация — кастомный хендлер `handleNavigation`
+с fallback на кэшированный shell. Этого достаточно для офлайн-shell,
+пушей и фонового outbox; новых кейсов кэширования в бэклоге нет.
+Решение: freeze на workbox 7, новых стратегий и workbox-модулей
+не добавляем; изменения в `sw.ts` — только багфиксы.
+
 ## Appearances in Sources
 
 - `raw/readme-2026-11-30.md` §Стек L18-20 — фреймворки и локализация.
