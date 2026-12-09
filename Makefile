@@ -48,6 +48,18 @@ backend\:lint:
 	fi
 	cd backend && $(GOLANGCI_LINT) run ./...
 
+# SARIF-отчёт для GitHub code scanning (см. .github/workflows/ci.yml). Файл
+# кладётся в корень репозитория, откуда его забирает upload-sarif, и не
+# попадает в git (.gitignore). Тот же guard на бинарник, что у backend:lint:
+# отчёт обязан строиться тем же линтером, что и обычная проверка.
+backend\:lint\:sarif:
+	@if [ ! -x "$(GOLANGCI_LINT)" ]; then \
+		echo "golangci-lint not found at $(GOLANGCI_LINT)"; \
+		echo "Install it with: make backend:lint:install"; \
+		exit 1; \
+	fi
+	cd backend && $(GOLANGCI_LINT) run --output.sarif.path=$(CURDIR)/golangci.sarif ./...
+
 # Обновление линтера: поднять GOLANGCI_LINT_VERSION и выполнить эту цель.
 # Перепроверять после каждого обновления тулчейна Go.
 backend\:lint\:install:

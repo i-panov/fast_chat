@@ -53,6 +53,9 @@ config/*.bak-*
 
 # Local lint/audit/test logs
 .lint-*.txt
+# golangci-lint SARIF report, produced by `make backend:lint:sarif` for the
+# code-scanning upload in CI. Regenerated every run, never a source file.
+golangci.sarif
 .test-run.log
 frontend/.eslint.txt
 

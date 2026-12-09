@@ -81,6 +81,22 @@ updated: 2026-12-06
 `.deslop-please.allow`; новая находка вне allow-файла валит цель, а исправленная
 запись из allow исчезает.[^33]
 
+Слои дополнительно закреплены `depguard` внутри `golangci-lint`: `store` не
+может импортировать `net/http`, `service` и `transport` (нижний слой),
+`service` — `transport` (зависимость идёт только сверху вниз), а `log` и
+`io/ioutil` запрещены во всём бэкенде в пользу `log/slog` и `io`/`os`. Правила
+матчатся префиксом, поэтому точные пакеты записаны с `$`-суффиксом: `pkg: log`
+забанил бы и `log/slog` — саму рекомендацию правила.
+
+## Fuzzing
+
+`go test -fuzz` покрывает входы, которые приходят от клиента или из БД:
+`FuzzIsInsideUploads` (выход за uploads), `FuzzIsHexDigest` (регистр хеша),
+`FuzzContentDisposition` (CR/LF в имени файла) и
+`FuzzValidateEncryptedPayload` (JSON/base64-конверт E2EE). Сид-корпус — обычные
+тесты, поэтому `make test` гоняет их без отдельного шага; длинный прогон
+запускается вручную с `-fuzztime`.
+
 ## Code scanning
 
 CodeQL идёт отдельным workflow `.github/workflows/codeql.yml` на push, PR и
@@ -91,6 +107,14 @@ wiki-скрипты.[^26] К стандартному code-scanning suite доб
 `AlertSuppression.ql` для каждого языка, чтобы inline-комментарии
 `// codeql[...]` / `# codeql[...]` гасили ложные срабатывания и на GitHub, а не
 только в локальных `make codeql`.[^27]
+
+Туда же попадают находки `golangci-lint`: UTC-ветка backend после обычного
+линта собирает SARIF (`make backend:lint:sarif`, файл `golangci.sarif` в
+корне, gitignored) и загружает его `upload-sarif` с категорией
+`golangci-lint`. Загрузка — `continue-on-error`, потому что code scanning
+требует GHAS, которого нет на форках и в приватных репозиториях без лицензии;
+блокирующей проверкой остаётся сам `Lint`.
+
 
 Dependabot ведёт Go-модули, npm фронтенда и TypeScript SDK, `uv.lock` Python
 SDK, базовые образы Docker и версии GitHub Actions. Version updates идут **раз в

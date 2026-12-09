@@ -39,6 +39,7 @@ linters:
     - nestif
     - varnamelen
     - decorder
+    - depguard
     - dupword
     - gosec
     - errname
@@ -93,6 +94,38 @@ linters:
     - nolintlint
 
   settings:
+    # Architecture boundaries, layered on top of importas. depguard matches
+    # imports by prefix, so a `$` suffix is required wherever only the exact
+    # package may be banned: `pkg: log` would also match `log/slog` (the very
+    # replacement the rule recommends) and `net/http` would match
+    # `net/http/httptest`. In-repo package prefixes stay prefix-matching on
+    # purpose, so a future subpackage of the same layer is covered too.
+    depguard:
+      rules:
+        main:
+          files:
+            - $all
+          deny:
+            - pkg: log$
+              desc: "use log/slog: logging in this codebase is slog-based"
+            - pkg: io/ioutil$
+              desc: "deprecated since Go 1.16; use io and os"
+        store:
+          files:
+            - "**/store/**"
+          deny:
+            - pkg: net/http$
+              desc: "store is the persistence layer: HTTP concerns belong to transport"
+            - pkg: fast_chat/service
+              desc: "service depends on store, never the reverse"
+            - pkg: fast_chat/transport
+              desc: "store is the bottom layer: transport must not be imported"
+        service:
+          files:
+            - "**/service/**"
+          deny:
+            - pkg: fast_chat/transport
+              desc: "service must not depend on transport: transport maps service errors to HTTP"
     revive:
       rules:
         - name: blank-imports

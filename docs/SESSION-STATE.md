@@ -3,13 +3,20 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-09 (Фаза 5: тестовые пробелы + аудиты).
+- Обновлено: 2026-12-09 (статический анализ: depguard, SARIF, fuzz).
 - База: `master` @ `9ce1ced`; ветка `review-followup-phase1` (worktree
-  `.worktrees/review-phase1`) — Фазы 1–4 закоммичены.
+  `.worktrees/review-phase1`) — Фазы 1–5 закоммичены.
 - Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
 - Обновлять при изменении состава остатка, а не после каждого шага.
 
-## Текущая сессия: Фаза 5 (тестовые пробелы + аудиты) — в работе, не закоммичена
+## Текущая сессия: статический анализ — depguard + SARIF + fuzz (не закоммичено)
+
+depguard закрепляет слои (store ↛ net/http/service/transport, service ↛ transport,
+log/io/ioutil запрещены), SARIF из golangci уходит в code scanning (UTC-ветка,
+upload continue-on-error без GHAS), fuzz-таргеты на парсеры недоверенного входа:
+IsInsideUploads, IsHexDigest, ContentDisposition, ValidateEncryptedPayload.
+
+## Текущая сессия: Фаза 5 (тестовые пробелы + аудиты) — закоммичена пятой
 
 5A тесты: transport/sync_test.go, crypto.vectors (XChaCha20-Poly1305 KAT), admin e2e (грант при регистрации если email ∈ FASTCHAT_ADMINS) + playwright env, backup-restore e2e, rekey-409 на hook-уровне (SFU нужен живой — e2e недетерминирован), распил InputBar + ChatList. 5B: service/bots.go → 5 файлов, config.go → 10 файлов, hermes adapter.py → 7 модулей, SDK conformance (матрица + node:test), ADR: Mantine-freeze, workbox-freeze, presence/GORM — не трогать (обоснование в mod-store). E2e 19/19, ruff чист (починены моки после сплита + восстановлены noqa).
 
