@@ -101,6 +101,13 @@ frontend\:e2e:
 frontend\:e2e\:federated:
 	cd frontend && npx playwright test -c playwright.fedstand.config.ts
 
+# Maestro-смоки поверх того же UI (web-режим Maestro пока в бете). Смысл не в
+# замене Playwright, а в том, что эти же YAML-флоу переезжают на Android/iOS,
+# когда появится нативная оболочка: они ходят только по тексту и
+# accessibility-лейблам. Скрипт сам поднимает одноразовые backend и dev-сервер.
+e2e\:maestro:
+	scripts/maestro-e2e.sh
+
 frontend\:run:
 	cd frontend && VITE_API_PROXY=$(API_PROXY) npx vite --host --port $(FRONTEND_PORT)
 

@@ -1,0 +1,86 @@
+url: ${APP_URL}
+name: registration and first message
+tags:
+  - smoke
+---
+# End-to-end smoke through the real UI: register a fresh account, then send a
+# message to the self-chat. Everything is driven the way a user drives it, so
+# the flow also covers the i18n strings, the debug-code path of a dev server
+# and the composer.
+#
+# EMAIL and APP_URL come from the runner (scripts/maestro-e2e.sh), so parallel
+# runs and repeated local runs do not collide on the same account.
+
+- launchApp
+- extendedWaitUntil:
+    visible: "Fast Chat"
+    timeout: 90000
+
+# --- registration ---------------------------------------------------------
+- tapOn: "Email"
+- inputText: ${EMAIL}
+- tapOn: "Send Code"
+# The dev server renders the code it "emailed"; a production build never does,
+# which is why this suite is a local/CI check and not a production test.
+- extendedWaitUntil:
+    visible: "Debug mode: code is .*"
+    timeout: 30000
+- copyTextFrom: "Debug mode: code is .*"
+- tapOn: "Verification code"
+# The input keeps digits only, so the whole line is safe to paste.
+- inputText: ${maestro.copiedText}
+- tapOn: "Verify"
+- extendedWaitUntil:
+    visible: "Nickname"
+    timeout: 30000
+- tapOn: "Nickname"
+- inputText: "maestro"
+- tapOn: "Join"
+- extendedWaitUntil:
+    visible: "Search users..."
+    timeout: 60000
+
+# --- first message --------------------------------------------------------
+# A fresh account in a fresh browser profile has no encryption key and no
+# backup, so the "Create a new key?" modal is deterministic here: it blocks
+# the composer until answered. Creating the key is the honest choice for a
+# brand-new account — it has no history to lose.
+- extendedWaitUntil:
+    visible: "Create a new key?"
+    timeout: 30000
+- tapOn: "Create new key"
+
+# The key is followed by the backup prompt, which blocks the composer and
+# cannot be dismissed by clicking outside: backup has to be answered. A
+# throwaway password is fine here — the account exists only for this run.
+- extendedWaitUntil:
+    visible: "Key backup"
+    timeout: 30000
+- tapOn: "Recovery password"
+- inputText: "maestro-recovery-pw"
+- tapOn: "Confirm password"
+- inputText: "maestro-recovery-pw"
+- tapOn: "Enable backup"
+- tapOn:
+    text: "Close"
+    optional: true
+
+# A fresh account starts with the single self-chat ("Favorites"), and nothing
+# is selected yet, so open it before touching the composer.
+- extendedWaitUntil:
+    visible: "Favorites"
+    timeout: 30000
+- tapOn: "Favorites"
+
+- extendedWaitUntil:
+    visible: "Type a message..."
+    timeout: 30000
+- tapOn: "Type a message..."
+- inputText: "hello from maestro"
+- tapOn:
+    id: "Send"
+    # The send control is an icon button: its visible label is an aria-label,
+    # which Maestro exposes as the resource id, not as text.
+- extendedWaitUntil:
+    visible: "hello from maestro"
+    timeout: 30000
