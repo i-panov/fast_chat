@@ -121,14 +121,19 @@ async function register(
 
 // dismissKeyPrompt closes the first-run E2EE prompt. Calls do not need
 // message encryption, so the prompt is not part of this suite.
+//
+// A fresh document without a key always shows the prompt, so this waits for it
+// instead of racing it: the old version gave up after ten seconds and left the
+// dialog open, where its overlay swallowed every later click on the federated
+// stand (the modal takes longer to appear there than on a single backend).
 async function dismissKeyPrompt(page: Page): Promise<void> {
-	const close = page.getByRole("button", { name: "Close" });
-	await expect(close)
-		.toBeVisible({ timeout: 10_000 })
-		.catch(() => undefined);
-	if (await close.isVisible().catch(() => false)) {
-		await close.click();
-	}
+	const dialog = page.getByRole("dialog", { name: "Create a new key?" });
+	await expect(dialog).toBeVisible({ timeout: 30_000 });
+
+	// The dialog carries a header close icon and a footer button with the same
+	// accessible name: either one dismisses it.
+	await dialog.getByRole("button", { name: "Close" }).first().click();
+	await expect(dialog).toBeHidden({ timeout: 10_000 });
 }
 
 async function open(

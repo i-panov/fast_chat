@@ -71,6 +71,11 @@ export default defineConfig({
 				FASTCHAT_CORS_ORIGIN: OWNER_FRONTEND,
 				FASTCHAT_FEDERATION_KEY_PATH: OWNER_KEYS,
 				FASTCHAT_PUSH_KEY_PATH: OWNER_PUSH_KEYS,
+				// Match the local stand: a 24h token is inside the
+				// three-day refresh window, so every test page would rotate
+				// its token on open and race the key/sync setup — reopening
+				// the dismissed key prompt mid-test.
+				FASTCHAT_TOKEN_EXPIRY: "168h",
 			},
 		},
 		{
@@ -88,6 +93,11 @@ export default defineConfig({
 				FASTCHAT_CORS_ORIGIN: PROXY_FRONTEND,
 				FASTCHAT_FEDERATION_KEY_PATH: PROXY_KEYS,
 				FASTCHAT_PUSH_KEY_PATH: PROXY_PUSH_KEYS,
+				// Match the local stand: a 24h token is inside the
+				// three-day refresh window, so every test page would rotate
+				// its token on open and race the key/sync setup — reopening
+				// the dismissed key prompt mid-test.
+				FASTCHAT_TOKEN_EXPIRY: "168h",
 			},
 		},
 		{
