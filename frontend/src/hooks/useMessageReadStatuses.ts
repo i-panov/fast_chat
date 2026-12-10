@@ -100,12 +100,12 @@ export function useMessageReadStatuses({
 			// server's Retry-After, otherwise every re-render would fire
 			// another request and keep the limiter saturated.
 			const retryAfterMs = extractRetryAfterMs(err);
-			if (retryAfterMs !== null) {
-				nextAllowedFlushRef.current = Date.now() + retryAfterMs;
-			} else {
+			if (retryAfterMs === null) {
 				// Transient network failure: pause before retrying instead of
 				// looping on the debounce interval.
 				nextAllowedFlushRef.current = Date.now() + 5000;
+			} else {
+				nextAllowedFlushRef.current = Date.now() + retryAfterMs;
 			}
 			// Re-plan the flush: without it a "quiet" chat never retries and
 			// the read receipt is lost until the next visible range change.

@@ -63,7 +63,7 @@ export async function request<T>(
 	if (!res.ok) {
 		const body = (await res.json().catch(() => ({}))) as Record<string, string>;
 		const retryAfter = res.headers.get("Retry-After");
-		const suffix = retryAfter !== null ? ` retry-after:${retryAfter}` : "";
+		const suffix = retryAfter === null ? "" : ` retry-after:${retryAfter}`;
 		throw new ApiError(
 			res.status,
 			`http ${res.status}: ${body.error ?? ""}${suffix}`,

@@ -296,7 +296,7 @@ function applyFileMeta(
 		return {
 			...file,
 			mimeType: meta.mimeType,
-			originalName: meta.name !== "" ? meta.name : file.originalName,
+			originalName: meta.name === "" ? file.originalName : meta.name,
 			size: meta.size,
 			fileType: fileTypeForMime(meta.mimeType),
 		};
@@ -459,7 +459,7 @@ export async function decryptMessage(
 				if (parent.encrypted) {
 					const content = await decryptMessageContent(parent, userId, key);
 					parentText =
-						content !== null ? content.text : i18n.t(UNDECRYPTABLE_I18N_KEY);
+						content === null ? i18n.t(UNDECRYPTABLE_I18N_KEY) : content.text;
 				} else {
 					parentText = parent.text;
 				}

@@ -242,5 +242,6 @@ test("sendEncryptedFile attaches the uploaded file", async () => {
 	});
 	(client as unknown as { chatUsers: Map<string, string> }).chatUsers.set("c1", "user:test");
 	await client.sendEncryptedFile("c1", new Uint8Array([1, 2, 3]), "a.txt", "text/plain");
-	assert.deepEqual((sent?.files as Array<{ id: string }>)[0], { id: "f1" });
+	assert.ok(sent, "sendEncryptedFile must post a sendMessage request");
+	assert.deepEqual((sent.files as Array<{ id: string }>)[0], { id: "f1" });
 });

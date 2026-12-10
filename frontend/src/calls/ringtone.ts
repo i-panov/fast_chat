@@ -66,12 +66,12 @@ export function startRingtone(): Ringtone {
 // browser has none.
 function createAudioContext(): AudioContext | null {
 	const Ctor =
-		typeof AudioContext !== "undefined"
-			? AudioContext
-			: typeof window !== "undefined"
-				? (window as unknown as { webkitAudioContext?: typeof AudioContext })
+		typeof AudioContext === "undefined"
+			? typeof window === "undefined"
+				? undefined
+				: (window as unknown as { webkitAudioContext?: typeof AudioContext })
 						.webkitAudioContext
-				: undefined;
+			: AudioContext;
 
 	if (typeof Ctor === "undefined" || Ctor === undefined) return null;
 

@@ -612,6 +612,7 @@ async function getRecipientPublicKey(
 		}
 		throw err;
 	}
+	// biome-ignore lint/complexity/useMathMinMax: NaN-safe v1 fallback for an absent field.
 	const keyVersion = masterKeyVersion >= 1 ? masterKeyVersion : 1;
 	// The directory is served by the same server that could swap the key, so
 	// pin the first key seen for this contact. A later change is exactly the

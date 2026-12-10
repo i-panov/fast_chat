@@ -41,9 +41,9 @@ export function FileDownloadAttachment({ file, fileKeys }: Props) {
 					file.url,
 					file.originalName,
 					activeAccount?.token,
-					file.hash !== undefined
-						? (fileKeys?.[file.hash] ?? fileKeys?.[file.id])
-						: fileKeys?.[file.id],
+					file.hash === undefined
+						? fileKeys?.[file.id]
+						: (fileKeys?.[file.hash] ?? fileKeys?.[file.id]),
 					file.mimeType,
 				)
 					.catch(() => emitNotification(t("error.downloadFailed")))

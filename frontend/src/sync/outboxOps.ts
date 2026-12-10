@@ -108,10 +108,10 @@ async function runSend(
 		if (op.pendingFileClientIds.length > 0) {
 			await pendingBlobsRepo.deleteMany(op.pendingFileClientIds);
 		}
-		if (op.threadId !== undefined) {
-			await threadMessagesRepo.applyDelete(op.threadId, op.msgId);
-		} else {
+		if (op.threadId === undefined) {
 			await messagesRepo.applyDelete(op.chatId, op.msgId);
+		} else {
+			await threadMessagesRepo.applyDelete(op.threadId, op.msgId);
 		}
 		await outboxRepo.remove(op.opId);
 		return;
@@ -125,7 +125,21 @@ async function runSend(
 
 	// fileHashes are files already on the server (matched by plaintext hash).
 	// The server resolves them to existing file IDs.
-	if (op.threadId !== undefined) {
+	if (op.threadId === undefined) {
+		await sendMessage(token, {
+			chatId: op.chatId,
+			text: op.text,
+			id: op.msgId,
+			replyToId: op.replyToId,
+			fileIDs: uploadedIDs.length > 0 ? uploadedIDs : undefined,
+			fileHashes: op.fileHashes,
+			location: op.location,
+			encrypted: op.encrypted,
+			encryptedPayload: op.encryptedPayload,
+		});
+		ensureAccount(accountKey);
+		await messagesRepo.markStatus(op.chatId, op.msgId, "sent");
+	} else {
 		await sendMessage(token, {
 			chatId: op.chatId,
 			text: op.text,
@@ -140,20 +154,6 @@ async function runSend(
 		});
 		ensureAccount(accountKey);
 		await threadMessagesRepo.markStatus(op.threadId, op.msgId, "sent");
-	} else {
-		await sendMessage(token, {
-			chatId: op.chatId,
-			text: op.text,
-			id: op.msgId,
-			replyToId: op.replyToId,
-			fileIDs: uploadedIDs.length > 0 ? uploadedIDs : undefined,
-			fileHashes: op.fileHashes,
-			location: op.location,
-			encrypted: op.encrypted,
-			encryptedPayload: op.encryptedPayload,
-		});
-		ensureAccount(accountKey);
-		await messagesRepo.markStatus(op.chatId, op.msgId, "sent");
 	}
 
 	if (op.pendingFileClientIds.length > 0) {
@@ -192,10 +192,10 @@ async function dropEditOfDeletedMessage(op: OutboxOpEdit): Promise<void> {
 	if (op.pendingFileClientIds.length > 0) {
 		await pendingBlobsRepo.deleteMany(op.pendingFileClientIds);
 	}
-	if (op.threadId !== undefined) {
-		await threadMessagesRepo.markStatus(op.threadId, op.messageId, "sent");
-	} else {
+	if (op.threadId === undefined) {
 		await messagesRepo.markStatus(op.chatId, op.messageId, "sent");
+	} else {
+		await threadMessagesRepo.markStatus(op.threadId, op.messageId, "sent");
 	}
 	await outboxRepo.remove(op.opId);
 }
@@ -221,7 +221,20 @@ async function pushEdit(
 		fileIDs = [...op.keptFileIds, ...uploaded];
 	}
 
-	if (op.threadId !== undefined) {
+	if (op.threadId === undefined) {
+		await editMessage(token, {
+			chatId: op.chatId,
+			messageId: op.messageId,
+			text: op.text,
+			fileIDs,
+			fileHashes: op.fileHashes,
+			opts: { clearLocation: op.clearLocation },
+			encrypted: op.encrypted,
+			encryptedPayload: op.encryptedPayload,
+		});
+		ensureAccount(accountKey);
+		await messagesRepo.markStatus(op.chatId, op.messageId, "sent");
+	} else {
 		await editMessage(token, {
 			chatId: op.chatId,
 			messageId: op.messageId,
@@ -235,19 +248,6 @@ async function pushEdit(
 		});
 		ensureAccount(accountKey);
 		await threadMessagesRepo.markStatus(op.threadId, op.messageId, "sent");
-	} else {
-		await editMessage(token, {
-			chatId: op.chatId,
-			messageId: op.messageId,
-			text: op.text,
-			fileIDs,
-			fileHashes: op.fileHashes,
-			opts: { clearLocation: op.clearLocation },
-			encrypted: op.encrypted,
-			encryptedPayload: op.encryptedPayload,
-		});
-		ensureAccount(accountKey);
-		await messagesRepo.markStatus(op.chatId, op.messageId, "sent");
 	}
 
 	if (op.pendingFileClientIds.length > 0) {
@@ -269,10 +269,10 @@ async function runDelete(
 	} catch (err) {
 		if (isNotFound(err)) {
 			ensureAccount(accountKey);
-			if (op.threadId !== undefined) {
-				await threadMessagesRepo.remove(op.threadId, op.messageId);
-			} else {
+			if (op.threadId === undefined) {
 				await messagesRepo.remove(op.chatId, op.messageId);
+			} else {
+				await threadMessagesRepo.remove(op.threadId, op.messageId);
 			}
 			await outboxRepo.remove(op.opId);
 			return;
@@ -280,10 +280,10 @@ async function runDelete(
 		throw err;
 	}
 	ensureAccount(accountKey);
-	if (op.threadId !== undefined) {
-		await threadMessagesRepo.remove(op.threadId, op.messageId);
-	} else {
+	if (op.threadId === undefined) {
 		await messagesRepo.remove(op.chatId, op.messageId);
+	} else {
+		await threadMessagesRepo.remove(op.threadId, op.messageId);
 	}
 	await outboxRepo.remove(op.opId);
 }
@@ -308,15 +308,15 @@ export async function failOp(op: OutboxOp, _err: unknown): Promise<void> {
 		await revertPin(op);
 	}
 	if (op.kind === "reaction") {
-		if (op.threadId !== undefined) {
-			await threadMessagesRepo.updateReactions(
-				op.threadId,
+		if (op.threadId === undefined) {
+			await messagesRepo.updateReactions(
+				op.chatId,
 				op.messageId,
 				op.previousReactions,
 			);
 		} else {
-			await messagesRepo.updateReactions(
-				op.chatId,
+			await threadMessagesRepo.updateReactions(
+				op.threadId,
 				op.messageId,
 				op.previousReactions,
 			);
@@ -325,10 +325,10 @@ export async function failOp(op: OutboxOp, _err: unknown): Promise<void> {
 	if (op.kind === "send" || op.kind === "edit") {
 		const chatId = op.chatId;
 		const messageId = op.kind === "send" ? op.msgId : op.messageId;
-		if (op.threadId !== undefined) {
-			await threadMessagesRepo.markStatus(op.threadId, messageId, "failed");
-		} else {
+		if (op.threadId === undefined) {
 			await messagesRepo.markStatus(chatId, messageId, "failed");
+		} else {
+			await threadMessagesRepo.markStatus(op.threadId, messageId, "failed");
 		}
 	}
 	if (op.kind === "reaction" || op.kind === "pin" || op.kind === "read") {

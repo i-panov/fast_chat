@@ -125,7 +125,7 @@ export function ChatHeaderSlot({
 	const { t } = useTranslation();
 
 	const typingNicks =
-		s.activeChatId !== null ? (s.typingUsers[s.activeChatId] ?? []) : [];
+		s.activeChatId === null ? [] : (s.typingUsers[s.activeChatId] ?? []);
 	const typingUser = typingNicks[0];
 
 	if (s.pendingChatWith !== null) {
@@ -148,11 +148,11 @@ export function ChatHeaderSlot({
 	// A direct chat already names the peer in the title, so the typing line
 	// is just "typing…"; a group needs the author's name.
 	const typingLabel =
-		typingUser !== undefined
-			? isGroup
+		typingUser === undefined
+			? undefined
+			: isGroup
 				? t("chat.typing", { nick: typingUser.nick })
-				: t("chat.typingPrivate")
-			: undefined;
+				: t("chat.typingPrivate");
 	const otherMember =
 		isGroup || isSelf
 			? undefined
@@ -189,7 +189,7 @@ export function ChatHeaderSlot({
 			typingLabel={typingLabel}
 			onBack={onBack}
 			selectionButton={
-				onStartSelection !== undefined ? (
+				onStartSelection === undefined ? undefined : (
 					<ActionIcon
 						variant="subtle"
 						color="gray"
@@ -199,7 +199,7 @@ export function ChatHeaderSlot({
 					>
 						<CheckSquare size={18} />
 					</ActionIcon>
-				) : undefined
+				)
 			}
 			callButton={
 				<HeaderCallButton

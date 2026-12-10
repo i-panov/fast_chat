@@ -254,9 +254,9 @@ export function useSessionAccounts() {
 	}, []);
 
 	const activeAccount =
-		activeToken !== null
-			? (accounts.find((a) => a.token === activeToken) ?? null)
-			: null;
+		activeToken === null
+			? null
+			: (accounts.find((a) => a.token === activeToken) ?? null);
 	const activeUserIdRef = useRef<string | null>(null);
 	useEffect(() => {
 		if (activeAccount !== null) activeUserIdRef.current = activeAccount.user.id;

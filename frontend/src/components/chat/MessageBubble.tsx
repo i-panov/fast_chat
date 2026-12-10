@@ -408,9 +408,9 @@ export const MessageBubble = memo(function MessageBubble({
 		// an encrypted message, but decrypting those bytes would fail.
 		const key = firstPhoto.url.startsWith("blob:")
 			? undefined
-			: ((firstPhoto.hash !== undefined
-					? fileKeys?.[firstPhoto.hash]
-					: undefined) ?? fileKeys?.[firstPhoto.id]);
+			: ((firstPhoto.hash === undefined
+					? undefined
+					: fileKeys?.[firstPhoto.hash]) ?? fileKeys?.[firstPhoto.id]);
 		await copyImageToClipboard(firstPhoto, key, activeAccount?.token);
 	};
 

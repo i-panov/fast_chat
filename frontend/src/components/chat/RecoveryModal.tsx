@@ -144,9 +144,9 @@ export function RecoveryModal({ activeToken }: Props) {
 			const identityCheck = await checkIdentityForDiscard(token);
 			const warning = locked
 				? t("backup.recoveryDeclineLock")
-				: identityCheck !== "ok"
-					? t("backup.recoveryDeclineIdentity")
-					: t("backup.recoveryDeclineConfirm");
+				: identityCheck === "ok"
+					? t("backup.recoveryDeclineConfirm")
+					: t("backup.recoveryDeclineIdentity");
 			if (!window.confirm(warning)) {
 				return;
 			}

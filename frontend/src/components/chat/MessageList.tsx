@@ -219,9 +219,9 @@ function useFirstItemIndex(entries: DatedEntry[]): number {
 	useLayoutEffect(() => {
 		setState((prev) => {
 			if (firstId === null) {
-				return prev.firstMessageId !== null
-					? { firstMessageId: null, length: 0, index: prev.index }
-					: prev;
+				return prev.firstMessageId === null
+					? prev
+					: { firstMessageId: null, length: 0, index: prev.index };
 			}
 			// The date separator of the previous first row may be shared by
 			// the prepended page, so the shift is detected by the first
@@ -385,9 +385,9 @@ const MessageEntry = memo(function MessageEntry(props: {
 				linkThreadId={linkThreadId}
 				messageThreadId={isInThread === true ? threadId : undefined}
 				threadMessageCount={
-					linkThreadId !== undefined
-						? threads?.[linkThreadId]?.messageCount
-						: undefined
+					linkThreadId === undefined
+						? undefined
+						: threads?.[linkThreadId]?.messageCount
 				}
 				isInThread={isInThread}
 				status={msg.status}

@@ -193,11 +193,11 @@ export function ActiveChatView({
 					hasMore={s.hasMore}
 					isLoadingMore={s.isLoadingMore}
 					onLoadMore={
-						s.activeChatId !== null
-							? () => {
+						s.activeChatId === null
+							? undefined
+							: () => {
 									void s.loadMoreMessages(s.activeChatId);
 								}
-							: undefined
 					}
 					onCreateThread={(chatId, messageId) => {
 						void s.handleCreateThread(chatId, messageId);

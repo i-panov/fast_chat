@@ -43,21 +43,21 @@ export function VideoAttachment({ file, fileKeys }: Props) {
 	// is present — that would feed ciphertext into the player.
 	// (useDecryptedFileUrl applies the same hash→id fallback internally.)
 	const key =
-		(file.hash !== undefined ? fileKeys?.[file.hash] : undefined) ??
+		(file.hash === undefined ? undefined : fileKeys?.[file.hash]) ??
 		fileKeys?.[file.id];
 	const decrypted = useDecryptedFileUrl(
-		key !== undefined ? file : undefined,
+		key === undefined ? undefined : file,
 		fileKeys,
 		activeAccount?.token,
 	);
 	const streamed = useMediaUrl(
-		key !== undefined ? undefined : file.url,
+		key === undefined ? file.url : undefined,
 		activeAccount?.token,
 	);
 
 	const mediaUrl = decrypted.blobUrl ?? streamed.mediaUrl;
-	const loading = key !== undefined ? decrypted.loading : streamed.loading;
-	const error = key !== undefined ? decrypted.error : streamed.error;
+	const loading = key === undefined ? streamed.loading : decrypted.loading;
+	const error = key === undefined ? streamed.error : decrypted.error;
 	// A decrypted video is a complete blob: a frame can be captured for the
 	// poster. A streamed MediaSource is left alone (seeking it would disturb
 	// the live buffering).

@@ -201,7 +201,11 @@ export function ProfileModal({ open, onClose, token, user }: Props) {
 		>
 			<Stack gap="md">
 				<Group justify="center">
-					{blobUrl !== null ? (
+					{blobUrl === null ? (
+						<Avatar size={96} radius="xl" color="blue">
+							{loading ? "" : (user?.nick[0] ?? "?").toUpperCase()}
+						</Avatar>
+					) : (
 						<img
 							src={blobUrl}
 							alt={t("profile.avatarAlt")}
@@ -212,10 +216,6 @@ export function ProfileModal({ open, onClose, token, user }: Props) {
 								objectFit: "cover",
 							}}
 						/>
-					) : (
-						<Avatar size={96} radius="xl" color="blue">
-							{loading ? "" : (user?.nick[0] ?? "?").toUpperCase()}
-						</Avatar>
 					)}
 				</Group>
 

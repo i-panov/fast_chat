@@ -47,7 +47,7 @@ function msg(id: string, text: string, editedAt?: string): Message {
 		fromNick: "alice",
 		text,
 		createdAt: "2026-08-30T09:00:00.000Z",
-		...(editedAt !== undefined ? { editedAt } : {}),
+		...(editedAt === undefined ? {} : { editedAt }),
 	};
 }
 

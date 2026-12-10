@@ -63,7 +63,9 @@ export function AudioAttachment({ file, fileKeys }: Props) {
 			}
 		>
 			<Text size="lg">{buttonIcon}</Text>
-			{peaks !== null ? (
+			{peaks === null ? (
+				<FileAudio size={20} />
+			) : (
 				<div
 					style={{
 						display: "flex",
@@ -88,14 +90,12 @@ export function AudioAttachment({ file, fileKeys }: Props) {
 						);
 					})}
 				</div>
-			) : (
-				<FileAudio size={20} />
 			)}
 			<div style={{ overflow: "hidden", minWidth: 0 }}>
 				<Text size="sm" truncate="end">
-					{voiceDuration !== undefined
-						? `${file.originalName.replace(VOICE_PREFIX_RE, "")} · ${voiceDuration}s`
-						: file.originalName}
+					{voiceDuration === undefined
+						? file.originalName
+						: `${file.originalName.replace(VOICE_PREFIX_RE, "")} · ${voiceDuration}s`}
 				</Text>
 			</div>
 		</UnstyledButton>

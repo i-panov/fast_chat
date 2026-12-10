@@ -23,7 +23,7 @@ interface Props {
 function blockedName(user: BlockedUser): string {
 	// A federated user may have no local profile: the id ("nick:domain") is
 	// the only thing the server can return.
-	return user.nick !== "" ? user.nick : user.id;
+	return user.nick === "" ? user.id : user.nick;
 }
 
 export function BlockedUsersModal({ open, onClose, token }: Props) {

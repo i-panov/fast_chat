@@ -144,7 +144,7 @@ async function applyMessages(
 		);
 		if (editOp !== undefined && editOp.kind === "edit") {
 			const serverEditedAt =
-				msg.editedAt !== undefined ? new Date(msg.editedAt).getTime() : NaN;
+				msg.editedAt === undefined ? NaN : new Date(msg.editedAt).getTime();
 			const localEditedAt = new Date(editOp.clientEditedAt).getTime();
 			if (
 				!Number.isNaN(serverEditedAt) &&
@@ -205,7 +205,7 @@ async function applyThreadMessages(
 		);
 		if (editOp !== undefined && editOp.kind === "edit") {
 			const serverEditedAt =
-				msg.editedAt !== undefined ? new Date(msg.editedAt).getTime() : NaN;
+				msg.editedAt === undefined ? NaN : new Date(msg.editedAt).getTime();
 			const localEditedAt = new Date(editOp.clientEditedAt).getTime();
 			if (
 				!Number.isNaN(serverEditedAt) &&

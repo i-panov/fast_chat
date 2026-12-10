@@ -114,9 +114,9 @@ describe("runSync", () => {
 						createdAt: "2026-08-30T10:00:00.000Z",
 					},
 				],
-				...(next !== undefined
-					? { nextSince: next, nextSinceId: nextId ?? "" }
-					: {}),
+				...(next === undefined
+					? {}
+					: { nextSince: next, nextSinceId: nextId ?? "" }),
 			});
 		getSyncMock
 			.mockResolvedValueOnce(page("m1", "2026-08-30T10:00:01.000Z", "m1"))

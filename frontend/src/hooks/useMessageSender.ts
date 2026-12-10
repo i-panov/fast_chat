@@ -194,11 +194,11 @@ async function doSendMessage(
 			files: fileInfos.length > 0 ? fileInfos : undefined,
 			location,
 		};
-		if (inThreadId !== undefined) {
+		if (inThreadId === undefined) {
+			await messagesRepo.upsert(stored, "queued");
+		} else {
 			await threadMessagesRepo.upsert(stored, inThreadId, "queued");
 			await threadsRepo.bumpMessageCount(inThreadId, 1);
-		} else {
-			await messagesRepo.upsert(stored, "queued");
 		}
 		await outbox.enqueue({
 			kind: "send",
@@ -279,11 +279,11 @@ async function doSendMessage(
 		location: undefined, // location is now inside encrypted content
 	};
 
-	if (inThreadId !== undefined) {
+	if (inThreadId === undefined) {
+		await messagesRepo.upsert(stored, "queued");
+	} else {
 		await threadMessagesRepo.upsert(stored, inThreadId, "queued");
 		await threadsRepo.bumpMessageCount(inThreadId, 1);
-	} else {
-		await messagesRepo.upsert(stored, "queued");
 	}
 
 	await outbox.enqueue({
@@ -377,9 +377,9 @@ async function doEditMessage(
 	// under the new files' entries. Unknown removed hashes simply leave
 	// harmless extra keys behind; missing keys would break recipients.
 	const kept =
-		user !== null
-			? await recoverKeptFileKeys(current, user.id, await getMyKeyPair())
-			: { fileKeys: {}, fileMeta: {} };
+		user === null
+			? { fileKeys: {}, fileMeta: {} }
+			: await recoverKeptFileKeys(current, user.id, await getMyKeyPair());
 	const fileKeys = { ...kept.fileKeys, ...newKeys };
 	const fileMeta = { ...kept.fileMeta, ...newMeta };
 
@@ -426,10 +426,10 @@ async function doEditMessage(
 			location: nextLocation,
 			editedAt: now,
 		};
-		if (storageThreadId !== undefined) {
-			await threadMessagesRepo.upsert(updated, storageThreadId, nextStatus);
-		} else {
+		if (storageThreadId === undefined) {
 			await messagesRepo.upsert(updated, nextStatus);
+		} else {
+			await threadMessagesRepo.upsert(updated, storageThreadId, nextStatus);
 		}
 		await outbox.enqueue({
 			kind: "edit",
@@ -491,10 +491,10 @@ async function doEditMessage(
 		editedAt: now,
 	};
 
-	if (storageThreadId !== undefined) {
-		await threadMessagesRepo.upsert(updated, storageThreadId, nextStatus);
-	} else {
+	if (storageThreadId === undefined) {
 		await messagesRepo.upsert(updated, nextStatus);
+	} else {
+		await threadMessagesRepo.upsert(updated, storageThreadId, nextStatus);
 	}
 
 	await outbox.enqueue({
@@ -546,10 +546,10 @@ async function doDeleteMessage(
 		!failedEditOnly
 	) {
 		await outbox.cancel(chatId, messageId);
-		if (threadId !== undefined) {
-			await threadMessagesRepo.remove(threadId, messageId);
-		} else {
+		if (threadId === undefined) {
 			await messagesRepo.remove(chatId, messageId);
+		} else {
+			await threadMessagesRepo.remove(threadId, messageId);
 		}
 	} else {
 		if (failedEditOnly) {
@@ -558,10 +558,10 @@ async function doDeleteMessage(
 			await outbox.cancel(chatId, messageId);
 		}
 		if (current !== undefined) {
-			if (threadId !== undefined) {
-				await threadMessagesRepo.applyDelete(threadId, messageId);
-			} else {
+			if (threadId === undefined) {
 				await messagesRepo.applyDelete(chatId, messageId);
+			} else {
+				await threadMessagesRepo.applyDelete(threadId, messageId);
 			}
 		}
 		await outbox.enqueue({
@@ -590,10 +590,10 @@ async function doRetryMessage(
 
 	await outbox.resetFailed(chatId, messageId);
 
-	if (threadId !== undefined) {
-		await threadMessagesRepo.markStatus(threadId, messageId, "queued");
-	} else {
+	if (threadId === undefined) {
 		await messagesRepo.markStatus(chatId, messageId, "queued");
+	} else {
+		await threadMessagesRepo.markStatus(threadId, messageId, "queued");
 	}
 	scheduleSync();
 }
@@ -611,10 +611,10 @@ async function doCancelSendMessage(
 
 	await outbox.cancel(chatId, messageId);
 
-	if (threadId !== undefined) {
-		await threadMessagesRepo.remove(threadId, messageId);
-	} else {
+	if (threadId === undefined) {
 		await messagesRepo.remove(chatId, messageId);
+	} else {
+		await threadMessagesRepo.remove(threadId, messageId);
 	}
 }
 

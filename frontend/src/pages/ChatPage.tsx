@@ -157,42 +157,44 @@ export function ChatPage() {
 								background: "var(--mantine-color-dark-9)",
 							}}
 						>
-							{s.activeThread !== null ? (
-								<ThreadView />
-							) : (
+							{s.activeThread === null ? (
 								<Stack
 									h="100%"
 									gap={0}
 									style={{ minHeight: 0, overflow: "hidden" }}
 								>
-									{s.pendingChatWith !== null ? (
+									{s.pendingChatWith === null ? (
+										s.activeChat === undefined ? (
+											<Center style={{ flex: 1 }}>
+												<Text ta="center" c="dimmed" size="sm">
+													{t("chat.selectPrompt")}
+												</Text>
+											</Center>
+										) : (
+											<ActiveChatView
+												s={s}
+												userId={s.user.id}
+												groupCallMinimized={groupCallMinimized}
+												onRestoreGroupCall={() => setGroupCallMinimized(false)}
+												groupCallsSupported={groupCallsSupported}
+												groupCallsEnabled={groupCallsEnabled}
+												onRequestGroupJoin={requestGroupJoin}
+												onRequestDirectCall={requestDirectCall}
+												scrollToMessageId={scrollTargetId(scrollTarget)}
+												scrollToMessageNonce={scrollTargetNonce(scrollTarget)}
+												onBack={isMobile ? closeMobileChat : undefined}
+											/>
+										)
+									) : (
 										<PendingChatView
 											s={s}
 											userId={s.user.id}
 											onBack={isMobile ? closeMobileChat : undefined}
 										/>
-									) : s.activeChat === undefined ? (
-										<Center style={{ flex: 1 }}>
-											<Text ta="center" c="dimmed" size="sm">
-												{t("chat.selectPrompt")}
-											</Text>
-										</Center>
-									) : (
-										<ActiveChatView
-											s={s}
-											userId={s.user.id}
-											groupCallMinimized={groupCallMinimized}
-											onRestoreGroupCall={() => setGroupCallMinimized(false)}
-											groupCallsSupported={groupCallsSupported}
-											groupCallsEnabled={groupCallsEnabled}
-											onRequestGroupJoin={requestGroupJoin}
-											onRequestDirectCall={requestDirectCall}
-											scrollToMessageId={scrollTargetId(scrollTarget)}
-											scrollToMessageNonce={scrollTargetNonce(scrollTarget)}
-											onBack={isMobile ? closeMobileChat : undefined}
-										/>
 									)}
 								</Stack>
+							) : (
+								<ThreadView />
 							)}
 						</Paper>
 					)}

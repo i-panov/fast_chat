@@ -34,7 +34,7 @@ function fileKeyFor(
 ): FileKey | undefined {
 	if (file === undefined) return;
 	return (
-		(file.hash !== undefined ? fileKeys?.[file.hash] : undefined) ??
+		(file.hash === undefined ? undefined : fileKeys?.[file.hash]) ??
 		fileKeys?.[file.id]
 	);
 }

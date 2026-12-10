@@ -94,14 +94,14 @@ export function ReactionBar({
 						: reaction,
 				);
 			});
-			if (threadId !== undefined) {
+			if (threadId === undefined) {
+				await messagesRepo.updateReactions(chatId, messageId, optimistic);
+			} else {
 				await threadMessagesRepo.updateReactions(
 					threadId,
 					messageId,
 					optimistic,
 				);
-			} else {
-				await messagesRepo.updateReactions(chatId, messageId, optimistic);
 			}
 			scheduleSync();
 			setBusy(false);

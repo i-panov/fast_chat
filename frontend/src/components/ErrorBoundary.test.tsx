@@ -12,6 +12,15 @@ function Boom({ message }: { message: string }): ReactElement {
 	throw new Error(message);
 }
 
+// Mutable at module scope so the boundary's reset path can be exercised
+// without defining a component inside the test callback.
+let shouldFail = true;
+
+function Flaky(): ReactElement {
+	if (shouldFail) throw new Error("kaboom");
+	return <span>recovered</span>;
+}
+
 const BOUNDARY_TITLE_RE = /Something went wrong|Что-то пошло не так/;
 const BACK_LINK_RE = /Back to chats|Вернуться к чатам/;
 
@@ -29,11 +38,7 @@ describe("ErrorBoundary", () => {
 	it("shows the fallback page and recovers on reset", () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 
-		let fail = true;
-		function Flaky() {
-			if (fail) throw new Error("kaboom");
-			return <span>recovered</span>;
-		}
+		shouldFail = true;
 
 		renderBoundary(
 			<ErrorBoundary>
@@ -46,7 +51,7 @@ describe("ErrorBoundary", () => {
 		expect(screen.queryByText("kaboom")).toBeNull();
 		expect(screen.getByText(BOUNDARY_TITLE_RE)).toBeTruthy();
 
-		fail = false;
+		shouldFail = false;
 		fireEvent.click(screen.getByRole("button"));
 
 		expect(screen.getByText("recovered")).toBeTruthy();

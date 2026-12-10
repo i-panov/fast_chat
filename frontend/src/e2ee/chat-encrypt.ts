@@ -162,9 +162,9 @@ export async function encryptForChat(
 				.map((m) => `@${m.nick}`)
 				.join(", ");
 			emitNotification(
-				nicks !== ""
-					? i18n.t("error.encryptionKeyMissingMembers", { members: nicks })
-					: i18n.t("error.encryptionKeyMissing"),
+				nicks === ""
+					? i18n.t("error.encryptionKeyMissing")
+					: i18n.t("error.encryptionKeyMissingMembers", { members: nicks }),
 			);
 			return null;
 		}

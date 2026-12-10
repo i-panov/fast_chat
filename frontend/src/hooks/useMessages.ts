@@ -164,7 +164,7 @@ export function useMessages({
 						}
 
 						const decrypted =
-							userId !== undefined ? await decryptMessage(sm, userId, key) : sm;
+							userId === undefined ? sm : await decryptMessage(sm, userId, key);
 						const client = toClientMessage({ ...sm, ...decrypted });
 						decryptCacheRef.current.set(cacheKey, client);
 						return { cacheKey, id: sm.id, fresh: true, client };

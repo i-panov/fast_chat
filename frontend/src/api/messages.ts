@@ -42,9 +42,9 @@ export interface SendMessageParams {
 
 export function sendMessage(token: string, params: SendMessageParams) {
 	const path =
-		params.threadId !== undefined
-			? `/api/chats/${params.chatId}/threads/${params.threadId}/messages`
-			: `/api/chats/${params.chatId}/messages`;
+		params.threadId === undefined
+			? `/api/chats/${params.chatId}/messages`
+			: `/api/chats/${params.chatId}/threads/${params.threadId}/messages`;
 	return request<{ message: Message }>(path, token, {
 		method: "POST",
 		body: JSON.stringify({
@@ -140,9 +140,9 @@ function buildEditBody(params: EditMessageParams): Record<string, unknown> {
 
 export function editMessage(token: string, params: EditMessageParams) {
 	const path =
-		params.threadId !== undefined
-			? `/api/chats/${params.chatId}/threads/${params.threadId}/messages/${params.messageId}`
-			: `/api/chats/${params.chatId}/messages/${params.messageId}`;
+		params.threadId === undefined
+			? `/api/chats/${params.chatId}/messages/${params.messageId}`
+			: `/api/chats/${params.chatId}/threads/${params.threadId}/messages/${params.messageId}`;
 	return request<{ message: Message }>(path, token, {
 		method: "PATCH",
 		body: JSON.stringify(buildEditBody(params)),

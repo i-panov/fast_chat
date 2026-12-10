@@ -242,6 +242,7 @@ async function readServerKeyState(
 			publicKey: typeof publicKey === "string" ? publicKey : "",
 			identityPublicKey:
 				typeof identityPublicKey === "string" ? identityPublicKey : "",
+			// biome-ignore lint/complexity/useMathMinMax: NaN-safe v1 fallback for an absent field.
 			version: masterKeyVersion >= 1 ? masterKeyVersion : 1,
 		};
 	} catch (err) {

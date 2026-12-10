@@ -139,11 +139,11 @@ export function ChatHeader({
 	);
 
 	const statusLine =
-		typingLabel !== undefined
-			? typingLabel
-			: peer !== undefined
-				? memberStatus(peer, now)
-				: subtitle;
+		typingLabel === undefined
+			? peer === undefined
+				? subtitle
+				: memberStatus(peer, now)
+			: typingLabel;
 
 	// The bot markers live on the second line: the first one stays a plain
 	// name, and the BOT badge no longer competes with it for width.

@@ -60,7 +60,7 @@ async function forwardAttachments(
 	const out: PendingFile[] = [];
 	for (const file of message.files ?? []) {
 		const key =
-			(file.hash !== undefined ? message.fileKeys?.[file.hash] : undefined) ??
+			(file.hash === undefined ? undefined : message.fileKeys?.[file.hash]) ??
 			message.fileKeys?.[file.id];
 		const headers: Record<string, string> = {};
 		if (token !== undefined) headers.Authorization = `Bearer ${token}`;

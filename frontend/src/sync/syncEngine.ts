@@ -388,10 +388,10 @@ export async function retryFailedOps(): Promise<void> {
 
 		if (op.kind === "send" || op.kind === "edit") {
 			const messageId = op.kind === "send" ? op.msgId : op.messageId;
-			if (op.threadId !== undefined) {
-				await threadMessagesRepo.markStatus(op.threadId, messageId, "queued");
-			} else {
+			if (op.threadId === undefined) {
 				await messagesRepo.markStatus(op.chatId, messageId, "queued");
+			} else {
+				await threadMessagesRepo.markStatus(op.threadId, messageId, "queued");
 			}
 		}
 	}

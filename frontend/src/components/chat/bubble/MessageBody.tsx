@@ -119,10 +119,10 @@ export function MessageBody({
 				: t("message.undecryptable");
 
 	const editedLabel =
-		editedAt !== undefined
-			? // nosemgrep: missing-template-string-indicator // real interpolation, not a typo
-				`${t("message.edited")} ${new Date(editedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}`
-			: null;
+		editedAt === undefined
+			? null
+			: // nosemgrep: missing-template-string-indicator // real interpolation, not a typo
+				`${t("message.edited")} ${new Date(editedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}`;
 
 	// Attachment-only messages (files/location) have no text, but the
 	// timestamp and delivery status must still be rendered.
