@@ -80,29 +80,6 @@ type Service struct {
 	masterBotErr  error
 }
 
-// ServerDomain returns the local federation domain.
-func (s *Service) ServerDomain() string {
-	if s.cfg == nil {
-		return ""
-	}
-	return s.cfg.Server.Domain
-}
-
-// eventSender is the part of the SSE hub the service uses.
-type eventSender interface {
-	Send(userID string, event sse.Event)
-}
-
-// sendEvent delivers an event to the connections of a user. A service without
-// a fan-out (some of the tests build one by hand) drops the events.
-func (s *Service) sendEvent(userID string, event sse.Event) {
-	if s.events == nil {
-		return
-	}
-
-	s.events.Send(userID, event)
-}
-
 // New builds a Service bound to the given store, hub and config. The email
 // sender is derived from the config each time so constructor callers never
 // have to reason about SMTP vs debug mode.
@@ -127,6 +104,29 @@ func New(s *store.Store, cfg *config.Config, hub *sse.Hub, ps *push.Service) *Se
 	}
 
 	return svc
+}
+
+// ServerDomain returns the local federation domain.
+func (s *Service) ServerDomain() string {
+	if s.cfg == nil {
+		return ""
+	}
+	return s.cfg.Server.Domain
+}
+
+// eventSender is the part of the SSE hub the service uses.
+type eventSender interface {
+	Send(userID string, event sse.Event)
+}
+
+// sendEvent delivers an event to the connections of a user. A service without
+// a fan-out (some of the tests build one by hand) drops the events.
+func (s *Service) sendEvent(userID string, event sse.Event) {
+	if s.events == nil {
+		return
+	}
+
+	s.events.Send(userID, event)
 }
 
 //nolint:ireturn // the two concrete senders are interchangeable; callers hold email.Sender

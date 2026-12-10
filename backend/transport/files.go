@@ -373,7 +373,7 @@ func uploadFile(
 	r.Body = http.MaxBytesReader(w, r.Body, filestage.MaxUploadSize)
 
 	if err := r.ParseMultipartForm(multipartMaxMemory); err != nil {
-		if _, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge { //nolint:errcheck // the boolean is the result
+		if _, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge {
 			return nil, &statusError{ErrorMessage: "file too large", code: http.StatusRequestEntityTooLarge}
 		}
 		// A broken multipart body, a missing field or a truncated request is

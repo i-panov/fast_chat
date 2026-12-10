@@ -21,7 +21,7 @@ CORS_ORIGIN ?= http://localhost:$(FRONTEND_PORT)
 # golangci-lint собирается из исходников тем же тулчейном, что и бэкенд.
 # Готовый бинарник, собранный более старым Go, не парсит stdlib новой версии
 # и падает с "file requires newer Go version" — поэтому ставим через go install.
-GOLANGCI_LINT_VERSION ?= v2.14.0
+GOLANGCI_LINT_VERSION ?= v2.16.0
 GOLANGCI_LINT := $(shell go env GOPATH)/bin/golangci-lint
 
 # Architectural lint. It is a separate opt-in check because the binary is not
@@ -261,7 +261,7 @@ UVX ?= uvx
 
 # Pinned analyzers. Bump with the tooling, not per run, so CI and a local
 # `make lint` agree on what "clean" means.
-RUFF_VERSION ?= 0.14.6
+RUFF_VERSION ?= 0.17.6
 MYPY_VERSION ?= 1.18.2
 PYTHON_DIRS ?= sdk/python integrations/hermes-fastchat docs/wiki/bin
 

@@ -103,7 +103,7 @@ def _hermes_home() -> Path:
         if _get_hermes_home is not None:
             try:
                 candidates.append(_get_hermes_home())
-            except Exception:  # noqa: BLE001 - optional Hermes API
+            except Exception:  # optional Hermes API
                 logger.debug("Hermes home lookup failed", exc_info=True)
         candidates.append(os.environ.get("HERMES_HOME"))
 

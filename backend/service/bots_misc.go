@@ -140,23 +140,8 @@ func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, message
 		if len(data) > 256 || !strings.HasPrefix(data, "fcbenc:") {
 			return nil, ErrBotMarkupInvalid
 		}
-	} else {
-		if len(data) > 64 {
-			return nil, ErrBotMarkupInvalid
-		}
-		valid := false
-		if msg.ReplyMarkup != nil {
-			for _, row := range msg.ReplyMarkup.InlineKeyboard {
-				for _, button := range row {
-					if button.CallbackData == data {
-						valid = true
-					}
-				}
-			}
-		}
-		if !valid {
-			return nil, ErrBotMarkupInvalid
-		}
+	} else if len(data) > 64 || !plainCallbackDataValid(msg, data) {
+		return nil, ErrBotMarkupInvalid
 	}
 	query := &model.BotCallbackQuery{
 		ID: ids.Generate(), BotID: bc.BotID, ChatID: chatID,
@@ -205,6 +190,24 @@ func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, message
 		return nil, err
 	}
 	return query, nil
+}
+
+// plainCallbackDataValid reports whether data is one of the message's
+// plaintext inline-keyboard buttons.
+func plainCallbackDataValid(msg model.Message, data string) bool {
+	if msg.ReplyMarkup == nil {
+		return false
+	}
+
+	for _, row := range msg.ReplyMarkup.InlineKeyboard {
+		for _, button := range row {
+			if button.CallbackData == data {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // AnswerBotCallback records the bot's answer; v1 does not push it to the UI.

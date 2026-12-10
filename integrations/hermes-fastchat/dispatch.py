@@ -105,7 +105,7 @@ class DispatchMixin:
             await asyncio.to_thread(
                 self._client.answer_callback_query, query.id, text
             )
-        except Exception:  # noqa: BLE001 - a stale callback is best-effort
+        except Exception:  # a stale callback is best-effort
             logger.debug("Fast Chat callback answer failed", exc_info=True)
 
     async def _edit_approval_card(
@@ -120,7 +120,7 @@ class DispatchMixin:
                 pending.message_id,
                 text,
             )
-        except Exception:  # noqa: BLE001 - the approval is already resolved
+        except Exception:  # the approval is already resolved
             logger.warning("Fast Chat approval card update failed", exc_info=True)
 
     async def _dispatch_callback(self, query: BotCallbackQuery) -> None:

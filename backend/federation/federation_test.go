@@ -459,10 +459,12 @@ func TestPeerKeyChangeIsRefusedAfterPinning(t *testing.T) {
 			pemStr = pemB
 		}
 
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"publicKeyPem":     pemStr,
 			"protocolVersions": []int{CurrentProtocolVersion},
-		})
+		}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 	}))
 	defer srv.Close()
 

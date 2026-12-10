@@ -40,7 +40,7 @@ def _env_or_extra(
             scoped = _extra_or_secret(extra, key, env)
             if scoped:
                 return str(scoped)
-        except Exception:  # noqa: BLE001 - a missing scoped secret must not break auth
+        except Exception:  # a missing scoped secret must not break auth
             logger.debug("scoped secret lookup failed", exc_info=True)
     return (
         str(extra.get(key, "") or "")
@@ -73,7 +73,7 @@ def _bool_env_or_extra(
             scoped = _extra_or_secret(extra, key, env)
             if scoped is not None and str(scoped).strip() != "":
                 return str(scoped).strip().lower() in {"true", "1", "yes", "on"}
-        except Exception:  # noqa: BLE001 - optional scoped secret
+        except Exception:  # optional scoped secret
             logger.debug("scoped boolean lookup failed", exc_info=True)
 
     raw = os.getenv(env)
