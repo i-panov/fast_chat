@@ -96,6 +96,7 @@ Reply-markup ставится только при создании: повтор
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — как update-очередь соотносится с клиентским outbox.
 - [[mod-sdk](pages/mod-sdk.md)] — клиентские SDK, которые крутят этот long-poll.
 - [[flow-message-send](pages/flow-message-send.md)] — общий путь отправки, который переиспользует бот.
+- [[dec-bots-are-1-1-only](pages/dec-bots-are-1-1-only.md)] — почему `bot_chats` существует только для 1-1.
 
 [^1]: raw/backend-service-bots-2026-11-30.go §AppendBotMessageUpdate L542-555 — "update_id" и "msg.CreatedAt"
 [^2]: raw/backend-service-bots-2026-11-30.go §AppendBotMessageUpdate L537-541 — "msg.FromID" и "is_bot"

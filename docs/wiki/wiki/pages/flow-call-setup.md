@@ -156,9 +156,9 @@ catch-up.[^28]
 [^16]: raw/service-calls_federated-2026-11-30.go §startFederatedCall L59-67 — "The callee's server refused because the callee blocked the" ... "return nil, ErrUserBlocked"
 [^17]: backend/service/calls.go §StartCall L93-174, §AcceptCall L180-213 — `userInGroupCall` перед созданием/принятием; backend/service/group_calls.go §JoinGroupCall L148-176 — проверка `s.calls.Current`.
 [^18]: backend/service/push.go §PushPayloadData L56-67; backend/service/calls.go §sendCallPush L459-487; backend/service/group_calls_webhook.go §pushGroupCallStarted L188-225; frontend/src/sw.ts §callPushBody L178.
-[^19]: backend/transport/transport.go §isCallSignalMutation/limitKey; backend/main.go §newLimiters — `callSignal` 120/мин.
-[^20]: frontend/src/pages/ChatPage.tsx §EndedCallNotice — плашка привязана к `call.chatId`; frontend/src/sw.ts §callPushTitle — generic для неизвестного имени.
-[^21]: backend/service/calls_federated.go §HandleFederatedInvite/acceptFederatedCall — `userInGroupCall`; backend/service/group_calls.go §JoinGroupCall — `CurrentCall` включает федеративную тень.
+[^19]: backend/transport/transport.go §limitKey L211-225, §isCallSignalMutation L296-306; backend/server/shutdown.go §newLimiters L40-65 — `callSignal` 120/мин.
+[^20]: frontend/src/components/chat/EndedCallNotice.tsx L18-72 — плашка привязана к `call.chatId`; frontend/src/utils/pushText.ts §callPushTitle L17-28 — generic для неизвестного имени.
+[^21]: backend/service/calls_federated.go §HandleFederatedInvite L149-231, §acceptFederatedCall L505-558 — `userInGroupCall`; backend/service/group_calls.go §JoinGroupCall L148-180 — `CurrentCall` включает федеративную тень.
 [^22]: backend/service/group_calls.go §JoinGroupCall L145-181 — ветка `RemoteServer` и `joinFederatedGroupCall`; backend/service/group_calls_federated.go §joinFederatedGroupCall L169-204; backend/transport/federated_group_calls.go §federated-group-call-join L26-52.
 [^23]: backend/service/group_calls_federated.go §JoinFederatedGroupCall L146-167 — owner mint; backend/service/group_calls.go §newGroupCallToken — identity `userID` и metadata.
 [^24]: backend/service/group_calls_federated.go §federateGroupCallStarted/federateGroupCallEvent L380-449 — durable `started`/`ended`, ephemeral `updated`; §applyFederatedGroupCallEvent L488-524.

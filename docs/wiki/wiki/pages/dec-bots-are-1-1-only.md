@@ -58,6 +58,7 @@ bot-чатами: `bot_chats` связывает бота с конкретны�
 - [[mod-bots](pages/mod-bots.md)] — бот-платформа и bot-чаты.
 - [[api-bot-api](pages/api-bot-api.md)] — контракт, который работает только с bot-чатами.
 - [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — почему бот — пользовательская строка плюс профиль.
+- [[flow-bot-message](pages/flow-bot-message.md)] — путь сообщения бота, который опирается на `bot_chats`.
 
 [^1]: raw/backend-service-chat-2026-11-30.go §AddChatMember L532-534 — "Bot chats are 1-1 by design: a group bot has no bot_chats row," и "cannot read the group, and only leaks file access."
 [^2]: raw/backend-service-chat-2026-11-30.go §AddChatMember L535 — "return ChatView{}, ErrBotGroupMember"

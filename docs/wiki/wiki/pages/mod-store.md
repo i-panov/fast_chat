@@ -5,7 +5,7 @@ summary: Слой store — SQLite через GORM: DSN-прагмы, пул и�
 tags: [module, store, sqlite, gorm, migrations, presence]
 sources: [raw/backend-store-db-2026-11-30.go, raw/backend-store-migrations-2026-11-30.go, raw/backend-store-store-2026-11-30.go, raw/backend-store-group_calls-2026-12-02.go]
 created: 2026-11-30
-updated: 2026-12-02
+updated: 2026-12-10
 ---
 
 # Store (SQLite persistence)

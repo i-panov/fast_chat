@@ -2,7 +2,7 @@
 title: Overview
 tags: [overview, synthesis]
 sources: [raw/readme-2026-11-30.md, raw/session-state-2026-11-30.md]
-updated: 2026-12-05
+updated: 2026-12-10
 ---
 
 # fast_chat — Overview
@@ -68,7 +68,7 @@ keys и закрытием SSE).
 - [[dec-account-master-key](pages/dec-account-master-key.md)] — решение «ключ на аккаунт» и его последствия.
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — путь от офлайн-отправки до сходимости.
 - [[mod-bots](pages/mod-bots.md)] — бот-платформа: root-бот, bot-чаты, presence.
-- [[api-bot-api](pages/api-bot-api.md)] — контракт Bot API: 19 операций, payload, коды ошибок.
+- [[api-bot-api](pages/api-bot-api.md)] — контракт Bot API: 21 операция (6 management + 15 методов `/api/bot-api/*`), payload, коды ошибок.
 - [[dec-bot-api-invariants](pages/dec-bot-api-invariants.md)] — один поллер, клиентский `id`, «песочница» для файлов.
 - [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — бот как пользовательская строка, хеш токена, квота и резерв имён.
 - [[flow-bot-message](pages/flow-bot-message.md)] — путь сообщения бота: update → long-poll → отправка → SSE/push/федерация.

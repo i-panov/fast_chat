@@ -128,6 +128,7 @@ durable-активность из `sessions.last_seen_at`) только полу
 - [[mod-store](pages/mod-store.md)] — счётчики соединений и presence на стороне store.
 - [[mod-backend](pages/mod-backend.md)] — место хаба среди слоёв.
 - [[mod-chat-domain](pages/mod-chat-domain.md)] — presence и маскировка `lastSeenAt` блокировкой.
+- [[mod-frontend](pages/mod-frontend.md)] — потребитель событий: шапка чата и `lastSeenAt`.
 
 [^1]: raw/backend-sse-hub-2026-11-30.go §Hub L64-72 — "connections  map[string]*Connection" ... "lastTyping   sync.Map"
 [^2]: raw/backend-sse-hub-2026-11-30.go §Connection L47-59 — "Authorized bool" ... "CreatedAt time.Time"

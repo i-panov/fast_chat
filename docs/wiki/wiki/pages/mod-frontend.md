@@ -5,7 +5,7 @@ summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очер
 tags: [module, frontend, react, pwa, indexeddb]
 sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx, raw/frontend-identity-change-banner-2026-12-06.tsx, raw/frontend-thread-view-2026-12-06.tsx, raw/frontend-identity-fingerprint-2026-12-06.tsx]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-10
 ---
 
 # Frontend (React SPA)
@@ -18,9 +18,10 @@ updated: 2026-12-06
 хранится в браузере; новый язык добавляется JSON-файлом в `frontend/src/locales`
 и записью в `RESOURCES` в `frontend/src/i18n.ts`.[^2]
 
-Клиент — PWA: Service Worker (injectManifest + workbox) кэширует API-запросы по
-NetworkFirst и файлы по CacheFirst; в production SW регистрируется автоматически,
-в dev отключён (`devOptions.enabled: false`).[^3] Сообщения, файлы и треды
+Клиент — PWA: Service Worker (injectManifest + workbox) кэширует API-запросы
+через `NetworkOnly` (ключ кэша — URL без `Authorization`, иначе один аккаунт
+прочитал бы байты другого) и файлы через `CacheFirst`; в production SW
+регистрируется автоматически, в dev отключён (`devOptions.enabled: false`).[^3] Сообщения, файлы и треды
 хранятся в IndexedDB — одна база на аккаунт.[^4]
 
 Значительная часть логики продуктовых фич живёт на клиенте: расшифровка E2EE,
@@ -146,10 +147,12 @@ NetworkFirst и файлы по CacheFirst; в production SW регистрир�
 - [[flow-offline-sync](pages/flow-offline-sync.md)] — как клиент догоняет состояние после офлайна.
 - [[mod-e2ee-keystore](pages/mod-e2ee-keystore.md)] — восстановление ключей и подтверждение смены identity.
 - [[mod-admin](pages/mod-admin.md)] — `/admin` UI и распространение `is_admin`.
+- [[mod-sse-hub](pages/mod-sse-hub.md)] — контракт SSE-событий, из которых собирается шапка чата.
+- [[mod-build-deploy](pages/mod-build-deploy.md)] — сборка, линт и e2e этого клиента.
 
 [^1]: raw/readme-2026-11-30.md §Стек L18 — "**Фронтенд:** React 19 + Mantine v9 + TanStack Router (file-based) + Tailwind v4 + react-i18next."
 [^2]: raw/readme-2026-11-30.md §Стек L20 — "Новый язык добавляется JSON-файлом в `frontend/src/locales` и записью в `RESOURCES` в `frontend/src/i18n.ts`."
-[^3]: raw/readme-2026-11-30.md §PWA L361 — "Service Worker (injectManifest) с workbox кэширует API-запросы (NetworkFirst) и файлы (CacheFirst)."
+[^3]: frontend/src/sw.ts L110-114 — `registerRoute(matchesKind("api"), new NetworkOnly())` и `new CacheFirst({ cacheName: runtimeCacheName })`; raw/readme-2026-11-30.md §PWA L361 описывает более ранний вариант (NetworkFirst).
 [^4]: raw/readme-2026-11-30.md §PWA L364 — "Сообщения, файлы и треды сохраняются в IndexedDB (одна база на аккаунт)."
 [^5]: raw/readme-2026-11-30.md §Сессии [synthesis] L108-115 — аватар, реакции, голосовые, закреплённые, блокировки, пересылка, поиск и кэш описаны как клиентские механики
 [^6]: raw/readme-2026-11-30.md §Сессии L114 — "Поиск по сообщениям — клиентский, по локально загруженной и расшифрованной истории; сервер не получает поисковый индекс."

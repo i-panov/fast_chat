@@ -77,6 +77,7 @@ requires id».[^4] Коллизия занятого id не выдаётся з
 - [[mod-bots](pages/mod-bots.md)] — presence и bot-чаты на уровне платформы.
 - [[mod-e2ee](pages/mod-e2ee.md)] — AAD-привязка, из-за которой id обязан быть клиентским.
 - [[dec-bot-identity-and-storage](pages/dec-bot-identity-and-storage.md)] — где хранится и как ротируется токен.
+- [[dec-bots-are-1-1-only](pages/dec-bots-are-1-1-only.md)] — почему файловый доступ проверяется только в bot-чате.
 
 [^1]: raw/backend-transport-bots-2026-11-30.go §bot-get-updates L276-279 — "The rate limiter counts requests on entry, so one token could" ... "every 100ms. A second concurrent long poll answers 409 like"
 [^2]: raw/backend-transport-bots-2026-11-30.go §bot-get-updates L280-284 — "acquireBotPoll" и "terminated by another getUpdates request"

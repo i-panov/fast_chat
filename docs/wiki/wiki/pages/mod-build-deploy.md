@@ -247,6 +247,7 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 - [[mod-backend](pages/mod-backend.md)] — что именно собирается и запускается.
 - [[flow-call-setup](pages/flow-call-setup.md)] — звонки, которые проверяет e2e-набор.
 - [[mod-sdk](pages/mod-sdk.md)] — SDK, чьи тесты идут отдельным джобом.
+- [[mod-frontend](pages/mod-frontend.md)] — клиент, чья сборка и e2e описаны здесь.
 
 [^1]: raw/Makefile-2026-11-30b.mk L39-178 — "lint:" ... "build: build\:frontend build\:backend"
 [^2]: raw/Makefile-2026-11-30b.mk L9 — "Пути инстанса выводятся из его порта"

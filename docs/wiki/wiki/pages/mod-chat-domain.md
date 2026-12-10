@@ -130,6 +130,7 @@ private и link-local адреса отклоняются, если не вкл�
 - [[dec-user-id-scheme](pages/dec-user-id-scheme.md)] — формат `nick:domain`, который проверяет членство.
 - [[mod-bots](pages/mod-bots.md)] — бот как участник bot-чата.
 - [[mod-sse-hub](pages/mod-sse-hub.md)] — presence и `user_status_changed` для участников.
+- [[mod-frontend](pages/mod-frontend.md)] — как список чатов и пины доходят до клиента.
 
 [^1]: raw/backend-service-chat-2026-11-30.go §const L21-24 — "groupNameMaxLen = 60" и "chatTypeGroup"
 [^2]: raw/backend-service-chat-2026-11-30.go §ChatView L85-100 — "ChatView is the transport-neutral enriched chat descriptor." и "CreatedAt"
