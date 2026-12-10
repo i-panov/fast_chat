@@ -35,6 +35,10 @@ function joinToken(identity: string, room: string): string {
 		}),
 	);
 	const signature = createHmac("sha256", LIVEKIT_API_SECRET)
+		// LiveKit mandates HS256 JWTs minted with the API secret: the secret
+		// is a high-entropy HMAC key, not a human password, so slow salted
+		// password hashes do not apply to this keyed MAC.
+		// codeql[js/insufficient-password-hash]
 		.update(`${header}.${payload}`)
 		.digest("base64url");
 	return `${header}.${payload}.${signature}`;
