@@ -1,6 +1,7 @@
 import { decryptedFilesRepo } from "../db/decryptedFilesRepo.ts";
 import { fileCacheRepo } from "../db/fileCacheRepo.ts";
 import { getActiveAccountKey } from "../db/init.ts";
+import { registerBlobUrl, releaseBlobUrl } from "../utils/blobUrlRefs.ts";
 
 const inMemoryCache = new Map<
 	string,
@@ -40,6 +41,10 @@ export function clearFileCache(): void {
 		}
 	}
 	inMemoryCache.clear();
+	for (const url of rememberedUrls.values()) {
+		releaseBlobUrl(url);
+	}
+	rememberedUrls.clear();
 	// The account switched or the storage was wiped: a player that holds a
 	// decrypted URL of the previous account must stop. The player listens
 	// to this event instead of the auth layer. The service worker has no
@@ -119,12 +124,63 @@ export function isFileCached(fileUrl: string): Promise<boolean> {
 // deleted with the account on logout.
 const DECRYPTED_PREFIX = "decrypted:";
 
+// A small session cache of ready plaintext URLs, keyed by content hash. The
+// hash-keyed plaintext in IndexedDB removes the second download of a just
+// sent attachment, but reading it back still takes a few frames — long enough
+// for the spinner to replace the photo the user is looking at. The sender
+// creates the URL up front, so the bubble that renders the server copy shows
+// the same bytes with no gap at all. Entries are revoked on eviction and on
+// account switch; the bytes are already cached on disk, so a miss only costs
+// the IndexedDB read.
+const MAX_REMEMBERED_URLS = 8;
+const rememberedUrls = new Map<string, string>();
+
+export function rememberDecryptedUrl(cacheKey: string, blob: Blob): void {
+	const existing = rememberedUrls.get(cacheKey);
+	if (existing !== undefined) {
+		// Refresh the insertion order: the newest entry is the last evicted.
+		rememberedUrls.delete(cacheKey);
+		rememberedUrls.set(cacheKey, existing);
+		return;
+	}
+
+	const url = URL.createObjectURL(blob);
+	registerBlobUrl(url);
+	rememberedUrls.set(cacheKey, url);
+
+	while (rememberedUrls.size > MAX_REMEMBERED_URLS) {
+		const oldest = rememberedUrls.keys().next();
+		if (oldest.done === true) break;
+		const evicted = rememberedUrls.get(oldest.value);
+		rememberedUrls.delete(oldest.value);
+		if (evicted !== undefined) releaseBlobUrl(evicted);
+	}
+}
+
+export function peekDecryptedUrl(cacheKey: string): string | null {
+	return rememberedUrls.get(cacheKey) ?? null;
+}
+
 export function decryptedCacheKey(
 	fileUrl: string,
 	fileKey: { key: string },
 	fileID: string,
 ): string {
 	return `${DECRYPTED_PREFIX}${fileUrl}:${fileID}:${fileKey.key}`;
+}
+
+// decryptedHashCacheKey keys the plaintext by content hash instead of the
+// server URL. An attachment's URL changes when the optimistic row of a
+// message being sent is replaced by the server copy, while its bytes do not:
+// without a hash-keyed entry the bubble would download and decrypt the file
+// it has just uploaded, which reads as the image loading twice. The key
+// material stays part of the cache key, so a rotated file key never serves
+// content decrypted with the old one.
+export function decryptedHashCacheKey(
+	fileHash: string,
+	fileKey: { key: string },
+): string {
+	return `${DECRYPTED_PREFIX}hash:${fileHash}:${fileKey.key}`;
 }
 
 export async function getCachedDecryptedFile(

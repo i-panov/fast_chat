@@ -1,6 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
+import { decryptedFilesRepo } from "../db/decryptedFilesRepo.ts";
 import { getDB, setActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { metaRepo } from "../db/metaRepo.ts";
@@ -10,6 +11,7 @@ import type { StoredMessage } from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import type { KeyPair } from "../e2ee/crypto.ts";
 import { generateKeyPair } from "../e2ee/crypto.ts";
+import { decryptedHashCacheKey } from "../e2ee/fileCache.ts";
 import {
 	clearLocalKeys,
 	confirmNewKey,
@@ -152,6 +154,33 @@ describe("useMessageSender", () => {
 
 		const staged = await pendingBlobsRepo.get(sendOp.pendingFileClientIds[0]);
 		expect(staged?.encrypted).toBe(true);
+	});
+
+	it("caches the sent plaintext by hash so the row swap does not reload it", async () => {
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({
+			chatId: "c1",
+			text: "with file",
+			pendingFiles: [pendingFile()],
+		});
+
+		const [stored] = await messagesRepo.getByChat("c1");
+		const hash = stored.files?.[0]?.hash;
+		if (hash === undefined) throw new Error("stored file has no hash");
+		const out = await decryptAsBob(stored);
+		const fileKey = out.fileKeys?.[hash];
+		if (fileKey === undefined) throw new Error("no file key for the hash");
+
+		// The bubble renders the optimistic row from the local blob, then the
+		// server copy of the same bytes arrives under another URL. Without a
+		// hash-keyed entry the attachment downloads a second time.
+		const cached = await decryptedFilesRepo.get(
+			decryptedHashCacheKey(hash, fileKey),
+		);
+		expect(cached).toBeDefined();
+		const text = new TextDecoder().decode(cached?.bytes);
+		expect(text).toBe("file content");
 	});
 
 	it("edits a sent message", async () => {

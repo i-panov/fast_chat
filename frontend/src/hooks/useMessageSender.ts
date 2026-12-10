@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- the plaintext bot and encrypted paths share the same send/edit pipeline. */
 import { useCallback } from "react";
 import { chatsRepo } from "../db/chatsRepo.ts";
+import { getActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import type { StoredMessage, StoredThreadMessage } from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
@@ -15,6 +16,11 @@ import {
 } from "../e2ee/chat-encrypt.ts";
 import type { FileMeta } from "../e2ee/crypto.ts";
 import type { FileKey } from "../e2ee/file-crypto.ts";
+import {
+	cacheDecryptedFile,
+	decryptedHashCacheKey,
+	rememberDecryptedUrl,
+} from "../e2ee/fileCache.ts";
 import { getMyKeyPair } from "../e2ee/keys.ts";
 import { recoverKeptFileKeys } from "../e2ee/message.ts";
 import { outbox } from "../sync/outbox.ts";
@@ -92,6 +98,40 @@ function buildStoredFile(pf: PendingFile): FileInfo {
 		fileType: pf.fileType,
 		url: pf.blobUrl,
 	};
+}
+
+// SEED_PREVIEW_MAX_BYTES bounds the plaintext the sender writes into the
+// attachment cache. Photos sit far below it, while a long video would only
+// duplicate bytes the streaming player never reads from this cache.
+const SEED_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
+
+// seedDecryptedPreviews caches the plaintext of the files being sent under
+// their content hash. The server copy of the message carries a different URL
+// for the same bytes, so without this entry the bubble downloads and decrypts
+// the file the user has just uploaded: the attachment visibly loads twice.
+// A cache failure must never fail the send; the download path still works.
+async function seedDecryptedPreviews(
+	pending: PendingFile[],
+	prepared: PreparedFile[],
+	fileKeys: Record<string, FileKey>,
+): Promise<void> {
+	const accountKey = getActiveAccountKey();
+	for (const [index, file] of pending.entries()) {
+		const hash = prepared[index]?.plaintextHash;
+		if (hash === undefined || file.size > SEED_PREVIEW_MAX_BYTES) continue;
+		const fileKey = fileKeys[hash];
+		if (fileKey === undefined) continue;
+		const cacheKey = decryptedHashCacheKey(hash, fileKey);
+		// The URL first: the bubble that renders the server copy then shows
+		// the same bytes in the same frame, with no spinner in between.
+		rememberDecryptedUrl(cacheKey, file.file);
+		try {
+			await cacheDecryptedFile(cacheKey, file.file, accountKey);
+		} catch {
+			// A full or blocked IndexedDB keeps the old behaviour: the
+			// attachment is downloaded once the row arrives.
+		}
+	}
 }
 
 interface SenderDeps {
@@ -232,6 +272,8 @@ async function doSendMessage(
 	}));
 	const { fileKeys, fileMeta, fileHashes, uploadClientIds } =
 		buildFileMaps(prepared);
+
+	await seedDecryptedPreviews(pendingFiles ?? [], prepared, fileKeys);
 
 	const encrypted = await encryptContentOrCleanup({
 		deps,

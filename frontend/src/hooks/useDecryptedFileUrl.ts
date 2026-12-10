@@ -5,7 +5,9 @@ import { decryptFileStream } from "../e2ee/file-crypto.ts";
 import {
 	cacheDecryptedFile,
 	decryptedCacheKey,
+	decryptedHashCacheKey,
 	getCachedDecryptedFile,
+	peekDecryptedUrl,
 	removeCachedDecryptedFile,
 } from "../e2ee/fileCache.ts";
 import {
@@ -196,6 +198,21 @@ export function useDecryptedFileUrl(
 			? null
 			: `${fileUrl}|${fileHash ?? ""}|${fileId ?? ""}|${keyValue ?? ""}|${keyNonce ?? ""}|${token ?? ""}|${lockRevision}`;
 
+	// A sent attachment is seeded into the plaintext cache under its content
+	// hash (the sender already holds the bytes). Looking that key up first
+	// survives the URL change of the optimistic row being replaced by the
+	// server copy, so the image does not download a second time.
+	const hashCacheKey =
+		fileHash === undefined || keyValue === undefined
+			? null
+			: decryptedHashCacheKey(fileHash, { key: keyValue });
+
+	// A file the user has just sent already has a ready URL in this session:
+	// serving it makes the optimistic row and the server copy of the same
+	// bytes render identically, with no spinner between them.
+	const remembered =
+		hashCacheKey === null ? null : peekDecryptedUrl(hashCacheKey);
+
 	// plaintextMiss is the identity whose plaintext cache lookup missed: only
 	// then the ciphertext is requested. A cache hit never downloads anything.
 	const [plaintextMiss, setPlaintextMiss] = useState<string | null>(null);
@@ -280,7 +297,11 @@ export function useDecryptedFileUrl(
 				// The plaintext cache comes first: the ciphertext copy may
 				// already be evicted, and a hit must not trigger a download.
 				if (plaintextMiss !== currentIdentity) {
-					const cached = await getCachedDecryptedFile(cacheKey);
+					const byHash =
+						hashCacheKey === null
+							? undefined
+							: await getCachedDecryptedFile(hashCacheKey);
+					const cached = byHash ?? (await getCachedDecryptedFile(cacheKey));
 					if (getActiveAccountKey() !== accountKey) return;
 					if (cancelled || isLockClosed() || getLockEpoch() !== epoch) {
 						return;
@@ -357,10 +378,13 @@ export function useDecryptedFileUrl(
 		keyNonce,
 		localPlaintext,
 		plaintextMiss,
+		hashCacheKey,
 		encryptedUrl,
 	]);
 
-	const resolved = matchingUrl(decrypted, identity);
+	const resolved =
+		matchingUrl(decrypted, identity) ??
+		(remembered !== null && !isLockClosed() ? remembered : null);
 	const currentError = matchingError(decryptError, identity);
 	const pending = computePending({
 		identity,

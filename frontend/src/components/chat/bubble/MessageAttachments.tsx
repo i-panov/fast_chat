@@ -75,7 +75,7 @@ export function MessageAttachments({
 				}
 				return (
 					<FileDownloadAttachment
-						key={file.id}
+						key={file.hash ?? file.id}
 						file={file}
 						fileKeys={fileKeys}
 					/>
