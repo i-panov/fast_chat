@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"fast_chat/config"
-	"fast_chat/internal/server"
+	"fast_chat/server"
 )
 
 var (

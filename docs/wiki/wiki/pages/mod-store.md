@@ -120,7 +120,7 @@ Store считает соединения по пользователю и по 
 11 файлов в трёх местах: `transport/` (`auth.go` — Add,
 `transport.go` — Remove, `users.go` — IsOnline), `service/` (7 файлов:
 `users.go`, `chat_views.go`, `sync.go`, `messages.go`, `push.go`,
-`bot_presence.go`, `bot_father.go`) и `internal/server/run.go`
+`bot_presence.go`, `bot_father.go`) и `server/run.go`
 (`OfflineSince` → `calls.NewManager`).
 Выигрыш — ужатие файла 215 → ~70 строк — не окупает churn и риск
 рассинхрона прямых чтений карты. Покрытие уже есть

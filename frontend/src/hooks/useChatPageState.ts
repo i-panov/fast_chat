@@ -7,8 +7,8 @@ import {
 	pinMessage,
 	unpinMessage,
 } from "../api.ts";
+import { callAvailability } from "../calls/callAvailability.ts";
 import { toUiPhase } from "../calls/callUi.ts";
-import { callAvailability } from "../components/chat/ChatHeaderSlot.tsx";
 import type { MessageSelection } from "../context/MessageSelectionContext.tsx";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";

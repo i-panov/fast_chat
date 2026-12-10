@@ -18,9 +18,29 @@ field-leak fast_chat/service/Service::push
 wide-directory service/
 wide-directory store/
 wide-directory transport/
+#
+# Shallow modules that are deliberate surfaces, not accidents.
+#
+# `internal` is the umbrella of private helpers (ids, httputil, textutil,
+# filestage, turn, tools). Splitting it into top-level packages to satisfy the
+# ratio would drop Go's `internal` boundary, which is the point of the
+# directory.
+shallow-module fast_chat/internal
+#
+# `Store` is the persistence facade: one type behind which the tables live.
+# A repository split is a planned refactor (the wide-directory entry above
+# tracks the same debt); until then the facade is what the service layer
+# depends on.
+shallow-module fast_chat/store
+#
+# `src/api.ts` is a barrel: the whole client surface is re-exported through one
+# import point on purpose (~100 importers). The ratio rule cannot distinguish
+# that contract from a module that leaks internals.
+shallow-module fast_chat_frontend/src/api
 shallow-module fast_chat_frontend/src/utils
 wide-directory src/
 wide-directory src/calls/
+wide-directory src/components/call/
 wide-directory src/components/chat/
 wide-directory src/db/
 wide-directory src/e2ee/

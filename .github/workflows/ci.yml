@@ -284,6 +284,43 @@ jobs:
       - name: Ensure no .env files are tracked
         run: '! git ls-files | grep -E ''(^|/)\.env$'''
 
+  architecture:
+    name: Architecture lint (deslop-please)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Go half of deslop shells out to the go tool for package data, so
+      # the toolchain is required even though nothing is built or tested here.
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.11"
+          cache: true
+          cache-dependency-path: backend/go.sum
+
+      # deslop-please is a Rust CLI that is not on the runner image. Both the
+      # registry and the build directory are cached: the tree-sitter grammars
+      # take minutes to compile on a cold cache and seconds afterwards.
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache the deslop build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> .cargo-target"
+          cache-on-failure: true
+
+      - name: Install deslop-please
+        run: |
+          make deslop:install
+          echo "${HOME}/.cargo/bin" >> "${GITHUB_PATH}"
+        env:
+          CARGO_TARGET_DIR: .cargo-target
+
+      - name: Architecture lint
+        run: make deslop
+
   build:
     name: Build (bare metal)
     runs-on: ubuntu-latest

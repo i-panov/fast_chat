@@ -25,7 +25,9 @@ GOLANGCI_LINT_VERSION ?= v2.14.0
 GOLANGCI_LINT := $(shell go env GOPATH)/bin/golangci-lint
 
 # Architectural lint. It is a separate opt-in check because the binary is not
-# part of the regular toolchain; install it with `cargo install deslop-please`.
+# part of the regular toolchain; install it with `make deslop:install`.
+# The version is pinned so CI and a local run agree on what "clean" means.
+DESLOP_VERSION ?= 0.2.0
 DESLOP ?= deslop-please
 
 # Конфигурация живёт в файле, а значения ниже перекрывают его через
@@ -184,6 +186,10 @@ lint:
 deslop:
 	cd backend && $(DESLOP) --lang go --allow ../.deslop-please.allow
 	cd frontend && $(DESLOP) --lang typescript --allow ../.deslop-please.allow
+
+# Обновление линтера: поднять DESLOP_VERSION и выполнить эту цель.
+deslop\:install:
+	cargo install deslop-please --version $(DESLOP_VERSION) --locked
 
 dead-code:
 	make frontend:lint:deadcode

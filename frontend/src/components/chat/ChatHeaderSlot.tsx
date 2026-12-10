@@ -2,11 +2,7 @@ import { ActionIcon } from "@mantine/core";
 import { CheckSquare, Phone } from "lucide-react";
 import type * as React from "react";
 import { useTranslation } from "react-i18next";
-import {
-	directCallSession,
-	groupCallSession,
-	toUiPhase,
-} from "../../calls/callUi.ts";
+import { callAvailability } from "../../calls/callAvailability.ts";
 import { groupCallAvailability } from "../../calls/groupCallAvailability.ts";
 import type { MemberInfo } from "../../types/api.ts";
 import type { ChatPageState } from "../../types/chat.ts";
@@ -79,32 +75,6 @@ function HeaderCallButton({
 			<Phone size={18} />
 		</ActionIcon>
 	);
-}
-
-// callAvailability applies the exclusive media rule: one direct call or one
-// group call per device. The header disables the button of the other
-// transport; the server enforces the same rule on start, join and accept.
-export function callAvailability(s: ChatPageState) {
-	const direct = directCallSession(s.call);
-	const group =
-		s.groupCall === undefined ? null : groupCallSession(s.groupCall);
-	// A join in progress has no call object yet. During that window the
-	// active chat is the one being joined, so it must not look like a call
-	// in another chat.
-	const groupChatId =
-		s.groupCall?.call?.chatId ??
-		(s.groupCall !== undefined && toUiPhase(s.groupCall.phase) === "joining"
-			? s.activeChatId
-			: undefined);
-	const groupBusyElsewhere =
-		group?.busy === true && groupChatId !== s.activeChatId;
-	const otherCall: "none" | "direct" | "group" = direct.busy
-		? "direct"
-		: groupBusyElsewhere
-			? "group"
-			: "none";
-
-	return { directBusy: direct.busy, otherCall };
 }
 
 // chatHeaderIdentity builds the identity popover of a direct chat. A group
