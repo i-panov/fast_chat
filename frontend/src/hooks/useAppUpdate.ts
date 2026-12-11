@@ -61,6 +61,9 @@ function readDismissed(): string | null {
  */
 export function useAppUpdate(): {
 	updateAvailable: boolean;
+	// Why the banner is up: a newer advertised build (numbers are meaningful)
+	// or a worker update with nothing honest to compare against.
+	updateReason: "version" | "worker";
 	serverVersion: string | null;
 	applyUpdate: () => void;
 	dismissUpdate: () => void;
@@ -182,13 +185,12 @@ export function useAppUpdate(): {
 
 	const clientBuild = parseBuild(APP_VERSION);
 	const serverBuild = parseBuild(serverVersion ?? undefined);
-	// A client that cannot name its own build (an older bundle built before
-	// the counter existed, so APP_VERSION is "dev" or empty) is by definition
-	// not the build the server is advertising: treat it as stale. Otherwise
-	// those clients would never be prompted to pick up the new bundle.
+	// Both counters must be readable to compare them. A client that cannot
+	// name its own build (an older bundle, "dev") is left alone: showing
+	// "update available" with no honest numbers reads as nonsense, and the
+	// worker path below still catches an actual new bundle.
 	const versionBehind =
-		serverBuild !== null &&
-		(clientBuild === null || serverBuild > clientBuild);
+		clientBuild !== null && serverBuild !== null && serverBuild > clientBuild;
 	// A dismissal covers the advertised build; a newer one prompts again.
 	// The SW-only marker hides just that prompt: a real version bump
 	// overrides it, otherwise one dismissed SW update would silence every
@@ -199,6 +201,7 @@ export function useAppUpdate(): {
 
 	return {
 		updateAvailable: (versionBehind || swUpdated) && !dismissedCurrent,
+		updateReason: versionBehind ? "version" : "worker",
 		serverVersion,
 		applyUpdate,
 		dismissUpdate,

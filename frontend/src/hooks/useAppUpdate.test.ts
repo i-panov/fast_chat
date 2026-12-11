@@ -174,10 +174,10 @@ describe("useAppUpdate", () => {
 		});
 	});
 
-	it("treats a client with no baked version as stale", async () => {
+	it("leaves a client with no baked version alone", async () => {
 		// An older bundle (built before the counter existed) reports "dev".
-		// It cannot be the build the server advertises, so it must be
-		// prompted even though no numeric comparison is possible.
+		// There are no honest numbers to show, so the banner stays quiet and
+		// the worker path is what catches an actual new bundle.
 		versionState.value = "dev";
 		mockedGetConfig.mockResolvedValue({
 			messageEditTTL: 0,
@@ -186,16 +186,22 @@ describe("useAppUpdate", () => {
 		});
 		const { result } = renderHook(() => useAppUpdate());
 		await waitFor(() => {
-			expect(result.current.updateAvailable).toBe(true);
+			expect(result.current.serverVersion).toBe("3");
 		});
+		expect(result.current.updateAvailable).toBe(false);
+	});
 
-		// Without a server build there is nothing to compare against.
+	it("reports the reason so the banner can word itself honestly", async () => {
 		mockedGetConfig.mockResolvedValue({
 			messageEditTTL: 0,
 			messageDeleteTTL: 0,
+			webClientVersion: "9",
 		});
-		const quiet = renderHook(() => useAppUpdate());
-		expect(quiet.result.current.updateAvailable).toBe(false);
+		const { result } = renderHook(() => useAppUpdate());
+		await waitFor(() => {
+			expect(result.current.updateAvailable).toBe(true);
+		});
+		expect(result.current.updateReason).toBe("version");
 	});
 
 	it("tolerates a partial service worker stub without throwing", async () => {
