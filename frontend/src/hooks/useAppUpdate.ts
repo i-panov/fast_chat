@@ -47,8 +47,10 @@ function readDismissed(): string | null {
  *
  * - version compare: the baked frontend counter (`__APP_VERSION__`) against
  *   `webClientVersion` from the public /api/config, polled on mount, every
- *   30 minutes, and on visibility/online transitions. A dismissed version
- *   stays dismissed until the server advertises a newer one;
+ *   30 minutes, and on visibility/online transitions. A client with no
+ *   readable build of its own (an older bundle, "dev") counts as behind
+ *   whenever the server advertises one. A dismissed version stays dismissed
+ *   until the server advertises a newer one;
  * - service worker update: an `updatefound` worker that reaches "installed"
  *   while this page is controlled means fresh assets are already cached.
  *
@@ -180,8 +182,13 @@ export function useAppUpdate(): {
 
 	const clientBuild = parseBuild(APP_VERSION);
 	const serverBuild = parseBuild(serverVersion ?? undefined);
+	// A client that cannot name its own build (an older bundle built before
+	// the counter existed, so APP_VERSION is "dev" or empty) is by definition
+	// not the build the server is advertising: treat it as stale. Otherwise
+	// those clients would never be prompted to pick up the new bundle.
 	const versionBehind =
-		clientBuild !== null && serverBuild !== null && serverBuild > clientBuild;
+		serverBuild !== null &&
+		(clientBuild === null || serverBuild > clientBuild);
 	// A dismissal covers the advertised build; a newer one prompts again.
 	// The SW-only marker hides just that prompt: a real version bump
 	// overrides it, otherwise one dismissed SW update would silence every

@@ -12,8 +12,14 @@ vi.mock("../api.ts", () => ({
 	),
 }));
 
+// Mutable so a single suite can cover both a known build and the "no
+// version baked in" case of older bundles.
+const versionState = vi.hoisted(() => ({ value: "7" }));
+
 vi.mock("../appVersion.ts", () => ({
-	APP_VERSION: "7",
+	get APP_VERSION() {
+		return versionState.value;
+	},
 	APP_COMMIT: "abc1234",
 }));
 
@@ -106,6 +112,7 @@ describe("useAppUpdate", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		localStorage.clear();
+		versionState.value = "7";
 		delete (navigator as unknown as Record<string, unknown>).serviceWorker;
 		mockedGetConfig.mockResolvedValue({
 			messageEditTTL: 0,
@@ -165,6 +172,30 @@ describe("useAppUpdate", () => {
 		await waitFor(() => {
 			expect(result.current.serverVersion).toBe("dev");
 		});
+	});
+
+	it("treats a client with no baked version as stale", async () => {
+		// An older bundle (built before the counter existed) reports "dev".
+		// It cannot be the build the server advertises, so it must be
+		// prompted even though no numeric comparison is possible.
+		versionState.value = "dev";
+		mockedGetConfig.mockResolvedValue({
+			messageEditTTL: 0,
+			messageDeleteTTL: 0,
+			webClientVersion: "3",
+		});
+		const { result } = renderHook(() => useAppUpdate());
+		await waitFor(() => {
+			expect(result.current.updateAvailable).toBe(true);
+		});
+
+		// Without a server build there is nothing to compare against.
+		mockedGetConfig.mockResolvedValue({
+			messageEditTTL: 0,
+			messageDeleteTTL: 0,
+		});
+		const quiet = renderHook(() => useAppUpdate());
+		expect(quiet.result.current.updateAvailable).toBe(false);
 	});
 
 	it("tolerates a partial service worker stub without throwing", async () => {
