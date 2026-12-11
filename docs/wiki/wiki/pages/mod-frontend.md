@@ -89,6 +89,14 @@ updated: 2026-12-10
   крупнее 50 МБ не кэшируются автоматически, для видео есть «Сохранить офлайн».[^11]
 - **Офлайн-отправка:** outbox с возможностью отменить отправку (cancel-send) и
   авто-повтором при реконнекте.[^12]
+- **Версия клиента и обновление без Ctrl+R:** подвал сайдбара всегда показывает
+  `клиент vN (коммит) · сервер vM`; серверный номер приходит с `/api/config`.
+  Когда сервер рекламирует более новый frontend-билд (или SW находит
+  обновление), появляется фиксированный баннер «Доступна новая версия» с
+  кнопкой «Обновить» — SKIP_WAITING + перезагрузка, отказ запоминается до
+  следующего билда. Рядом в меню аккаунта — «Обновить кэш»: чистит только
+  кэши (Cache Storage + SW) и перезагружает страницу, сессия и ключи
+  сохраняются, в отличие от полного вайпа.[^29][^30]
 
 ## Build & tooling
 
@@ -179,3 +187,5 @@ updated: 2026-12-10
 [^26]: raw/frontend-recovery-modal-2026-12-05.tsx §RecoveryModal L239-274 — `Flex` с `direction={isMobile ? "column-reverse" : "row"}`, `wrap="wrap"`, `fullWidth={isMobile}` и три recovery-действия.
 [^27]: raw/frontend-identity-change-banner-2026-12-06.tsx §collectIdentityChanges L36-66 — группировка по `fromId` и дедупликация нескольких ключей; §IdentityConfirmModal L79-198 — диалог со всеми новыми ключами, guard по scope и `trustSenderIdentity`; §IdentityChangeBanner L202-329 — баннер над списком, сворачивание без закрытия; raw/frontend-thread-view-2026-12-06.tsx §ThreadView L53, L130 — тот же сбор изменений и баннер в треде.
 [^28]: raw/frontend-identity-fingerprint-2026-12-06.tsx §IdentityFingerprint L12-76 — отпечаток собственной identity с копированием в настройках бэкапа; raw/frontend-e2ee-crypto-2026-12-06.ts §identityFingerprint L114-128 — 128-битный BLAKE2b-отпечаток.
+[^29]: frontend/src/hooks/useAppUpdate.ts, frontend/src/components/ServiceWorkerUpdateBanner.tsx — сравнение запечённого `__APP_VERSION__` с `webClientVersion` из `/api/config` + `updatefound` service worker; отказ запоминается в localStorage до следующего билда.
+[^30]: frontend/src/refreshAppShell.ts, frontend/src/components/VersionFooter.tsx — мягкая очистка кэшей без разлогина и всегда видимая версия в подвале сайдбара.

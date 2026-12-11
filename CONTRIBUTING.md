@@ -13,6 +13,7 @@ Thanks for taking the time to contribute. This document covers the local setup, 
 ```bash
 git clone https://github.com/i-panov/fast_chat.git
 cd fast_chat
+make setup   # enable the repo-managed git hooks (wiki gates, version auto-bump)
 
 # Terminal 1 — Go backend on :8080
 make backend:run

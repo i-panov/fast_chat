@@ -5,8 +5,8 @@ import { outboxRepo } from "../../db/outboxRepo.ts";
 import { threadsRepo } from "../../db/threadsRepo.ts";
 import type { Chat } from "../../types/api.ts";
 import { applyDelta } from "../deltaApplier.ts";
-import { resetLocalTombstones } from "./tombstones.ts";
 import { processOutbox } from "./outboxProcessor.ts";
+import { resetLocalTombstones } from "./tombstones.ts";
 
 vi.mock("../../api.ts", () => ({
 	getSync: vi.fn(),

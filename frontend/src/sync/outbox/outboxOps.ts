@@ -24,9 +24,9 @@ import type {
 	OutboxOpSend,
 } from "../../db/schema.ts";
 import { threadMessagesRepo } from "../../db/threadMessagesRepo.ts";
-import { isLocallyTombstoned } from "./tombstones.ts";
 import { failChatOp, runChatOp } from "./outboxChatOps.ts";
 import { isNotFound } from "./outboxPolicy.ts";
+import { isLocallyTombstoned } from "./tombstones.ts";
 
 // A crash between the local row write and outboxRepo.enqueue leaves a bubble
 // stuck in "sending" with no operation that could ever finish it. Rows older

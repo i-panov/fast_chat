@@ -10,7 +10,10 @@ import type { OutboxOpEdit, OutboxOpSend } from "../db/schema.ts";
 import { threadsRepo } from "../db/threadsRepo.ts";
 import type { Chat, Message, SyncResponse } from "../types/api.ts";
 import { applyDelta, pullDelta } from "./deltaApplier.ts";
-import { isLocallyTombstoned, resetLocalTombstones } from "./outbox/tombstones.ts";
+import {
+	isLocallyTombstoned,
+	resetLocalTombstones,
+} from "./outbox/tombstones.ts";
 
 vi.mock("../api.ts", () => ({
 	getSync: vi.fn(),

@@ -75,6 +75,8 @@ const CANCEL_BUTTON = /^Cancel$|accounts\.cancel/;
 const CLEAR_DATA_BUTTON = /Clear app data|Clear cache|accounts\.clearData/;
 const BACKUP_BUTTON = /Key backup|backup\.open/;
 const ADD_ACCOUNT_BUTTON = /Add Account|accounts\.add/;
+const CLIENT_VERSION_RE = /клиент v1|client v1/;
+const SERVER_VERSION_RE = /сервер v9|server v9/;
 const BOTS_BUTTON = /^(Bots|Боты|bots\.open)$/;
 
 function buttonByText(pattern: RegExp): HTMLButtonElement {
@@ -207,9 +209,12 @@ describe("account switcher", () => {
 			messageDeleteTTL: 120,
 			version: "1.2.3",
 			commit: "abc",
+			buildNumber: "9",
+			webClientVersion: "12",
 		});
 		renderSwitcher({});
 
-		await screen.findByText("v-1.2.3-abc");
+		await screen.findByText(CLIENT_VERSION_RE);
+		await screen.findByText(SERVER_VERSION_RE);
 	});
 });

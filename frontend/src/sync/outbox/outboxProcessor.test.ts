@@ -6,8 +6,8 @@ import { outboxRepo } from "../../db/outboxRepo.ts";
 import { pendingBlobsRepo } from "../../db/pendingBlobsRepo.ts";
 import type { OutboxOpSend } from "../../db/schema.ts";
 import { threadMessagesRepo } from "../../db/threadMessagesRepo.ts";
-import { markLocalTombstone, resetLocalTombstones } from "./tombstones.ts";
 import { extractRetryAfterMs, processOutbox } from "./outboxProcessor.ts";
+import { markLocalTombstone, resetLocalTombstones } from "./tombstones.ts";
 
 vi.mock("../../api.ts", () => ({
 	getSync: vi.fn(),

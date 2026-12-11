@@ -240,6 +240,11 @@ export interface AppConfig {
 	livekitEnabled?: boolean;
 	version?: string;
 	commit?: string;
+	// Monotonic build counters (backend/VERSION, frontend/VERSION): plain
+	// integer strings the client compares numerically ("dev" or anything
+	// unparsable means unknown and disables the version-based prompt).
+	buildNumber?: string;
+	webClientVersion?: string;
 }
 
 export interface DeviceInfo {

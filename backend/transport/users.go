@@ -128,6 +128,8 @@ func registerClientConfig(api huma.API, cfg *config.Config, apiCfg *APIConfig) {
 		out.Body.LiveKitEnabled = cfg.LiveKit.Enabled
 		out.Body.Version = apiCfg.Version
 		out.Body.Commit = apiCfg.Commit
+		out.Body.BuildNumber = apiCfg.BuildNumber
+		out.Body.WebClientVersion = apiCfg.WebClientVersion
 
 		return &out, nil
 	})
@@ -389,6 +391,8 @@ type configOutput struct {
 		LiveKitEnabled   bool   `json:"livekitEnabled"`   //nolint:tagliatelle // the public API spells the SFU name as one word
 		Version          string `json:"version"`
 		Commit           string `json:"commit"`
+		BuildNumber      string `json:"buildNumber"`
+		WebClientVersion string `json:"webClientVersion"`
 	}
 }
 

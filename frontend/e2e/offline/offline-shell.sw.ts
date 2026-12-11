@@ -129,7 +129,9 @@ async function waitForServiceWorker(page: Page): Promise<void> {
 async function expectControlled(page: Page): Promise<void> {
 	await expect(async () => {
 		const controlled = await page.evaluate(
-			() => typeof navigator !== "undefined" && !!navigator.serviceWorker?.controller,
+			() =>
+				typeof navigator !== "undefined" &&
+				!!navigator.serviceWorker?.controller,
 		);
 		expect(controlled).toBe(true);
 	}).toPass({ timeout: 15_000 });
@@ -151,7 +153,8 @@ function idbGet(
 			const name = dbs
 				.map((d) => d.name)
 				.find(
-					(n) => n?.startsWith(prefix) === true && !n.endsWith("background_session"),
+					(n) =>
+						n?.startsWith(prefix) === true && !n.endsWith("background_session"),
 				);
 			if (!name) return;
 			const db = await new Promise<IDBDatabase>((res, rej) => {
@@ -194,7 +197,10 @@ function idbOutbox(
 		const name = dbs
 			.map((d) => d.name)
 			.find(
-				(n) => n !== undefined && n.startsWith("fast_chat_") && !n.endsWith("background_session"),
+				(n): n is string =>
+					typeof n === "string" &&
+					n.startsWith("fast_chat_") &&
+					!n.endsWith("background_session"),
 			);
 		if (!name) return [];
 		const db: IDBDatabase = await new Promise((res, rej) => {
@@ -204,17 +210,30 @@ function idbOutbox(
 		});
 		try {
 			const ops = await new Promise<unknown[]>((res, rej) => {
-				const rq = db.transaction("outbox", "readonly").objectStore("outbox").getAll();
+				const rq = db
+					.transaction("outbox", "readonly")
+					.objectStore("outbox")
+					.getAll();
 				rq.onsuccess = () => res(rq.result as unknown[]);
 				rq.onerror = () => rej(rq.error ?? new Error("indexedDB read failed"));
 			});
-			return (ops as Array<{ kind?: unknown; msgId?: unknown; messageId?: unknown; status?: unknown }>).map(
-				(o) => ({
-					kind: typeof o.kind === "string" ? o.kind : "?",
-					msgId: typeof o.msgId === "string" ? o.msgId : typeof o.messageId === "string" ? o.messageId : undefined,
-					status: typeof o.status === "string" ? o.status : "queued",
-				}),
-			);
+			return (
+				ops as Array<{
+					kind?: unknown;
+					msgId?: unknown;
+					messageId?: unknown;
+					status?: unknown;
+				}>
+			).map((o) => ({
+				kind: typeof o.kind === "string" ? o.kind : "?",
+				msgId:
+					typeof o.msgId === "string"
+						? o.msgId
+						: typeof o.messageId === "string"
+							? o.messageId
+							: undefined,
+				status: typeof o.status === "string" ? o.status : "queued",
+			}));
 		} finally {
 			db.close();
 		}

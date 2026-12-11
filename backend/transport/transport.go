@@ -48,7 +48,13 @@ type Deps struct {
 	PushPublicKey func() (string, bool)
 	Version       string
 	Commit        string
-	RateLimiters  *RateLimiters
+	// BuildNumber is the monotonic backend counter (backend/VERSION);
+	// WebClientVersion is the frontend counter baked into this image
+	// (frontend/VERSION). Both are served on /api/config so clients can
+	// tell a stale bundle or an old server apart without guessing.
+	BuildNumber      string
+	WebClientVersion string
+	RateLimiters     *RateLimiters
 }
 
 // New builds the Huma transport. The returned http.Handler must be wrapped by
@@ -96,9 +102,11 @@ func New(deps *Deps) *Transport {
 
 	cfg := deps.Cfg
 	apiCfg := &APIConfig{
-		DebugEmail: cfg.Email.DebugMode,
-		Version:    deps.Version,
-		Commit:     deps.Commit,
+		DebugEmail:       cfg.Email.DebugMode,
+		Version:          deps.Version,
+		Commit:           deps.Commit,
+		BuildNumber:      deps.BuildNumber,
+		WebClientVersion: deps.WebClientVersion,
 	}
 	transport := &Transport{mux: mux}
 	transport.registerSSE(api, deps.Hub, deps.Store, deps.Svc, cfg)

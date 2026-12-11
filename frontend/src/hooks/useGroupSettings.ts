@@ -13,7 +13,10 @@ import {
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
-import { dropIntentsForChat, queueChatIntent } from "../sync/outbox/chatIntents.ts";
+import {
+	dropIntentsForChat,
+	queueChatIntent,
+} from "../sync/outbox/chatIntents.ts";
 import { purgeSupersededChatOps } from "../sync/outbox/outboxChatOps.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type { Chat, MemberInfo } from "../types/api.ts";

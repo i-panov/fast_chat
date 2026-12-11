@@ -13,12 +13,14 @@ import type {
 	ReadUpdate,
 	SyncResponse,
 } from "../types/api.ts";
-import { avatarIntentChatIds } from "./outbox/chatIntents.ts";
 import { applyReactionsState, applyReadState } from "./messageStateMerges.ts";
+import { avatarIntentChatIds } from "./outbox/chatIntents.ts";
+import {
+	isLocallyTombstoned,
+	markLocalTombstone,
+} from "./outbox/tombstones.ts";
 
 const DEFAULT_SINCE = "1970-01-01T00:00:00.000Z";
-
-import { isLocallyTombstoned, markLocalTombstone } from "./outbox/tombstones.ts";
 
 type EnsureAccount = () => void;
 

@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { LocalLockModal } from "../components/chat/LocalLockModal.tsx";
 import { ErrorBoundary } from "../components/ErrorBoundary.tsx";
 import { NotificationToast } from "../components/NotificationToast.tsx";
+import { ServiceWorkerUpdateBanner } from "../components/ServiceWorkerUpdateBanner.tsx";
 import { useAppViewport } from "../hooks/useAppViewport.ts";
 import { AuthProvider, useAuth } from "../hooks/useAuth.tsx";
 import i18n, { pickLang } from "../i18n.ts";
@@ -37,6 +38,10 @@ function RootDocument() {
 			{/* Errors must stay visible when the mobile keyboard is open:
 			    the bottom-right default lands below the composer. */}
 			<Notifications position="top-center" />
+			{/* Update prompt lives outside auth/error boundaries: a stale
+			    shell (even one that crashes on boot) must still offer the
+			    one-tap update, including on the login page. */}
+			<ServiceWorkerUpdateBanner />
 			<AudioProvider>
 				<AuthProvider>
 					<ErrorBoundary>

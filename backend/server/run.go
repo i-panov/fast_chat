@@ -46,7 +46,7 @@ const dbInMemoryPath = ":memory:"
 // Run wires every dependency and blocks until a shutdown signal.
 // It returns the terminal failure instead of exiting so the caller
 // decides the exit code.
-func Run(cfg *config.Config, version, commit string) error {
+func Run(cfg *config.Config, version, commit, buildNumber, webClientVersion string) error {
 	warnAboutICE(cfg)
 	if len(cfg.Server.TrustedProxies) == 0 && cfg.Server.PublicDomain != "" {
 		slog.Warn("server.trusted_proxies is empty while a public domain is configured: " +
@@ -179,7 +179,7 @@ func Run(cfg *config.Config, version, commit string) error {
 	// The Huma v2 transport serves every /api/* domain; only health probes
 	// and the well-known endpoint remain on the infra mux.
 	humaAPI := newTransport(mux, hub, st, svc, cfg, fedManager, fedClient,
-		pushService, ipExtractor, rl, version, commit)
+		pushService, ipExtractor, rl, version, commit, buildNumber, webClientVersion)
 
 	// Static file serving for production frontend build
 	absStaticDir := resolveStaticDir(cfg.Server.StaticDir)

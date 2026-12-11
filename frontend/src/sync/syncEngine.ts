@@ -3,18 +3,17 @@ import { messagesRepo } from "../db/messagesRepo.ts";
 import { metaRepo } from "../db/metaRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
+import { applyDelta, maxSyncRounds, pullDelta } from "./deltaApplier.ts";
 import { replayPendingChatIntents } from "./outbox/chatIntents.ts";
-import {
-	applyDelta,
-	maxSyncRounds,
-	pullDelta,
-} from "./deltaApplier.ts";
-import { resetLocalTombstones, hydrateTombstones } from "./outbox/tombstones.ts";
 import {
 	extractRetryAfterMs,
 	type OutboxResult,
 	processOutbox,
 } from "./outbox/outboxProcessor.ts";
+import {
+	hydrateTombstones,
+	resetLocalTombstones,
+} from "./outbox/tombstones.ts";
 
 export type SyncState = "idle" | "syncing" | "error";
 

@@ -9,3 +9,8 @@
 WIKI_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 python3 "$WIKI_ROOT/bin/check-contradictions.py" || exit 1
 python3 "$WIKI_ROOT/bin/lint-mechanical.py" --staged || exit 1
+
+# Auto-bump backend/VERSION and frontend/VERSION from the staged file list
+# (runs last, so a failed gate above leaves no staged bump behind).
+# Override: git commit --no-verify.
+sh "$WIKI_ROOT/bin/bump-versions.sh" || exit 1

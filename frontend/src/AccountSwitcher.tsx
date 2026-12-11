@@ -11,6 +11,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getConfig } from "./api.ts";
+import { APP_COMMIT, APP_VERSION } from "./appVersion.ts";
 import { clearAllData } from "./clearAllData.ts";
 import { BackupSettingsModal } from "./components/chat/BackupSettingsModal.tsx";
 import { BlockedUsersModal } from "./components/chat/BlockedUsersModal.tsx";
@@ -21,6 +22,7 @@ import { UserAvatar } from "./components/shared/UserAvatar.tsx";
 import type { KeyPair } from "./e2ee/crypto.ts";
 import { getMyKeyPair, hasServerKeyBackup } from "./e2ee/keys.ts";
 import { useAuth } from "./hooks/useAuth.tsx";
+import { refreshAppShell } from "./refreshAppShell.ts";
 import type { AppConfig } from "./types/api.ts";
 import { emitNotification } from "./utils/notify.ts";
 
@@ -368,6 +370,16 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 					{t("accounts.add")}
 				</Button>
 				<Button
+					variant="default"
+					style={{ width: "100%" }}
+					onClick={() => {
+						void refreshAppShell();
+					}}
+					title={t("accounts.refreshCacheHint")}
+				>
+					{t("accounts.refreshCache")}
+				</Button>
+				<Button
 					variant="outline"
 					color="red"
 					style={{ width: "100%" }}
@@ -393,7 +405,12 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 					<LanguageSelect />
 					{appConfig?.version && appConfig.version !== "dev" && (
 						<Text size="xs" c="dimmed" ta="center" style={{ marginTop: "8px" }}>
-							v-{appConfig.version}-{appConfig.commit}
+							{t("accounts.versionLine", {
+								client: APP_VERSION,
+								commit: APP_COMMIT === "dev" ? "dev" : APP_COMMIT.slice(0, 7),
+								server: appConfig.buildNumber ?? appConfig.version,
+								serverCommit: appConfig.commit ?? "",
+							})}
 						</Text>
 					)}
 				</div>

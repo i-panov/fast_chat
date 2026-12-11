@@ -16,7 +16,12 @@ vi.mock("../../api.ts", () => ({
 }));
 
 import type { Mock } from "vitest";
-import { deleteMessage, editMessage, sendMessage, uploadFile } from "../../api.ts";
+import {
+	deleteMessage,
+	editMessage,
+	sendMessage,
+	uploadFile,
+} from "../../api.ts";
 
 const sendMessageMock = sendMessage as Mock;
 const editMessageMock = editMessage as Mock;

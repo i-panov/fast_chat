@@ -356,6 +356,10 @@ type APIConfig struct {
 	DebugEmail bool
 	Version    string
 	Commit     string
+	// BuildNumber and WebClientVersion mirror Deps: the backend counter and
+	// the frontend counter known at build time, exposed for update checks.
+	BuildNumber      string
+	WebClientVersion string
 }
 
 // --- Auth context ---

@@ -227,6 +227,24 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 `ProtectSystem=strict` и `ReadWritePaths=/var/lib/fastchat`.[^19][^21] Caddy
 проксирует `127.0.0.1:8085` на публичный домен.[^20]
 
+## Версии сборок: backend/VERSION и frontend/VERSION
+
+Монотонные счётчики сборок живут в `backend/VERSION` и `frontend/VERSION`
+(plain int, начальное значение — `1`). Ими владеет pre-commit хук
+`docs/wiki/bin/hooks/pre-commit` через `docs/wiki/bin/bump-versions.sh`:
+застейдженные пути под `backend/` инкрементят backend-счётчик, под
+`frontend/` — frontend-счётчик, `git add` входит в тот же коммит.
+Вручную файлы не править; обход — `git commit --no-verify` (следующий
+обычный коммит догонит счётчик).
+
+Бэкенд прошивает счётчики ldflags (`-X main.buildNumber`,
+`-X main.webClientVersion`, дефолт `dev`), фронтенд — через
+`define`-константы `__APP_VERSION__`/`__APP_COMMIT__` (commit берётся из
+`VITE_APP_COMMIT`, в CI — `github.sha`, локально — `dev`). Сервер отдаёт
+`buildNumber` + `webClientVersion` в `GET /api/config`; клиент сравнивает
+свою запечённую версию с серверной и показывает баннер обновления и версию
+в подвале сайдбара, так что stale bundle виден без Ctrl+F5.[^37][^38]
+
 ## Appearances in Sources
 
 - `raw/Makefile-2026-12-05.mk` L189-191 — `build:frontend` ставит и зависимости TypeScript SDK.
@@ -285,3 +303,5 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 [^19]: raw/baremetal-service-2026-11-30 [synthesis] L1-26 — unit: `fastchat`, `/opt/fastchat`, `/etc/fastchat/prod.yaml`, `EnvironmentFile`, hardening.
 [^20]: raw/baremetal-caddyfile-2026-11-30 L1-7 — `chat.example.com { reverse_proxy 127.0.0.1:8085 }`.
 [^21]: raw/baremetal-readme-2026-11-30.md [synthesis] L1-191 — установка, конфиг, systemd/Caddy, бэкапы и переезд на Docker.
+[^37]: backend/VERSION, frontend/VERSION, docs/wiki/bin/hooks/pre-commit + docs/wiki/bin/bump-versions.sh — pre-commit инкрементит счётчик стороны, затронутой застейдженными путями, и добавляет файлы в тот же коммит.
+[^38]: frontend/src/hooks/useAppUpdate.ts, frontend/src/components/ServiceWorkerUpdateBanner.tsx, frontend/src/components/VersionFooter.tsx, frontend/src/refreshAppShell.ts, Dockerfile (ARG VITE_APP_COMMIT), .github/workflows/docker.yml (build-args VERSION/COMMIT/VITE_APP_COMMIT).
