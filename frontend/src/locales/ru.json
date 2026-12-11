@@ -13,11 +13,11 @@
 	"accounts.clearDataTitle": "Очистить данные приложения",
 	"accounts.refreshCache": "Обновить кэш",
 	"accounts.refreshCacheHint": "Очищает кэш и принудительно загружает заново. Выход из аккаунта не требуется.",
-	"accounts.versionLine": "клиент v{{client}} ({{commit}}) \u00b7 сервер v{{server}} {{serverCommit}}",
+	"accounts.versionLine": "клиент v{{client}} ({{commit}}) · сервер v{{server}} ({{serverCommit}})",
 	"update.available": "Доступна новая версия: сервер v{{server}}, у вас v{{client}}",
 	"update.apply": "Обновить",
 	"update.dismiss": "Позже",
-	"version.footer": "клиент v{{client}} ({{commit}}) \u00b7 сервер v{{server}}",
+	"version.footer": "клиент v{{client}} ({{commit}}) · сервер v{{server}}",
 	"chat.newChat": "Новый чат",
 	"chat.sendTo": "Напишите сообщение, чтобы начать чат с @{{nick}}",
 	"chat.selectPrompt": "Выберите чат или найдите пользователя для начала переписки",
@@ -556,5 +556,6 @@
 	"rotation.error.failed": "Не удалось сменить ключ.",
 	"call.switchCamera": "Сменить камеру",
 	"call.focusParticipant": "Показать участника {{name}}",
-	"call.you": "Вы"
+	"call.you": "Вы",
+	"update.availableCached": "Новая версия уже загружена — перезагрузите страницу"
 }

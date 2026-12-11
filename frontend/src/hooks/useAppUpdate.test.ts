@@ -20,6 +20,7 @@ vi.mock("../appVersion.ts", () => ({
 import { getConfig } from "../api.ts";
 
 const mockedGetConfig = vi.mocked(getConfig);
+const DISMISSED_KEY = "update.dismissedWebClient";
 
 interface FakeWorker {
 	state: string;
@@ -79,8 +80,21 @@ function makeRegistration(): FakeRegistration {
 	};
 }
 
-function fire(worker: FakeWorker, type: string): void {
+function fireWorker(worker: FakeWorker, type: string): void {
 	for (const fn of worker.listeners.get(type) ?? []) fn();
+}
+
+function installSW(overrides: Record<string, unknown>): void {
+	Object.defineProperty(navigator, "serviceWorker", {
+		value: {
+			controller: null,
+			getRegistration: () => Promise.resolve(undefined),
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			...overrides,
+		},
+		configurable: true,
+	});
 }
 
 describe("useAppUpdate", () => {
@@ -118,8 +132,6 @@ describe("useAppUpdate", () => {
 			messageDeleteTTL: 0,
 			webClientVersion: "9",
 		});
-		// Force a re-check through the online path (jsdom documents are
-		// never "visible", so the visibility branch would not fire here).
 		act(() => {
 			window.dispatchEvent(new Event("online"));
 		});
@@ -128,7 +140,7 @@ describe("useAppUpdate", () => {
 		});
 	});
 
-	it("ignores unparsable versions", async () => {
+	it("ignores unparsable and empty versions", async () => {
 		mockedGetConfig.mockResolvedValue({
 			messageEditTTL: 0,
 			messageDeleteTTL: 0,
@@ -139,20 +151,46 @@ describe("useAppUpdate", () => {
 			expect(result.current.serverVersion).toBe("dev");
 		});
 		expect(result.current.updateAvailable).toBe(false);
+
+		mockedGetConfig.mockResolvedValue({
+			messageEditTTL: 0,
+			messageDeleteTTL: 0,
+			webClientVersion: "",
+		});
+		act(() => {
+			window.dispatchEvent(new Event("online"));
+		});
+		// An empty counter is "unknown", not a version: it must not overwrite
+		// the last known value nor trigger the banner.
+		await waitFor(() => {
+			expect(result.current.serverVersion).toBe("dev");
+		});
 	});
 
-	it("fires on an installed worker while controlled, and dismiss lasts until the next build", async () => {
+	it("tolerates a partial service worker stub without throwing", async () => {
+		// routes.test.tsx runs the root layout in an environment whose
+		// navigator.serviceWorker has only add/removeEventListener.
+		Object.defineProperty(navigator, "serviceWorker", {
+			value: { addEventListener: vi.fn(), removeEventListener: vi.fn() },
+			configurable: true,
+		});
+		mockedGetConfig.mockResolvedValue({
+			messageEditTTL: 0,
+			messageDeleteTTL: 0,
+			webClientVersion: "9",
+		});
+		const { result } = renderHook(() => useAppUpdate());
+		await waitFor(() => {
+			expect(result.current.updateAvailable).toBe(true);
+		});
+	});
+
+	it("fires on an installed worker only while controlled", async () => {
 		const installing = makeWorker("installing");
 		const registration = makeRegistration();
 		registration.installing = installing;
-		Object.defineProperty(navigator, "serviceWorker", {
-			value: {
-				controller: null,
-				getRegistration: () => Promise.resolve(registration),
-				addEventListener: vi.fn(),
-				removeEventListener: vi.fn(),
-			},
-			configurable: true,
+		installSW({
+			getRegistration: () => Promise.resolve(registration),
 		});
 
 		const { result } = renderHook(() => useAppUpdate());
@@ -163,90 +201,95 @@ describe("useAppUpdate", () => {
 		// No controller yet: an installing worker alone is not an update.
 		act(() => {
 			installing.state = "installed";
-			fire(installing, "statechange");
+			fireWorker(installing, "statechange");
 		});
 		expect(result.current.updateAvailable).toBe(false);
 
 		// Once controlled, the same transition means fresh assets are cached.
-		Object.defineProperty(navigator, "serviceWorker", {
-			value: {
-				controller: {},
-				getRegistration: () => Promise.resolve(registration),
-				addEventListener: vi.fn(),
-				removeEventListener: vi.fn(),
-			},
-			configurable: true,
+		installSW({
+			controller: {},
+			getRegistration: () => Promise.resolve(registration),
 		});
 		act(() => {
-			fire(installing, "statechange");
+			fireWorker(installing, "statechange");
 		});
 		await waitFor(() => {
 			expect(result.current.updateAvailable).toBe(true);
 		});
+	});
 
-		// Dismissing stores the advertised build and hides the banner until
-		// the server advertises a newer one — even for the SW path.
+	it("dismisses the advertised build and prompts again on a newer one", async () => {
 		mockedGetConfig.mockResolvedValue({
 			messageEditTTL: 0,
 			messageDeleteTTL: 0,
 			webClientVersion: "9",
 		});
-		act(() => {
-			window.dispatchEvent(new Event("online"));
-		});
-		await waitFor(() => {
-			expect(result.current.serverVersion).toBe("9");
-		});
-		act(() => {
-			result.current.dismissUpdate();
-		});
-		expect(localStorage.getItem("update.dismissedWebClient")).toBe("9");
-		expect(result.current.updateAvailable).toBe(false);
-	});
-
-	it("applyUpdate nudges the waiting worker and reloads on take-over", async () => {
-		const waiting = makeWorker("installed");
-		const registration = makeRegistration();
-		registration.waiting = waiting;
-		const swListeners = new Map<string, Set<(...args: unknown[]) => void>>();
-		const reload = vi.fn();
-		Object.defineProperty(window, "location", {
-			value: { ...window.location, reload },
-			configurable: true,
-			writable: true,
-		});
-		Object.defineProperty(navigator, "serviceWorker", {
-			value: {
-				controller: {},
-				getRegistration: () => Promise.resolve(registration),
-				addEventListener: (type: string, fn: (...args: unknown[]) => void) => {
-					let set = swListeners.get(type);
-					if (set === undefined) {
-						set = new Set();
-						swListeners.set(type, set);
-					}
-					set.add(fn);
-				},
-				removeEventListener: vi.fn(),
-			},
-			configurable: true,
-		});
-
 		const { result } = renderHook(() => useAppUpdate());
 		await waitFor(() => {
 			expect(result.current.updateAvailable).toBe(true);
 		});
 
 		act(() => {
-			result.current.applyUpdate();
+			result.current.dismissUpdate();
+		});
+		expect(localStorage.getItem(DISMISSED_KEY)).toBe("9");
+		expect(result.current.updateAvailable).toBe(false);
+
+		// Same build stays hidden...
+		act(() => {
+			window.dispatchEvent(new Event("online"));
 		});
 		await waitFor(() => {
-			expect(waiting.postMessage).toHaveBeenCalledWith({
-				type: "SKIP_WAITING",
-			});
+			expect(result.current.updateAvailable).toBe(false);
+		});
+
+		// ...but a newer deployment prompts again.
+		mockedGetConfig.mockResolvedValue({
+			messageEditTTL: 0,
+			messageDeleteTTL: 0,
+			webClientVersion: "10",
 		});
 		act(() => {
-			for (const fn of swListeners.get("controllerchange") ?? []) fn();
+			window.dispatchEvent(new Event("online"));
+		});
+		await waitFor(() => {
+			expect(result.current.updateAvailable).toBe(true);
+		});
+	});
+
+	it("dismisses a service-worker-only prompt without a server version", async () => {
+		const installing = makeWorker("installed");
+		const registration = makeRegistration();
+		registration.installing = installing;
+		installSW({
+			controller: {},
+			getRegistration: () => Promise.resolve(registration),
+		});
+
+		const { result } = renderHook(() => useAppUpdate());
+		await waitFor(() => {
+			expect(result.current.updateAvailable).toBe(true);
+		});
+		expect(result.current.serverVersion).toBeNull();
+
+		act(() => {
+			result.current.dismissUpdate();
+		});
+		expect(localStorage.getItem(DISMISSED_KEY)).toBe("sw");
+		expect(result.current.updateAvailable).toBe(false);
+	});
+
+	it("applyUpdate reloads the page", () => {
+		const reload = vi.fn();
+		Object.defineProperty(window, "location", {
+			value: { ...window.location, reload },
+			configurable: true,
+			writable: true,
+		});
+
+		const { result } = renderHook(() => useAppUpdate());
+		act(() => {
+			result.current.applyUpdate();
 		});
 		expect(reload).toHaveBeenCalledTimes(1);
 	});

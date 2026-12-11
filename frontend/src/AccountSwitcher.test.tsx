@@ -75,7 +75,9 @@ const CANCEL_BUTTON = /^Cancel$|accounts\.cancel/;
 const CLEAR_DATA_BUTTON = /Clear app data|Clear cache|accounts\.clearData/;
 const BACKUP_BUTTON = /Key backup|backup\.open/;
 const ADD_ACCOUNT_BUTTON = /Add Account|accounts\.add/;
-const CLIENT_VERSION_RE = /клиент v1|client v1/;
+// Version numbers are bumped by the pre-commit hook, so the assertion
+// matches the shape rather than a literal counter.
+const CLIENT_VERSION_RE = /клиент v\d+|client v\d+/;
 const SERVER_VERSION_RE = /сервер v9|server v9/;
 const BOTS_BUTTON = /^(Bots|Боты|bots\.open)$/;
 

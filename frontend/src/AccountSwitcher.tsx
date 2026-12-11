@@ -408,8 +408,17 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 							{t("accounts.versionLine", {
 								client: APP_VERSION,
 								commit: APP_COMMIT === "dev" ? "dev" : APP_COMMIT.slice(0, 7),
-								server: appConfig.buildNumber ?? appConfig.version,
-								serverCommit: appConfig.commit ?? "",
+								// buildNumber is "" on images built before the counter
+								// existed; fall back to the ref name instead of "v ".
+								server:
+									appConfig.buildNumber !== undefined &&
+									appConfig.buildNumber !== ""
+										? appConfig.buildNumber
+										: appConfig.version,
+								serverCommit:
+									appConfig.commit === undefined || appConfig.commit === ""
+										? "?"
+										: appConfig.commit.slice(0, 7),
 							})}
 						</Text>
 					)}

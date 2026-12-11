@@ -13,11 +13,11 @@
 	"accounts.clearDataTitle": "Clear app data",
 	"accounts.refreshCache": "Refresh cache",
 	"accounts.refreshCacheHint": "Clears cached files and forces a fresh load. You stay signed in.",
-	"accounts.versionLine": "client v{{client}} ({{commit}}) \u00b7 server v{{server}} {{serverCommit}}",
+	"accounts.versionLine": "client v{{client}} ({{commit}}) · server v{{server}} ({{serverCommit}})",
 	"update.available": "New version available: server v{{server}}, yours v{{client}}",
 	"update.apply": "Update",
 	"update.dismiss": "Later",
-	"version.footer": "client v{{client}} ({{commit}}) \u00b7 server v{{server}}",
+	"version.footer": "client v{{client}} ({{commit}}) · server v{{server}}",
 	"chat.newChat": "New chat",
 	"chat.sendTo": "Send a message to start a chat with @{{nick}}",
 	"chat.selectPrompt": "Select a chat or search for a user to start messaging",
@@ -554,5 +554,6 @@
 	"rotation.error.failed": "Could not rotate the key.",
 	"call.switchCamera": "Switch camera",
 	"call.focusParticipant": "Focus {{name}}",
-	"call.you": "You"
+	"call.you": "You",
+	"update.availableCached": "A new version has been downloaded — reload to apply it"
 }

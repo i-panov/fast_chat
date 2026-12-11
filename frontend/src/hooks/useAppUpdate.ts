@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getConfig } from "../api.ts";
 import { APP_VERSION } from "../appVersion.ts";
 
 const DISMISSED_KEY = "update.dismissedWebClient";
+// Sentinel stored when the prompt came from the service worker alone (no
+// server version was known): dismissal must still work in that case.
+const DISMISSED_SW = "sw";
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
-const RELOAD_FALLBACK_MS = 3000;
 
 type SWHost = Pick<
 	ServiceWorkerContainer,
@@ -12,21 +14,21 @@ type SWHost = Pick<
 >;
 
 // Feature-detect the service worker API surface we actually use: some
-// environments expose `navigator.serviceWorker` without the full API, and
-// calling a missing method throws instead of degrading gracefully.
+// environments expose `navigator.serviceWorker` as a partial stub (or null),
+// and calling a missing method throws inside a root-level component.
 function swHost(): SWHost | null {
 	if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
 		return null;
 	}
-	const host = navigator.serviceWorker as Partial<SWHost> | undefined;
-	if (host === undefined || typeof host.getRegistration !== "function") {
+	const host = navigator.serviceWorker as Partial<SWHost> | null | undefined;
+	if (host == null || typeof host.getRegistration !== "function") {
 		return null;
 	}
 	return host as SWHost;
 }
 
 function parseBuild(value: string | undefined): number | null {
-	if (value === undefined) return null;
+	if (value === undefined || value.trim() === "") return null;
 	const n = Number.parseInt(value, 10);
 	return Number.isNaN(n) ? null : n;
 }
@@ -48,11 +50,12 @@ function readDismissed(): string | null {
  *   30 minutes, and on visibility/online transitions. A dismissed version
  *   stays dismissed until the server advertises a newer one;
  * - service worker update: an `updatefound` worker that reaches "installed"
- *   while this page is controlled means fresh assets are cached.
+ *   while this page is controlled means fresh assets are already cached.
  *
- * `applyUpdate` nudges the waiting worker via SKIP_WAITING and reloads once
- * the new worker takes control (fallback: timed reload), so mobile users
- * never need desktop-only hard-refresh gestures.
+ * The service worker activates immediately on install (`skipWaiting` +
+ * `clients.claim`), so applying an update is a plain reload: the new worker
+ * already serves the new assets. That is why mobile users need no hard
+ * refresh — the banner button is the whole gesture.
  */
 export function useAppUpdate(): {
 	updateAvailable: boolean;
@@ -63,14 +66,21 @@ export function useAppUpdate(): {
 	const [serverVersion, setServerVersion] = useState<string | null>(null);
 	const [swUpdated, setSwUpdated] = useState(false);
 	const [dismissed, setDismissed] = useState<string | null>(null);
+	// Mirrors `dismissed` for the click handler without re-creating it on
+	// every server poll.
+	const dismissedRef = useRef<string | null>(null);
 
 	useEffect(() => {
-		setDismissed(readDismissed());
+		const stored = readDismissed();
+		dismissedRef.current = stored;
+		setDismissed(stored);
+
 		let disposed = false;
 		let registration: ServiceWorkerRegistration | undefined;
+		const workerListeners: Array<() => void> = [];
 
 		const trackWorker = (worker: ServiceWorker | null | undefined) => {
-			if (worker === null || worker === undefined || disposed) return;
+			if (worker == null || disposed) return;
 			const onStateChange = () => {
 				if (
 					!disposed &&
@@ -85,6 +95,9 @@ export function useAppUpdate(): {
 				return;
 			}
 			worker.addEventListener("statechange", onStateChange);
+			workerListeners.push(() =>
+				worker.removeEventListener("statechange", onStateChange),
+			);
 		};
 
 		const checkForUpdate = () => {
@@ -92,8 +105,8 @@ export function useAppUpdate(): {
 			void getConfig()
 				.then((cfg) => {
 					if (disposed) return;
-					if (typeof cfg.webClientVersion === "string") {
-						const seen = cfg.webClientVersion;
+					const seen = cfg.webClientVersion;
+					if (typeof seen === "string" && seen.trim() !== "") {
 						setServerVersion((prev) => (prev === seen ? prev : seen));
 					}
 				})
@@ -118,16 +131,19 @@ export function useAppUpdate(): {
 			// path simply never fires.
 			checkForUpdate();
 		} else {
-			void host.getRegistration().then((reg) => {
-				if (disposed || reg === undefined) return;
-				registration = reg;
-				if (reg.waiting !== null && host.controller) {
-					setSwUpdated(true);
-				}
-				trackWorker(reg.installing);
-				reg.addEventListener("updatefound", onUpdateFound);
-				checkForUpdate();
-			});
+			void host
+				.getRegistration()
+				.then((reg) => {
+					if (disposed || reg === undefined) return;
+					registration = reg;
+					if (reg.waiting !== null && host.controller) {
+						setSwUpdated(true);
+					}
+					trackWorker(reg.installing);
+					reg.addEventListener("updatefound", onUpdateFound);
+					checkForUpdate();
+				})
+				.catch(() => undefined);
 		}
 		const timer = setInterval(checkForUpdate, CHECK_INTERVAL_MS);
 		document.addEventListener("visibilitychange", onVisible);
@@ -139,49 +155,40 @@ export function useAppUpdate(): {
 			document.removeEventListener("visibilitychange", onVisible);
 			window.removeEventListener("online", onOnline);
 			registration?.removeEventListener("updatefound", onUpdateFound);
+			for (const off of workerListeners) off();
 		};
 	}, []);
 
+	// The worker already activated with the new assets (see the doc comment),
+	// so a reload is the update. No waiting-worker handshake: the shipped SW
+	// calls skipWaiting() on install, so `registration.waiting` never exists.
 	const applyUpdate = useCallback(() => {
-		let done = false;
-		const reloadOnce = () => {
-			if (done) return;
-			done = true;
-			window.location.reload();
-		};
-		const host = swHost();
-		if (host === null) {
-			reloadOnce();
-			return;
-		}
-		host.addEventListener("controllerchange", reloadOnce, { once: true });
-		void host
-			.getRegistration()
-			.then((reg) => reg?.waiting?.postMessage({ type: "SKIP_WAITING" }))
-			.catch(() => undefined)
-			.finally(() => {
-				setTimeout(reloadOnce, RELOAD_FALLBACK_MS);
-			});
+		window.location.reload();
 	}, []);
 
 	const dismissUpdate = useCallback(() => {
+		const marker =
+			serverVersion ?? (swUpdated ? DISMISSED_SW : dismissedRef.current);
 		try {
-			if (serverVersion !== null) {
-				localStorage.setItem(DISMISSED_KEY, serverVersion);
-			}
+			if (marker !== null) localStorage.setItem(DISMISSED_KEY, marker);
 		} catch {
 			// Private mode etc: dismissal simply doesn't stick.
 		}
-		setDismissed(serverVersion);
-	}, [serverVersion]);
+		dismissedRef.current = marker;
+		setDismissed(marker);
+	}, [serverVersion, swUpdated]);
 
 	const clientBuild = parseBuild(APP_VERSION);
 	const serverBuild = parseBuild(serverVersion ?? undefined);
 	const versionBehind =
 		clientBuild !== null && serverBuild !== null && serverBuild > clientBuild;
-	// A dismissed version stays dismissed, including one that arrived via
-	// the service-worker path.
-	const dismissedCurrent = dismissed !== null && dismissed === serverVersion;
+	// A dismissal covers the advertised build; a newer one prompts again.
+	// The SW-only marker hides just that prompt: a real version bump
+	// overrides it, otherwise one dismissed SW update would silence every
+	// future deploy.
+	const dismissedVersion = dismissed !== null && dismissed === serverVersion;
+	const dismissedSwOnly = dismissed === DISMISSED_SW && !versionBehind;
+	const dismissedCurrent = dismissedVersion || dismissedSwOnly;
 
 	return {
 		updateAvailable: (versionBehind || swUpdated) && !dismissedCurrent,

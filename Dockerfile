@@ -33,7 +33,8 @@ ARG COMMIT=none
 # buildNumber/webClientVersion are monotonic counters maintained by the
 # pre-commit hook (backend/VERSION, frontend/VERSION); read them from the
 # build context so any image — CI or local — stamps what it was built from.
-RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+RUN test -s VERSION && test -s web-client-version \
+ && CGO_ENABLED=0 go build -trimpath -buildvcs=false \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildNumber=$(cat VERSION) -X main.webClientVersion=$(cat web-client-version)" \
     -o /out/fastchat .
 

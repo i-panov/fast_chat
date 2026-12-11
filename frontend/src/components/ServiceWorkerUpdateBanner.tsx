@@ -31,10 +31,12 @@ export function ServiceWorkerUpdateBanner(): React.ReactNode {
 		>
 			<Group justify="space-between" wrap="nowrap" gap="sm">
 				<Text size="sm">
-					{t("update.available", {
-						server: serverVersion ?? "?",
-						client: APP_VERSION,
-					})}
+					{serverVersion === null
+						? t("update.availableCached")
+						: t("update.available", {
+								server: serverVersion,
+								client: APP_VERSION,
+							})}
 				</Text>
 				<Group gap="xs" wrap="nowrap">
 					<Button variant="default" size="xs" onClick={dismissUpdate}>
