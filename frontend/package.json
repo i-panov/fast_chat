@@ -43,7 +43,7 @@
     "leaflet": "^1.9.4",
     "libsodium-wrappers": "^0.8.4",
     "livekit-client": "^2.26.2",
-    "lucide-react": "^0.545.0",
+    "lucide-react": "^0.577.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^18.0.3",
