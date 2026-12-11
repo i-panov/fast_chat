@@ -13,7 +13,7 @@ import { decryptMessage } from "../e2ee/message.ts";
 import i18n from "../i18n.ts";
 import type { Message, MessageStatus } from "../types/api.ts";
 import { stripMeta } from "../utils/helpers.ts";
-import { emitNotification } from "../utils/notify.ts";
+import { emitNotification, notifyOfflineHistoryOnce } from "../utils/notify.ts";
 import { useAuth } from "./useAuth.tsx";
 import { useIdentityTrustRevision } from "./useIdentityTrustRevision.ts";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
@@ -225,6 +225,8 @@ export function useMessages({
 			// The history exists; only the network is gone. Keep hasMore so the
 			// list can retry once the connection returns (see the online
 			// listener below) instead of disabling pagination for the session.
+			// The hint fires once per chat: every scroll would otherwise toast.
+			notifyOfflineHistoryOnce(cursorKey, i18n.t("chat.historyOfflineHint"));
 			setHasMore(true);
 			return;
 		}

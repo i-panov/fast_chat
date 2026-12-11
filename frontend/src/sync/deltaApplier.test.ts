@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the delta contract (messages, threads, tombstones, reactions, reads) is one suite; splitting it would scatter the conflict-resolution coverage. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { setActiveAccountKey } from "../db/init.ts";
@@ -8,12 +9,11 @@ import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
 import type { OutboxOpEdit, OutboxOpSend } from "../db/schema.ts";
 import { threadsRepo } from "../db/threadsRepo.ts";
 import type { Chat, Message, SyncResponse } from "../types/api.ts";
+import { applyDelta, pullDelta } from "./deltaApplier.ts";
 import {
-	applyDelta,
 	isLocallyTombstoned,
-	pullDelta,
 	resetLocalTombstones,
-} from "./deltaApplier.ts";
+} from "./outbox/tombstones.ts";
 
 vi.mock("../api.ts", () => ({
 	getSync: vi.fn(),
@@ -557,6 +557,227 @@ describe("applyDelta", () => {
 		expect(await outboxRepo.list()).toHaveLength(1);
 		const stored = await messagesRepo.getById("chat-1", "m1");
 		expect(stored?.text).toBe("local edit");
+	});
+});
+
+describe("applyDelta reactionUpdates", () => {
+	it("replaces reactions with the authoritative server aggregate", async () => {
+		const { threadMessagesRepo } = await import("../db/threadMessagesRepo.ts");
+		await messagesRepo.upsert({
+			...msg("m1", "hello"),
+			reactions: [{ emoji: "👍", count: 1 }],
+		});
+		await threadMessagesRepo.upsert(
+			{ ...msg("tm1", "thread hello"), reactions: [{ emoji: "👍", count: 1 }] },
+			"th1",
+		);
+
+		await applyDelta(
+			delta({
+				reactionUpdates: [
+					{
+						messageId: "m1",
+						chatId: "chat-1",
+						reactions: [{ emoji: "❤️", count: 3 }],
+					},
+					{
+						messageId: "tm1",
+						chatId: "chat-1",
+						reactions: [{ emoji: "❤️", count: 2 }],
+					},
+				],
+			}),
+		);
+
+		expect((await messagesRepo.getById("chat-1", "m1"))?.reactions).toEqual([
+			{ emoji: "❤️", count: 3 },
+		]);
+		expect((await threadMessagesRepo.getById("th1", "tm1"))?.reactions).toEqual(
+			[{ emoji: "❤️", count: 2 }],
+		);
+	});
+
+	it("keeps a queued local reaction over the server snapshot", async () => {
+		// The delta was built before the queued op was delivered: overwriting
+		// would revert the optimistic aggregate until the replay lands.
+		const optimistic = [{ emoji: "👍", count: 2, me: true }];
+		await messagesRepo.upsert({ ...msg("m1", "hello"), reactions: optimistic });
+		await outboxRepo.enqueue({
+			kind: "reaction",
+			opId: "reaction-op",
+			chatId: "chat-1",
+			messageId: "m1",
+			emoji: "👍",
+			action: "add",
+			previousReactions: [{ emoji: "👍", count: 1 }],
+			createdAt: "2026-08-30T09:30:00.000Z",
+			attempts: 0,
+		});
+
+		await applyDelta(
+			delta({
+				messages: [
+					{ ...msg("m1", "hello"), reactions: [{ emoji: "👍", count: 1 }] },
+				],
+				reactionUpdates: [
+					{
+						messageId: "m1",
+						chatId: "chat-1",
+						reactions: [{ emoji: "👍", count: 1 }],
+					},
+				],
+			}),
+		);
+
+		// Both channels must preserve the optimistic row for the op to replay.
+		expect((await messagesRepo.getById("chat-1", "m1"))?.reactions).toEqual(
+			optimistic,
+		);
+		expect(await outboxRepo.list()).toHaveLength(1);
+	});
+
+	it("keeps a queued thread reaction over the server snapshot", async () => {
+		const { threadMessagesRepo } = await import("../db/threadMessagesRepo.ts");
+		const optimistic = [{ emoji: "🎉", count: 1, me: true }];
+		await threadMessagesRepo.upsert(
+			{ ...msg("tm1", "thread hello"), reactions: optimistic },
+			"th1",
+		);
+		await outboxRepo.enqueue({
+			kind: "reaction",
+			opId: "reaction-op",
+			chatId: "chat-1",
+			messageId: "tm1",
+			emoji: "🎉",
+			action: "add",
+			previousReactions: [],
+			threadId: "th1",
+			createdAt: "2026-08-30T09:30:00.000Z",
+			attempts: 0,
+		});
+
+		await applyDelta(
+			delta({
+				threadMessages: [{ ...msg("tm1", "thread hello"), threadId: "th1" }],
+				reactionUpdates: [
+					{ messageId: "tm1", chatId: "chat-1", reactions: [] },
+				],
+			}),
+		);
+
+		expect((await threadMessagesRepo.getById("th1", "tm1"))?.reactions).toEqual(
+			optimistic,
+		);
+		expect(await outboxRepo.list()).toHaveLength(1);
+	});
+
+	it("does not revive reactions of a deleted message", async () => {
+		await messagesRepo.upsert({ ...msg("m1", "hello") }, "sent");
+
+		await applyDelta(
+			delta({
+				deletedMessages: [
+					{
+						chatId: "chat-1",
+						messageId: "m1",
+						deletedAt: "2026-08-30T10:00:00Z",
+					},
+				],
+				reactionUpdates: [
+					{
+						messageId: "m1",
+						chatId: "chat-1",
+						reactions: [{ emoji: "👍", count: 5 }],
+					},
+				],
+			}),
+		);
+
+		const stored = await messagesRepo.getById("chat-1", "m1");
+		expect(stored?.status).toBe("deleted");
+		expect(stored?.reactions).toBeUndefined();
+	});
+});
+
+describe("applyDelta readUpdates", () => {
+	it("appends readers idempotently in both stores", async () => {
+		const { threadMessagesRepo } = await import("../db/threadMessagesRepo.ts");
+		await messagesRepo.upsertMany([msg("m1", "hello")]);
+		await threadMessagesRepo.upsert(msg("m1", "hello"), "th1");
+
+		const update = {
+			messageId: "m1",
+			chatId: "chat-1",
+			userId: "bob:test",
+			status: "read",
+			readAt: "2026-08-30T10:00:00.000Z",
+		};
+		await applyDelta(delta({ readUpdates: [update, update] }));
+		await applyDelta(
+			delta({
+				readUpdates: [
+					{
+						messageId: "m1",
+						chatId: "chat-1",
+						userId: "carol:test",
+						status: "read",
+						readAt: "2026-08-30T10:01:00.000Z",
+					},
+				],
+			}),
+		);
+
+		const stored = await messagesRepo.getById("chat-1", "m1");
+		expect(stored?.readBy).toEqual(["bob:test", "carol:test"]);
+		expect(stored?.deliveryStatus).toBe("read");
+		const threadStored = await threadMessagesRepo.getById("th1", "m1");
+		expect(threadStored?.readBy).toEqual(["bob:test", "carol:test"]);
+		expect(threadStored?.deliveryStatus).toBe("read");
+	});
+
+	it("never resurrects a locally-read state as unread", async () => {
+		// useMessageReadStatuses marks the row read and queues the receipt
+		// while offline; the next server snapshot predates the receipt and
+		// carries no deliveryStatus/readBy. The local read must survive it.
+		await messagesRepo.upsert({ ...msg("m1", "hello") }, "sent");
+		await messagesRepo.markAsRead(["m1"]);
+		await outboxRepo.enqueue({
+			kind: "read",
+			opId: "read-op",
+			chatId: "chat-1",
+			messageIds: ["m1"],
+			createdAt: "2026-08-30T09:30:00.000Z",
+			attempts: 0,
+		});
+
+		await applyDelta(delta({ messages: [msg("m1", "hello")] }));
+
+		const stored = await messagesRepo.getById("chat-1", "m1");
+		expect(stored?.deliveryStatus).toBe("read");
+		// The queued receipt is still owed to the server.
+		expect(await outboxRepo.list()).toHaveLength(1);
+	});
+
+	it("ignores entries that are not read receipts", async () => {
+		await messagesRepo.upsertMany([msg("m1", "hello")]);
+
+		await applyDelta(
+			delta({
+				readUpdates: [
+					{
+						messageId: "m1",
+						chatId: "chat-1",
+						userId: "bob:test",
+						status: "delivered",
+						readAt: "2026-08-30T10:00:00.000Z",
+					},
+				],
+			}),
+		);
+
+		const stored = await messagesRepo.getById("chat-1", "m1");
+		expect(stored?.readBy ?? []).toEqual([]);
+		expect(stored?.deliveryStatus).not.toBe("read");
 	});
 });
 

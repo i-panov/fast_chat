@@ -1,6 +1,7 @@
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
+import { decryptedFilesRepo } from "../db/decryptedFilesRepo.ts";
 import { getDB, setActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { metaRepo } from "../db/metaRepo.ts";
@@ -10,6 +11,7 @@ import type { StoredMessage } from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import type { KeyPair } from "../e2ee/crypto.ts";
 import { generateKeyPair } from "../e2ee/crypto.ts";
+import { decryptedHashCacheKey } from "../e2ee/fileCache.ts";
 import {
 	clearLocalKeys,
 	confirmNewKey,
@@ -152,6 +154,33 @@ describe("useMessageSender", () => {
 
 		const staged = await pendingBlobsRepo.get(sendOp.pendingFileClientIds[0]);
 		expect(staged?.encrypted).toBe(true);
+	});
+
+	it("caches the sent plaintext by hash so the row swap does not reload it", async () => {
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({
+			chatId: "c1",
+			text: "with file",
+			pendingFiles: [pendingFile()],
+		});
+
+		const [stored] = await messagesRepo.getByChat("c1");
+		const hash = stored.files?.[0]?.hash;
+		if (hash === undefined) throw new Error("stored file has no hash");
+		const out = await decryptAsBob(stored);
+		const fileKey = out.fileKeys?.[hash];
+		if (fileKey === undefined) throw new Error("no file key for the hash");
+
+		// The bubble renders the optimistic row from the local blob, then the
+		// server copy of the same bytes arrives under another URL. Without a
+		// hash-keyed entry the attachment downloads a second time.
+		const cached = await decryptedFilesRepo.get(
+			decryptedHashCacheKey(hash, fileKey),
+		);
+		expect(cached).toBeDefined();
+		const text = new TextDecoder().decode(cached?.bytes);
+		expect(text).toBe("file content");
 	});
 
 	it("edits a sent message", async () => {
@@ -441,5 +470,60 @@ describe("useMessageSender", () => {
 		expect(await messagesRepo.getByChat("c-nokey")).toEqual([]);
 		// No orphan blobs left behind.
 		expect(await db.getAll("pendingBlobs")).toHaveLength(blobsBefore.length);
+	});
+
+	it("leaves nothing behind when the atomic send commit fails", async () => {
+		// Fault injection at the outbox store: the row and the staged blob
+		// are already put when the op write throws, so the transaction must
+		// abort and the error must reach the caller (toast path), never a
+		// half-send.
+		const enqueueSpy = vi
+			.spyOn(outboxRepo, "enqueueInTx")
+			.mockRejectedValueOnce(new Error("commit failed"));
+		try {
+			const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+			await expect(
+				result.current.sendMessage({ chatId: "c1", text: "lost?" }),
+			).rejects.toThrow("commit failed");
+
+			expect(await messagesRepo.getByChat("c1")).toEqual([]);
+			expect(await outboxRepo.list()).toEqual([]);
+			const db = await getDB();
+			expect(await db.getAll("pendingBlobs")).toEqual([]);
+		} finally {
+			enqueueSpy.mockRestore();
+		}
+	});
+
+	it("leaves the delivered row untouched when the atomic edit commit fails", async () => {
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({ chatId: "c1", text: "v1" });
+		const [first] = await messagesRepo.getByChat("c1");
+		// The send reached the server: only the row stays, the op is gone.
+		for (const op of await outboxRepo.list()) {
+			await outboxRepo.remove(op.opId);
+		}
+
+		const upsertSpy = vi
+			.spyOn(messagesRepo, "upsertInTx")
+			.mockRejectedValueOnce(new Error("commit failed"));
+		try {
+			await expect(
+				result.current.editMessage({
+					chatId: "c1",
+					messageId: first.id,
+					text: "v2",
+				}),
+			).rejects.toThrow("commit failed");
+
+			const stored = await messagesRepo.getById("c1", first.id);
+			expect(stored?.text).toBe(first.text);
+			expect(stored?.editedAt).toBeUndefined();
+			expect(await outboxRepo.list()).toEqual([]);
+		} finally {
+			upsertSpy.mockRestore();
+		}
 	});
 });

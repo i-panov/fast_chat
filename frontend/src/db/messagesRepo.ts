@@ -11,7 +11,7 @@ import {
 	releaseLocalFileUrls,
 } from "./localFileUrls.ts";
 import { notify } from "./notify.ts";
-import type { StoredMessage } from "./schema.ts";
+import type { OptimisticTx, StoredMessage } from "./schema.ts";
 
 export type StoredStatus = MessageStatus | "deleted";
 
@@ -19,10 +19,48 @@ function stamp(message: Message, status: StoredStatus): StoredMessage {
 	return { ...message, status, _updatedAt: new Date().toISOString() };
 }
 
+// buildUpsertedRow is the row merge shared by upsert and upsertInTx: a queued
+// or failed row keeps its local status against replays, an already-read row
+// keeps its receipts, and the first createdAt wins. One function so the two
+// write paths cannot diverge.
+function buildUpsertedRow(
+	existing: StoredMessage | undefined,
+	message: Message,
+	status?: StoredStatus,
+): StoredMessage {
+	const createdAt = existing?.createdAt ?? message.createdAt;
+	const resolvedStatus =
+		status ??
+		(existing !== undefined &&
+		(existing.status === "queued" || existing.status === "failed")
+			? existing.status
+			: "sent");
+
+	// Preserve existing delivery status if it's already "read" (immutable state)
+	const deliveryStatus =
+		existing?.deliveryStatus === "read"
+			? "read"
+			: (message.deliveryStatus ?? existing?.deliveryStatus);
+
+	// Preserve existing readBy list if we already have one
+	const readBy =
+		existing?.readBy && existing.readBy.length > 0
+			? existing.readBy
+			: message.readBy;
+
+	return {
+		...stamp(message, resolvedStatus),
+		createdAt,
+		deliveryStatus,
+		readBy,
+	};
+}
+
 // A deleted message must not leave its decrypted attachments on disk: the
 // bytes are the plaintext of an E2EE file, and "delete" is expected to remove
 // them. The cache key embeds the file key, so removal is by URL prefix.
-async function dropDecryptedFiles(
+// Exported for the atomic delete writer, which runs this after tx.done.
+export async function dropDecryptedFiles(
 	files: StoredMessage["files"],
 ): Promise<void> {
 	for (const file of files ?? []) {
@@ -64,37 +102,28 @@ export const messagesRepo = {
 	async upsert(message: Message, status?: StoredStatus): Promise<void> {
 		const db = await getDB();
 		const existing = await db.get("messages", message.id);
-		const createdAt = existing?.createdAt ?? message.createdAt;
-		const resolvedStatus =
-			status ??
-			(existing !== undefined &&
-			(existing.status === "queued" || existing.status === "failed")
-				? existing.status
-				: "sent");
-
-		// Preserve existing delivery status if it's already "read" (immutable state)
-		const deliveryStatus =
-			existing?.deliveryStatus === "read"
-				? "read"
-				: (message.deliveryStatus ?? existing?.deliveryStatus);
-
-		// Preserve existing readBy list if we already have one
-		const readBy =
-			existing?.readBy && existing.readBy.length > 0
-				? existing.readBy
-				: message.readBy;
-
-		await db.put("messages", {
-			...stamp(message, resolvedStatus),
-			createdAt,
-			deliveryStatus,
-			readBy,
-		});
+		await db.put("messages", buildUpsertedRow(existing, message, status));
 		// The server copy replaces the optimistic row: revoke its local preview
 		// URLs only after the write committed, so a failed put cannot leave the
 		// stored row pointing at a revoked URL.
 		dropReplacedLocalFileUrls(existing?.files, message.files);
 		notify();
+	},
+
+	// upsertInTx writes the row inside the caller's OptimisticTx (atomic
+	// send/edit: row + staged blobs + outbox op commit together). It performs
+	// no notify() and no URL revocation: the orchestrating writer does both
+	// after tx.done, so an abort cannot leave the row pointing at revoked URLs.
+	// Returns the previous row so the writer can revoke after the commit.
+	async upsertInTx(
+		tx: OptimisticTx,
+		message: Message,
+		status?: StoredStatus,
+	): Promise<StoredMessage | undefined> {
+		const store = tx.objectStore("messages");
+		const existing = await store.get(message.id);
+		await store.put(buildUpsertedRow(existing, message, status));
+		return existing;
 	},
 
 	async updateReactions(
@@ -191,6 +220,42 @@ export const messagesRepo = {
 			await dropDecryptedFiles(existing.files);
 			notify();
 		}
+	},
+
+	// applyDeleteInTx / removeInTx are the OptimisticTx variants of applyDelete
+	// and remove (same guards, no notify/URL work): the writer runs the
+	// post-commit effects after tx.done. They return the previous attachments
+	// so the writer can release them only once the commit is durable.
+	async applyDeleteInTx(
+		tx: OptimisticTx,
+		chatId: string,
+		messageId: string,
+	): Promise<{ files: StoredMessage["files"] }> {
+		const store = tx.objectStore("messages");
+		const existing = await store.get(messageId);
+		if (existing === undefined || existing.chatId !== chatId) {
+			return { files: undefined };
+		}
+		await store.put({
+			...existing,
+			status: "deleted",
+			files: undefined,
+		});
+		return { files: existing.files };
+	},
+
+	async removeInTx(
+		tx: OptimisticTx,
+		chatId: string,
+		messageId: string,
+	): Promise<{ files: StoredMessage["files"] }> {
+		const store = tx.objectStore("messages");
+		const existing = await store.get(messageId);
+		if (existing === undefined || existing.chatId !== chatId) {
+			return { files: undefined };
+		}
+		await store.delete(messageId);
+		return { files: existing.files };
 	},
 
 	async markStatus(

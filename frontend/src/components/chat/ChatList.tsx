@@ -20,11 +20,10 @@ import {
 	Trash2,
 	Video,
 } from "lucide-react";
-import { memo, type ReactNode, useCallback, useMemo, useRef } from "react";
+import { memo, type ReactNode, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { ApiError, pinChat, unpinChat } from "../../api.ts";
-import { chatsRepo } from "../../db/chatsRepo.ts";
 import { useAuth } from "../../hooks/useAuth.tsx";
+import { useChatPin } from "../../hooks/useChatPin.ts";
 import { useFileUrl } from "../../hooks/useFileUrl.ts";
 import {
 	type LocalPreview,
@@ -34,7 +33,6 @@ import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
 import { getCurrentLocale } from "../../i18n.ts";
 import type { Chat, ChatLastMessageKind } from "../../types/api.ts";
 import { chatTitle, compareChats, formatChatTime } from "../../utils/chat.ts";
-import { emitNotification } from "../../utils/notify.ts";
 
 const MEDIA_ICONS: Partial<Record<ChatLastMessageKind, LucideIcon>> = {
 	photo: ImageIcon,
@@ -212,14 +210,6 @@ function ChatAvatar({
 			)}
 		</div>
 	);
-}
-
-const PIN_LIMIT_RE = /limit|too many/i;
-
-function isPinLimitError(error: unknown): boolean {
-	if (!(error instanceof ApiError)) return false;
-	if (error.status === 409) return true;
-	return PIN_LIMIT_RE.test(`${error.code ?? ""} ${error.message}`);
 }
 
 interface ChatRowProps {
@@ -448,9 +438,10 @@ export function ChatList({
 	const avatarSize = isMobile ? 44 : 40;
 	const rowMinHeight = isMobile ? 80 : 64;
 	const rowPadding = isMobile ? 12 : 8;
-	// The in-flight pin is a guard, not rendered state: keeping it in a ref
-	// avoids re-rendering (and re-sorting) the whole list on every pin.
-	const pinningRef = useRef<string | null>(null);
+	// The in-flight pin lives in the hook's ref (not rendered state):
+	// keeping it out of the component avoids re-rendering (and re-sorting)
+	// the whole list on every pin.
+	const togglePin = useChatPin(token);
 	// An empty list during the first sync is not "no chats yet".
 	const showLoading =
 		chats.length === 0 && (loading === true || syncState === "syncing");
@@ -465,32 +456,6 @@ export function ChatList({
 	const orderedChats = useMemo(() => [...chats].sort(compareChats), [chats]);
 	const localPreviews = useLocalPreviews(chats, userId);
 
-	const togglePin = useCallback(
-		async (chat: Chat): Promise<void> => {
-			if (token === undefined || pinningRef.current !== null) return;
-			const wasPinned = chat.pinnedAt != null;
-			const previous = chat.pinnedAt ?? null;
-			pinningRef.current = chat.id;
-			// Optimistic: the row jumps at once, and a refusal puts it back.
-			await chatsRepo.setPinnedAt(
-				chat.id,
-				wasPinned ? null : new Date().toISOString(),
-			);
-			try {
-				await (wasPinned ? unpinChat(token, chat.id) : pinChat(token, chat.id));
-			} catch (error) {
-				await chatsRepo.setPinnedAt(chat.id, previous);
-				emitNotification(
-					isPinLimitError(error)
-						? t("chat.pinLimitReached")
-						: t("chat.pinFailed"),
-				);
-			} finally {
-				pinningRef.current = null;
-			}
-		},
-		[token, t],
-	);
 	const handleTogglePin = useCallback(
 		(chat: Chat) => {
 			void togglePin(chat);

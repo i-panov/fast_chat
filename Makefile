@@ -18,6 +18,13 @@ endif
 
 CORS_ORIGIN ?= http://localhost:$(FRONTEND_PORT)
 
+# First run after clone: point git at the repo-managed hooks. The pre-commit
+# hook runs the wiki gates and the backend/frontend VERSION auto-bump, so
+# without it commits silently skip both. Re-run after moving the checkout;
+# harmless to run twice.
+setup:
+	git config core.hooksPath .agents/wiki/bin/hooks
+
 # golangci-lint собирается из исходников тем же тулчейном, что и бэкенд.
 # Готовый бинарник, собранный более старым Go, не парсит stdlib новой версии
 # и падает с "file requires newer Go version" — поэтому ставим через go install.
@@ -263,7 +270,7 @@ UVX ?= uvx
 # `make lint` agree on what "clean" means.
 RUFF_VERSION ?= 0.17.6
 MYPY_VERSION ?= 1.18.2
-PYTHON_DIRS ?= sdk/python integrations/hermes-fastchat docs/wiki/bin
+PYTHON_DIRS ?= sdk/python integrations/hermes-fastchat .agents/wiki/bin
 
 python\:lint:
 	$(UVX) ruff@$(RUFF_VERSION) check $(PYTHON_DIRS)

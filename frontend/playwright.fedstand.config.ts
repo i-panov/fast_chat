@@ -101,14 +101,20 @@ export default defineConfig({
 			},
 		},
 		{
-			command: "npx vite --host 127.0.0.1 --port 5175 --strictPort",
+			// Both federated dev servers serve the same project root, so
+			// Vite 8.4's command-lock refuses the second one. The two run on
+			// distinct ports in separate processes; bypass the lock so the
+			// stand can boot.
+			command:
+				"npx vite --host 127.0.0.1 --port 5175 --strictPort --bypass-lock",
 			url: OWNER_FRONTEND,
 			timeout: 120_000,
 			reuseExistingServer: process.env.CI === undefined,
 			env: { ...environment, VITE_API_PROXY: OWNER_BACKEND },
 		},
 		{
-			command: "npx vite --host 127.0.0.1 --port 5176 --strictPort",
+			command:
+				"npx vite --host 127.0.0.1 --port 5176 --strictPort --bypass-lock",
 			url: PROXY_FRONTEND,
 			timeout: 120_000,
 			reuseExistingServer: process.env.CI === undefined,

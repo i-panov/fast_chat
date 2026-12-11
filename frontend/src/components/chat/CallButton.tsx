@@ -6,6 +6,10 @@ interface Props {
 	peer: { id: string; nick: string } | undefined;
 	localUserId: string;
 	disabled: boolean;
+	// Overrides the default "Call" hit area label (tooltip + accessible
+	// name): the header passes the offline explanation when the button is
+	// disabled because there is no connection.
+	label?: string;
 	onCall: () => void;
 }
 
@@ -20,12 +24,20 @@ function domainOf(userId: string): string {
 // impossible: no peer, or a call to oneself. A peer on another server is
 // still callable: the signaling goes through federation, and the button
 // carries a badge saying so.
-export function CallButton({ peer, localUserId, disabled, onCall }: Props) {
+export function CallButton({
+	peer,
+	localUserId,
+	disabled,
+	label,
+	onCall,
+}: Props) {
 	const { t } = useTranslation();
 
 	if (peer === undefined || peer.id === localUserId) return null;
 
 	const isRemote = domainOf(peer.id) !== domainOf(localUserId);
+
+	const hitLabel = label ?? t("call.start");
 
 	return (
 		<Group gap={4} wrap="nowrap">
@@ -34,7 +46,7 @@ export function CallButton({ peer, localUserId, disabled, onCall }: Props) {
 					{t("call.remoteBadge")}
 				</Badge>
 			)}
-			<Tooltip label={t("call.start")} withArrow>
+			<Tooltip label={hitLabel} withArrow>
 				{/* A disabled button does not emit the events the tooltip needs:
 				    the wrapper keeps the hint available. */}
 				<Box component="span" style={{ display: "inline-flex" }}>
@@ -43,7 +55,7 @@ export function CallButton({ peer, localUserId, disabled, onCall }: Props) {
 						color="green"
 						disabled={disabled}
 						onClick={onCall}
-						aria-label={t("call.start")}
+						aria-label={hitLabel}
 					>
 						<Phone size={18} />
 					</ActionIcon>

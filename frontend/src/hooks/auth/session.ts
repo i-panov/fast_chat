@@ -25,6 +25,7 @@ import {
 	setActiveAccountKeySilently,
 } from "../../db/init.ts";
 import { notify } from "../../db/notify.ts";
+import { ensureOptimisticOrphanSweep } from "../../db/optimisticWrites.ts";
 import { clearLocalKeys, lockLocalKeys } from "../../e2ee/keys.ts";
 import { getRouter } from "../../router.tsx";
 import {
@@ -309,6 +310,13 @@ export function useSessionAccounts() {
 		void setBackgroundSession({
 			token: activeAccount.token,
 			accountKey: activeAccount.user.id,
+		});
+
+		// One-time cleanup of staged blobs stranded by pre-atomic crashes
+		// (row written, enqueue never landed). Silent and best-effort: a
+		// failure must not block sign-in, and the flag makes it run once.
+		void ensureOptimisticOrphanSweep().catch((err: unknown) => {
+			console.warn("orphan blob sweep failed:", err);
 		});
 	}, [activeAccount]);
 

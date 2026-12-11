@@ -13,18 +13,29 @@ RUN npm ci
 WORKDIR /src
 COPY frontend ./frontend
 COPY sdk/typescript ./sdk/typescript
+# Baked client identity for the "new version" banner and the version footer:
+# frontend/VERSION ships with the context; the commit comes from CI via
+# --build-arg (dev fallback keeps local builds working without it).
+ARG VITE_APP_COMMIT=dev
 WORKDIR /src/frontend
 RUN npm run build
 
-FROM golang:1.26.11-bookworm AS api
+FROM golang:1.26.12-bookworm AS api
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
 COPY backend ./
+# The api stage has no /src/frontend (stages do not share filesystems), so
+# the frontend counter is copied in explicitly for the ldflags below.
+COPY frontend/VERSION ./web-client-version
 ARG VERSION=dev
 ARG COMMIT=none
-RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false \
-    -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" \
+# buildNumber/webClientVersion are monotonic counters maintained by the
+# pre-commit hook (backend/VERSION, frontend/VERSION); read them from the
+# build context so any image — CI or local — stamps what it was built from.
+RUN test -s VERSION && test -s web-client-version \
+ && CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+    -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildNumber=$(cat VERSION) -X main.webClientVersion=$(cat web-client-version)" \
     -o /out/fastchat .
 
 FROM alpine:3.22

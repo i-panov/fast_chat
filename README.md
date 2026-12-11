@@ -10,7 +10,7 @@ Go + React + SQLite.
 
 **English** · [Русский](README.ru.md)
 
-![Fast Chat desktop chat](assets/screenshots/desktop/01-chat.png)
+![Fast Chat desktop chat](docs/assets/screenshots/desktop/01-chat.png)
 
 ## Why Fast Chat?
 
@@ -67,7 +67,7 @@ the storage/scaling caveats (SQLite single writer, no published load tests yet).
 
 | Desktop | Mobile |
 | --- | --- |
-| ![Group chat](assets/screenshots/desktop/02-group.png) | ![Mobile chat](assets/screenshots/mobile/01-chat.png) |
+| ![Group chat](docs/assets/screenshots/desktop/02-group.png) | ![Mobile chat](docs/assets/screenshots/mobile/01-chat.png) |
 
 ## Quick start
 

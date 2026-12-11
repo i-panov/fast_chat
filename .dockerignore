@@ -7,7 +7,6 @@ skills-lock.json
 
 # Internal documentation and public screenshots are not part of the runtime image
 docs
-assets
 integrations
 deploy
 

@@ -1,7 +1,7 @@
 import { getDB } from "./init.ts";
 import { notify } from "./notify.ts";
 import { pendingBlobsRepo } from "./pendingBlobsRepo.ts";
-import type { OutboxOp } from "./schema.ts";
+import type { OptimisticTx, OutboxOp } from "./schema.ts";
 
 export const outboxRepo = {
 	async list(): Promise<OutboxOp[]> {
@@ -20,6 +20,17 @@ export const outboxRepo = {
 		const db = await getDB();
 		await db.delete("outbox", opId);
 		notify();
+	},
+
+	// enqueueInTx / removeInTx queue and drop ops inside the caller's
+	// OptimisticTx (no notify): the atomic writer notifies once the whole
+	// transaction commits.
+	async enqueueInTx(tx: OptimisticTx, op: OutboxOp): Promise<void> {
+		await tx.objectStore("outbox").put(op);
+	},
+
+	async removeInTx(tx: OptimisticTx, opId: string): Promise<void> {
+		await tx.objectStore("outbox").delete(opId);
 	},
 
 	async update(op: OutboxOp): Promise<void> {

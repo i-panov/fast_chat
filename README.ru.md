@@ -10,7 +10,7 @@ Go + React + SQLite.
 
 **Русский** · [English](README.md)
 
-![Чат Fast Chat на десктопе](assets/screenshots/desktop/01-chat.png)
+![Чат Fast Chat на десктопе](docs/assets/screenshots/desktop/01-chat.png)
 
 ## Почему Fast Chat?
 
@@ -68,7 +68,7 @@ Fast Chat — не drop-in замена Telegram или Slack. Он меняет
 
 | Десктоп | Мобильный |
 | --- | --- |
-| ![Групповой чат](assets/screenshots/desktop/02-group.png) | ![Мобильный чат](assets/screenshots/mobile/01-chat.png) |
+| ![Групповой чат](docs/assets/screenshots/desktop/02-group.png) | ![Мобильный чат](docs/assets/screenshots/mobile/01-chat.png) |
 
 ## Быстрый старт
 

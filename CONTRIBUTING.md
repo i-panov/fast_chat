@@ -13,6 +13,7 @@ Thanks for taking the time to contribute. This document covers the local setup, 
 ```bash
 git clone https://github.com/i-panov/fast_chat.git
 cd fast_chat
+make setup   # enable the repo-managed git hooks (wiki gates, version auto-bump)
 
 # Terminal 1 — Go backend on :8080
 make backend:run
@@ -61,7 +62,7 @@ For larger changes, open an issue first so the design can be discussed before wr
 
 ### Project wiki
 
-The repository keeps an internal knowledge base under `docs/wiki/`. It is written for agents and maintainers, not for end users. If a change affects architecture or a documented flow, update the relevant wiki pages as described in `AGENTS.md`.
+The repository keeps an internal knowledge base under `.agents/wiki/`. It is written for agents and maintainers, not for end users. If a change affects architecture or a documented flow, update the relevant wiki pages as described in `AGENTS.md`.
 
 ## Security
 

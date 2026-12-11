@@ -1,11 +1,11 @@
 name: "Fast Chat CodeQL"
 
-# docs/wiki/raw contains dated copies of the source tree for the internal
+# .agents/wiki/raw contains dated copies of the source tree for the internal
 # agent wiki. Analyzing them would duplicate every finding against the real
 # source, so keep them out of both language scans.
 paths-ignore:
-  - docs/wiki/raw
-  - assets
+  - .agents/wiki/raw
+  - docs/assets
   - frontend/dist
   - frontend/coverage
   - sdk/typescript/dist

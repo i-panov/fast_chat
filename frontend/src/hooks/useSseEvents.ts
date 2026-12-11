@@ -1,10 +1,9 @@
-/* eslint-disable max-lines -- one handler owns the whole SSE contract; splitting it would scatter the event ordering. */
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useRef } from "react";
 import type { CallManager } from "../calls/callManager.ts";
 import { handleCallEvent } from "../calls/handleCallEvent.ts";
 import { chatsRepo } from "../db/chatsRepo.ts";
-import { getActiveAccountKey, getDB } from "../db/init.ts";
+import { getActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { notify } from "../db/notify.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
@@ -16,6 +15,10 @@ import {
 } from "../e2ee/keys.ts";
 import { decryptMessageContent } from "../e2ee/message.ts";
 import i18n from "../i18n.ts";
+import {
+	applyReactionsState,
+	applyReadState,
+} from "../sync/messageStateMerges.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type {
 	Chat,
@@ -55,65 +58,18 @@ interface UseSseEventsParams {
 	onGroupCallUpdated?: (call: GroupCall, event: string) => void;
 }
 
-// applyReadEvent marks a message as read by a reader. The readers are
-// merged inside a single readwrite transaction over both message stores,
-// so two concurrent read events re-read and union instead of
-// read-modify-write racing and dropping each other.
+// applyReadEvent marks a message as read by a reader. The merge itself
+// lives in messageStateMerges so the sync delta applier reuses the exact
+// same union instead of duplicating it.
 async function applyReadEvent(data: { messageId: string; readerId: string }) {
-	const { messageId, readerId } = data;
-
-	const db = await getDB();
-	const tx = db.transaction(["messages", "threadMessages"], "readwrite");
-
-	const existing = await tx.objectStore("messages").get(messageId);
-	if (existing !== undefined) {
-		const currentReadBy = existing.readBy ?? [];
-		const newReadBy = currentReadBy.includes(readerId)
-			? currentReadBy
-			: [...currentReadBy, readerId];
-		await tx.objectStore("messages").put({
-			...existing,
-			deliveryStatus: "read",
-			readBy: newReadBy,
-			_updatedAt: new Date().toISOString(),
-		});
-	}
-
-	const existingThread = await tx.objectStore("threadMessages").get(messageId);
-	if (existingThread !== undefined) {
-		const currentThreadReadBy = existingThread.readBy ?? [];
-		const newThreadReadBy = currentThreadReadBy.includes(readerId)
-			? currentThreadReadBy
-			: [...currentThreadReadBy, readerId];
-		await tx.objectStore("threadMessages").put({
-			...existingThread,
-			deliveryStatus: "read",
-			readBy: newThreadReadBy,
-			_updatedAt: new Date().toISOString(),
-		});
-	}
-
-	await tx.done;
-	notify();
+	await applyReadState(data.messageId, data.readerId);
 }
 
 async function applyReactionsEvent(data: {
 	messageId: string;
 	reactions: ReactionSummary[];
 }) {
-	const db = await getDB();
-	const tx = db.transaction(["messages", "threadMessages"], "readwrite");
-	for (const storeName of ["messages", "threadMessages"] as const) {
-		const existing = await tx.objectStore(storeName).get(data.messageId);
-		if (existing === undefined) continue;
-		await tx.objectStore(storeName).put({
-			...existing,
-			reactions: data.reactions,
-			_updatedAt: new Date().toISOString(),
-		});
-	}
-	await tx.done;
-	notify();
+	await applyReactionsState(data.messageId, data.reactions);
 }
 
 async function applyChatPinEvent(data: {

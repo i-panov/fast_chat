@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { decryptedFilesRepo } from "../db/decryptedFilesRepo.ts";
 import { fileCacheRepo } from "../db/fileCacheRepo.ts";
 import { encryptFileStream, generateFileKey } from "../e2ee/file-crypto.ts";
+import {
+	decryptedHashCacheKey,
+	rememberDecryptedUrl,
+} from "../e2ee/fileCache.ts";
 import type { FileInfo } from "../types/api.ts";
 import { useDecryptedFileUrl } from "./useDecryptedFileUrl.ts";
 
@@ -271,6 +275,66 @@ describe("useDecryptedFileUrl", () => {
 			expect(result.current.blobUrl).toBe("blob:mock");
 		});
 		expect(result.current.error).toBeNull();
+		expect(fetchMock).not.toHaveBeenCalled();
+		vi.unstubAllGlobals();
+	});
+
+	it("serves plaintext seeded under the content hash after the URL changes", async () => {
+		// The sender seeds the plaintext by hash. The server copy of the same
+		// bytes carries a different URL, so a URL-keyed lookup alone would
+		// download and decrypt the file the user has just uploaded.
+		const fileKey = await generateFileKey();
+		const hashKey = decryptedHashCacheKey("h1", fileKey);
+		const get = vi
+			.spyOn(decryptedFilesRepo, "get")
+			.mockImplementation((key: string) =>
+				Promise.resolve(
+					key === hashKey
+						? {
+								key,
+								bytes: new TextEncoder().encode("seeded").buffer,
+								mimeType: "text/plain",
+								cachedAt: 0,
+								lastAccessedAt: 0,
+								size: 6,
+							}
+						: undefined,
+				),
+			);
+		const fetchMock = vi.fn(() => Promise.reject(new Error("offline")));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const { result } = renderHook(() =>
+			useDecryptedFileUrl(file(), { h1: fileKey }, "tok"),
+		);
+
+		await waitFor(() => {
+			expect(result.current.blobUrl).toBe("blob:mock");
+		});
+		expect(get).toHaveBeenCalledWith(hashKey);
+		expect(fetchMock).not.toHaveBeenCalled();
+		vi.unstubAllGlobals();
+	});
+
+	it("renders the session-cached plaintext on the first paint", async () => {
+		// A just-sent attachment already has a ready URL: waiting for the
+		// IndexedDB read would briefly replace the photo with a spinner,
+		// which is exactly the flicker the hash cache exists to remove.
+		const fileKey = await generateFileKey();
+		rememberDecryptedUrl(
+			decryptedHashCacheKey("h1", fileKey),
+			new Blob(["fresh"]),
+		);
+		const fetchMock = vi.fn(() => Promise.reject(new Error("offline")));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const { result } = renderHook(() =>
+			useDecryptedFileUrl(file(), { h1: fileKey }, "tok"),
+		);
+
+		// No waitFor: the URL must be there on the very first render.
+		expect(result.current.blobUrl).toBe("blob:mock");
+		expect(result.current.loading).toBe(false);
 		expect(fetchMock).not.toHaveBeenCalled();
 		vi.unstubAllGlobals();
 	});

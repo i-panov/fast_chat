@@ -7,28 +7,20 @@ import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
 import type { OutboxOp, OutboxOpPin } from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import { threadsRepo } from "../db/threadsRepo.ts";
-import type { Message, SyncResponse } from "../types/api.ts";
+import type {
+	Message,
+	ReactionUpdate,
+	ReadUpdate,
+	SyncResponse,
+} from "../types/api.ts";
+import { applyReactionsState, applyReadState } from "./messageStateMerges.ts";
+import { avatarIntentChatIds } from "./outbox/chatIntents.ts";
+import {
+	isLocallyTombstoned,
+	markLocalTombstone,
+} from "./outbox/tombstones.ts";
 
 const DEFAULT_SINCE = "1970-01-01T00:00:00.000Z";
-
-// Ids deleted by a tombstone while a send for them was still queued. The
-// outbox consults this set so a retry after the deletion cannot resurrect the
-// message on the server (and for every other participant).
-const localTombstones = new Set<string>();
-
-export function markLocalTombstone(messageId: string): void {
-	localTombstones.add(messageId);
-}
-
-export function isLocallyTombstoned(messageId: string): boolean {
-	return localTombstones.has(messageId);
-}
-
-// Account switches must not leak tombstones into another account. The set is
-// bounded by the session's deletions, so a plain clear is enough.
-export function resetLocalTombstones(): void {
-	localTombstones.clear();
-}
 
 type EnsureAccount = () => void;
 
@@ -61,6 +53,8 @@ export async function applyDelta(
 	const messages = delta.messages ?? [];
 	const threadMessages = delta.threadMessages ?? [];
 	const deletedMessages = delta.deletedMessages ?? [];
+	const reactionUpdates = delta.reactionUpdates ?? [];
+	const readUpdates = delta.readUpdates ?? [];
 
 	// The removals are applied before the chat list: a member who left a
 	// group and came back is in the list again, and the chat must survive the
@@ -78,15 +72,50 @@ export async function applyDelta(
 		const pendingPinChats = new Set(
 			outbox.filter((op) => op.kind === "pin").map((op) => op.chatId),
 		);
+		// A queued rename/member change (or a pending avatar intent, which
+		// writes nothing optimistically) keeps the local fields for the same
+		// reason: the snapshot predates the queued op. The chat-level pin
+		// op joins the set too — it carries the same hazard for pinnedAt.
+		const pendingChatFieldChats = new Set(
+			outbox
+				.filter(
+					(op) =>
+						op.kind === "chatRename" ||
+						op.kind === "chatMemberAdd" ||
+						op.kind === "chatMemberRemove" ||
+						op.kind === "chatPin",
+				)
+				.map((op) => op.chatId),
+		);
+		const pendingAvatarChats = await avatarIntentChatIds();
 		let chatsToStore = chats;
-		if (pendingPinChats.size > 0) {
+		const guarded =
+			pendingPinChats.size > 0 ||
+			pendingChatFieldChats.size > 0 ||
+			pendingAvatarChats.size > 0;
+		if (guarded) {
 			chatsToStore = await Promise.all(
 				chats.map(async (chat) => {
-					if (!pendingPinChats.has(chat.id)) return chat;
+					const keepPins = pendingPinChats.has(chat.id);
+					const keepFields = pendingChatFieldChats.has(chat.id);
+					const keepAvatar = pendingAvatarChats.has(chat.id);
+					if (!keepPins && !keepFields && !keepAvatar) return chat;
 					const local = await chatsRepo.getById(chat.id);
-					return local === undefined
-						? chat
-						: { ...chat, pinnedMessageIds: local.pinnedMessageIds };
+					if (local === undefined) return chat;
+					return {
+						...chat,
+						pinnedMessageIds: keepPins
+							? local.pinnedMessageIds
+							: chat.pinnedMessageIds,
+						// A queued rename keeps the optimistic name; a queued
+						// member change keeps the optimistic roster. Both set
+						// the same bit because either op means the local row
+						// is newer than the snapshot for these fields.
+						name: keepFields ? local.name : chat.name,
+						members: keepFields ? local.members : chat.members,
+						pinnedAt: keepFields ? local.pinnedAt : chat.pinnedAt,
+						avatarUrl: keepAvatar ? local.avatarUrl : chat.avatarUrl,
+					};
 				}),
 			);
 		}
@@ -100,15 +129,30 @@ export async function applyDelta(
 		}
 	}
 
-	await applyMessages(messages, outbox, ensure);
+	// A reaction still queued locally must survive the server snapshot:
+	// the delta was built before the op was delivered and would otherwise
+	// revert the optimistic aggregate. The message/thread paths below keep
+	// the local reactions for these ids; the op replays on the next outbox
+	// tick and the following delta brings the converged aggregate.
+	const pendingReactionIds = new Set(
+		outbox.filter((op) => op.kind === "reaction").map((op) => op.messageId),
+	);
+	await applyMessages(messages, outbox, pendingReactionIds, ensure);
 
 	// The messages of the threads go into their own store: the chat feed
 	// holds the top-level messages only. Thread records get the same
 	// queued/failed guard and LWW resolution as top-level messages so a
 	// parallel send in a thread is not clobbered by the delta.
-	await applyThreadMessages(threadMessages, outbox, ensure);
+	await applyThreadMessages(threadMessages, outbox, pendingReactionIds, ensure);
 
 	await applyDeletions(deletedMessages, outbox, ensure);
+
+	// Reaction aggregates and read receipts ride the delta so an offline
+	// gap converges without depending on the SSE stream. They run after
+	// the deletions: the tombstone wins, and updates for deleted rows are
+	// skipped instead of reviving them.
+	await applyReactionUpdates(reactionUpdates, pendingReactionIds, ensure);
+	await applyReadUpdates(readUpdates, ensure);
 }
 
 // applyMessages stores the chat messages of the delta, resolving the
@@ -116,15 +160,16 @@ export async function applyDelta(
 async function applyMessages(
 	messages: Message[],
 	outbox: OutboxOp[],
+	pendingReactionIds: Set<string>,
 	ensure: EnsureAccount,
 ): Promise<void> {
 	if (messages.length === 0) return;
 
 	const stored: Message[] = [];
 
-	for (const msg of messages) {
+	for (const original of messages) {
 		ensure();
-		const local = await messagesRepo.getById(msg.chatId, msg.id);
+		const local = await messagesRepo.getById(original.chatId, original.id);
 
 		// If we have a queued send-op for this id, keep the local
 		// copy (which contains our pending file references) and
@@ -133,6 +178,14 @@ async function applyMessages(
 		if (local?.status === "queued" || local?.status === "failed") {
 			continue;
 		}
+
+		// A queued reaction keeps the optimistic aggregate: the server copy
+		// predates the queued op, and storing it would revert the emoji the
+		// user just tapped until the replay lands.
+		const msg =
+			pendingReactionIds.has(original.id) && local?.reactions !== undefined
+				? { ...original, reactions: local.reactions }
+				: original;
 
 		// LWW: if a queued edit was beaten by a fresher server
 		// edit, drop the local outbox op and accept the server
@@ -180,6 +233,7 @@ async function applyMessages(
 async function applyThreadMessages(
 	threadMessages: Message[],
 	outbox: OutboxOp[],
+	pendingReactionIds: Set<string>,
 	ensure: EnsureAccount,
 ): Promise<void> {
 	if (threadMessages.length === 0) return;
@@ -189,16 +243,28 @@ async function applyThreadMessages(
 	// new replies in the thread record.
 	const localIds = new Set<string>();
 
-	for (const msg of threadMessages) {
-		if (msg.threadId === undefined) continue;
+	for (const original of threadMessages) {
+		if (original.threadId === undefined) continue;
 
 		ensure();
-		const local = await threadMessagesRepo.getById(msg.threadId, msg.id);
-		if (local !== undefined) localIds.add(`${msg.threadId}:${msg.id}`);
+		const local = await threadMessagesRepo.getById(
+			original.threadId,
+			original.id,
+		);
+		if (local !== undefined)
+			localIds.add(`${original.threadId}:${original.id}`);
 
 		if (local?.status === "queued" || local?.status === "failed") {
 			continue;
 		}
+
+		// Same optimistic-reaction guard as top-level messages: a queued
+		// reaction op keeps the local aggregate until its replay lands.
+		const msg =
+			pendingReactionIds.has(original.id) && local?.reactions !== undefined
+				? { ...original, reactions: local.reactions }
+				: original;
+		if (msg.threadId === undefined) continue;
 
 		const editOp = outbox.find(
 			(o) => o.kind === "edit" && o.messageId === msg.id,
@@ -262,7 +328,7 @@ async function applyDeletions(
 		// skipping the tombstone) would replay the message after the delete and
 		// bring it back for every participant; the local tombstone also blocks
 		// the outbox from retrying this id between this tick and the next one.
-		markLocalTombstone(d.messageId);
+		await markLocalTombstone(d.messageId);
 		const sendOp = outbox.find(
 			(o) => o.kind === "send" && o.msgId === d.messageId,
 		);
@@ -296,6 +362,49 @@ async function applyDeletions(
 		if (threadMessage !== undefined) {
 			await threadMessagesRepo.applyDelete(threadMessage.threadId, d.messageId);
 		}
+	}
+}
+
+// applyReactionUpdates folds the recomputed server aggregates into the
+// local stores. Each entry is an authoritative REPLACE for its message,
+// except when a local reaction op is still queued for the same message:
+// the delta predates the queued tap, so the optimistic row is kept and the
+// op replays on the next outbox tick.
+async function applyReactionUpdates(
+	reactionUpdates: ReactionUpdate[],
+	pendingReactionIds: Set<string>,
+	ensure: EnsureAccount,
+): Promise<void> {
+	for (const update of reactionUpdates) {
+		ensure();
+		if (pendingReactionIds.has(update.messageId)) continue;
+		// A tombstone applied in this same delta (or an earlier one) wins:
+		// the merge helper also skips rows already marked deleted.
+		if (isLocallyTombstoned(update.messageId)) continue;
+		await applyReactionsState(update.messageId, update.reactions);
+	}
+}
+
+// applyReadUpdates folds read receipts into the readBy lists. The merge is
+// the same idempotent append the SSE handler uses (see messageStateMerges):
+// receipts are monotonic — readers only accumulate and deliveryStatus only
+// promotes toward "read" — so there is no last-writer-wins comparison to
+// make: a duplicate or out-of-order delivery appends nothing, and a server
+// snapshot that predates a locally recorded read can never resurrect an
+// unread state. In particular a queued local read op (see
+// useMessageReadStatuses, which marks the row read optimistically and
+// enqueues the receipt while offline) needs no guard here: the additive
+// merge converges with it instead of fighting it.
+async function applyReadUpdates(
+	readUpdates: ReadUpdate[],
+	ensure: EnsureAccount,
+): Promise<void> {
+	for (const update of readUpdates) {
+		ensure();
+		// Only receipts promote state; any other status carries no reader to
+		// merge and must not flip deliveryStatus.
+		if (update.status !== "read") continue;
+		await applyReadState(update.messageId, update.userId);
 	}
 }
 

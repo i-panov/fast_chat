@@ -2,6 +2,7 @@ import { Paper, Stack } from "@mantine/core";
 import type { Chat } from "../../types/api.ts";
 import type { ChatPageState } from "../../types/chat.ts";
 import { PANEL_BACKGROUND, PANEL_BORDER } from "../call/callPanelStyles.ts";
+import { VersionFooter } from "../VersionFooter.tsx";
 import { ChatList } from "./ChatList.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 
@@ -48,6 +49,7 @@ export function ChatSidebar({
 					onSelectChat={onSelectChat}
 					onDeleteChat={onDeleteChat}
 				/>
+				<VersionFooter />
 			</Stack>
 		</Paper>
 	);

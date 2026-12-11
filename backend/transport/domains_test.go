@@ -51,15 +51,17 @@ func newDomainTestServer(t *testing.T) *domainTestServer {
 	svc := service.New(st, cfg, hub, nil)
 	fed := federation.NewClient(fm, cfg.Server.Domain, "http", 5, false)
 	transport := New(&Deps{
-		Hub:           hub,
-		Store:         st,
-		Svc:           svc,
-		Cfg:           cfg,
-		FedManager:    fm,
-		FedClient:     fed,
-		PushPublicKey: func() (string, bool) { return "", false },
-		Version:       "test-version",
-		Commit:        "test-commit",
+		Hub:              hub,
+		Store:            st,
+		Svc:              svc,
+		Cfg:              cfg,
+		FedManager:       fm,
+		FedClient:        fed,
+		PushPublicKey:    func() (string, bool) { return "", false },
+		Version:          "test-version",
+		Commit:           "test-commit",
+		BuildNumber:      "test-build",
+		WebClientVersion: "test-webclient",
 	})
 
 	return &domainTestServer{Handler: transport.Handler(), Store: st, Hub: hub, Cfg: cfg, Fed: fm, Transport: transport, Svc: svc}
@@ -113,6 +115,12 @@ func TestConfigEndpoint(t *testing.T) {
 	resp := decodeBody(t, rec)
 	if resp["version"] != "test-version" {
 		t.Errorf("version = %v", resp["version"])
+	}
+	if resp["buildNumber"] != "test-build" {
+		t.Errorf("buildNumber = %v", resp["buildNumber"])
+	}
+	if resp["webClientVersion"] != "test-webclient" {
+		t.Errorf("webClientVersion = %v", resp["webClientVersion"])
 	}
 
 	if _, has := resp["messageEditTTL"]; !has {

@@ -13,6 +13,13 @@ import (
 var (
 	version = "dev"
 	commit  = "none"
+	// buildNumber is the monotonic backend build counter (backend/VERSION,
+	// bumped by the pre-commit hook). webClientVersion is the frontend
+	// counter baked into the image at build time (frontend/VERSION):
+	// the client compares it against its own baked version to notice a
+	// newer deployment without guessing from the ref name.
+	buildNumber      = "dev"
+	webClientVersion = "dev"
 )
 
 func main() {
@@ -22,7 +29,10 @@ func main() {
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Fprintf(os.Stdout, "fastchat %s (commit %s)\n", version, commit) //nolint:errcheck // best-effort: failure is not actionable
+		fmt.Fprintf(os.Stdout, //nolint:errcheck // best-effort: failure is not actionable
+			"fastchat %s (commit %s, build %s, web %s)\n",
+			version, commit, buildNumber, webClientVersion,
+		)
 		os.Exit(0)
 	}
 
@@ -41,7 +51,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := server.Run(cfg, version, commit); err != nil {
+	if err := server.Run(cfg, version, commit, buildNumber, webClientVersion); err != nil {
 		fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
 		os.Exit(1)
 	}

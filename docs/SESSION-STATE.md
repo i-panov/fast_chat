@@ -245,7 +245,7 @@ webhook. Тесты: `make lint`, frontend **1203**, backend `go test ./...`.
   `src/hooks/useSseEvents.ts`, `src/pages/ChatPage.tsx`,
   `src/components/call/CallSurfaces.tsx`, `src/locales/{ru,en}.json`,
   `e2e/group-calls.e2e.ts`.
-- docs: `docs/wiki/wiki/pages/mod-group-calls.md`,
+- docs: `.agents/wiki/wiki/pages/mod-group-calls.md`,
   `api-federation-protocol.md`, `flow-call-setup.md`, `mod-call-registry.md`,
   `overview.md`; `README.md` и `README.ru.md` (заметка о деплое).
 
@@ -541,7 +541,7 @@ Python-модулей.
 Сделано (локально, не закоммичено):
 
 - **CodeQL**: в матрицу добавлен `python` (sdk/python, integrations/hermes-fastchat,
-  docs/wiki/bin); для Go/JS/Python вендорены `AlertSuppression.ql`, чтобы inline
+  .agents/wiki/bin); для Go/JS/Python вендорены `AlertSuppression.ql`, чтобы inline
   `codeql[...]` работал на GitHub; action обновлён до `v4`. Локальные скрипты:
   JS теперь сканирует все JS/TS-модули, добавлен `scripts/codeql-python.sh`,
   `make codeql` покрывает три языка.
@@ -709,26 +709,26 @@ LAN-адрес сервера; внешняя проверка `turnutils_stuncl
 разрешённый email) и проверить федеративный чат/сообщения/вложения/звонки с
 основным инстансом.
 
-## Вики проекта (`docs/wiki`)
+## Вики проекта (`.agents/wiki`)
 
 Инициализирована 2026-11-30 скиллом `wiki-init` для документации кодовой базы:
 категории `Modules | APIs | Decisions | Flows`, `link_style: markdown`
-(`[[slug](pages/slug.md)]`). Страниц пока нет; точка входа — `docs/wiki/SCHEMA.md`,
+(`[[slug](pages/slug.md)]`). Страниц пока нет; точка входа — `.agents/wiki/SCHEMA.md`,
 наполнение — скиллом `wiki-ingest` (сначала README и `docs/`).
 
-- `core.hooksPath` репозитория → `docs/wiki/bin/hooks`: pre-commit блокирует
+- `core.hooksPath` репозитория → `.agents/wiki/bin/hooks`: pre-commit блокирует
   страницу с `contradiction-check: failed`, битой ссылкой или коллизией слагов.
-  После свежего клона: `git config core.hooksPath docs/wiki/bin/hooks`.
-- `docs/wiki/bin/*.py` — только stdlib, запуск через `python3`;
-  `docs/wiki/wiki/index.md` генерируется и в git не попадает
-  (`python3 docs/wiki/bin/generate-index.py`).
+  После свежего клона: `git config core.hooksPath .agents/wiki/bin/hooks`.
+- `.agents/wiki/bin/*.py` — только stdlib, запуск через `python3`;
+  `.agents/wiki/wiki/index.md` генерируется и в git не попадает
+  (`python3 .agents/wiki/bin/generate-index.py`).
 - `raw/` — датированные снапшоты источников, маппинг в
-  `docs/wiki/config/raw-sources.json`. После правки кода:
-  `python3 docs/wiki/bin/check-raw-freshness.py` покажет устаревшие снапшоты
+  `.agents/wiki/config/raw-sources.json`. После правки кода:
+  `python3 .agents/wiki/bin/check-raw-freshness.py` покажет устаревшие снапшоты
   (отчёт, не блокирует коммиты). Меняешь файл — новый снапшот с новой датой,
   старый не редактируется.
 - Хук и два скрипта локально адаптированы под вложенный корень (`--relative`,
-  `git show :./<path>`, без `uv`); детали — в `docs/wiki/SCHEMA.md`,
+  `git show :./<path>`, без `uv`); детали — в `.agents/wiki/SCHEMA.md`,
   раздел Pre-commit Gate. При повторном копировании из скилла эти правки
   нужно вернуть.
 
