@@ -26,10 +26,10 @@ jobs:
         # mandatory here.
         tz: ["UTC", "America/New_York", "Asia/Tokyo"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.26.12"
           cache: true
@@ -93,10 +93,10 @@ jobs:
     name: Frontend (Node)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           # Node 24 matches the deployment runtime (fastchat-deploy.sh uses the
           # newest nvm node). On Node 22 the jsdom Blob/Response interop breaks
@@ -147,17 +147,17 @@ jobs:
     name: End-to-end (calls)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.26.12"
           cache: true
           cache-dependency-path: backend/go.sum
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -193,7 +193,7 @@ jobs:
 
       - name: Keep the artifacts of a failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-artifacts
           path: frontend/test-results/
@@ -203,10 +203,10 @@ jobs:
     name: SDKs (TypeScript, Python)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           # The SDK's @types/node tracks the current runtime; engines require 26.
           node-version: "26"
@@ -230,7 +230,7 @@ jobs:
         working-directory: sdk/typescript
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v7
 
       - name: Lint Python modules
         run: make python:lint
@@ -255,10 +255,10 @@ jobs:
     name: Static analysis (infra)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.26.12"
           # This job only runs actionlint; there is no go.sum at the repo root
@@ -288,12 +288,12 @@ jobs:
     name: Architecture lint (deslop-please)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The Go half of deslop shells out to the go tool for package data, so
       # the toolchain is required even though nothing is built or tested here.
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.26.12"
           cache: true
@@ -325,17 +325,17 @@ jobs:
     name: Build (bare metal)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "1.26.12"
           cache: true
           cache-dependency-path: backend/go.sum
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
