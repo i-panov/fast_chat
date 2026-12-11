@@ -20,7 +20,7 @@ ARG VITE_APP_COMMIT=dev
 WORKDIR /src/frontend
 RUN npm run build
 
-FROM golang:1.26.12-bookworm AS api
+FROM golang:1.27.4-bookworm AS api
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
@@ -38,7 +38,7 @@ RUN test -s VERSION && test -s web-client-version \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildNumber=$(cat VERSION) -X main.webClientVersion=$(cat web-client-version)" \
     -o /out/fastchat .
 
-FROM alpine:3.22
+FROM alpine:3.25
 # Pinning Alpine package versions breaks the build on every repository update;
 # the base image digest is what we pin instead.
 # hadolint ignore=DL3018
