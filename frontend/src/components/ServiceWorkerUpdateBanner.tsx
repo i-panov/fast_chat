@@ -15,8 +15,13 @@ import { useAppUpdate } from "../hooks/useAppUpdate.ts";
  */
 export function ServiceWorkerUpdateBanner(): React.ReactNode {
 	const { t } = useTranslation();
-	const { updateAvailable, updateReason, serverVersion, applyUpdate, dismissUpdate } =
-		useAppUpdate();
+	const {
+		updateAvailable,
+		updateReason,
+		serverVersion,
+		applyUpdate,
+		dismissUpdate,
+	} = useAppUpdate();
 
 	if (!updateAvailable) return null;
 

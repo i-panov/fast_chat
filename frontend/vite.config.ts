@@ -1,13 +1,16 @@
+import { readFileSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
-import { readFileSync } from "node:fs";
 import { VitePWA } from "vite-plugin-pwa";
 import { configDefaults, defineConfig } from "vitest/config";
 
 function readVersionFile(): string {
 	try {
-		return readFileSync(new URL("./VERSION", import.meta.url), "utf-8").trim() || "dev";
+		return (
+			readFileSync(new URL("./VERSION", import.meta.url), "utf-8").trim() ||
+			"dev"
+		);
 	} catch {
 		return "dev";
 	}

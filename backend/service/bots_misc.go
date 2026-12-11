@@ -140,7 +140,7 @@ func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, message
 		if len(data) > 256 || !strings.HasPrefix(data, "fcbenc:") {
 			return nil, ErrBotMarkupInvalid
 		}
-	} else if len(data) > 64 || !plainCallbackDataValid(msg, data) {
+	} else if len(data) > 64 || !plainCallbackDataValid(&msg, data) {
 		return nil, ErrBotMarkupInvalid
 	}
 	query := &model.BotCallbackQuery{
@@ -194,8 +194,8 @@ func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, message
 
 // plainCallbackDataValid reports whether data is one of the message's
 // plaintext inline-keyboard buttons.
-func plainCallbackDataValid(msg model.Message, data string) bool {
-	if msg.ReplyMarkup == nil {
+func plainCallbackDataValid(msg *model.Message, data string) bool {
+	if msg == nil || msg.ReplyMarkup == nil {
 		return false
 	}
 
