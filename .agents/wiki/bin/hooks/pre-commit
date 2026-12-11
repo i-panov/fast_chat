@@ -5,7 +5,7 @@
 # Override: git commit --no-verify.
 #
 # Adapted from the wiki-init template for a wiki nested below the repo root
-# (docs/wiki instead of the git toplevel) and for python3 instead of uv.
+# (.agents/wiki instead of the git toplevel) and for python3 instead of uv.
 WIKI_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 python3 "$WIKI_ROOT/bin/check-contradictions.py" || exit 1
 python3 "$WIKI_ROOT/bin/lint-mechanical.py" --staged || exit 1

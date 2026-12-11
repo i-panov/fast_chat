@@ -27,7 +27,7 @@ select = [
 ]
 ignore = [
   # Long lines are handled by the formatter, not by the linter; keeping E501
-  # here would force line wrapping in the docs/wiki scripts for no benefit.
+  # here would force line wrapping in the wiki scripts for no benefit.
   "E501",
 ]
 
@@ -35,7 +35,7 @@ ignore = [
 # The wiki scripts invoke `git` with a fixed argument list. There is no
 # untrusted command construction, and resolving the executable through PATH is
 # intentional (git lives in different places on developer machines).
-"docs/wiki/bin/*.py" = ["S603", "S607"]
+".agents/wiki/bin/*.py" = ["S603", "S607"]
 # The Hermes adapter must extend sys.path with the checkout-relative SDK before
 # importing fastchat_bot, so its imports are deliberately below module setup.
 "integrations/hermes-fastchat/adapter.py" = ["E402"]

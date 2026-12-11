@@ -43,6 +43,13 @@ frontend/playwright-report/
 # the shell expand the tilde creates it in the working directory. Never source.
 /~/
 
+# Work artifacts of agent skills, not sources: the superpowers plugin writes
+# docs/superpowers/{plans,specs,notes} by a hardcoded path on every planning
+# run, and docs/reviews holds one-off review reports. Kept on disk for
+# continuity, never in VCS.
+docs/superpowers/
+docs/reviews/
+
 
 .idea/
 .gigaide/

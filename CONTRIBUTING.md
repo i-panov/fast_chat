@@ -62,7 +62,7 @@ For larger changes, open an issue first so the design can be discussed before wr
 
 ### Project wiki
 
-The repository keeps an internal knowledge base under `docs/wiki/`. It is written for agents and maintainers, not for end users. If a change affects architecture or a documented flow, update the relevant wiki pages as described in `AGENTS.md`.
+The repository keeps an internal knowledge base under `.agents/wiki/`. It is written for agents and maintainers, not for end users. If a change affects architecture or a documented flow, update the relevant wiki pages as described in `AGENTS.md`.
 
 ## Security
 

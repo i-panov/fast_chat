@@ -1,7 +1,7 @@
 # Wiki Schema
 
 ## Identity
-- **Path:** /home/ilya/Projects/fast_chat/docs/wiki
+- **Path:** /home/ilya/Projects/fast_chat/.agents/wiki
 - **Domain:** Architecture and behaviour of fast_chat — a self-hosted E2EE messenger with a Go backend, React frontend, federation between servers, and bot support.
 - **Source types:** code files and package trees (Go packages, React modules, TypeScript/Python SDKs); README and `docs/` (README.md, docs/SESSION-STATE.md, docs/REVIEW-BACKLOG.md, docs/reviews/)
 - **Created:** 2026-11-30
@@ -191,7 +191,7 @@ This flag is also what the **Pre-commit Gate** below scans staged files for.
 ## Pre-commit Gate
 
 This is a git wiki; `bin/hooks/pre-commit` (installed by `wiki-init` via
-`git config core.hooksPath docs/wiki/bin/hooks`) runs **two** deterministic gates before
+`git config core.hooksPath .agents/wiki/bin/hooks`) runs **two** deterministic gates before
 every commit — no LLM:
 
 1. **`bin/check-contradictions.py`** — scans the **staged** content of `wiki/pages/*.md`,
@@ -205,10 +205,10 @@ every commit — no LLM:
    and re-stage.
 
 - **Fresh clone:** `core.hooksPath` is repo-local config and is not cloned — re-run
-  `git config core.hooksPath docs/wiki/bin/hooks` once after cloning.
+  `git config core.hooksPath .agents/wiki/bin/hooks` once after cloning.
 - **Override** an intentional commit with `git commit --no-verify`.
 - **Nested-root adaptation (local patch to the wiki-init templates):** the wiki root is
-  `docs/wiki`, below the git toplevel, so three small deviations from the skill's shipped
+  `.agents/wiki`, below the git toplevel, so three small deviations from the skill's shipped
   files are in place and must survive any re-copy:
   1. `bin/hooks/pre-commit` derives its root from its own location
      (`$(dirname "$0")/../..`) instead of `git rev-parse --show-toplevel`, and calls
@@ -321,4 +321,4 @@ than overloading (`mod-backend` / `api-backend-admin`).
 - Cross-reference and citation slug-targets follow `config/link-style.md` —
   every skill reads it before writing or scanning links
 - contradiction check: ingest gates on blocking contradictions in touched pages via a transient `contradiction-check: failed` flag, removed before commit — committed pages are always clean (see Contradiction Check)
-- pre-commit gate: this git wiki runs bin/hooks/pre-commit (via core.hooksPath) → bin/check-contradictions.py, which blocks any commit staging a page that still carries the flag (see Pre-commit Gate); re-run `git config core.hooksPath docs/wiki/bin/hooks` after a fresh clone
+- pre-commit gate: this git wiki runs bin/hooks/pre-commit (via core.hooksPath) → bin/check-contradictions.py, which blocks any commit staging a page that still carries the flag (see Pre-commit Gate); re-run `git config core.hooksPath .agents/wiki/bin/hooks` after a fresh clone

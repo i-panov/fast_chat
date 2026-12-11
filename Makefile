@@ -23,7 +23,7 @@ CORS_ORIGIN ?= http://localhost:$(FRONTEND_PORT)
 # without it commits silently skip both. Re-run after moving the checkout;
 # harmless to run twice.
 setup:
-	git config core.hooksPath docs/wiki/bin/hooks
+	git config core.hooksPath .agents/wiki/bin/hooks
 
 # golangci-lint собирается из исходников тем же тулчейном, что и бэкенд.
 # Готовый бинарник, собранный более старым Go, не парсит stdlib новой версии
@@ -270,7 +270,7 @@ UVX ?= uvx
 # `make lint` agree on what "clean" means.
 RUFF_VERSION ?= 0.17.6
 MYPY_VERSION ?= 1.18.2
-PYTHON_DIRS ?= sdk/python integrations/hermes-fastchat docs/wiki/bin
+PYTHON_DIRS ?= sdk/python integrations/hermes-fastchat .agents/wiki/bin
 
 python\:lint:
 	$(UVX) ruff@$(RUFF_VERSION) check $(PYTHON_DIRS)

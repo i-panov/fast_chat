@@ -270,7 +270,7 @@ def git(*args):
 def staged_page_paths():
     """Yield staged (added/copied/modified) wiki/pages/*.md paths, excluding audit reports."""
     # --relative keeps the paths relative to WIKI_ROOT, so this works whether the wiki is
-    # the git toplevel or nested below it (e.g. docs/wiki).
+    # the git toplevel or nested below it (e.g. .agents/wiki).
     out = git("diff", "--cached", "--name-only", "--diff-filter=ACM", "--relative")
     for path in out.splitlines():
         path = path.strip()
