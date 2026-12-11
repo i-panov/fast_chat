@@ -78,6 +78,14 @@ export default defineConfig({
 			"/api": process.env.VITE_API_PROXY ?? "http://localhost:8080",
 		},
 	},
+	// The production build talks to the same relative /api paths, so `vite
+	// preview` needs the same proxy for the opt-in service-worker e2e stand
+	// (playwright.sw.config.ts): without it the built app has no backend.
+	preview: {
+		proxy: {
+			"/api": process.env.VITE_API_PROXY ?? "http://localhost:8080",
+		},
+	},
 	test: {
 		environment: "jsdom",
 		globals: true,

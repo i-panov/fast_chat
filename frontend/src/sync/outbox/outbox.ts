@@ -7,11 +7,11 @@
 import {
 	clearBackgroundSession,
 	readBackgroundSession,
-} from "../db/backgroundSession.ts";
-import { getActiveAccountKey, setActiveAccountKey } from "../db/init.ts";
-import { outboxRepo } from "../db/outboxRepo.ts";
-import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
-import type { OutboxOp, OutboxOpEdit, OutboxOpSend } from "../db/schema.ts";
+} from "../../db/backgroundSession.ts";
+import { getActiveAccountKey, setActiveAccountKey } from "../../db/init.ts";
+import { outboxRepo } from "../../db/outboxRepo.ts";
+import type { OutboxOp, OutboxOpEdit, OutboxOpSend } from "../../db/schema.ts";
+import { purgeSupersededChatOps } from "./outboxChatOps.ts";
 import {
 	ensureAccount,
 	failOp,
@@ -24,6 +24,7 @@ import {
 	isUnauthorized,
 	type OutboxResult,
 } from "./outboxPolicy.ts";
+import { hydrateTombstones } from "./tombstones.ts";
 
 export type { OutboxResult };
 export { extractRetryAfterMs };
@@ -60,29 +61,6 @@ export class Outbox {
 	/** Queue an operation. Stored-row format unchanged (OutboxOp). */
 	enqueue(op: OutboxOp): Promise<void> {
 		return outboxRepo.enqueue(op);
-	}
-
-	/**
-	 * Cancel the pending send/edit op for a message together with its staged
-	 * blobs (shared by the failed-delete and cancel paths). Returns true
-	 * when an op was removed.
-	 */
-	async cancel(chatId: string, messageId: string): Promise<boolean> {
-		const ops = await outboxRepo.list();
-		const op = ops.find(
-			(o) =>
-				o.chatId === chatId &&
-				((o.kind === "send" && o.msgId === messageId) ||
-					(o.kind === "edit" && o.messageId === messageId)),
-		);
-		if (op !== undefined && (op.kind === "send" || op.kind === "edit")) {
-			if (op.pendingFileClientIds.length > 0) {
-				await pendingBlobsRepo.deleteMany(op.pendingFileClientIds);
-			}
-			await outboxRepo.remove(op.opId);
-			return true;
-		}
-		return false;
 	}
 
 	/**
@@ -147,7 +125,22 @@ export class Outbox {
 		const ops = await outboxRepo.list();
 		ensureAccount(accountKey);
 
-		for (const op of ops) {
+		// Delete-wins coalescing: a queued delete supersedes earlier queued
+		// renames/members/pins of the same chat, no matter which tab queued
+		// them. Purge before the loop — by the time the delete's own runner
+		// executes, an earlier rename would already have drained.
+		let queue = ops;
+		if (ops.some((op) => op.kind === "chatDelete")) {
+			for (const op of ops) {
+				if (op.kind === "chatDelete") {
+					await purgeSupersededChatOps(op.chatId, op.opId);
+				}
+			}
+			ensureAccount(accountKey);
+			queue = await outboxRepo.list();
+		}
+
+		for (const op of queue) {
 			if (op.status === "failed") continue;
 
 			try {
@@ -195,6 +188,9 @@ export class Outbox {
 		setActiveAccountKey(session.accountKey);
 		try {
 			await withAccountLock(session.accountKey, async () => {
+				// Same per-account hydration as the tab tick: the worker's
+				// module state starts empty per launch.
+				await hydrateTombstones(session.accountKey);
 				const { completed } = await outbox.drain(session.token);
 				if (!completed) {
 					// The browser retries a rejected sync event with its own backoff;

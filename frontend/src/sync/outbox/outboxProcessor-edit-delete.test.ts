@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { setActiveAccountKey } from "../db/init.ts";
-import { messagesRepo } from "../db/messagesRepo.ts";
-import { outboxRepo } from "../db/outboxRepo.ts";
-import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
-import type { OutboxOp, OutboxOpSend } from "../db/schema.ts";
-import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
+import { setActiveAccountKey } from "../../db/init.ts";
+import { messagesRepo } from "../../db/messagesRepo.ts";
+import { outboxRepo } from "../../db/outboxRepo.ts";
+import { pendingBlobsRepo } from "../../db/pendingBlobsRepo.ts";
+import type { OutboxOp, OutboxOpSend } from "../../db/schema.ts";
+import { threadMessagesRepo } from "../../db/threadMessagesRepo.ts";
 import { processOutbox } from "./outboxProcessor.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("../../api.ts", () => ({
 	getSync: vi.fn(),
 	sendMessage: vi.fn(),
 	editMessage: vi.fn(),
@@ -16,7 +16,7 @@ vi.mock("../api.ts", () => ({
 }));
 
 import type { Mock } from "vitest";
-import { deleteMessage, editMessage, sendMessage, uploadFile } from "../api.ts";
+import { deleteMessage, editMessage, sendMessage, uploadFile } from "../../api.ts";
 
 const sendMessageMock = sendMessage as Mock;
 const editMessageMock = editMessage as Mock;

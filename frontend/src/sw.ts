@@ -6,7 +6,7 @@ import { registerRoute } from "workbox-routing";
 import { CacheFirst, NetworkOnly } from "workbox-strategies";
 import { handleNavigation } from "./sw/navigation";
 import { classifyRequest, type RouteKind } from "./sw/routing";
-import { runBackgroundOutbox } from "./sync/backgroundOutbox";
+import { runBackgroundOutbox } from "./sync/outbox/backgroundOutbox";
 import { callPushBody, callPushTitle, pushLanguage } from "./utils/pushText.ts";
 
 declare let self: ServiceWorkerGlobalScope & {

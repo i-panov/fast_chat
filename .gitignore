@@ -39,6 +39,10 @@ backend/fast_chat
 frontend/test-results/
 frontend/playwright-report/
 
+# Local verification caches (module/npm/go caches for read-only $HOME)
+.tmp-verify/
+.tmp-npm/
+
 
 .idea/
 .gigaide/

@@ -12,12 +12,19 @@ import { toUiPhase } from "../calls/callUi.ts";
 import type { MessageSelection } from "../context/MessageSelectionContext.tsx";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
+import { dropIntentsForChat } from "../sync/outbox/chatIntents.ts";
+import { purgeSupersededChatOps } from "../sync/outbox/outboxChatOps.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type { Chat, Message } from "../types/api.ts";
 import type { ChatPageState } from "../types/chat.ts";
 import { chatFromPath, privateChatRef } from "../utils/chat.ts";
 import { emitNotification } from "../utils/notify.ts";
 import { usePushNotifications } from "./usePushNotifications.ts";
+
+// Shared by the three call entry points below: duplicating the literal trips
+// sonarjs/no-duplicate-string, and a typo in any branch would show the raw
+// key instead of the hint.
+const OFFLINE_CALL_MESSAGE_KEY = "call.offlineUnavailable";
 
 export function useActiveChatViewState(s: ChatPageState) {
 	const [pinsOpen, setPinsOpen] = useState(false);
@@ -181,6 +188,12 @@ export function useChatPageState(s: ChatPageState) {
 		chatId: string | null;
 	} | null>(null);
 	const requestGroupJoin = () => {
+		if (typeof navigator !== "undefined" && !navigator.onLine) {
+			// Buttons disable offline, but the switch dialog and future
+			// callers can reach here too: never start signaling blind.
+			emitNotification(t(OFFLINE_CALL_MESSAGE_KEY));
+			return;
+		}
 		if (callAvailability(s).otherCall !== "none") {
 			setSwitchTarget({ kind: "group", chatId: s.activeChatId });
 			return;
@@ -189,6 +202,10 @@ export function useChatPageState(s: ChatPageState) {
 	};
 
 	const requestDirectCall = (chatId: string) => {
+		if (typeof navigator !== "undefined" && !navigator.onLine) {
+			emitNotification(t(OFFLINE_CALL_MESSAGE_KEY));
+			return;
+		}
 		if (callAvailability(s).otherCall !== "none") {
 			setSwitchTarget({ kind: "direct", chatId });
 			return;
@@ -197,6 +214,11 @@ export function useChatPageState(s: ChatPageState) {
 	};
 
 	const confirmSwitch = async () => {
+		if (typeof navigator !== "undefined" && !navigator.onLine) {
+			setSwitchTarget(null);
+			emitNotification(t(OFFLINE_CALL_MESSAGE_KEY));
+			return;
+		}
 		const target = switchTarget;
 		setSwitchTarget(null);
 		if (target === null) return;
@@ -241,10 +263,27 @@ export function useChatPageState(s: ChatPageState) {
 		if (chatToDelete === null || deleteToken === undefined) return;
 		setDeletingChat(true);
 		try {
-			await deleteChat(deleteToken, chatToDelete.id);
-			// The SSE event does the same, but removing locally makes the row
-			// disappear even when the event is delayed.
-			await chatsRepo.remove(chatToDelete.id);
+			if (typeof navigator !== "undefined" && !navigator.onLine) {
+				// Offline the delete waits in the outbox; the row stays until
+				// the drain confirms it, so a terminal refusal cannot strand
+				// a vanished chat. Delete-wins over queued renames/members.
+				await purgeSupersededChatOps(chatToDelete.id);
+				await dropIntentsForChat(chatToDelete.id);
+				await outboxRepo.enqueue({
+					kind: "chatDelete",
+					opId: crypto.randomUUID(),
+					chatId: chatToDelete.id,
+					createdAt: new Date().toISOString(),
+					attempts: 0,
+				});
+				scheduleSync();
+				emitNotification(t("chat.pendingIntentQueued"));
+			} else {
+				await deleteChat(deleteToken, chatToDelete.id);
+				// The SSE event does the same, but removing locally makes the row
+				// disappear even when the event is delayed.
+				await chatsRepo.remove(chatToDelete.id);
+			}
 			if (currentChatId === chatToDelete.id) {
 				selectChatState(null);
 				void navigate({

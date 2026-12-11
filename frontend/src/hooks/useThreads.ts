@@ -6,6 +6,7 @@ import {
 } from "../api.ts";
 import { getActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
+import { outboxRepo } from "../db/outboxRepo.ts";
 import type { StoredThread, StoredThreadMessage } from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import { threadsRepo } from "../db/threadsRepo.ts";
@@ -18,9 +19,10 @@ import {
 } from "../e2ee/keys.ts";
 import { decryptMessage, decryptMessageContent } from "../e2ee/message.ts";
 import i18n from "../i18n.ts";
+import { scheduleSync } from "../sync/syncEngine.ts";
 import type { Message, Thread } from "../types/api.ts";
 import { stripMeta } from "../utils/helpers.ts";
-import { emitNotification } from "../utils/notify.ts";
+import { emitNotification, notifyOfflineHistoryOnce } from "../utils/notify.ts";
 import { useAuth } from "./useAuth.tsx";
 import { useIdentityTrustRevision } from "./useIdentityTrustRevision.ts";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
@@ -219,6 +221,54 @@ function fetchThreadsFromServer(token: string, chatId: string): Promise<void> {
 	});
 }
 
+// Builds the local thread row for an offline create. The thread id is the
+// parent message id (server-derived natural key), so the replayed op adopts
+// exactly this row: no reconcile pass is needed when the server confirms it.
+function optimisticThreadRow(
+	cId: string,
+	messageId: string,
+	parent: { text?: string; fromNick?: string } | undefined,
+): Thread {
+	return {
+		id: messageId,
+		chatId: cId,
+		parentMessageId: messageId,
+		parentMessageText: parent?.text ?? "",
+		parentMessageFrom: parent?.fromNick ?? "",
+		createdAt: new Date().toISOString(),
+		messageCount: 0,
+	};
+}
+
+// Online half of createThread: create on the server, adopting the existing
+// thread on a 409 replay instead of failing it. Kept outside the hook so
+// useThreads stays under the size budget.
+async function adoptOrCreateThread(
+	token: string,
+	chatId: string,
+	messageId: string,
+	setActiveThreadId: (id: string) => void,
+): Promise<void> {
+	try {
+		const { thread } = await apiCreateThread(token, chatId, messageId);
+		await threadsRepo.upsert(thread);
+		setActiveThreadId(thread.id);
+	} catch {
+		try {
+			const { threads: ts } = await getThreads(token, chatId);
+			const existing = ts.find((t) => t.parentMessageId === messageId);
+			if (existing) {
+				await threadsRepo.upsert(existing);
+				setActiveThreadId(existing.id);
+				return;
+			}
+		} catch {
+			/* ignore */
+		}
+		emitNotification(i18n.t("error.createThread"));
+	}
+}
+
 export function useThreads({
 	token,
 	chatId,
@@ -332,24 +382,30 @@ export function useThreads({
 		async (cId: string, messageId: string) => {
 			if (!token) return;
 
-			try {
-				const { thread } = await apiCreateThread(token, cId, messageId);
-				await threadsRepo.upsert(thread);
-				setActiveThreadId(thread.id);
-			} catch {
-				try {
-					const { threads: ts } = await getThreads(token, cId);
-					const existing = ts.find((t) => t.parentMessageId === messageId);
-					if (existing) {
-						await threadsRepo.upsert(existing);
-						setActiveThreadId(existing.id);
-						return;
-					}
-				} catch {
-					/* ignore */
-				}
-				emitNotification(i18n.t("error.createThread"));
+			// The thread id is the parent message id (server-derived), so an
+			// offline create can upsert the exact row the replay will adopt:
+			// id = parentMessageId is the natural key, no reconcile needed.
+			if (typeof navigator !== "undefined" && !navigator.onLine) {
+				const parent = await messagesRepo.getByIdAny(messageId);
+				await threadsRepo.upsert(
+					optimisticThreadRow(cId, messageId, {
+						text: parent?.text,
+						fromNick: parent?.fromNick,
+					}),
+				);
+				await outboxRepo.enqueue({
+					kind: "threadCreate",
+					opId: crypto.randomUUID(),
+					chatId: cId,
+					parentMessageId: messageId,
+					createdAt: new Date().toISOString(),
+					attempts: 0,
+				});
+				scheduleSync();
+				setActiveThreadId(messageId);
+				return;
 			}
+			await adoptOrCreateThread(token, cId, messageId, setActiveThreadId);
 		},
 		[token],
 	);
@@ -373,6 +429,10 @@ export function useThreads({
 			// Keep hasMore: the history exists, only the network is gone. An
 			// "online" listener below retries the page, otherwise the thread
 			// would stay truncated until it is reopened.
+			notifyOfflineHistoryOnce(
+				`${getActiveAccountKey() ?? ""}:${activeThreadId}`,
+				i18n.t("chat.historyOfflineHint"),
+			);
 			return;
 		}
 

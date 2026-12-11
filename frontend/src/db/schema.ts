@@ -1,4 +1,4 @@
-import type { DBSchema } from "idb";
+import type { DBSchema, IDBPTransaction } from "idb";
 import type {
 	Chat,
 	FileInfo,
@@ -110,7 +110,7 @@ export interface OutboxOpEdit {
 	threadId?: string;
 }
 
-interface OutboxOpDelete {
+export interface OutboxOpDelete {
 	kind: "delete";
 	opId: string;
 	status?: "pending" | "failed";
@@ -147,6 +147,75 @@ export interface OutboxOpPin {
 	attempts: number;
 }
 
+// Chat-management outbox ops (offline-first task B1). Unlike createChat (the
+// server mints the id) these target an existing chat, so no id reconcile is
+// needed: the chat id is the natural key. previousName/previousMembers let
+// the runner revert the optimistic row when the server terminally rejects
+// the op (400/403); a 404 drops the op as success (mirror runDelete).
+export interface OutboxOpChatPin {
+	kind: "chatPin";
+	opId: string;
+	status?: "pending" | "failed";
+	chatId: string;
+	pinned: boolean;
+	previousPinnedAt: string | null;
+	createdAt: string;
+	attempts: number;
+}
+
+export interface OutboxOpChatRename {
+	kind: "chatRename";
+	opId: string;
+	status?: "pending" | "failed";
+	chatId: string;
+	name: string;
+	previousName?: string;
+	createdAt: string;
+	attempts: number;
+}
+
+export interface OutboxOpChatMemberAdd {
+	kind: "chatMemberAdd";
+	opId: string;
+	status?: "pending" | "failed";
+	chatId: string;
+	userId: string;
+	createdAt: string;
+	attempts: number;
+}
+
+export interface OutboxOpChatMemberRemove {
+	kind: "chatMemberRemove";
+	opId: string;
+	status?: "pending" | "failed";
+	chatId: string;
+	userId: string;
+	createdAt: string;
+	attempts: number;
+}
+
+export interface OutboxOpChatDelete {
+	kind: "chatDelete";
+	opId: string;
+	status?: "pending" | "failed";
+	chatId: string;
+	createdAt: string;
+	attempts: number;
+}
+
+// threadCreate replays to a deterministic id: the server derives the thread
+// id from the parent message, so the optimistic row upserted at enqueue time
+// (id = parentMessageId) is exactly what the 409-adopt path returns.
+export interface OutboxOpThreadCreate {
+	kind: "threadCreate";
+	opId: string;
+	status?: "pending" | "failed";
+	chatId: string;
+	parentMessageId: string;
+	createdAt: string;
+	attempts: number;
+}
+
 interface OutboxOpRead {
 	kind: "read";
 	opId: string;
@@ -163,6 +232,12 @@ export type OutboxOp =
 	| OutboxOpDelete
 	| OutboxOpReaction
 	| OutboxOpPin
+	| OutboxOpChatPin
+	| OutboxOpChatRename
+	| OutboxOpChatMemberAdd
+	| OutboxOpChatMemberRemove
+	| OutboxOpChatDelete
+	| OutboxOpThreadCreate
 	| OutboxOpRead;
 
 export interface PendingBlob {
@@ -210,6 +285,24 @@ interface MetaEntry {
 
 export const DB_NAME = "fast_chat";
 export const DB_VERSION = 4;
+
+// OptimisticTx is the shared transaction scope for atomic optimistic writes:
+// the message row (main or thread store), the staged blobs and the outbox op
+// commit together, so a crash can never leave a half-send behind. Repos expose
+// *InTx variants taking this type; their existing methods keep working by
+// opening their own single-store transactions. The threads store joins the
+// scope for thread sends (the reply counter bumps in the same commit).
+export type OptimisticStoreName =
+	| "messages"
+	| "threadMessages"
+	| "threads"
+	| "pendingBlobs"
+	| "outbox";
+export type OptimisticTx = IDBPTransaction<
+	FCSchema,
+	OptimisticStoreName[],
+	"readwrite"
+>;
 
 export interface FCSchema extends DBSchema {
 	chats: {

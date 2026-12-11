@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -19,8 +21,10 @@ func (s *Store) AddMessageReaction(ctx context.Context, messageID, userID, emoji
 }
 
 // AddMessageReactionAt applies an add at the given instant. A stale event
-// (older than the tombstone left by a later removal) is ignored, so a delayed
-// federation retry cannot resurrect a reaction the user already removed.
+// (older than, or simultaneous with, the tombstone left by a removal) is
+// ignored, so a delayed federation retry cannot resurrect a reaction the
+// user already removed. Ties go to the removal: same-instant add+remove is
+// deterministic regardless of arrival order.
 func (s *Store) AddMessageReactionAt(ctx context.Context, messageID, userID, emoji string, at time.Time) error {
 	at = at.UTC()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -36,7 +40,7 @@ func (s *Store) AddMessageReactionAt(ctx context.Context, messageID, userID, emo
 		err := tx.First(&tombstone,
 			"message_id = ? AND user_id = ? AND emoji = ?", messageID, userID, emoji).Error
 		switch {
-		case err == nil && tombstone.RemovedAt.After(at):
+		case err == nil && !tombstone.RemovedAt.Before(at):
 			return nil
 		case err == nil:
 			if delErr := tx.Delete(&model.ReactionDeletion{},
@@ -198,6 +202,110 @@ func (s *Store) ReactionDeletionsSince(
 	}, nil
 }
 
+// ReactionAggregateChange is one message whose reaction aggregate changed:
+// an add or a removal touched it at UpdatedAt (the max of the two). The
+// service recomputes the authoritative summary for the row, so a fully
+// removed aggregate still reports (empty) instead of needing a tombstone.
+type ReactionAggregateChange struct {
+	MessageID string
+	ChatID    string
+	UpdatedAt time.Time
+}
+
+// ReactionAggregatesChangedSince returns a page of per-message reaction
+// aggregates changed after the cursor in the given chats. Both adds
+// (message_reactions.created_at) and removals
+// (reaction_deletions.removed_at) move a message; UpdatedAt is the max of
+// those instants. The keyset cursor is (updated_at, message_id), mirroring
+// MessagesChangedSince, so the page joins the same nextSyncCursor merge.
+func (s *Store) ReactionAggregatesChangedSince(
+	ctx context.Context,
+	chatIDs []string,
+	since time.Time,
+	sinceID string,
+	limit int,
+) (DeltaPage[ReactionAggregateChange], error) {
+
+	if len(chatIDs) == 0 {
+		return DeltaPage[ReactionAggregateChange]{}, nil
+	}
+	if limit <= 0 {
+		limit = DefaultSyncPageLimit
+	}
+	since = since.UTC()
+
+	var rows []ReactionAggregateChange
+	var raw []struct {
+		MessageID string
+		ChatID    string
+		UpdatedAt string
+	}
+	if err := s.db.WithContext(ctx).Raw(`
+SELECT m.chat_id AS chat_id, c.message_id AS message_id, MAX(c.changed_at) AS updated_at
+FROM (
+	SELECT message_id, created_at AS changed_at FROM message_reactions WHERE created_at >= ?
+	UNION ALL
+	SELECT message_id, removed_at AS changed_at FROM reaction_deletions WHERE removed_at >= ?
+) AS c
+JOIN messages AS m ON m.id = c.message_id
+WHERE m.chat_id IN ?
+GROUP BY m.chat_id, c.message_id
+HAVING MAX(c.changed_at) > ? OR (MAX(c.changed_at) = ? AND c.message_id > ?)
+ORDER BY updated_at ASC, c.message_id ASC
+LIMIT ?`, since, since, chatIDs, since, since, sinceID, limit).Scan(&raw).Error; err != nil {
+		return DeltaPage[ReactionAggregateChange]{}, fmt.Errorf("reaction aggregates since: %w", err)
+	}
+	if len(raw) == 0 {
+		return DeltaPage[ReactionAggregateChange]{}, nil
+	}
+
+	// The MAX() expression comes back untyped, so the driver hands it over as
+	// text (sqlite renders it space-separated, unlike the RFC3339 storage
+	// format). Parse it back; the keyset comparisons above already ran on
+	// the stored values, so this is display only.
+	rows = make([]ReactionAggregateChange, 0, len(raw))
+	for _, r := range raw {
+		at, err := parseAggregateInstant(r.UpdatedAt)
+		if err != nil {
+			// A poisoned row must not fail the whole sync forever: the cursor
+			// would never advance past it. Skip it loudly; the aggregate
+			// simply stays stale client-side until the row renders sanely.
+			slog.Warn("reaction aggregates since: skipping unparsable instant",
+				"messageID", r.MessageID, "updatedAt", r.UpdatedAt, "err", err)
+			continue
+		}
+		rows = append(rows, ReactionAggregateChange{
+			MessageID: r.MessageID,
+			ChatID:    r.ChatID,
+			UpdatedAt: at,
+		})
+	}
+	if len(rows) == 0 {
+		return DeltaPage[ReactionAggregateChange]{}, nil
+	}
+
+	last := rows[len(rows)-1]
+	return DeltaPage[ReactionAggregateChange]{
+		Rows:      rows,
+		NextSince: last.UpdatedAt,
+		NextID:    last.MessageID,
+		HasMore:   len(rows) == limit,
+	}, nil
+}
+
+// parseAggregateInstant parses a MAX() instant the sqlite driver returns as
+// text. Storage is RFC3339, but the aggregate renders space-separated, so
+// both layouts (plus the zoneless variant some drivers emit) are accepted.
+func parseAggregateInstant(raw string) (time.Time, error) {
+	if at, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return at, nil
+	}
+	if at, err := time.Parse("2006-01-02 15:04:05.999999999Z07:00", raw); err == nil {
+		return at, nil
+	}
+	return time.Parse("2006-01-02 15:04:05", raw)
+}
+
 // PruneReactionDeletions removes old tombstones. They only need to outlive
 // the slowest catch-up cursor; a month is far beyond the retry budget.
 func (s *Store) PruneReactionDeletions(ctx context.Context, before time.Time) (int64, error) {
@@ -210,6 +318,8 @@ func reactionCursorID(messageID, userID, emoji string) string {
 	return messageID + "|" + userID + "|" + emoji
 }
 
+// Cursors join generated IDs with "|": message, user and emoji IDs never
+// contain a pipe, so SplitN is unambiguous.
 func reactionCursorParts(cursorID string) [3]string {
 	parts := [3]string{"", "", ""}
 	if cursorID == "" {

@@ -7,19 +7,19 @@ import {
 	type Mock,
 	vi,
 } from "vitest";
-import { sendMessage } from "../api.ts";
+import { sendMessage } from "../../api.ts";
 import {
 	clearBackgroundSession,
 	readBackgroundSession,
 	setBackgroundSession,
-} from "../db/backgroundSession.ts";
-import { setActiveAccountKey } from "../db/init.ts";
-import { messagesRepo } from "../db/messagesRepo.ts";
-import { outboxRepo } from "../db/outboxRepo.ts";
-import type { OutboxOpSend } from "../db/schema.ts";
+} from "../../db/backgroundSession.ts";
+import { setActiveAccountKey } from "../../db/init.ts";
+import { messagesRepo } from "../../db/messagesRepo.ts";
+import { outboxRepo } from "../../db/outboxRepo.ts";
+import type { OutboxOpSend } from "../../db/schema.ts";
 import { runBackgroundOutbox } from "./backgroundOutbox.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("../../api.ts", () => ({
 	sendMessage: vi.fn(),
 	editMessage: vi.fn(),
 	deleteMessage: vi.fn(),

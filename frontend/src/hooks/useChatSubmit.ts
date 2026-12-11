@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef } from "react";
 import { createChat } from "../api.ts";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import i18n from "../i18n.ts";
+import { queueChatIntent } from "../sync/outbox/chatIntents.ts";
 import type { Location, PendingFile } from "../types/api.ts";
 import type { EditingMessage, ReplyTarget } from "../types/chat.ts";
 import { emitNotification } from "../utils/notify.ts";
 
 const SEND_FAILED_KEY = "error.send";
+const PENDING_INTENT_TOAST = "chat.pendingIntentQueued";
 
 interface ChatSubmitDeps {
 	token: string | undefined;
@@ -72,6 +74,70 @@ function snapshotComposer(deps: {
 	};
 }
 
+// sendToPendingChat handles the first message to a never-contacted user: it
+// creates the private chat, then sends through the active-chat path. Offline
+// neither the id mint nor the key fetch works, so the intent is queued for
+// the next online tick and the composer keeps the draft.
+async function sendToPendingChat(
+	ctx: ChatSubmitDeps,
+	text: string,
+	clearSent: () => void,
+): Promise<void> {
+	const {
+		token,
+		pendingFiles,
+		pendingLocation,
+		pendingChatWith,
+		pendingChatIsBot,
+		sendMessage,
+		selectChat,
+		closeThread,
+		clearPendingChat,
+	} = ctx;
+	if (token === undefined || pendingChatWith === null) return;
+	if (typeof navigator !== "undefined" && !navigator.onLine) {
+		try {
+			await queueChatIntent({
+				kind: "createPrivate",
+				withUserId: pendingChatWith,
+				withUserIsBot: pendingChatIsBot,
+				createdAt: new Date().toISOString(),
+			});
+		} catch {
+			emitNotification(i18n.t(SEND_FAILED_KEY));
+			return;
+		}
+		emitNotification(i18n.t(PENDING_INTENT_TOAST));
+		return;
+	}
+	try {
+		const { chat } = await createChat(token, {
+			type: "private",
+			withUserId: pendingChatWith,
+			withUserIsBot: pendingChatIsBot,
+		});
+		await chatsRepo.upsert(chat);
+		selectChat(chat.id);
+		closeThread();
+		// Drop the pending state now that the chat exists and is
+		// selected: if the first send fails, the retry must go
+		// through the active-chat path instead of creating yet
+		// another private chat.
+		clearPendingChat();
+		const ok = await sendMessage({
+			chatId: chat.id,
+			text,
+			pendingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
+			location: pendingLocation ?? undefined,
+		});
+		if (ok === false) return;
+	} catch {
+		emitNotification(i18n.t(SEND_FAILED_KEY));
+		return;
+	}
+	clearSent();
+}
+
 /**
  * Dedicated submit handler for the chat page, factored out of useChatPage so
  * that hook stays under the size budget. Collects the message-editing,
@@ -117,17 +183,13 @@ async function sendFromComposer(
 		pendingLocation,
 		editingMessage,
 		pendingChatWith,
-		pendingChatIsBot,
 		activeChatId,
 		activeThreadId,
 		replyToMessage,
 		sendMessage,
 		editMessage,
-		selectChat,
-		closeThread,
 		removePendingFiles,
 		clearEditing,
-		clearPendingChat,
 		clearReply,
 		clearPendingLocation,
 		setInputText,
@@ -201,32 +263,7 @@ async function sendFromComposer(
 		clearEditing();
 		clearSent();
 	} else if (pendingChatWith !== null) {
-		try {
-			const { chat } = await createChat(token, {
-				type: "private",
-				withUserId: pendingChatWith,
-				withUserIsBot: pendingChatIsBot,
-			});
-			await chatsRepo.upsert(chat);
-			selectChat(chat.id);
-			closeThread();
-			// Drop the pending state now that the chat exists and is
-			// selected: if the first send fails, the retry must go
-			// through the active-chat path instead of creating yet
-			// another private chat.
-			clearPendingChat();
-			const ok = await sendMessage({
-				chatId: chat.id,
-				text,
-				pendingFiles: pendingFiles.length > 0 ? pendingFiles : undefined,
-				location: pendingLocation ?? undefined,
-			});
-			if (ok === false) return;
-		} catch {
-			emitNotification(i18n.t(SEND_FAILED_KEY));
-			return;
-		}
-		clearSent();
+		await sendToPendingChat(ctx, text, clearSent);
 	} else if (activeThreadId !== null && activeChatId === null) {
 		return;
 	} else if (activeChatId !== null) {

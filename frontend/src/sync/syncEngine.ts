@@ -3,17 +3,18 @@ import { messagesRepo } from "../db/messagesRepo.ts";
 import { metaRepo } from "../db/metaRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
+import { replayPendingChatIntents } from "./outbox/chatIntents.ts";
 import {
 	applyDelta,
 	maxSyncRounds,
 	pullDelta,
-	resetLocalTombstones,
 } from "./deltaApplier.ts";
+import { resetLocalTombstones, hydrateTombstones } from "./outbox/tombstones.ts";
 import {
 	extractRetryAfterMs,
 	type OutboxResult,
 	processOutbox,
-} from "./outboxProcessor.ts";
+} from "./outbox/outboxProcessor.ts";
 
 export type SyncState = "idle" | "syncing" | "error";
 
@@ -262,6 +263,12 @@ async function processOutboxAndPullUnlocked(): Promise<SyncTickResult> {
 	// Capture the account up front: getDB() resolves the database lazily,
 	// so an in-flight sync must not apply a foreign delta after a switch.
 	const accountKey = getActiveAccountKey();
+	if (accountKey !== null) {
+		// The tombstone cache is per-account and a tab restart wipes it:
+		// hydrate from the pinned account before the outbox guard below
+		// (or the offline early-return) runs.
+		await hydrateTombstones(accountKey);
+	}
 
 	if (typeof navigator !== "undefined" && !navigator.onLine) {
 		// Offline: don't try to push or pull. Re-plan on the next online
@@ -279,6 +286,16 @@ async function processOutboxAndPullUnlocked(): Promise<SyncTickResult> {
 				{ once: true },
 			);
 		}
+		return { completed: true, retryAfterMs: null };
+	}
+
+	// Honest-UX intents (createChat, avatar) replay first: they are not
+	// outbox ops, and the management ops below may target the chats they
+	// create. A transient failure throws and the tick backs off with the
+	// intent still queued; a terminal refusal drops the intent with a toast
+	// and the tick continues.
+	await replayPendingChatIntents(token, accountKey);
+	if (getActiveAccountKey() !== accountKey) {
 		return { completed: true, retryAfterMs: null };
 	}
 
@@ -371,14 +388,23 @@ function currentToken(): string | null {
 	return tokenProvider?.() ?? null;
 }
 
-// Retry all terminally failed outbox operations (except deletes).
+// Retry all terminally failed outbox operations (except deletes and chat
+// management ops, which the runners already dropped instead of failing).
 // Only call this on explicit online transition, not on every sync
 // tick — otherwise terminal errors (validation, bad request) would
 // loop forever. See useChatInteraction.ts → handleBackOnline.
 export async function retryFailedOps(): Promise<void> {
 	const ops = await outboxRepo.list();
 	const failed = ops.filter(
-		(o) => o.status === "failed" && o.kind !== "delete",
+		(o) =>
+			o.status === "failed" &&
+			o.kind !== "delete" &&
+			o.kind !== "chatPin" &&
+			o.kind !== "chatRename" &&
+			o.kind !== "chatMemberAdd" &&
+			o.kind !== "chatMemberRemove" &&
+			o.kind !== "chatDelete" &&
+			o.kind !== "threadCreate",
 	);
 
 	for (const op of failed) {

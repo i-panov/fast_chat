@@ -18,7 +18,7 @@ const (
 	syncMaxPageLimit     = 1000
 
 	// syncRequestsPerMinute bounds the catch-up endpoint per account: every
-	// call runs five queries and sends the whole chat list, so a client that
+	// call fans out to a handful of queries plus the whole chat list, so a client that
 	// loops on since=epoch must not keep the small SQLite pool busy for
 	// everyone else.
 	syncRequestsPerMinute = 60

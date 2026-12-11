@@ -75,3 +75,28 @@ export function isNotFound(err: unknown): boolean {
 	}
 	return false;
 }
+
+// httpStatus reads the `http <status>` prefix the api client puts on every
+// server refusal (see api/client.ts). Null means the error carries no
+// status: a network failure the caller treats as transient.
+export function httpStatus(err: unknown): number | null {
+	if (!(err instanceof Error)) return null;
+	const statusMatch = HTTP_STATUS_RE.exec(err.message.toLowerCase());
+	return statusMatch === null ? null : Number(statusMatch[1]);
+}
+
+// ChatDisposition tells the chat-op runners what a server refusal means.
+// Message paths are untouched: this classifier only serves the chat/thread
+// kinds (chatPin/chatRename/chatMemberAdd/chatMemberRemove/chatDelete and
+// threadCreate). A missing chat (404) drops the op as success — the drain
+// runs before the pull in a tick, so the tombstone has simply not arrived
+// yet (mirror runDelete). A refusal (400/403) is terminal: the op is
+// dropped after reverting the optimistic row, never retried.
+export type ChatDisposition = "success-drop" | "terminal-drop" | "rethrow";
+
+export function classifyChatError(err: unknown): ChatDisposition {
+	const status = httpStatus(err);
+	if (status === 404) return "success-drop";
+	if (status === 400 || status === 403) return "terminal-drop";
+	return "rethrow";
+}

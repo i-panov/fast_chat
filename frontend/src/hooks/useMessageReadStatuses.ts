@@ -4,7 +4,7 @@ import { chatsRepo } from "../db/chatsRepo.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
-import { extractRetryAfterMs } from "../sync/outboxProcessor.ts";
+import { extractRetryAfterMs } from "../sync/outbox/outboxProcessor.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import { useAuth } from "./useAuth.tsx";
 

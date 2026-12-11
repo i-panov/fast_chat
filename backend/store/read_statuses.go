@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -108,6 +110,78 @@ func (s *Store) MarkMessagesDelivered(ctx context.Context, messageIDs []string, 
 	}
 
 	return nil
+}
+
+// ReadStatusChange is one read/delivery receipt changed since the cursor,
+// with the chat it belongs to so the delta stays scoped to the requesting
+// user's chats.
+type ReadStatusChange struct {
+	MessageID string
+	ChatID    string
+	UserID    string
+	Status    string
+	ReadAt    time.Time
+}
+
+// ReadStatusesChangedSince returns a page of read/delivery receipts of the
+// given chats after the cursor. Both marks and re-marks (the upsert bumps
+// read_at) move a row. The keyset cursor is
+// (read_at, message_id|user_id), mirroring MessagesChangedSince, so the page
+// joins the same nextSyncCursor merge.
+func (s *Store) ReadStatusesChangedSince(
+	ctx context.Context,
+	chatIDs []string,
+	since time.Time,
+	sinceID string,
+	limit int,
+) (DeltaPage[ReadStatusChange], error) {
+
+	if len(chatIDs) == 0 {
+		return DeltaPage[ReadStatusChange]{}, nil
+	}
+	if limit <= 0 {
+		limit = DefaultSyncPageLimit
+	}
+	since = since.UTC()
+	parts := readStatusCursorParts(sinceID)
+
+	var rows []ReadStatusChange
+	if err := s.db.WithContext(ctx).Model(&model.MessageReadStatus{}).
+		Select("messages.chat_id AS chat_id, message_read_statuses.message_id AS message_id, "+
+			"message_read_statuses.user_id AS user_id, message_read_statuses.status AS status, "+
+			"message_read_statuses.read_at AS read_at").
+		Joins("JOIN messages ON messages.id = message_read_statuses.message_id").
+		Where("messages.chat_id IN ?", chatIDs).
+		Where("(message_read_statuses.read_at, message_read_statuses.message_id, message_read_statuses.user_id) > (?, ?, ?)",
+			since, parts[0], parts[1]).
+		Order("message_read_statuses.read_at ASC, message_read_statuses.message_id ASC, message_read_statuses.user_id ASC").
+		Limit(limit).
+		Scan(&rows).Error; err != nil {
+		return DeltaPage[ReadStatusChange]{}, fmt.Errorf("read statuses since: %w", err)
+	}
+	if len(rows) == 0 {
+		return DeltaPage[ReadStatusChange]{}, nil
+	}
+
+	last := rows[len(rows)-1]
+	return DeltaPage[ReadStatusChange]{
+		Rows:      rows,
+		NextSince: last.ReadAt,
+		NextID:    last.MessageID + "|" + last.UserID,
+		HasMore:   len(rows) == limit,
+	}, nil
+}
+
+// Cursors join generated IDs with "|": message and user IDs never contain
+// a pipe, so SplitN is unambiguous.
+func readStatusCursorParts(cursorID string) [2]string {
+	parts := [2]string{"", ""}
+	if cursorID == "" {
+		return parts
+	}
+	split := strings.SplitN(cursorID, "|", 2)
+	copy(parts[:], split)
+	return parts
 }
 
 // GetMessageReadStatusesBatch returns read statuses for a user for the given messages.

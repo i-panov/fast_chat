@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"fast_chat/model"
@@ -43,6 +44,29 @@ type SyncDeletedChatDTO struct {
 	DeletedAt time.Time `json:"deletedAt"`
 }
 
+// SyncReactionDTO is the authoritative reaction aggregate of one message in
+// the sync delta. Reactions is the recomputed aggregate (REPLACE, not a
+// patch): a message whose reactions were all removed arrives with an empty
+// list, so no tombstones are needed. Me is resolved for the requesting user.
+// Catch-up horizon: removals older than the tombstone GC window leave no
+// trace, so a client offline longer than that window must refetch instead of
+// relying on the delta to clear them.
+type SyncReactionDTO struct {
+	MessageID string                  `json:"messageId"`
+	ChatID    string                  `json:"chatId"`
+	Reactions []model.ReactionSummary `json:"reactions"`
+	UpdatedAt time.Time               `json:"updatedAt"`
+}
+
+// SyncReadDTO is one read/delivery receipt changed since the cursor.
+type SyncReadDTO struct {
+	MessageID string    `json:"messageId"`
+	ChatID    string    `json:"chatId"`
+	UserID    string    `json:"userId"`
+	Status    string    `json:"status"`
+	ReadAt    time.Time `json:"readAt"`
+}
+
 // SyncResponse is the state of the account as the server sees it.
 //
 // The chat list is complete, not a delta: a chat the user joined, a renamed
@@ -54,6 +78,11 @@ type SyncDeletedChatDTO struct {
 // The messages of the threads travel in their own list: the client keeps them
 // in a separate store, and a single list would put every thread message back
 // into the chat feed.
+//
+// ReactionUpdates and ReadUpdates are the offline catch-up for the live SSE
+// events: the reaction aggregates (authoritative REPLACE state) and the
+// read/delivery receipts changed since the cursor, scoped to the requesting
+// user's chats.
 type SyncResponse struct {
 	ServerNow       time.Time               `json:"serverNow"`
 	Chats           []SyncChatDTO           `json:"chats"`
@@ -61,6 +90,8 @@ type SyncResponse struct {
 	Messages        []model.Message         `json:"messages"`
 	ThreadMessages  []model.Message         `json:"threadMessages"`
 	DeletedMessages []SyncDeletedMessageDTO `json:"deletedMessages"`
+	ReactionUpdates []SyncReactionDTO       `json:"reactionUpdates,omitempty"`
+	ReadUpdates     []SyncReadDTO           `json:"readUpdates,omitempty"`
 	OnlineStatus    map[string]bool         `json:"onlineStatus,omitempty"`
 	// NextSince continues the delta when a list hit the page limit
 	// (RFC3339, empty when the delta is complete); NextSinceID is its id
@@ -71,11 +102,12 @@ type SyncResponse struct {
 }
 
 // Sync returns one page of the account state: the full list of its chats
-// and the messages and tombstones that changed since the given timestamp,
-// bounded by limit per list. NextSince carries the cursor for the next
-// page (empty when no list is full); the client loops on it until it is
-// empty. Page overlap at the cursor is idempotent downstream (upsert by
-// id), so resuming with >= never loses or duplicates rows.
+// and the messages, tombstones, reaction aggregates and read receipts that
+// changed since the given timestamp, bounded by limit per list. NextSince
+// carries the cursor for the next page (empty when no list is full); the
+// client loops on it until it is empty. The cursor is the minimum across
+// lists, so resuming re-delivers only already-seen tails, which upsert
+// idempotently downstream (upsert by id): rows are never lost or duplicated.
 //
 // Storage failures are returned, never an empty page: emptiness means "end
 // of history" to the client, which could then wrongly discard its cache.
@@ -156,11 +188,26 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		return SyncResponse{}, err
 	}
 
+	// Reactions and read states travel only over SSE while online; the two
+	// lists below replay what an offline client missed, paged and merged
+	// exactly like the message lists.
+	reactionUpdates, reactionPage, err := s.buildReactionUpdates(ctx, chatIDs, userID, since, sinceID, limit)
+	if err != nil {
+		return SyncResponse{}, err
+	}
+
+	readUpdates, readPage, err := s.buildReadUpdates(ctx, chatIDs, since, sinceID, limit)
+	if err != nil {
+		return SyncResponse{}, err
+	}
+
 	nextSince, nextSinceID := nextSyncCursor(
 		cursorPage{msgPage.NextSince, msgPage.NextID, msgPage.HasMore},
 		cursorPage{threadPage.NextSince, threadPage.NextID, threadPage.HasMore},
 		cursorPage{deletedPage.NextSince, deletedPage.NextID, deletedPage.HasMore},
 		cursorPage{deletedChatsPage.NextSince, deletedChatsPage.NextID, deletedChatsPage.HasMore},
+		cursorPage{reactionPage.NextSince, reactionPage.NextID, reactionPage.HasMore},
+		cursorPage{readPage.NextSince, readPage.NextID, readPage.HasMore},
 	)
 
 	chatViews, err := s.buildChats(ctx, chats, userID, onlineStatus)
@@ -176,6 +223,8 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		ThreadMessages:  threadMessages,
 		DeletedMessages: deletedMessages,
 		DeletedChats:    deletedChats,
+		ReactionUpdates: reactionUpdates,
+		ReadUpdates:     readUpdates,
 		OnlineStatus:    onlineStatus,
 		NextSince:       nextSince,
 		NextSinceID:     nextSinceID,
@@ -442,6 +491,86 @@ func (s *Service) buildDeletedChats(
 		out = append(out, SyncDeletedChatDTO{
 			ChatID:    t.ChatID,
 			DeletedAt: t.DeletedAt,
+		})
+	}
+
+	return out, page, nil
+}
+
+// buildReactionUpdates returns the per-message reaction aggregates changed
+// since the cursor, scoped to the requesting user's chats. The summaries are
+// recomputed through the same aggregation the live messages use, so Me
+// resolves for the requesting user and a fully-removed aggregate arrives
+// empty (authoritative REPLACE, no tombstones).
+func (s *Service) buildReactionUpdates(
+	ctx context.Context,
+	chatIDs []string,
+	viewerID string,
+	since time.Time,
+	sinceID string,
+	limit int,
+) ([]SyncReactionDTO, store.DeltaPage[store.ReactionAggregateChange], error) {
+
+	page, err := s.store.ReactionAggregatesChangedSince(ctx, chatIDs, since, sinceID, limit)
+	if err != nil {
+		return nil, store.DeltaPage[store.ReactionAggregateChange]{}, fmt.Errorf("reaction updates: %w", err)
+	}
+	if len(page.Rows) == 0 {
+		return []SyncReactionDTO{}, store.DeltaPage[store.ReactionAggregateChange]{}, nil
+	}
+
+	ids := make([]string, len(page.Rows))
+	for i, row := range page.Rows {
+		ids[i] = row.MessageID
+	}
+	aggregates, err := s.store.GetReactionsForMessages(ctx, ids, viewerID)
+	if err != nil {
+		return nil, store.DeltaPage[store.ReactionAggregateChange]{}, fmt.Errorf("reaction updates: %w", err)
+	}
+
+	out := make([]SyncReactionDTO, 0, len(page.Rows))
+	for _, row := range page.Rows {
+		reactions := aggregates[row.MessageID]
+		if reactions == nil {
+			reactions = []model.ReactionSummary{}
+		}
+		out = append(out, SyncReactionDTO{
+			MessageID: row.MessageID,
+			ChatID:    row.ChatID,
+			Reactions: reactions,
+			UpdatedAt: row.UpdatedAt,
+		})
+	}
+
+	return out, page, nil
+}
+
+// buildReadUpdates returns the read/delivery receipts of the requesting
+// user's chats changed since the cursor.
+func (s *Service) buildReadUpdates(
+	ctx context.Context,
+	chatIDs []string,
+	since time.Time,
+	sinceID string,
+	limit int,
+) ([]SyncReadDTO, store.DeltaPage[store.ReadStatusChange], error) {
+
+	page, err := s.store.ReadStatusesChangedSince(ctx, chatIDs, since, sinceID, limit)
+	if err != nil {
+		return nil, store.DeltaPage[store.ReadStatusChange]{}, fmt.Errorf("read updates: %w", err)
+	}
+	if len(page.Rows) == 0 {
+		return []SyncReadDTO{}, store.DeltaPage[store.ReadStatusChange]{}, nil
+	}
+
+	out := make([]SyncReadDTO, 0, len(page.Rows))
+	for _, row := range page.Rows {
+		out = append(out, SyncReadDTO{
+			MessageID: row.MessageID,
+			ChatID:    row.ChatID,
+			UserID:    row.UserID,
+			Status:    row.Status,
+			ReadAt:    row.ReadAt,
 		})
 	}
 

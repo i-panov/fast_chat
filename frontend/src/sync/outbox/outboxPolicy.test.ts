@@ -1,13 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { setActiveAccountKey } from "../db/init.ts";
-import { messagesRepo } from "../db/messagesRepo.ts";
-import { outboxRepo } from "../db/outboxRepo.ts";
-import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
-import type { OutboxOpSend } from "../db/schema.ts";
+import { setActiveAccountKey } from "../../db/init.ts";
+import { messagesRepo } from "../../db/messagesRepo.ts";
+import { outboxRepo } from "../../db/outboxRepo.ts";
+import type { OutboxOpSend } from "../../db/schema.ts";
 import { outbox } from "./outbox.ts";
 import { extractRetryAfterMs, processOutbox } from "./outboxProcessor.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("../../api.ts", () => ({
 	getSync: vi.fn(),
 	sendMessage: vi.fn(),
 	editMessage: vi.fn(),
@@ -21,7 +20,7 @@ vi.mock("../api.ts", () => ({
 }));
 
 import type { Mock } from "vitest";
-import { sendMessage } from "../api.ts";
+import { sendMessage } from "../../api.ts";
 
 const sendMessageMock = sendMessage as Mock;
 
@@ -108,29 +107,11 @@ describe("outbox policy pins (3C.2)", () => {
 	});
 });
 
-// Direct unit tests for the Outbox public API (cancel/resetFailed): the
-// cancel-during-backoff pin above covers the tick, these cover the methods.
-describe("Outbox.cancel/resetFailed", () => {
-	it("cancel removes a send op with staged blobs and reports true", async () => {
-		await pendingBlobsRepo.put({
-			id: "blob-1",
-			blob: new Blob(["x"]),
-			name: "a.txt",
-			mimeType: "text/plain",
-			size: 1,
-		});
-		await outboxRepo.enqueue(sendOp({ pendingFileClientIds: ["blob-1"] }));
-
-		await expect(outbox.cancel("chat-1", "m1")).resolves.toBe(true);
-
-		expect(await outboxRepo.list()).toHaveLength(0);
-		expect(await pendingBlobsRepo.get("blob-1")).toBeUndefined();
-	});
-
-	it("cancel reports false when nothing is queued", async () => {
-		await expect(outbox.cancel("chat-1", "nope")).resolves.toBe(false);
-	});
-
+// Direct unit tests for the Outbox public API (resetFailed): cancels go
+// through the atomic writer (writeOptimisticDelete drops every queued send
+// and edit of the message in the same commit), so Outbox.cancel no longer
+// exists — see useMessageSender.cancelQueuedOps.
+describe("Outbox.resetFailed", () => {
 	it("resetFailed clears a terminal failure for retry and reports true", async () => {
 		await outboxRepo.enqueue({ ...sendOp(), status: "failed", attempts: 3 });
 

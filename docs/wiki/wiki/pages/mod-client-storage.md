@@ -5,7 +5,7 @@ summary: Локальное хранилище клиента — база на 
 tags: [module, indexeddb, cache, service-worker, outbox]
 sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-11
 ---
 
 # Client storage (IndexedDB)
@@ -38,11 +38,18 @@ Sync и Periodic Sync. Токен зеркалится в IndexedDB (`background
 репозитории освобождают URL при замене или удалении.[^4] При закрытии локального
 замка расшифрованный кэш вложений и текстовый кэш очищаются.[^5]
 
-## Known debt
+## Resolved debts (2026-12-11)
 
-- Реакции и readBy пока не входят в клиентский delta-sync.[^6]
-- Нет единой IDB-транзакции «строка + blobs + enqueue»: строка, вложения и
-  постановка в очередь пишутся раздельно.[^7]
+- Реакции и readBy входят в клиентскую дельту: `GET /api/sync` отдаёт
+  `reactionUpdates` (пересчитанные агрегаты, REPLACE по messageId) и
+  `readUpdates` (upsert читателей в `readBy`), с тем же keyset-курсором
+  `(updated_at, id)` и LWW-гардом против queued-операций outbox. Пропущенное
+  офлайн больше не требует живого SSE — догон идёт через дельту.
+- Запись «строка + blobs + enqueue» атомарна: `writeOptimisticMessage` /
+  `writeOptimisticDelete` коммитят оптимистичную строку, staged-блобы и
+  операцию outbox в одной `readwrite`-транзакции; крах между шагами больше
+  не оставляет сирот (плюс одноразовая чистка `pendingBlobs` без ссылающихся
+  строк при старте за флагом `optimisticOrphanSweep.v1`).
 
 ## Appearances in Sources
 

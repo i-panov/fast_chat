@@ -4,6 +4,7 @@ import type * as React from "react";
 import { useTranslation } from "react-i18next";
 import { callAvailability } from "../../calls/callAvailability.ts";
 import { groupCallAvailability } from "../../calls/groupCallAvailability.ts";
+import { useNetworkStatus } from "../../hooks/useNetworkStatus.ts";
 import type { MemberInfo } from "../../types/api.ts";
 import type { ChatPageState } from "../../types/chat.ts";
 import { chatTitle } from "../../utils/chat.ts";
@@ -32,6 +33,7 @@ function HeaderCallButton({
 	onRequestGroupJoin: () => void;
 }) {
 	const { t } = useTranslation();
+	const isOnline = useNetworkStatus();
 	if (isBotChat) return null;
 
 	if (!isGroup) {
@@ -39,7 +41,8 @@ function HeaderCallButton({
 			<CallButton
 				peer={peer}
 				localUserId={userId}
-				disabled={directBusy}
+				disabled={directBusy || !isOnline}
+				label={isOnline ? undefined : t("call.offlineUnavailable")}
 				onCall={() => {
 					if (s.activeChatId !== null) {
 						onRequestDirectCall(s.activeChatId);
@@ -53,14 +56,23 @@ function HeaderCallButton({
 		s.activeChat,
 		s.config?.livekitEnabled === true,
 	);
-	const disabled = !supported || !available || s.groupCall === undefined;
-	const label = supported
-		? available
-			? t("call.join")
-			: reason === "bot"
+	const disabled =
+		!supported || !available || s.groupCall === undefined || !isOnline;
+	// A nested ternary hides which of the four states wins; the order is
+	// deliberate — offline beats everything, then support, then availability.
+	let label: string;
+	if (!isOnline) {
+		label = t("call.offlineUnavailable");
+	} else if (!supported) {
+		label = t("call.error.e2eeUnsupported");
+	} else if (available) {
+		label = t("call.join");
+	} else {
+		label =
+			reason === "bot"
 				? t("call.error.botMember")
-				: t("call.error.livekitDown")
-		: t("call.error.e2eeUnsupported");
+				: t("call.error.livekitDown");
+	}
 
 	return (
 		<ActionIcon

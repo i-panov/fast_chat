@@ -26,7 +26,7 @@ import (
 
 // LatestVersion is the newest migration version. Bump it when adding a new
 // 00009_*.go file.
-const LatestVersion = 8
+const LatestVersion = 9
 
 // Apply runs every pending migration against a database opened the same way
 // InitDB opens it. It is a no-op on a database that already carries the

@@ -10,7 +10,7 @@ import {
 	releaseLocalFileUrls,
 } from "./localFileUrls.ts";
 import { notify } from "./notify.ts";
-import type { StoredThreadMessage } from "./schema.ts";
+import type { OptimisticTx, StoredThreadMessage } from "./schema.ts";
 
 export type StoredThreadStatus = MessageStatus | "deleted";
 
@@ -41,6 +41,36 @@ function stamp(
 		threadId,
 		status,
 		_updatedAt: new Date().toISOString(),
+	};
+}
+
+// buildUpsertedRow is the row merge shared by upsert and upsertInTx (same
+// WHY as messagesRepo.buildUpsertedRow): the local queued/failed status and
+// already-read receipts survive replays, the first createdAt wins.
+function buildUpsertedRow(
+	existing: StoredThreadMessage | undefined,
+	message: Message,
+	threadId: string,
+	status?: StoredThreadStatus,
+): StoredThreadMessage {
+	const createdAt = existing?.createdAt ?? message.createdAt;
+	const resolvedStatus =
+		status ??
+		(existing !== undefined &&
+		(existing.status === "queued" || existing.status === "failed")
+			? existing.status
+			: "sent");
+	const deliveryStatus =
+		existing?.deliveryStatus === "read"
+			? "read"
+			: (message.deliveryStatus ?? existing?.deliveryStatus);
+	const readBy = unionReadBy(existing?.readBy, message.readBy);
+
+	return {
+		...stamp(message, resolvedStatus, threadId),
+		createdAt,
+		deliveryStatus,
+		readBy,
 	};
 }
 
@@ -95,31 +125,29 @@ export const threadMessagesRepo = {
 	): Promise<void> {
 		const db = await getDB();
 		const existing = await db.get("threadMessages", message.id);
-		const createdAt = existing?.createdAt ?? message.createdAt;
-		const resolvedStatus =
-			status ??
-			(existing !== undefined &&
-			(existing.status === "queued" || existing.status === "failed")
-				? existing.status
-				: "sent");
-		// Preserve delivery/read receipts like messagesRepo: a delta or SSE
-		// replay must not reset an already-"read" message or drop readers.
-		const deliveryStatus =
-			existing?.deliveryStatus === "read"
-				? "read"
-				: (message.deliveryStatus ?? existing?.deliveryStatus);
-		const readBy = unionReadBy(existing?.readBy, message.readBy);
-
-		await db.put("threadMessages", {
-			...stamp(message, resolvedStatus, threadId),
-			createdAt,
-			deliveryStatus,
-			readBy,
-		});
+		await db.put(
+			"threadMessages",
+			buildUpsertedRow(existing, message, threadId, status),
+		);
 		// Revoke after the commit, like messagesRepo: a failed write must not
 		// leave the stored row pointing at a dead preview URL.
 		dropReplacedLocalFileUrls(existing?.files, message.files);
 		notify();
+	},
+
+	// upsertInTx writes the row inside the caller's OptimisticTx (same
+	// contract as messagesRepo.upsertInTx): no notify() and no URL revocation
+	// here, the writer does both after tx.done. Returns the previous row.
+	async upsertInTx(
+		tx: OptimisticTx,
+		message: Message,
+		threadId: string,
+		status?: StoredThreadStatus,
+	): Promise<StoredThreadMessage | undefined> {
+		const store = tx.objectStore("threadMessages");
+		const existing = await store.get(message.id);
+		await store.put(buildUpsertedRow(existing, message, threadId, status));
+		return existing;
 	},
 
 	async updateReactions(
@@ -200,6 +228,42 @@ export const threadMessagesRepo = {
 			releaseLocalFileUrls(existing.files);
 			notify();
 		}
+	},
+
+	// applyDeleteInTx / removeInTx are the OptimisticTx variants of applyDelete
+	// and remove (same guards, no notify/URL work): the writer runs the
+	// post-commit effects after tx.done. They return the previous attachments
+	// so the writer can release them only once the commit is durable.
+	async applyDeleteInTx(
+		tx: OptimisticTx,
+		threadId: string,
+		messageId: string,
+	): Promise<{ files: StoredThreadMessage["files"] }> {
+		const store = tx.objectStore("threadMessages");
+		const existing = await store.get(messageId);
+		if (existing === undefined || existing.threadId !== threadId) {
+			return { files: undefined };
+		}
+		await store.put({
+			...existing,
+			status: "deleted",
+			files: undefined,
+		});
+		return { files: existing.files };
+	},
+
+	async removeInTx(
+		tx: OptimisticTx,
+		threadId: string,
+		messageId: string,
+	): Promise<{ files: StoredThreadMessage["files"] }> {
+		const store = tx.objectStore("threadMessages");
+		const existing = await store.get(messageId);
+		if (existing === undefined || existing.threadId !== threadId) {
+			return { files: undefined };
+		}
+		await store.delete(messageId);
+		return { files: existing.files };
 	},
 
 	async markStatus(

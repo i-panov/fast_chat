@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { chatsRepo } from "../db/chatsRepo.ts";
-import { getDB, setActiveAccountKey } from "../db/init.ts";
-import { messagesRepo } from "../db/messagesRepo.ts";
-import { outboxRepo } from "../db/outboxRepo.ts";
-import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
-import type { OutboxOpSend } from "../db/schema.ts";
-import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
-import { markLocalTombstone, resetLocalTombstones } from "./deltaApplier.ts";
+import { chatsRepo } from "../../db/chatsRepo.ts";
+import { getDB, setActiveAccountKey } from "../../db/init.ts";
+import { messagesRepo } from "../../db/messagesRepo.ts";
+import { outboxRepo } from "../../db/outboxRepo.ts";
+import { pendingBlobsRepo } from "../../db/pendingBlobsRepo.ts";
+import type { OutboxOpSend } from "../../db/schema.ts";
+import { threadMessagesRepo } from "../../db/threadMessagesRepo.ts";
+import { markLocalTombstone, resetLocalTombstones } from "./tombstones.ts";
 import { extractRetryAfterMs, processOutbox } from "./outboxProcessor.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("../../api.ts", () => ({
 	getSync: vi.fn(),
 	sendMessage: vi.fn(),
 	editMessage: vi.fn(),
@@ -31,7 +31,7 @@ import {
 	pinMessage,
 	sendMessage,
 	uploadFile,
-} from "../api.ts";
+} from "../../api.ts";
 
 const sendMessageMock = sendMessage as Mock;
 const editMessageMock = editMessage as Mock;
@@ -122,7 +122,7 @@ describe("processOutbox", () => {
 			"queued",
 		);
 		await outboxRepo.enqueue(sendOp({ msgId: "m-tomb", opId: "op-tomb" }));
-		markLocalTombstone("m-tomb");
+		await markLocalTombstone("m-tomb");
 
 		await processOutbox("tok");
 

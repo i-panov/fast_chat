@@ -304,6 +304,28 @@ interface SyncDeletedChat {
 	deletedAt: string;
 }
 
+// ReactionUpdate is one recomputed server aggregate: the authoritative
+// REPLACE for the reactions of a message, not a tombstone or a diff.
+export interface ReactionUpdate {
+	messageId: string;
+	chatId: string;
+	reactions: ReactionSummary[];
+	// updatedAt is the aggregate instant (max of add/remove); informational
+	// for the client, whose merge is an authoritative replace.
+	updatedAt?: string;
+}
+
+// ReadUpdate is one read receipt: userId read messageId at readAt. The
+// client merges it as an idempotent append into the readBy list; receipts
+// are monotonic, so there is nothing to remove.
+export interface ReadUpdate {
+	messageId: string;
+	chatId: string;
+	userId: string;
+	status: string;
+	readAt: string;
+}
+
 // CallState is the state of a call: it rings, it is answered, or it is over.
 type CallState = "ringing" | "active" | "ended";
 
@@ -363,6 +385,12 @@ export interface SyncResponse {
 	// delivered apart from the chat messages: they live in their own store.
 	threadMessages?: Message[];
 	deletedMessages: SyncDeletedMessage[];
+	// reactionUpdates carry the recomputed server aggregates changed since
+	// `since`; each entry REPLACES the local reactions of its message.
+	reactionUpdates?: ReactionUpdate[];
+	// readUpdates carry the read receipts changed since `since`; each entry
+	// appends its userId to the readBy list of its message.
+	readUpdates?: ReadUpdate[];
 	onlineStatus?: Record<string, boolean>;
 	// nextSince continues the delta when a list hit the server page limit
 	// (absent when the delta is complete); nextSinceId is its id

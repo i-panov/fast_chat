@@ -471,4 +471,59 @@ describe("useMessageSender", () => {
 		// No orphan blobs left behind.
 		expect(await db.getAll("pendingBlobs")).toHaveLength(blobsBefore.length);
 	});
+
+	it("leaves nothing behind when the atomic send commit fails", async () => {
+		// Fault injection at the outbox store: the row and the staged blob
+		// are already put when the op write throws, so the transaction must
+		// abort and the error must reach the caller (toast path), never a
+		// half-send.
+		const enqueueSpy = vi
+			.spyOn(outboxRepo, "enqueueInTx")
+			.mockRejectedValueOnce(new Error("commit failed"));
+		try {
+			const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+			await expect(
+				result.current.sendMessage({ chatId: "c1", text: "lost?" }),
+			).rejects.toThrow("commit failed");
+
+			expect(await messagesRepo.getByChat("c1")).toEqual([]);
+			expect(await outboxRepo.list()).toEqual([]);
+			const db = await getDB();
+			expect(await db.getAll("pendingBlobs")).toEqual([]);
+		} finally {
+			enqueueSpy.mockRestore();
+		}
+	});
+
+	it("leaves the delivered row untouched when the atomic edit commit fails", async () => {
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({ chatId: "c1", text: "v1" });
+		const [first] = await messagesRepo.getByChat("c1");
+		// The send reached the server: only the row stays, the op is gone.
+		for (const op of await outboxRepo.list()) {
+			await outboxRepo.remove(op.opId);
+		}
+
+		const upsertSpy = vi
+			.spyOn(messagesRepo, "upsertInTx")
+			.mockRejectedValueOnce(new Error("commit failed"));
+		try {
+			await expect(
+				result.current.editMessage({
+					chatId: "c1",
+					messageId: first.id,
+					text: "v2",
+				}),
+			).rejects.toThrow("commit failed");
+
+			const stored = await messagesRepo.getById("c1", first.id);
+			expect(stored?.text).toBe(first.text);
+			expect(stored?.editedAt).toBeUndefined();
+			expect(await outboxRepo.list()).toEqual([]);
+		} finally {
+			upsertSpy.mockRestore();
+		}
+	});
 });

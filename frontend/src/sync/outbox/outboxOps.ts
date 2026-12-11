@@ -11,20 +11,21 @@ import {
 	sendMessage,
 	unpinMessage,
 	uploadFile,
-} from "../api.ts";
-import { chatsRepo } from "../db/chatsRepo.ts";
-import { getActiveAccountKey } from "../db/init.ts";
-import { messagesRepo } from "../db/messagesRepo.ts";
-import { outboxRepo } from "../db/outboxRepo.ts";
-import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
+} from "../../api.ts";
+import { chatsRepo } from "../../db/chatsRepo.ts";
+import { getActiveAccountKey } from "../../db/init.ts";
+import { messagesRepo } from "../../db/messagesRepo.ts";
+import { outboxRepo } from "../../db/outboxRepo.ts";
+import { pendingBlobsRepo } from "../../db/pendingBlobsRepo.ts";
 import type {
 	OutboxOp,
 	OutboxOpEdit,
 	OutboxOpPin,
 	OutboxOpSend,
-} from "../db/schema.ts";
-import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
-import { isLocallyTombstoned } from "./deltaApplier.ts";
+} from "../../db/schema.ts";
+import { threadMessagesRepo } from "../../db/threadMessagesRepo.ts";
+import { isLocallyTombstoned } from "./tombstones.ts";
+import { failChatOp, runChatOp } from "./outboxChatOps.ts";
 import { isNotFound } from "./outboxPolicy.ts";
 
 // A crash between the local row write and outboxRepo.enqueue leaves a bubble
@@ -92,6 +93,14 @@ export async function runOp(
 		case "read":
 			await markMessagesRead(token, op.chatId, op.messageIds);
 			await outboxRepo.remove(op.opId);
+			return;
+		case "chatPin":
+		case "chatRename":
+		case "chatMemberAdd":
+		case "chatMemberRemove":
+		case "chatDelete":
+		case "threadCreate":
+			await runChatOp(op, token, accountKey);
 			return;
 	}
 }
@@ -304,6 +313,19 @@ async function revertPin(op: OutboxOpPin): Promise<void> {
 }
 
 export async function failOp(op: OutboxOp, _err: unknown): Promise<void> {
+	// Chat/thread ops own their terminal handling (revert + drop): the
+	// message paths below must not see them.
+	if (
+		op.kind === "chatPin" ||
+		op.kind === "chatRename" ||
+		op.kind === "chatMemberAdd" ||
+		op.kind === "chatMemberRemove" ||
+		op.kind === "chatDelete" ||
+		op.kind === "threadCreate"
+	) {
+		await failChatOp(op);
+		return;
+	}
 	if (op.kind === "pin") {
 		await revertPin(op);
 	}

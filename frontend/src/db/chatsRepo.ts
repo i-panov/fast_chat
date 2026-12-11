@@ -114,6 +114,62 @@ export const chatsRepo = {
 		notify();
 	},
 
+	// setName/setMembers/setAvatarUrl are the rename/member/avatar twins of
+	// setPinnedAt: one transaction touches a single field so a concurrent
+	// sync refreshing the preview cannot be reverted by an optimistic edit.
+	// The runner uses them both for the optimistic write and for the revert
+	// when the server terminally rejects the queued op.
+	async setName(id: string, name: string): Promise<void> {
+		const db = await getDB();
+		const tx = db.transaction("chats", "readwrite");
+		const existing = await tx.store.get(id);
+		if (existing === undefined) {
+			await tx.done;
+			return;
+		}
+		await tx.store.put({
+			...existing,
+			name,
+			_updatedAt: new Date().toISOString(),
+		});
+		await tx.done;
+		notify();
+	},
+
+	async setMembers(id: string, members: StoredChat["members"]): Promise<void> {
+		const db = await getDB();
+		const tx = db.transaction("chats", "readwrite");
+		const existing = await tx.store.get(id);
+		if (existing === undefined) {
+			await tx.done;
+			return;
+		}
+		await tx.store.put({
+			...existing,
+			members,
+			_updatedAt: new Date().toISOString(),
+		});
+		await tx.done;
+		notify();
+	},
+
+	async setAvatarUrl(id: string, avatarUrl: string | undefined): Promise<void> {
+		const db = await getDB();
+		const tx = db.transaction("chats", "readwrite");
+		const existing = await tx.store.get(id);
+		if (existing === undefined) {
+			await tx.done;
+			return;
+		}
+		await tx.store.put({
+			...existing,
+			avatarUrl,
+			_updatedAt: new Date().toISOString(),
+		});
+		await tx.done;
+		notify();
+	},
+
 	async remove(id: string): Promise<void> {
 		await this.removeMany([id]);
 	},

@@ -3,16 +3,22 @@ import { useCallback } from "react";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { getActiveAccountKey } from "../db/init.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
-import type { StoredMessage, StoredThreadMessage } from "../db/schema.ts";
+import {
+	writeOptimisticDelete,
+	writeOptimisticMessage,
+} from "../db/optimisticWrites.ts";
+import type {
+	PendingBlob,
+	StoredMessage,
+	StoredThreadMessage,
+} from "../db/schema.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
-import { threadsRepo } from "../db/threadsRepo.ts";
 import {
 	buildFileMaps,
-	dropPreparedBlobs,
 	type EncryptResult,
 	encryptForChat,
 	type PreparedFile,
-	prepareFiles,
+	prepareFilePayloads,
 } from "../e2ee/chat-encrypt.ts";
 import type { FileMeta } from "../e2ee/crypto.ts";
 import type { FileKey } from "../e2ee/file-crypto.ts";
@@ -23,7 +29,7 @@ import {
 } from "../e2ee/fileCache.ts";
 import { getMyKeyPair } from "../e2ee/keys.ts";
 import { recoverKeptFileKeys } from "../e2ee/message.ts";
-import { outbox } from "../sync/outbox.ts";
+import { outbox } from "../sync/outbox/outbox.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type {
 	FileInfo,
@@ -136,10 +142,10 @@ async function seedDecryptedPreviews(
 
 interface SenderDeps {
 	user: { id: string; nick: string } | null;
-	prepareFiles: (
+	prepareFilePayloads: (
 		pending: PendingFile[],
 		token: string | undefined,
-	) => Promise<PreparedFile[]>;
+	) => Promise<{ prepared: PreparedFile[]; blobs: PendingBlob[] }>;
 	encryptForChat: (
 		token: string | undefined,
 		chatId: string,
@@ -153,37 +159,6 @@ interface SenderDeps {
 		},
 	) => Promise<EncryptResult | null>;
 	token: string | undefined;
-}
-
-// encryptContentOrCleanup encrypts via deps and, when encryption throws,
-// drops the staged blobs before rethrowing so failures leave no orphans.
-async function encryptContentOrCleanup(request: {
-	deps: SenderDeps;
-	prepared: PreparedFile[];
-	token: string | undefined;
-	chatId: string;
-	content: { text: string; location?: Location };
-	fileKeys: Record<string, FileKey>;
-	fileMeta?: Record<string, FileMeta>;
-	binding?: {
-		messageId: string;
-		fromId: string;
-		threadId?: string;
-	};
-}): Promise<EncryptResult | null> {
-	try {
-		return await request.deps.encryptForChat(
-			request.token,
-			request.chatId,
-			request.content,
-			request.fileKeys,
-			request.fileMeta,
-			request.binding,
-		);
-	} catch (err) {
-		await dropPreparedBlobs(request.prepared);
-		throw err;
-	}
 }
 
 async function doSendMessage(
@@ -218,7 +193,10 @@ async function doSendMessage(
 			...file,
 			encrypted: false,
 		}));
-		const prepared = await deps.prepareFiles(forcedFiles, token);
+		const { prepared, blobs } = await deps.prepareFilePayloads(
+			forcedFiles,
+			token,
+		);
 		const fileInfos = forcedFiles.map(buildStoredFile);
 		const { fileHashes, uploadClientIds } = buildFileMaps(prepared);
 		const botMsgId = genId();
@@ -234,26 +212,30 @@ async function doSendMessage(
 			files: fileInfos.length > 0 ? fileInfos : undefined,
 			location,
 		};
-		if (inThreadId === undefined) {
-			await messagesRepo.upsert(stored, "queued");
-		} else {
-			await threadMessagesRepo.upsert(stored, inThreadId, "queued");
-			await threadsRepo.bumpMessageCount(inThreadId, 1);
-		}
-		await outbox.enqueue({
-			kind: "send",
-			opId: genId(),
-			chatId,
-			msgId: botMsgId,
-			text,
-			encrypted: false,
-			replyToId,
-			pendingFileClientIds: uploadClientIds,
-			fileHashes,
-			location,
-			createdAt: botNow,
-			attempts: 0,
-			threadId: inThreadId,
+		// One commit for the row, the staged blobs and the op: a crash in
+		// between can no longer strand blobs without a message or a queued
+		// row without an operation. Errors propagate to the caller's toast.
+		await writeOptimisticMessage({
+			message: stored,
+			storageThreadId: inThreadId,
+			status: "queued",
+			blobs,
+			op: {
+				kind: "send",
+				opId: genId(),
+				chatId,
+				msgId: botMsgId,
+				text,
+				encrypted: false,
+				replyToId,
+				pendingFileClientIds: uploadClientIds,
+				fileHashes,
+				location,
+				createdAt: botNow,
+				attempts: 0,
+				threadId: inThreadId,
+			},
+			bumpThreadCount: inThreadId !== undefined,
 		});
 		scheduleSync();
 		return true;
@@ -264,8 +246,12 @@ async function doSendMessage(
 
 	// Prepare files: skip upload for files already on server (by hash).
 	// Keys are indexed by plaintext hash (not file ID) because the server
-	// assigns different IDs to the same content on each side.
-	const prepared = await deps.prepareFiles(pendingFiles ?? [], token);
+	// assigns different IDs to the same content on each side. The blobs stay
+	// in memory: the atomic writer persists them together with the row and op.
+	const { prepared, blobs } = await deps.prepareFilePayloads(
+		pendingFiles ?? [],
+		token,
+	);
 	const fileInfos: FileInfo[] = (pendingFiles ?? []).map((file, index) => ({
 		...buildStoredFile(file),
 		hash: prepared[index]?.plaintextHash,
@@ -273,26 +259,22 @@ async function doSendMessage(
 	const { fileKeys, fileMeta, fileHashes, uploadClientIds } =
 		buildFileMaps(prepared);
 
-	await seedDecryptedPreviews(pendingFiles ?? [], prepared, fileKeys);
-
-	const encrypted = await encryptContentOrCleanup({
-		deps,
-		prepared,
+	// Encryption throws on failure and returns null when it did not run
+	// (e.g. missing keys): nothing was staged yet, so both cases simply
+	// propagate or bail out without leaving orphans.
+	const encrypted = await deps.encryptForChat(
 		token,
 		chatId,
-		content: { text, location },
+		{ text, location },
 		fileKeys,
 		fileMeta,
-		binding: {
+		{
 			messageId: msgId,
 			fromId: user.id,
 			threadId: inThreadId,
 		},
-	});
+	);
 	if (encrypted === null) {
-		// Encryption did not run (e.g. missing keys): drop the staged blobs
-		// so they do not linger as orphans in IDB.
-		await dropPreparedBlobs(prepared);
 		return false;
 	}
 
@@ -321,28 +303,33 @@ async function doSendMessage(
 		location: undefined, // location is now inside encrypted content
 	};
 
-	if (inThreadId === undefined) {
-		await messagesRepo.upsert(stored, "queued");
-	} else {
-		await threadMessagesRepo.upsert(stored, inThreadId, "queued");
-		await threadsRepo.bumpMessageCount(inThreadId, 1);
-	}
-
-	await outbox.enqueue({
-		kind: "send",
-		opId: genId(),
-		chatId,
-		msgId,
-		text: encrypted.ciphertext,
-		encrypted: true,
-		encryptedPayload: payload,
-		replyToId,
-		pendingFileClientIds: uploadClientIds,
-		fileHashes,
-		createdAt: now,
-		attempts: 0,
-		threadId: inThreadId,
+	await writeOptimisticMessage({
+		message: stored,
+		storageThreadId: inThreadId,
+		status: "queued",
+		blobs,
+		op: {
+			kind: "send",
+			opId: genId(),
+			chatId,
+			msgId,
+			text: encrypted.ciphertext,
+			encrypted: true,
+			encryptedPayload: payload,
+			replyToId,
+			pendingFileClientIds: uploadClientIds,
+			fileHashes,
+			createdAt: now,
+			attempts: 0,
+			threadId: inThreadId,
+		},
+		bumpThreadCount: inThreadId !== undefined,
 	});
+
+	// Seed only after the row committed: a failed encrypt or a rolled-back
+	// write must not leave plaintext in the decrypt cache for a message
+	// that was never sent.
+	await seedDecryptedPreviews(pendingFiles ?? [], prepared, fileKeys);
 
 	scheduleSync();
 	return true;
@@ -402,17 +389,19 @@ async function doEditMessage(
 		chat?.isBotChat === true && chat.botEncryptionMode === "server"
 			? (pendingFiles ?? []).map((file) => ({ ...file, encrypted: false }))
 			: (pendingFiles ?? []);
-	const blobIds = await deps.prepareFiles(filesForEdit, token);
+	const blobPayloads = await deps.prepareFilePayloads(filesForEdit, token);
+	const prepared = blobPayloads.prepared;
+	const stagedBlobs = blobPayloads.blobs;
 	const newFileInfos: FileInfo[] = filesForEdit.map((file, index) => ({
 		...buildStoredFile(file),
-		hash: blobIds[index]?.plaintextHash,
+		hash: prepared[index]?.plaintextHash,
 	}));
 	const {
 		fileKeys: newKeys,
 		fileMeta: newMeta,
 		fileHashes,
 		uploadClientIds,
-	} = buildFileMaps(blobIds);
+	} = buildFileMaps(prepared);
 
 	// Kept files must stay decryptable after the edit: recover the previous
 	// content's fileKeys/fileMeta (keyed by plaintext hash) and merge them
@@ -448,7 +437,7 @@ async function doEditMessage(
 		chat.botEncryptionMode !== "server" &&
 		chat.botEncryptionMode !== "e2ee"
 	) {
-		await dropPreparedBlobs(blobIds);
+		// Nothing was staged yet (payloads live in memory), so just bail out.
 		return false;
 	}
 	const nextStatus = statusForEdit(
@@ -468,48 +457,47 @@ async function doEditMessage(
 			location: nextLocation,
 			editedAt: now,
 		};
-		if (storageThreadId === undefined) {
-			await messagesRepo.upsert(updated, nextStatus);
-		} else {
-			await threadMessagesRepo.upsert(updated, storageThreadId, nextStatus);
-		}
-		await outbox.enqueue({
-			kind: "edit",
-			opId: genId(),
-			chatId,
-			messageId,
-			text,
-			encrypted: false,
-			pendingFileClientIds: uploadClientIds,
-			fileHashes,
-			keptFileIds,
-			filesToRemove: filesToRemove ?? [],
-			clearLocation: clearLocation === true,
-			clientEditedAt: now,
-			createdAt: now,
-			attempts: 0,
-			threadId: storageThreadId,
+		await writeOptimisticMessage({
+			message: updated,
+			storageThreadId,
+			status: nextStatus,
+			blobs: stagedBlobs,
+			op: {
+				kind: "edit",
+				opId: genId(),
+				chatId,
+				messageId,
+				text,
+				encrypted: false,
+				pendingFileClientIds: uploadClientIds,
+				fileHashes,
+				keptFileIds,
+				filesToRemove: filesToRemove ?? [],
+				clearLocation: clearLocation === true,
+				clientEditedAt: now,
+				createdAt: now,
+				attempts: 0,
+				threadId: storageThreadId,
+			},
 		});
 		scheduleSync();
 		return true;
 	}
 
-	const encrypted = await encryptContentOrCleanup({
-		deps,
-		prepared: blobIds,
+	const encrypted = await deps.encryptForChat(
 		token,
 		chatId,
-		content: { text, location: nextLocation },
+		{ text, location: nextLocation },
 		fileKeys,
 		fileMeta,
-		binding: {
+		{
 			messageId,
 			fromId: current.fromId,
 			threadId: storageThreadId,
 		},
-	});
+	);
 	if (encrypted === null) {
-		await dropPreparedBlobs(blobIds);
+		// Encryption did not run: the payload blobs were never persisted.
 		return false;
 	}
 
@@ -533,33 +521,48 @@ async function doEditMessage(
 		editedAt: now,
 	};
 
-	if (storageThreadId === undefined) {
-		await messagesRepo.upsert(updated, nextStatus);
-	} else {
-		await threadMessagesRepo.upsert(updated, storageThreadId, nextStatus);
-	}
-
-	await outbox.enqueue({
-		kind: "edit",
-		opId: genId(),
-		chatId,
-		messageId,
-		text: encrypted.ciphertext,
-		encrypted: true,
-		encryptedPayload: payload,
-		pendingFileClientIds: uploadClientIds,
-		fileHashes,
-		keptFileIds,
-		filesToRemove: filesToRemove ?? [],
-		clearLocation: clearLocation === true,
-		clientEditedAt: now,
-		createdAt: now,
-		attempts: 0,
-		threadId: storageThreadId,
+	await writeOptimisticMessage({
+		message: updated,
+		storageThreadId,
+		status: nextStatus,
+		blobs: stagedBlobs,
+		op: {
+			kind: "edit",
+			opId: genId(),
+			chatId,
+			messageId,
+			text: encrypted.ciphertext,
+			encrypted: true,
+			encryptedPayload: payload,
+			pendingFileClientIds: uploadClientIds,
+			fileHashes,
+			keptFileIds,
+			filesToRemove: filesToRemove ?? [],
+			clearLocation: clearLocation === true,
+			clientEditedAt: now,
+			createdAt: now,
+			attempts: 0,
+			threadId: storageThreadId,
+		},
 	});
 
 	scheduleSync();
 	return true;
+}
+
+// cancelQueuedOps gathers every queued send/edit op for a message plus the
+// union of their staged blobs: deleting or cancelling must drop both, or the
+// survivor replays against a row that no longer exists (doomed 404 at best).
+function cancelQueuedOps(
+	sendOp: { opId: string; pendingFileClientIds?: string[] } | undefined,
+	editOp: { opId: string; pendingFileClientIds?: string[] } | undefined,
+): { cancelOpIds: string[]; cancelBlobIds: string[] } {
+	const ops = [sendOp, editOp].filter((o) => o !== undefined);
+	const blobIds = new Set<string>();
+	for (const op of ops) {
+		for (const id of op.pendingFileClientIds ?? []) blobIds.add(id);
+	}
+	return { cancelOpIds: ops.map((o) => o.opId), cancelBlobIds: [...blobIds] };
 }
 
 async function doDeleteMessage(
@@ -582,38 +585,37 @@ async function doDeleteMessage(
 
 	// A queued send has not left the device yet: deleting it must cancel the
 	// operation (and its staged blobs), not enqueue a delete that runs after
-	// the message has already reached every recipient.
+	// the message has already reached every recipient. Row removal, op
+	// cancellation and blob cleanup commit together; errors propagate.
 	if (
 		(current?.status === "queued" || current?.status === "failed") &&
 		!failedEditOnly
 	) {
-		await outbox.cancel(chatId, messageId);
-		if (threadId === undefined) {
-			await messagesRepo.remove(chatId, messageId);
-		} else {
-			await threadMessagesRepo.remove(threadId, messageId);
-		}
-	} else {
-		if (failedEditOnly) {
-			// The edit is dead (its target is being deleted); drop it together
-			// with its staged blobs before queueing the real delete.
-			await outbox.cancel(chatId, messageId);
-		}
-		if (current !== undefined) {
-			if (threadId === undefined) {
-				await messagesRepo.applyDelete(chatId, messageId);
-			} else {
-				await threadMessagesRepo.applyDelete(threadId, messageId);
-			}
-		}
-		await outbox.enqueue({
-			kind: "delete",
-			opId: genId(),
+		await writeOptimisticDelete({
 			chatId,
 			messageId,
-			createdAt: new Date().toISOString(),
-			attempts: 0,
-			threadId,
+			storageThreadId: threadId,
+			mode: "remove",
+			...cancelQueuedOps(sendOp, editOp),
+		});
+	} else {
+		await writeOptimisticDelete({
+			chatId,
+			messageId,
+			storageThreadId: threadId,
+			mode: "tombstone",
+			op: {
+				kind: "delete",
+				opId: genId(),
+				chatId,
+				messageId,
+				createdAt: new Date().toISOString(),
+				attempts: 0,
+				threadId,
+			},
+			// A queued edit is dead (its target is being deleted); drop it with
+			// its staged blobs in the same commit as the tombstone.
+			...cancelQueuedOps(undefined, editOp),
 		});
 	}
 
@@ -651,13 +653,16 @@ async function doCancelSendMessage(
 	if (current === undefined) return;
 	if (current.status !== "queued" && current.status !== "failed") return;
 
-	await outbox.cancel(chatId, messageId);
-
-	if (threadId === undefined) {
-		await messagesRepo.remove(chatId, messageId);
-	} else {
-		await threadMessagesRepo.remove(threadId, messageId);
-	}
+	// Same shape as the delete cancel-branch: the row, its queued ops and
+	// the staged blobs disappear in one commit instead of three separate steps.
+	const { sendOp, editOp } = await outbox.findSendOrEdit(chatId, messageId);
+	await writeOptimisticDelete({
+		chatId,
+		messageId,
+		storageThreadId: threadId,
+		mode: "remove",
+		...cancelQueuedOps(sendOp, editOp),
+	});
 }
 
 export function useMessageSender({
@@ -670,7 +675,7 @@ export function useMessageSender({
 		(params: SendMessageParams) =>
 			doSendMessage(params, {
 				user,
-				prepareFiles,
+				prepareFilePayloads,
 				encryptForChat,
 				token,
 			}),
@@ -681,7 +686,7 @@ export function useMessageSender({
 		(params: EditMessageParams) =>
 			doEditMessage(params, {
 				user,
-				prepareFiles,
+				prepareFilePayloads,
 				encryptForChat,
 				token,
 			}),
