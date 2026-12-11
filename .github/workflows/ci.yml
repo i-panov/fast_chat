@@ -31,7 +31,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache: true
           cache-dependency-path: backend/go.sum
 
@@ -152,7 +152,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache: true
           cache-dependency-path: backend/go.sum
 
@@ -260,7 +260,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           # This job only runs actionlint; there is no go.sum at the repo root
           # for setup-go to key a module cache on.
           cache: false
@@ -295,7 +295,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache: true
           cache-dependency-path: backend/go.sum
 
@@ -330,7 +330,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache: true
           cache-dependency-path: backend/go.sum
 
