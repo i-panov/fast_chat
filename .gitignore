@@ -77,13 +77,11 @@ compose.override.yml
 compose.override.yaml
 
 # Maestro (web beta): Selenium Manager and the CLI download their browser and
-# driver into the working directory when no cache is configured, and the CLI
-# writes debug artifacts under ~/.maestro. Neither is a source file.
-# (The caches themselves live under $HOME; these names only catch leftovers
-# from a run whose cache dir was read-only at the time.)
+# driver into the working directory when no cache is configured. The caches
+# themselves live under $HOME; these names only catch leftovers from a run
+# whose cache dir was read-only at the time.
 /chrome/
 /chromedriver/
-.maestro-home/
 
 # Maestro smoke artifacts kept on failure (server logs only)
 frontend/maestro/.artifacts/

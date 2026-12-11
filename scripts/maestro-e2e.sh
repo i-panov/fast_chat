@@ -17,7 +17,8 @@
 #   MAESTRO                                     maestro binary (default: PATH)
 #   MAESTRO_OPTS                                extra JVM options, e.g.
 #                                               -Duser.home=/tmp/maestro-home
-#                                               when ~/.maestro is read-only
+#                                               to keep the CLI's cache out of
+#                                               $HOME (useful in CI/sandboxes)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
