@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
+	"fast_chat/federation"
 	"fast_chat/model"
 	"fast_chat/sse"
 	"fast_chat/store"
@@ -146,13 +146,7 @@ func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, mem
 		s.sendEvent(memberID, sse.Event{Event: eventChatCreated, Data: eventView})
 	}
 	for domain := range remoteDomains {
-		body := map[string]any{
-			"chatId":       chat.ID,
-			groupNameField: chat.Name,
-			"ownerId":      ownerID,
-			"members":      chat.Members,
-		}
-		s.queueFederation(ctx, domain, "POST", "/api/federated/groups", body)
+		s.replicateGroupMembership(ctx, chat, domain)
 	}
 
 	return view, nil
@@ -217,22 +211,13 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 			// whole member snapshot here would let a replica remove members,
 			// so only the addition is reported.
 			s.queueFederation(ctx, updated.RemoteServer, "POST",
-				"/api/federated/groups/"+url.PathEscape(chatID)+"/members",
+				federation.Path("groups", chatID, "members"),
 				map[string]any{keyUserID: userID})
 		} else {
 			// Any membership change on a locally owned group goes to every
 			// peer, not only when the added user is remote: a locally added
 			// member must be visible to the neighbours too.
-			seen := make(map[string]struct{})
-			for _, memberID := range updated.Members {
-				domain := s.remoteServerFromID(memberID)
-				if domain == "" || domain == s.cfg.Server.Domain {
-					continue
-				}
-				if _, ok := seen[domain]; ok {
-					continue
-				}
-				seen[domain] = struct{}{}
+			for _, domain := range s.RelayDomains(updated) {
 				s.replicateGroupMembership(ctx, updated, domain)
 			}
 		}
@@ -285,26 +270,13 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 	s.groupCallMembershipChanged(ctx, chatID)
 
 	if s.fed != nil && before != nil {
-		if before.RemoteServer != "" {
-			// A replica has to tell the owner about a leave/removal too;
-			// otherwise the owner keeps federating the group to a user who
-			// left and the next membership sync re-adds them.
-			s.queueFederation(ctx, before.RemoteServer, "DELETE",
-				"/api/federated/groups/"+chatID+"/members/"+url.PathEscape(targetUserID), nil)
-		} else {
-			seen := make(map[string]struct{})
-			for _, memberID := range before.Members {
-				domain := s.remoteServerFromID(memberID)
-				if domain == "" || domain == s.cfg.Server.Domain {
-					continue
-				}
-				if _, ok := seen[domain]; ok {
-					continue
-				}
-				seen[domain] = struct{}{}
-				s.queueFederation(ctx, domain, "DELETE",
-					"/api/federated/groups/"+chatID+"/members/"+url.PathEscape(targetUserID), nil)
-			}
+		// A replica has to tell the owner about a leave/removal too;
+		// otherwise the owner keeps federating the group to a user who
+		// left and the next membership sync re-adds them. An owned group
+		// tells every member server itself.
+		path := federation.Path("groups", chatID, "members", targetUserID)
+		for _, domain := range s.RelayHolders(before) {
+			s.queueFederation(ctx, domain, "DELETE", path, nil)
 		}
 	}
 	return view, nil
@@ -322,14 +294,14 @@ func (s *Service) replicateGroupMembership(ctx context.Context, chat *model.Chat
 		"ownerId":      chat.OwnerID,
 		"members":      chat.Members,
 	}
-	s.queueFederation(ctx, domain, "POST", "/api/federated/groups", body)
+	s.queueFederation(ctx, domain, "POST", federation.Path("groups"), body)
 }
 
 func (s *Service) remoteBotEncryptionMode(ctx context.Context, userID, remoteServer string) (string, bool) {
 	if s.fed == nil {
 		return "", false
 	}
-	urlStr := s.fed.URL(remoteServer, "/api/federated/users/"+url.PathEscape(userID)+"/public-key")
+	urlStr := s.fed.URL(remoteServer, federation.Path("users", userID, "public-key"))
 	data, err := s.fed.Request(ctx, http.MethodGet, urlStr, nil)
 	if err != nil {
 		return "", false

@@ -106,7 +106,7 @@ func registerChatCRUD(api huma.API, svc *service.Service, fed *federation.Client
 		if view.BotID != "" {
 			body["botId"] = view.BotID
 		}
-		fedPost(ctx, fed, remoteServer, "/api/federated/chats", body)
+		fedPost(ctx, fed, remoteServer, federation.Path("chats"), body)
 
 		var out createChatOutput
 		out.Body.Chat = view

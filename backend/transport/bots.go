@@ -74,7 +74,7 @@ func botError(err error) error {
 		return &statusError{ErrorMessage: "too many files", code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrBotEncryptionRequired), errors.Is(err, service.ErrBotEncryptionForbidden):
 		return &statusError{ErrorMessage: err.Error(), code: http.StatusBadRequest}
-	case isEncryptedPayloadError(err):
+	case isEncryptedPayloadError(err), errors.Is(err, service.ErrMessageIDInvalid):
 		return &statusError{ErrorMessage: err.Error(), code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrBotMarkupInvalid):
 		return &statusError{ErrorMessage: "invalid inline keyboard", code: http.StatusBadRequest}

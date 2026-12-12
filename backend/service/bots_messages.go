@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"fast_chat/federation"
+	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
 	"fast_chat/store"
@@ -139,6 +141,12 @@ func (s *Service) sendBotMessage(
 	messageID string,
 ) (*model.Message, error) {
 
+	// The encrypted message id is chosen by the bot and relayed to the peer
+	// as a path segment on an edit or a deletion.
+	if messageID != "" && !ids.ValidOpaqueID(messageID) {
+		return nil, ErrMessageIDInvalid
+	}
+
 	bot, ok := s.store.GetBot(ctx, botID)
 	if !ok || !bot.IsActive {
 		return nil, ErrBotNotActive
@@ -237,7 +245,7 @@ func (s *Service) sendBotMessage(
 		s.sendEvent(bc.UserID, sse.Event{Event: eventNewMessage, Data: msg})
 		s.SendPushForMessage(ctx, chat, msg, "", bc.UserID)
 		if chat.RemoteServer != "" && s.fed != nil {
-			s.queueFederation(ctx, chat.RemoteServer, "POST", "/api/federated/chats/"+chat.ID+"/messages", map[string]any{
+			s.queueFederation(ctx, chat.RemoteServer, "POST", federation.ChatMessagesPath(chat.ID, ""), map[string]any{
 				"id": msg.ID, "fromId": botID, "fromNick": user.DisplayName,
 				keyText: msg.Text, keyEncrypted: encrypted, keyEncryptedPayload: payload, keyFiles: msg.Files,
 			})
@@ -391,7 +399,7 @@ func (s *Service) EditBotMessage(
 	}
 	s.sendEvent(bc.UserID, sse.Event{Event: eventMessageUpdated, Data: updated})
 	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
-		s.queueFederation(ctx, chat.RemoteServer, "PATCH", "/api/federated/chats/"+chatID+"/messages/"+messageID, map[string]any{
+		s.queueFederation(ctx, chat.RemoteServer, "PATCH", federation.MessagePath(chatID, "", messageID), map[string]any{
 			"text": text, keyEncrypted: encrypted, keyEncryptedPayload: payload,
 		})
 	}
@@ -412,7 +420,7 @@ func (s *Service) DeleteBotMessage(ctx context.Context, botID, chatID, messageID
 	}
 	s.sendEvent(bc.UserID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{keyChatID: chatID, keyMessageID: messageID}})
 	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
-		s.queueFederation(ctx, chat.RemoteServer, "DELETE", "/api/federated/chats/"+chatID+"/messages/"+messageID, nil)
+		s.queueFederation(ctx, chat.RemoteServer, "DELETE", federation.MessagePath(chatID, "", messageID), nil)
 	}
 	return nil
 }

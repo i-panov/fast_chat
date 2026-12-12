@@ -44,7 +44,7 @@ func (s *Service) startFederatedCall(ctx context.Context, callerID, chatID, offe
 		"remoteServer": s.cfg.Server.Domain,
 	}
 
-	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, "/api/federated/calls/invite"), body); err != nil {
+	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, federation.Path("calls", "invite")), body); err != nil {
 		// The invite failed: ending the attempted registration is the cleanup,
 		// and its own error cannot change the answer of the operation.
 		_, _ = s.calls.EndCall(call.ID, calls.ReasonHangup) //nolint:errcheck // best-effort cleanup
@@ -262,7 +262,7 @@ func (s *Service) HandleFederatedAccept(ctx context.Context, callID, answer stri
 		if remote := domainOfUserID(call.CalleeID); remote != "" && s.fed != nil {
 			body := map[string]any{keyAnswer: answer, keyIceServers: s.localICE(call.CalleeID)}
 
-			if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, "/api/federated/calls/"+callID+"/accept"), body); err != nil {
+			if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, federation.Path("calls", callID, "accept")), body); err != nil {
 				log().Warn("federated accepted report failed", "callID", callID, "err", err)
 			}
 		}
@@ -325,7 +325,7 @@ func (s *Service) HandleFederatedHangup(ctx context.Context, callID, reason stri
 
 		body := map[string]any{keyReason: reason}
 
-		_, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(shadow.Owner, "/api/federated/calls/"+callID+"/hangup"), body)
+		_, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(shadow.Owner, federation.Path("calls", callID, "hangup")), body)
 
 		return err
 	}
@@ -357,7 +357,7 @@ func (s *Service) HandleFederatedReject(ctx context.Context, callID string) erro
 
 		// The reject input carries no required fields: the call rides in the
 		// path, and huma rejects unknown properties.
-		_, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(shadow.Owner, "/api/federated/calls/"+callID+"/reject"), map[string]any{})
+		_, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(shadow.Owner, federation.Path("calls", callID, "reject")), map[string]any{})
 
 		return err
 	}
@@ -391,7 +391,7 @@ func (s *Service) HandleFederatedIce(ctx context.Context, callID, fromID string,
 		if remote := domainOfUserID(peer); remote != "" && !s.isLocalUserID(peer) && s.fed != nil {
 			body := map[string]any{keyCandidate: candidate}
 
-			if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, "/api/federated/calls/"+callID+"/ice"), body); err != nil {
+			if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, federation.Path("calls", callID, "ice")), body); err != nil {
 				log().Warn("federated ice forward failed", "callID", callID, "err", err)
 			}
 		}
@@ -409,7 +409,7 @@ func (s *Service) HandleFederatedIce(ctx context.Context, callID, fromID string,
 
 			body := map[string]any{keyCandidate: candidate}
 
-			_, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(shadow.Owner, "/api/federated/calls/"+callID+"/ice"), body)
+			_, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(shadow.Owner, federation.Path("calls", callID, "ice")), body)
 
 			return err
 		}
@@ -531,7 +531,7 @@ func (s *Service) acceptFederatedCall(ctx context.Context, callID, userID, answe
 
 	body := map[string]any{keyAnswer: answer, keyIceServers: s.localICE(userID)}
 
-	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(owner, "/api/federated/calls/"+callID+"/accept"), body); err != nil {
+	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(owner, federation.Path("calls", callID, "accept")), body); err != nil {
 		if federatedNotFound(err) {
 			s.calls.RemoveFederated(callID)
 
@@ -573,7 +573,7 @@ func (s *Service) rejectFederatedCall(ctx context.Context, callID, userID string
 
 	// The reject input carries no required fields: the call rides in the
 	// path, and huma rejects unknown properties.
-	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(owner, "/api/federated/calls/"+callID+"/reject"), map[string]any{}); err != nil {
+	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(owner, federation.Path("calls", callID, "reject")), map[string]any{}); err != nil {
 		if federatedNotFound(err) {
 			s.calls.RemoveFederated(callID)
 
@@ -612,7 +612,7 @@ func (s *Service) hangupFederatedCall(ctx context.Context, callID, userID, reaso
 
 	body := map[string]any{keyReason: reason}
 
-	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(owner, "/api/federated/calls/"+callID+"/hangup"), body); err != nil {
+	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(owner, federation.Path("calls", callID, "hangup")), body); err != nil {
 		if federatedNotFound(err) {
 			s.calls.RemoveFederated(callID)
 
@@ -650,7 +650,7 @@ func (s *Service) iceFederatedCall(ctx context.Context, callID, userID string, c
 
 	body := map[string]any{keyCandidate: candidate}
 
-	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(owner, "/api/federated/calls/"+callID+"/ice"), body); err != nil {
+	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(owner, federation.Path("calls", callID, "ice")), body); err != nil {
 		if federatedNotFound(err) {
 			s.calls.RemoveFederated(callID)
 

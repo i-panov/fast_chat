@@ -189,7 +189,7 @@ func (s *Service) joinFederatedGroupCall(ctx context.Context, userID string, cha
 		keyUserID:     userID,
 		"displayName": s.nickOf(ctx, userID),
 	}
-	path := "/api/federated/groups/" + url.PathEscape(chat.ID) + "/call/join"
+	path := federation.Path("groups", chat.ID, "call", "join")
 
 	data, _, err := s.doSignedGroupCall(ctx, chat.RemoteServer, http.MethodPost, path, body)
 	if err != nil {
@@ -279,7 +279,7 @@ func (s *Service) cacheFederatedGroupCall(ctx context.Context, chat *model.Chat,
 // yet. Rely on the 30-second federated catch-up and revisit if polling becomes
 // a problem.
 func (s *Service) federatedGroupCallForChat(ctx context.Context, userID string, chat *model.Chat) (GroupCallView, bool, error) {
-	path := "/api/federated/groups/" + url.PathEscape(chat.ID) + "/call?userId=" + url.QueryEscape(userID)
+	path := federation.Path("groups", chat.ID, "call") + "?userId=" + url.QueryEscape(userID)
 
 	data, _, err := s.doSignedGroupCall(ctx, chat.RemoteServer, http.MethodGet, path, nil)
 	if err != nil {
@@ -402,7 +402,7 @@ func (s *Service) federateGroupCallStarted(ctx context.Context, chat *model.Chat
 		"card":          card,
 		"startedByName": card.FromNick,
 	}
-	path := "/api/federated/groups/" + url.PathEscape(chat.ID) + "/call/events"
+	path := federation.Path("groups", chat.ID, "call", "events")
 	for _, domain := range s.remoteGroupCallDomains(chat) {
 		s.queueFederation(ctx, domain, http.MethodPost, path, body)
 	}
@@ -421,7 +421,7 @@ func (s *Service) federateGroupCallEvent(ctx context.Context, chat *model.Chat, 
 		return
 	}
 	body := map[string]any{"type": typ, "call": *view}
-	path := "/api/federated/groups/" + url.PathEscape(chat.ID) + "/call/events"
+	path := federation.Path("groups", chat.ID, "call", "events")
 	for _, domain := range s.remoteGroupCallDomains(chat) {
 		if typ == federatedGroupCallUpdated {
 			s.postEphemeralGroupCallEvent(ctx, domain, path, body)
@@ -491,7 +491,7 @@ func (s *Service) federateGroupCallKey(ctx context.Context, chat *model.Chat, ca
 		"version":   version,
 		"envelopes": json.RawMessage(envelopes),
 	}
-	path := "/api/federated/group-calls/" + url.PathEscape(callID) + "/key-event"
+	path := federation.Path("group-calls", callID, "key-event")
 	for _, domain := range s.remoteGroupCallDomains(chat) {
 		s.queueFederation(ctx, domain, http.MethodPost, path, body)
 	}
@@ -818,7 +818,7 @@ func (s *Service) putFederatedGroupCallKey(ctx context.Context, userID string, c
 		"version":   version,
 		"envelopes": json.RawMessage(envelopes),
 	}
-	path := "/api/federated/group-calls/" + url.PathEscape(call.ID) + "/key"
+	path := federation.Path("group-calls", call.ID, "key")
 	if _, _, err := s.doSignedGroupCall(ctx, call.OwnerServer, http.MethodPut, path, body); err != nil {
 		return mapFederatedGroupCallError(err, true)
 	}
@@ -829,8 +829,7 @@ func (s *Service) putFederatedGroupCallKey(ctx context.Context, userID string, c
 // getFederatedGroupCallKey reads the latest version from the owner. The owner
 // checks that the user is one of its remote members.
 func (s *Service) getFederatedGroupCallKey(ctx context.Context, userID string, call *model.GroupCall) (*model.GroupCallKey, error) {
-	path := "/api/federated/group-calls/" + url.PathEscape(call.ID) +
-		"/key?userId=" + url.QueryEscape(userID)
+	path := federation.Path("group-calls", call.ID, "key") + "?userId=" + url.QueryEscape(userID)
 	data, _, err := s.doSignedGroupCall(ctx, call.OwnerServer, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, mapFederatedGroupCallError(err, true)

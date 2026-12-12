@@ -12,6 +12,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"fast_chat/federation"
+	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
 )
@@ -311,18 +313,10 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID, name string) (Chat
 		s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: eventView})
 	}
 	if updated.RemoteServer == "" && s.fed != nil {
-		seen := make(map[string]struct{})
-		for _, memberID := range updated.Members {
-			domain := s.remoteServerFromID(memberID)
-			if domain == "" || domain == s.cfg.Server.Domain {
-				continue
-			}
-			if _, ok := seen[domain]; ok {
-				continue
-			}
-			seen[domain] = struct{}{}
-			s.queueFederation(ctx, domain, "PATCH", "/api/federated/groups/"+updated.ID,
-				map[string]string{groupNameField: updated.Name})
+		path := federation.Path("groups", updated.ID)
+		body := map[string]string{groupNameField: updated.Name}
+		for _, domain := range s.RelayDomains(updated) {
+			s.queueFederation(ctx, domain, "PATCH", path, body)
 		}
 	}
 
@@ -331,14 +325,9 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID, name string) (Chat
 
 // DeleteChat removes a chat and notifies all former members.
 func (s *Service) DeleteChat(ctx context.Context, chat *model.Chat) error {
-	domains := make(map[string]struct{})
+	var domains []string
 	if chat.RemoteServer == "" && s.fed != nil {
-		for _, memberID := range chat.Members {
-			domain := s.remoteServerFromID(memberID)
-			if domain != "" && domain != s.cfg.Server.Domain {
-				domains[domain] = struct{}{}
-			}
-		}
+		domains = s.RelayDomains(chat)
 	}
 	if call, ok := s.store.GetActiveGroupCall(ctx, chat.ID); ok &&
 		!s.groupCallIsReplica(call) &&
@@ -351,8 +340,9 @@ func (s *Service) DeleteChat(ctx context.Context, chat *model.Chat) error {
 	if err := s.store.DeleteChat(ctx, chat.ID); err != nil {
 		return err
 	}
-	for domain := range domains {
-		s.queueFederation(ctx, domain, "DELETE", "/api/federated/groups/"+chat.ID, nil)
+	path := federation.Path("groups", chat.ID)
+	for _, domain := range domains {
+		s.queueFederation(ctx, domain, "DELETE", path, nil)
 	}
 
 	for _, memberID := range chat.Members {
@@ -450,28 +440,11 @@ func collectChatAndMemberIDs(chats []*model.Chat) ([]string, []string) {
 	return chatIDs, memberIDs
 }
 
-// RemoteServerFromID extracts the server domain from a federated user ID
-// ("nick:domain"). Moved here from handler/federation.go; remaining local
-// callers (keys/typing) will follow in later migration steps.
+// RemoteServerFromID resolves a federated user id ("nick:domain") to its
+// server under the production address policy. An id that is not well formed,
+// or whose server is not an allowed target, yields "".
 func RemoteServerFromID(id string) string {
-	if idx := strings.Index(id, ":"); idx != -1 && idx < len(id)-1 {
-		domain := id[idx+1:]
-		if _, err := url.Parse("//" + domain); err != nil {
-			return ""
-		}
-
-		if strings.ContainsAny(domain, "/@?#") {
-			return ""
-		}
-
-		if !IsValidRemoteDomain(domain) {
-			return ""
-		}
-
-		return domain
-	}
-
-	return ""
+	return RemoteServerFromIDFor(id, false)
 }
 
 // IsValidRemoteDomain rejects loopback, private and link-local targets so
@@ -525,26 +498,26 @@ func (s *Service) remoteServerFromID(id string) string {
 }
 
 // RemoteServerFromIDFor is RemoteServerFromID with an explicit private-target
-// override (see IsValidRemoteDomainFor).
+// override (see IsValidRemoteDomainFor). The id is chosen by the client, so
+// its shape is checked before the domain is: a nick that is not a plain
+// identifier never names an account on another server.
 func RemoteServerFromIDFor(id string, allowPrivate bool) string {
-	if idx := strings.Index(id, ":"); idx != -1 && idx < len(id)-1 {
-		domain := id[idx+1:]
-		if _, err := url.Parse("//" + domain); err != nil {
-			return ""
-		}
-
-		if strings.ContainsAny(domain, "/@?#") {
-			return ""
-		}
-
-		if !IsValidRemoteDomainFor(domain, allowPrivate) {
-			return ""
-		}
-
-		return domain
+	if !ids.ValidUserID(id) {
+		return ""
 	}
 
-	return ""
+	domain := id[strings.Index(id, ":")+1:]
+	if _, err := url.Parse("//" + domain); err != nil {
+		return ""
+	}
+	if strings.ContainsAny(domain, "/@?#") {
+		return ""
+	}
+	if !IsValidRemoteDomainFor(domain, allowPrivate) {
+		return ""
+	}
+
+	return domain
 }
 
 // remoteHost strips a port and IPv6 brackets from a domain.

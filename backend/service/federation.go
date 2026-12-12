@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"fast_chat/federation"
+	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
 	"fast_chat/store"
@@ -20,6 +22,10 @@ var (
 	ErrFederatedFromNotRemote   = errors.New("fromId does not belong to remote server")
 	ErrFederatedAuthorNotRemote = errors.New("message author does not belong to remote server")
 	ErrFederatedIDRequired      = errors.New("id is required")
+	// ErrFederatedIDInvalid rejects an identifier a peer cannot relay as one
+	// path segment. It is permanent by nature, so the catch-up skips such a
+	// row instead of pinning the peer's cursor on it.
+	ErrFederatedIDInvalid = errors.New("id contains invalid characters")
 )
 
 const (
@@ -153,7 +159,7 @@ func sameMemberSet(left, right []string) bool {
 	return true
 }
 
-//nolint:gocognit,nestif // validation and idempotent update share one path.
+//nolint:nestif // validation and idempotent update share one path.
 func (s *Service) CreateFederatedChat(
 	ctx context.Context,
 	chatID string,
@@ -167,19 +173,16 @@ func (s *Service) CreateFederatedChat(
 		return ChatView{}, false, ErrFederatedChatMembers
 	}
 
+	if !ids.ValidOpaqueID(chatID) {
+		return ChatView{}, false, ErrFederatedIDInvalid
+	}
+
 	if !FederatedChatMembersValid(members, remoteServer, localServer) {
 		return ChatView{}, false, ErrFederatedMembersNotValid
 	}
-	mode := ""
-	if botID != "" {
-		if !UserIDBelongsToServer(botID, localServer) || !containsMember(members, botID) {
-			return ChatView{}, false, ErrFederatedMembersNotValid
-		}
-		bot, ok := s.store.GetBot(ctx, botID)
-		if !ok || !bot.IsActive {
-			return ChatView{}, false, ErrBotNotActive
-		}
-		mode = bot.EncryptionMode
+	mode, err := s.federatedBotChatMode(ctx, botID, localServer, members)
+	if err != nil {
+		return ChatView{}, false, err
 	}
 
 	if existing, ok := s.store.GetChat(ctx, chatID); ok {
@@ -232,6 +235,24 @@ func (s *Service) CreateFederatedChat(
 	}
 
 	return enriched, false, nil
+}
+
+// federatedBotChatMode checks that the bot the peer names may own the replica
+// of the chat and returns its encryption mode. An empty botID is a chat
+// between people.
+func (s *Service) federatedBotChatMode(ctx context.Context, botID, localServer string, members []string) (string, error) {
+	if botID == "" {
+		return "", nil
+	}
+	if !UserIDBelongsToServer(botID, localServer) || !containsMember(members, botID) {
+		return "", ErrFederatedMembersNotValid
+	}
+	bot, ok := s.store.GetBot(ctx, botID)
+	if !ok || !bot.IsActive {
+		return "", ErrBotNotActive
+	}
+
+	return bot.EncryptionMode, nil
 }
 
 // SearchFederatedUsers returns the public users matching query for a remote
@@ -330,6 +351,13 @@ func (s *Service) SendFederatedMessage(
 
 	if in.ID == "" {
 		return nil, ErrFederatedIDRequired
+	}
+
+	// The id becomes a path segment of every later relay (edit, delete,
+	// reaction), so a character that could split the segment is refused here
+	// rather than trusted to the escaping on the way out.
+	if !ids.ValidOpaqueID(in.ID) || (in.ThreadID != "" && !ids.ValidOpaqueID(in.ThreadID)) {
+		return nil, ErrFederatedIDInvalid
 	}
 
 	in.Text = strings.TrimSpace(in.Text)
@@ -589,31 +617,18 @@ func (s *Service) forwardFederatedEdit(
 	edit *EditPayload,
 ) {
 
-	if s.fed == nil || s.cfg == nil || (chat.RemoteServer != "" && !chat.LocalChat) {
+	if !s.canRelayFrom(chat) {
 		return
 	}
-	senderDomain := RemoteServerFromID(fromID)
-	seen := make(map[string]struct{})
-	for _, memberID := range chat.Members {
-		domain := s.remoteServerFromID(memberID)
-		if domain == "" || domain == s.cfg.Server.Domain || domain == senderDomain {
-			continue
-		}
-		if _, ok := seen[domain]; ok {
-			continue
-		}
-		seen[domain] = struct{}{}
-		body := map[string]any{
-			keyText: edit.Text, keyEncrypted: edit.Encrypted,
-			keyEncryptedPayload: edit.EncryptedPayload,
-			keyLocation:         edit.RawLocation, "clearLocation": edit.ClearLocation,
-			"fileIDs": edit.FileIDs,
-		}
-		path := "/api/federated/chats/" + chat.ID + "/messages/" + messageID
-		if threadID != "" {
-			path = "/api/federated/chats/" + chat.ID + "/threads/" + threadID + "/messages/" + messageID
-		}
-		s.queueFederation(ctx, domain, "PATCH", path, body)
+
+	body := map[string]any{
+		keyText: edit.Text, keyEncrypted: edit.Encrypted,
+		keyEncryptedPayload: edit.EncryptedPayload,
+		keyLocation:         edit.RawLocation, "clearLocation": edit.ClearLocation,
+		"fileIDs": edit.FileIDs,
+	}
+	for _, domain := range s.RelayDomains(chat, s.remoteServerFromID(fromID)) {
+		s.queueFederation(ctx, domain, "PATCH", federation.MessagePath(chat.ID, threadID, messageID), body)
 	}
 }
 
@@ -650,21 +665,14 @@ func (s *Service) DeleteFederatedMessage(
 	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{keyChatID: chat.ID, keyMessageID: messageID}})
 	}
-	if s.fed != nil && s.cfg != nil && (chat.RemoteServer == "" || chat.LocalChat) {
-		senderDomain := RemoteServerFromID(stored.FromID)
-		seen := make(map[string]struct{})
-		for _, memberID := range chat.Members {
-			domain := s.remoteServerFromID(memberID)
-			if domain == "" || domain == s.cfg.Server.Domain || domain == senderDomain {
-				continue
-			}
-			if _, ok := seen[domain]; ok {
-				continue
-			}
-			seen[domain] = struct{}{}
-			s.queueFederation(ctx, domain, "DELETE", "/api/federated/chats/"+chat.ID+"/messages/"+messageID, nil)
+
+	if s.canRelayFrom(chat) {
+		path := federation.MessagePath(chat.ID, "", messageID)
+		for _, domain := range s.RelayDomains(chat, s.remoteServerFromID(stored.FromID)) {
+			s.queueFederation(ctx, domain, "DELETE", path, nil)
 		}
 	}
+
 	return nil
 }
 
@@ -679,23 +687,13 @@ func (s *Service) HandleFederatedTyping(
 ) {
 
 	s.broadcastTyping(chat, userID, nick, active)
-	if s.fed == nil || s.cfg == nil || (chat.RemoteServer != "" && !chat.LocalChat) {
+	if !s.canRelayFrom(chat) {
 		return
 	}
-	senderDomain := RemoteServerFromID(userID)
-	seen := make(map[string]struct{})
-	for _, memberID := range chat.Members {
-		domain := s.remoteServerFromID(memberID)
-		if domain == "" || domain == s.cfg.Server.Domain || domain == senderDomain {
-			continue
-		}
-		if _, ok := seen[domain]; ok {
-			continue
-		}
-		seen[domain] = struct{}{}
-		s.queueFederation(ctx, domain, "POST", "/api/federated/chats/"+chat.ID+"/typing", map[string]any{
-			"userId": userID, keyNick: nick, "active": active,
-		})
+
+	body := map[string]any{"userId": userID, keyNick: nick, "active": active}
+	for _, domain := range s.RelayDomains(chat, s.remoteServerFromID(userID)) {
+		s.queueFederation(ctx, domain, "POST", federation.Path("chats", chat.ID, "typing"), body)
 	}
 }
 
@@ -925,6 +923,11 @@ func (s *Service) CreateFederatedGroup(
 	if chatID == "" || name == "" || ownerID == "" || len(members) == 0 {
 		return ChatView{}, false, ErrFederatedMembersNotValid
 	}
+
+	if !ids.ValidOpaqueID(chatID) {
+		return ChatView{}, false, ErrFederatedIDInvalid
+	}
+
 	// The peer chooses the name; bound it like a local group name so it cannot
 	// bloat every chat list it lands in.
 	if utf8.RuneCountInString(name) > groupNameMaxLen {
@@ -994,37 +997,28 @@ func (s *Service) forwardFederatedGroupMessage(ctx context.Context, chat *model.
 	if s.fed == nil || s.cfg == nil || chat.RemoteServer != "" {
 		return
 	}
-	senderDomain := RemoteServerFromID(in.FromID)
-	seen := make(map[string]struct{})
-	for _, memberID := range chat.Members {
-		domain := s.remoteServerFromID(memberID)
-		if domain == "" || domain == s.cfg.Server.Domain || domain == senderDomain {
-			continue
-		}
-		if _, ok := seen[domain]; ok {
-			continue
-		}
-		seen[domain] = struct{}{}
-		body := map[string]any{
-			"id":                in.ID,
-			"fromId":            in.FromID,
-			"fromNick":          in.FromNick,
-			keyText:             in.Text,
-			"replyToId":         in.ReplyToID,
-			keyLocation:         in.Location,
-			keyEncrypted:        in.Encrypted,
-			keyEncryptedPayload: in.EncryptedPayload,
-			keyFiles:            in.Files,
-		}
-		path := "/api/federated/chats/" + chat.ID + "/messages"
-		if in.ThreadID != "" {
-			body["threadId"] = in.ThreadID
-			body["threadParentId"] = in.ThreadParentID
-			path = "/api/federated/chats/" + chat.ID + "/threads/" + in.ThreadID + "/messages"
-		}
-		// The relay must survive a slow or briefly unavailable peer: the
-		// outbox retries it instead of dropping the message after the
-		// incoming request's context is cancelled.
+
+	body := map[string]any{
+		"id":                in.ID,
+		"fromId":            in.FromID,
+		"fromNick":          in.FromNick,
+		keyText:             in.Text,
+		"replyToId":         in.ReplyToID,
+		keyLocation:         in.Location,
+		keyEncrypted:        in.Encrypted,
+		keyEncryptedPayload: in.EncryptedPayload,
+		keyFiles:            in.Files,
+	}
+	if in.ThreadID != "" {
+		body["threadId"] = in.ThreadID
+		body["threadParentId"] = in.ThreadParentID
+	}
+	path := federation.ChatMessagesPath(chat.ID, in.ThreadID)
+
+	// The relay must survive a slow or briefly unavailable peer: the outbox
+	// retries it instead of dropping the message after the incoming request's
+	// context is cancelled.
+	for _, domain := range s.RelayDomains(chat, s.remoteServerFromID(in.FromID)) {
 		s.queueFederation(ctx, domain, "POST", path, body)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"fast_chat/federation"
 	"fast_chat/model"
 	"fast_chat/sse"
 )
@@ -146,17 +147,23 @@ func reactionSummaries(rows []model.MessageReaction, viewerID string) []model.Re
 	return out
 }
 
+// messageIDsOf lists the ids of the messages for the batched store lookups.
+func messageIDsOf(messages []model.Message) []string {
+	ids := make([]string, len(messages))
+	for i := range messages {
+		ids[i] = messages[i].ID
+	}
+
+	return ids
+}
+
 // attachReactions fills the reaction aggregates of a message page in one
 // batched query.
 func (s *Service) attachReactions(ctx context.Context, messages []model.Message, viewerID string) {
 	if len(messages) == 0 {
 		return
 	}
-	ids := make([]string, len(messages))
-	for i := range messages {
-		ids[i] = messages[i].ID
-	}
-	reactions, err := s.store.GetReactionsForMessages(ctx, ids, viewerID)
+	reactions, err := s.store.GetReactionsForMessages(ctx, messageIDsOf(messages), viewerID)
 	if err != nil {
 		return
 	}
@@ -187,24 +194,9 @@ func (s *Service) RelayReaction(
 		"add":    add,
 		"at":     at,
 	}
-	path := "/api/federated/chats/" + chat.ID + "/messages/" + messageID + "/reactions"
+	path := federation.Path("chats", chat.ID, "messages", messageID, "reactions")
 
-	targets := make(map[string]struct{})
-	if chat.RemoteServer != "" {
-		targets[chat.RemoteServer] = struct{}{}
-	} else if chat.Type == chatTypeGroup {
-		for _, memberID := range chat.Members {
-			domain := s.remoteServerFromID(memberID)
-			if domain != "" {
-				targets[domain] = struct{}{}
-			}
-		}
-	}
-
-	for domain := range targets {
-		if domain == s.cfg.Server.Domain || domain == exceptPeer {
-			continue
-		}
+	for _, domain := range s.RelayHolders(chat, exceptPeer) {
 		s.queueFederation(ctx, domain, "POST", path, body)
 	}
 }

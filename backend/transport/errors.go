@@ -387,6 +387,10 @@ var sentinelErrors = []sentinelErrPair{
 		sentinel: service.ErrFederatedIDRequired,
 		target:   &statusError{ErrorMessage: "id is required", code: http.StatusBadRequest},
 	},
+	{
+		sentinel: service.ErrFederatedIDInvalid,
+		target:   &statusError{ErrorMessage: service.ErrFederatedIDInvalid.Error(), code: http.StatusBadRequest},
+	},
 
 	// Key domain.
 	{

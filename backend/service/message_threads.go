@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"fast_chat/federation"
+	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
 	"fast_chat/store"
@@ -18,12 +20,7 @@ func (s *Service) GetThreadMessages(ctx context.Context, threadID, userID string
 	}
 
 	if len(messages) > 0 {
-		ids := make([]string, len(messages))
-		for i := range messages {
-			ids[i] = messages[i].ID
-		}
-
-		filesByMsg, err := s.store.GetMessageFilesBatch(ctx, ids)
+		filesByMsg, err := s.store.GetMessageFilesBatch(ctx, messageIDsOf(messages))
 		if err == nil {
 			for i := range messages {
 				messages[i].Files = filesByMsg[messages[i].ID]
@@ -92,6 +89,12 @@ func (s *Service) ApplyFederatedThread(ctx context.Context, chat *model.Chat, in
 		return nil, ErrThreadNotFound
 	}
 
+	// Both ids become path segments of the relays that follow; an id that
+	// cannot be one is refused for good rather than retried.
+	if !ids.ValidOpaqueID(in.ID) || !ids.ValidOpaqueID(in.ParentMessageID) {
+		return nil, ErrFederatedIDInvalid
+	}
+
 	parent, err := s.store.GetMessage(ctx, chat.ID, in.ParentMessageID)
 	if err != nil {
 		return nil, ErrMessageNotFound
@@ -146,24 +149,9 @@ func (s *Service) RelayThreadCreated(
 		"parentMessageFrom": thread.ParentMessageFrom,
 		"createdAt":         thread.CreatedAt,
 	}
-	path := "/api/federated/chats/" + chat.ID + "/threads"
+	path := federation.Path("chats", chat.ID, "threads")
 
-	targets := make(map[string]struct{})
-	if chat.RemoteServer != "" {
-		targets[chat.RemoteServer] = struct{}{}
-	} else if chat.Type == chatTypeGroup {
-		for _, memberID := range chat.Members {
-			domain := s.remoteServerFromID(memberID)
-			if domain != "" {
-				targets[domain] = struct{}{}
-			}
-		}
-	}
-
-	for domain := range targets {
-		if domain == s.cfg.Server.Domain || domain == exceptPeer {
-			continue
-		}
+	for _, domain := range s.RelayHolders(chat, exceptPeer) {
 		s.queueFederation(ctx, domain, "POST", path, body)
 	}
 }

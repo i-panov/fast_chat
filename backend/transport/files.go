@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -158,7 +157,7 @@ func openFederatedFile(
 		}
 	}
 
-	remoteURL := fed.URL(remoteServer, "/api/federated/files/"+url.PathEscape(fileID))
+	remoteURL := fed.URL(remoteServer, federation.Path("files", fileID))
 	resp, err := fed.OpenStream(streamCtx, http.MethodGet, remoteURL, nil, federatedFileMaxBytes, headers)
 	if err != nil {
 		release()

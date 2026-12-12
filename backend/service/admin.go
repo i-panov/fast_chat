@@ -339,21 +339,14 @@ func (s *Service) AdminDeleteChat(ctx context.Context, actorID, chatID string) e
 	// DeleteChat is owner-facing and refuses private chats; moderation must
 	// be able to remove any chat type, so the store-level admin path is used
 	// and the federation fan-out is repeated here.
-	domains := make(map[string]struct{})
+	//
+	// A replica owes the owner the notification; otherwise the next catch-up
+	// would bring the chat back.
+	var domains []string
 	if s.fed != nil {
-		if chat.RemoteServer != "" {
-			// A replica owes the owner the notification; otherwise the next
-			// catch-up would bring the chat back.
-			domains[chat.RemoteServer] = struct{}{}
-		} else {
-			for _, memberID := range chat.Members {
-				domain := s.remoteServerFromID(memberID)
-				if domain != "" && domain != s.cfg.Server.Domain {
-					domains[domain] = struct{}{}
-				}
-			}
-		}
+		domains = s.RelayHolders(chat)
 	}
+
 	entry := auditEntry(ctx, actorID, "chat.delete", "chat", chatID, chatDetail(chat))
 	if call, ok := s.store.GetActiveGroupCall(ctx, chatID); ok &&
 		!s.groupCallIsReplica(call) &&
@@ -366,10 +359,12 @@ func (s *Service) AdminDeleteChat(ctx context.Context, actorID, chatID string) e
 	if err := s.store.DeleteChatAsAdmin(ctx, chatID, entry); err != nil {
 		return mapAdminStoreError(err)
 	}
-	for domain := range domains {
+
+	groupPath := federation.Path("groups", chatID)
+	for _, domain := range domains {
 		// Durable queue, like the owner path: a slow or disconnected peer
 		// must not lose the deletion when the admin closes the browser.
-		s.queueFederation(ctx, domain, "DELETE", "/api/federated/groups/"+chatID, nil)
+		s.queueFederation(ctx, domain, "DELETE", groupPath, nil)
 	}
 	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatDeleted, Data: map[string]string{keyChatID: chatID}})
@@ -417,22 +412,9 @@ func (s *Service) AdminDeleteMessage(ctx context.Context, actorID, chatID, messa
 	// a locally owned group) must delete the same message, otherwise it stays
 	// visible on the other server and returns with the next catch-up.
 	if s.fed != nil {
-		path := "/api/federated/chats/" + chatID + "/messages/" + messageID
-		if chat.RemoteServer != "" {
-			s.queueFederation(ctx, chat.RemoteServer, "DELETE", path, nil)
-		} else {
-			seen := make(map[string]struct{})
-			for _, memberID := range chat.Members {
-				domain := s.remoteServerFromID(memberID)
-				if domain == "" || domain == s.cfg.Server.Domain {
-					continue
-				}
-				if _, ok := seen[domain]; ok {
-					continue
-				}
-				seen[domain] = struct{}{}
-				s.queueFederation(ctx, domain, "DELETE", path, nil)
-			}
+		path := federation.MessagePath(chatID, "", messageID)
+		for _, domain := range s.RelayHolders(chat) {
+			s.queueFederation(ctx, domain, "DELETE", path, nil)
 		}
 	}
 

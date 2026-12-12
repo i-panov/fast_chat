@@ -75,7 +75,7 @@ func TestMapError_KnownSentinels(t *testing.T) {
 		{service.ErrMessageNotFound, http.StatusNotFound, "message not found"},
 		{service.ErrEmptyMessage, http.StatusBadRequest, "empty message"},
 		{service.ErrMessageTooLong, http.StatusBadRequest, "message too long"},
-		{service.ErrMessageIDInvalid, http.StatusBadRequest, "message id is too long"},
+		{service.ErrMessageIDInvalid, http.StatusBadRequest, "message id is invalid"},
 		{service.ErrInvalidCoordinates, http.StatusBadRequest, "invalid coordinates"},
 		{service.ErrTooManyFiles, http.StatusBadRequest, "too many files"},
 		{service.ErrUploadQuotaExceeded, http.StatusRequestEntityTooLarge, "storage quota exceeded"},
@@ -94,6 +94,7 @@ func TestMapError_KnownSentinels(t *testing.T) {
 		{service.ErrFederatedFromNotRemote, http.StatusForbidden, "fromId does not belong to remote server"},
 		{service.ErrFederatedAuthorNotRemote, http.StatusForbidden, "message author does not belong to remote server"},
 		{service.ErrFederatedIDRequired, http.StatusBadRequest, "id is required"},
+		{service.ErrFederatedIDInvalid, http.StatusBadRequest, "id contains invalid characters"},
 		{service.ErrInvalidPublicKey, http.StatusBadRequest, "invalid public key"},
 	}
 

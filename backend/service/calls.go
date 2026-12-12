@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fast_chat/calls"
+	"fast_chat/federation"
 	"fast_chat/sse"
 )
 
@@ -304,7 +305,7 @@ func (s *Service) SendIce(ctx context.Context, userID, callID string, candidate 
 	if remote := domainOfUserID(peer); remote != "" && s.cfg != nil && remote != s.cfg.Server.Domain && s.fed != nil {
 		body := map[string]any{keyCandidate: candidate}
 
-		if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, "/api/federated/calls/"+call.ID+"/ice"), body); err != nil {
+		if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, federation.Path("calls", call.ID, "ice")), body); err != nil {
 			log().Warn("federated ice forward failed", "callID", call.ID, "err", err)
 		}
 	}
@@ -411,7 +412,7 @@ func (s *Service) forwardEndedToRemote(ctx context.Context, call *calls.Call, re
 		// side must not ring until its own expiry), and queueFederation
 		// detaches with WithoutCancel, so the handler never waits on the
 		// peer.
-		s.queueFederation(ctx, remote, http.MethodPost, "/api/federated/calls/"+call.ID+"/ended", body)
+		s.queueFederation(ctx, remote, http.MethodPost, federation.Path("calls", call.ID, "ended"), body)
 	}
 }
 

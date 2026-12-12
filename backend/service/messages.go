@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
 	"fast_chat/store"
@@ -19,7 +20,7 @@ import (
 var (
 	ErrEmptyMessage        = errors.New("empty message")
 	ErrMessageTooLong      = errors.New("message too long")
-	ErrMessageIDInvalid    = errors.New("message id is too long")
+	ErrMessageIDInvalid    = errors.New("message id is invalid")
 	ErrInvalidCoordinates  = errors.New("invalid coordinates")
 	ErrTooManyFiles        = errors.New("too many files")
 	ErrThreadNotFound      = errors.New("thread not found")
@@ -65,8 +66,8 @@ const (
 	MaxReadByMembers = 100
 	// MaxMessageIDLen bounds the client-supplied message id. Ids are global
 	// primary keys, so an unbounded value would bloat the table and every
-	// index it appears in.
-	MaxMessageIDLen = 128
+	// index it appears in. The character set is ids.ValidOpaqueID.
+	MaxMessageIDLen = ids.MaxIDLen
 
 	// MaxEncryptedPayloadLen bounds encryptedPayload JSON. One envelope per
 	// member is ~200 bytes, so 64 KiB keeps large E2EE groups workable while
@@ -327,9 +328,13 @@ func decodeEncryptedBase64(value string) ([]byte, error) {
 func (s *Service) ValidateSendInput(input *SendMessageInput) error {
 	input.Text = strings.TrimSpace(input.Text)
 
-	// The client id becomes a global primary key: a 1MB body must not be
-	// able to store a message id (and its indexes) of that size.
-	if len(input.ID) > MaxMessageIDLen || len(input.ReplyToID) > MaxMessageIDLen {
+	// The client id becomes a global primary key and, once relayed, a path
+	// segment on the peer: bounded, and limited to characters that cannot
+	// retarget the federated request.
+	if input.ID != "" && !ids.ValidOpaqueID(input.ID) {
+		return ErrMessageIDInvalid
+	}
+	if len(input.ReplyToID) > MaxMessageIDLen {
 		return ErrMessageIDInvalid
 	}
 
@@ -395,12 +400,8 @@ func (s *Service) EnrichMessagesWithStatuses(
 
 	s.attachGroupCallViews(ctx, messages)
 
-	ids := make([]string, len(messages))
-	for i := range messages {
-		ids[i] = messages[i].ID
-	}
-
-	filesByMsg, err := s.store.GetMessageFilesBatch(ctx, ids)
+	messageIDs := messageIDsOf(messages)
+	filesByMsg, err := s.store.GetMessageFilesBatch(ctx, messageIDs)
 	if err == nil {
 		for i := range messages {
 			messages[i].Files = filesByMsg[messages[i].ID]
@@ -410,14 +411,14 @@ func (s *Service) EnrichMessagesWithStatuses(
 	s.attachReactions(ctx, messages, userID)
 
 	// Only fetch statuses for messages that are missing from client cache.
-	statusIDs := ids
+	statusIDs := messageIDs
 	if len(missingIDs) > 0 {
 		missingSet := make(map[string]bool, len(missingIDs))
 		for _, id := range missingIDs {
 			missingSet[id] = true
 		}
 		statusIDs = make([]string, 0, len(missingIDs))
-		for _, id := range ids {
+		for _, id := range messageIDs {
 			if missingSet[id] {
 				statusIDs = append(statusIDs, id)
 			}

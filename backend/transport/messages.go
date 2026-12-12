@@ -15,37 +15,6 @@ import (
 	"fast_chat/store"
 )
 
-// federatedMutationTargets lists the peers that must receive an edit, delete
-// or typing event. A private chat has one remote owner; a locally owned group
-// fans out to every member domain (a replica only talks to its owner).
-func federatedMutationTargets(chat *model.Chat, cfg *config.Config) []string {
-	if chat == nil || cfg == nil {
-		return nil
-	}
-	if chat.RemoteServer != "" {
-		return []string{chat.RemoteServer}
-	}
-	if chat.Type != chatTypeGroup {
-		return nil
-	}
-
-	seen := make(map[string]struct{}, len(chat.Members))
-	out := make([]string, 0, len(chat.Members))
-	for _, memberID := range chat.Members {
-		domain := service.RemoteServerFromIDFor(memberID, cfg.Federation.AllowPrivateAddresses)
-		if domain == "" || domain == cfg.Server.Domain {
-			continue
-		}
-		if _, ok := seen[domain]; ok {
-			continue
-		}
-		seen[domain] = struct{}{}
-		out = append(out, domain)
-	}
-
-	return out
-}
-
 // RegisterMessages adds the message, thread, read-status, and typing
 // operations.
 func RegisterMessages(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client, cfg *config.Config) {
@@ -53,7 +22,7 @@ func RegisterMessages(api huma.API, svc *service.Service, st *store.Store, fed *
 	registerMessageMutations(api, svc, st, fed, cfg)
 	registerMessageReactions(api, svc)
 	registerThreads(api, svc, st, fed, cfg)
-	registerTyping(api, svc, fed, cfg)
+	registerTyping(api, svc, fed)
 }
 
 // registerMessagePages registers a subset of the message-domain operations.
@@ -148,7 +117,7 @@ func registerMessageMutations(api huma.API, svc *service.Service, st *store.Stor
 		}
 
 		out, created, err := sendMessage(
-			ctx, svc, fed, cfg.Federation.AllowPrivateAddresses, chat, threadID, threadParentID, user, &service.SendMessageInput{
+			ctx, svc, fed, chat, threadID, threadParentID, user, &service.SendMessageInput{
 				ID:               input.Body.ID,
 				Text:             input.Body.Text,
 				ReplyToID:        input.Body.ReplyToID,
@@ -208,8 +177,9 @@ func registerMessageMutations(api huma.API, svc *service.Service, st *store.Stor
 			return nil, messageOrInternalError(err)
 		}
 
-		for _, domain := range federatedMutationTargets(chat, cfg) {
-			fedDelete(ctx, fed, domain, "/api/federated/chats/"+chat.ID+"/messages/"+input.MessageID)
+		path := federation.MessagePath(chat.ID, "", input.MessageID)
+		for _, domain := range svc.RelayHolders(chat) {
+			fedDelete(ctx, fed, domain, path)
 		}
 
 		return deletedStatus(), nil
@@ -365,7 +335,7 @@ func registerThreadMessages(api huma.API, svc *service.Service, st *store.Store,
 		}
 
 		out, created, err := sendMessage(
-			ctx, svc, fed, cfg.Federation.AllowPrivateAddresses, chat, threadID, threadParentID, user, &service.SendMessageInput{
+			ctx, svc, fed, chat, threadID, threadParentID, user, &service.SendMessageInput{
 				ID:               input.Body.ID,
 				Text:             input.Body.Text,
 				ReplyToID:        input.Body.ReplyToID,
@@ -404,7 +374,7 @@ func registerThreadMessages(api huma.API, svc *service.Service, st *store.Store,
 }
 
 // registerTyping registers a subset of the message-domain operations.
-func registerTyping(api huma.API, svc *service.Service, fed *federation.Client, cfg *config.Config) {
+func registerTyping(api huma.API, svc *service.Service, fed *federation.Client) {
 	huma.Register(api, huma.Operation{
 		OperationID: "typing",
 		Method:      http.MethodPost,
@@ -434,8 +404,9 @@ func registerTyping(api huma.API, svc *service.Service, fed *federation.Client, 
 			"active": input.Body.Active,
 			"nick":   user.Nick,
 		}
-		for _, domain := range federatedMutationTargets(chat, cfg) {
-			fedPost(ctx, fed, domain, "/api/federated/chats/"+input.ID+"/typing", typingBody)
+		path := federation.Path("chats", chat.ID, "typing")
+		for _, domain := range svc.RelayHolders(chat) {
+			fedPost(ctx, fed, domain, path, typingBody)
 		}
 
 		return &typingOutput{Body: struct {
@@ -525,7 +496,6 @@ func sendMessage(
 	ctx context.Context,
 	svc *service.Service,
 	fed *federation.Client,
-	allowPrivate bool,
 	chat *model.Chat,
 	threadID, threadParentID string,
 	user *authUser,
@@ -565,7 +535,7 @@ func sendMessage(
 		"encryptedPayload": msg.EncryptedPayload,
 		"files":            msg.Files,
 	}
-	path := "/api/federated/chats/" + chat.ID + "/messages"
+	path := federation.ChatMessagesPath(chat.ID, threadID)
 	if threadID != "" {
 		// Thread messages used to reach a peer only through the catch-up
 		// worker; the live relay makes the thread respond immediately.
@@ -573,23 +543,9 @@ func sendMessage(
 		// For old randomly identified threads the parent is not the thread
 		// id; a replica needs the real parent to display the preview.
 		payload["threadParentId"] = threadParentID
-		path = "/api/federated/chats/" + chat.ID + "/threads/" + threadID + "/messages"
 	}
-	if chat.Type == chatTypeGroup && chat.RemoteServer == "" {
-		seen := make(map[string]struct{})
-		for _, memberID := range chat.Members {
-			domain := service.RemoteServerFromIDFor(memberID, allowPrivate)
-			if domain == "" || domain == svc.ServerDomain() {
-				continue
-			}
-			if _, ok := seen[domain]; ok {
-				continue
-			}
-			seen[domain] = struct{}{}
-			fedPost(ctx, fed, domain, path, payload)
-		}
-	} else {
-		fedPost(ctx, fed, chat.RemoteServer, path, payload)
+	for _, domain := range svc.RelayHolders(chat) {
+		fedPost(ctx, fed, domain, path, payload)
 	}
 
 	for _, memberID := range chat.Members {
@@ -656,11 +612,8 @@ func editMessage(
 		"encryptedPayload": edit.EncryptedPayload,
 	}
 
-	path := "/api/federated/chats/" + chat.ID + "/messages/" + messageID
-	if threadID != "" {
-		path = "/api/federated/chats/" + chat.ID + "/threads/" + threadID + "/messages/" + messageID
-	}
-	for _, domain := range federatedMutationTargets(chat, cfg) {
+	path := federation.MessagePath(chat.ID, threadID, messageID)
+	for _, domain := range svc.RelayHolders(chat) {
 		fedPatch(ctx, fed, domain, path, payload)
 	}
 

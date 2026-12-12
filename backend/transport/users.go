@@ -237,7 +237,7 @@ func registerUserKeys(api huma.API, st *store.Store, fed *federation.Client, cfg
 			return nil, &statusError{ErrorMessage: "failed to fetch public key", code: http.StatusBadGateway}
 		}
 
-		remoteURL := fed.URL(remoteDomain, "/api/federated/users/"+url.PathEscape(input.UserID)+"/public-key")
+		remoteURL := fed.URL(remoteDomain, federation.Path("users", input.UserID, "public-key"))
 
 		data, err := fed.Request(ctx, http.MethodGet, remoteURL, nil)
 		if err != nil {
@@ -528,7 +528,7 @@ func searchFederated(
 		return nil, &statusError{ErrorMessage: "remote search failed", code: http.StatusBadGateway}
 	}
 
-	remoteURL := fed.URL(remoteDomain, "/api/federated/users/search?q="+url.QueryEscape(remoteNick))
+	remoteURL := fed.URL(remoteDomain, federation.Path("users", "search")+"?q="+url.QueryEscape(remoteNick))
 
 	data, err := fed.Request(ctx, http.MethodGet, remoteURL, nil)
 	if err != nil {

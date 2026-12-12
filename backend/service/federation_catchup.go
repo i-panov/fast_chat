@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"fast_chat/federation"
 	"fast_chat/model"
 	"fast_chat/sse"
 	"fast_chat/store"
@@ -81,7 +82,7 @@ func (s *Service) catchupPeer(ctx context.Context, peer string) {
 	cursorID := ""
 
 	for round := 0; ; round++ {
-		syncURL := s.fed.URL(peer, "/api/federated/sync?since="+url.QueryEscape(cursor.Format(time.RFC3339))+"&sinceId="+url.QueryEscape(cursorID))
+		syncURL := s.fed.URL(peer, federation.Path("sync")+"?since="+url.QueryEscape(cursor.Format(time.RFC3339))+"&sinceId="+url.QueryEscape(cursorID))
 
 		data, err := s.fed.Request(ctx, http.MethodGet, syncURL, nil)
 		if err != nil {
@@ -237,6 +238,7 @@ func isPermanentFederationApplyError(err error) bool {
 		ErrInvalidCoordinates,
 		ErrEmptyMessage,
 		ErrFederatedIDRequired,
+		ErrFederatedIDInvalid,
 		ErrBotEncryptionRequired,
 		ErrBotEncryptionForbidden,
 		ErrBotMarkupInvalid,

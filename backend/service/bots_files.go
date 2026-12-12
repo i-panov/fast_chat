@@ -2,8 +2,8 @@ package service
 
 import (
 	"context"
-	"net/url"
 
+	"fast_chat/federation"
 	"fast_chat/model"
 )
 
@@ -31,7 +31,7 @@ func (s *Service) FetchFederatedFile(ctx context.Context, fileID string) ([]byte
 	if s.fed == nil {
 		return nil, nil, ErrFileNotFound
 	}
-	body, err := s.fed.Request(ctx, "GET", s.fed.URL(file.RemoteServer, "/api/federated/files/"+url.PathEscape(fileID)), nil)
+	body, err := s.fed.Request(ctx, "GET", s.fed.URL(file.RemoteServer, federation.Path("files", fileID)), nil)
 	if err != nil {
 		return nil, nil, err
 	}

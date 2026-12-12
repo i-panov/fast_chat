@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -276,7 +275,7 @@ func (s *Service) ListUserDeviceKeys(ctx context.Context, userID string) ([]Devi
 		if s.fed == nil {
 			return nil, ErrUserNotFound
 		}
-		data, err := s.fed.Request(ctx, "GET", s.fed.URL(remote, "/api/federated/users/"+url.PathEscape(userID)+"/public-key"), nil)
+		data, err := s.fed.Request(ctx, "GET", s.fed.URL(remote, federation.Path("users", userID, "public-key")), nil)
 		if err != nil {
 			var statusErr *federation.StatusError
 			if errors.As(err, &statusErr) && statusErr.Status == 404 {
