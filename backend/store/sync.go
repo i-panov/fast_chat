@@ -23,9 +23,21 @@ type DeltaPage[T any] struct {
 	HasMore   bool
 }
 
+// The thread filters of the delta compare a function of thread_id on purpose.
+// A plain "thread_id = ”" is an indexable term, and without planner
+// statistics the planner serves it from idx_messages_thread_created: nearly
+// every message is a chat message, so the delta read all of them before
+// keeping one page (measured 175ms instead of 2ms on 300k messages). Wrapped
+// in ifnull() the term is a plain filter, and the rows are reached through
+// the chat and the cursor instead, statistics or not. NULL still counts as
+// chat level, like threadIDIsEmpty.
+const (
+	deltaChatLevel   = "ifnull(thread_id, '') = ''"
+	deltaThreadLevel = "ifnull(thread_id, '') <> ''"
+)
+
 // messagesChangedSince is the shared core of the chat and thread deltas.
-// threadFilter selects the container (threadIDIsEmpty vs threadIDIsNotEmpty);
-// the name is only used for the failure log.
+// threadFilter selects the container (deltaChatLevel vs deltaThreadLevel).
 //
 // Rows are ordered by the cursor (updated_at, id) so LIMIT cuts at a
 // resumable boundary: the caller resumes strictly past (nextSince,
@@ -55,9 +67,13 @@ func (s *Store) messagesChangedSince(
 	// to UTC so the comparison is over the instant.
 	since = since.UTC()
 
+	// The cursor is compared as one row value. Spelled out as
+	// "updated_at > ? OR (updated_at = ? AND id > ?)" it is an OR to the
+	// planner, which cannot turn it into a single range on
+	// (chat_id, updated_at).
 	var msgs []model.Message
-	query := "chat_id IN ? AND " + threadFilter + " AND (updated_at > ? OR (updated_at = ? AND id > ?))"
-	if err := s.db.WithContext(ctx).Where(query, chatIDs, since, since, sinceID).
+	query := "chat_id IN ? AND " + threadFilter + " AND (updated_at, id) > (?, ?)"
+	if err := s.db.WithContext(ctx).Where(query, chatIDs, since, sinceID).
 		Order("updated_at ASC, id ASC").
 		Limit(limit).
 		Find(&msgs).Error; err != nil {
@@ -111,7 +127,7 @@ func (s *Store) MessagesChangedSince(
 	limit int,
 ) (DeltaPage[model.Message], error) {
 
-	return s.messagesChangedSince(ctx, threadIDIsEmpty, chatIDs, since, sinceID, limit)
+	return s.messagesChangedSince(ctx, deltaChatLevel, chatIDs, since, sinceID, limit)
 }
 
 // ThreadMessagesChangedSince returns a page of the messages of the threads
@@ -128,7 +144,7 @@ func (s *Store) ThreadMessagesChangedSince(
 	limit int,
 ) (DeltaPage[model.Message], error) {
 
-	return s.messagesChangedSince(ctx, threadIDIsNotEmpty, chatIDs, since, sinceID, limit)
+	return s.messagesChangedSince(ctx, deltaThreadLevel, chatIDs, since, sinceID, limit)
 }
 
 // DeletedMessagesSince returns a page of tombstones for messages removed

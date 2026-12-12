@@ -171,9 +171,6 @@ func (s *Store) GetThreadMessagesPaginatedE(ctx context.Context, threadID string
 // comparing against the empty string alone is not safe here.
 const threadIDIsEmpty = "(thread_id = '' OR thread_id IS NULL)"
 
-// threadIDIsNotEmpty matches the messages that belong to a thread.
-const threadIDIsNotEmpty = "(thread_id != '' AND thread_id IS NOT NULL)"
-
 // threadScope selects the messages of one thread.
 func threadScope(threadID string) messageScope {
 	return messageScope{where: "thread_id = ?", args: []any{threadID}}

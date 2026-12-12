@@ -183,6 +183,12 @@ func decodeMessageCursor(cursor string) (time.Time, string, bool) {
 // the preview and the counter stay consistent. System cards are skipped; the
 // kind column is NOT NULL, so the comparison cannot drop legacy rows through
 // three-valued logic.
+//
+// The newest message of a chat is one descent down idx_messages_chat_created,
+// run per chat: the chats drive the lookup, so an id without a chat row
+// yields nothing. A ROW_NUMBER() window over "chat_id IN (...)" read and
+// sorted the whole history of the page to keep one row per chat, and every
+// chat list is built through this query.
 func (s *Store) LastMessagesByChats(ctx context.Context, chatIDs []string) (map[string]*model.Message, error) {
 	out := make(map[string]*model.Message, len(chatIDs))
 	if len(chatIDs) == 0 {
@@ -190,18 +196,21 @@ func (s *Store) LastMessagesByChats(ctx context.Context, chatIDs []string) (map[
 	}
 
 	const query = `
-		SELECT id, chat_id, from_id, created_at, encrypted, text, location, kind FROM (
-			SELECT id, chat_id, from_id, created_at, encrypted, text, location, kind,
-				ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, id DESC) AS rn
-			FROM messages
-			WHERE chat_id IN ? AND kind <> ?
-		) WHERE rn = 1`
+		SELECT m.id, m.chat_id, m.from_id, m.created_at, m.encrypted, m.text, m.location, m.kind
+		FROM chats c
+		JOIN messages m ON m.id = (
+			SELECT id FROM messages
+			WHERE messages.chat_id = c.id AND messages.kind <> ?
+			ORDER BY messages.created_at DESC, messages.id DESC
+			LIMIT 1
+		)
+		WHERE c.id IN ?`
 
 	for start := 0; start < len(chatIDs); start += deleteBatchIDs {
 		end := min(start+deleteBatchIDs, len(chatIDs))
 
 		var messages []model.Message
-		if err := s.db.WithContext(ctx).Raw(query, chatIDs[start:end], model.MessageKindGroupCall).Scan(&messages).Error; err != nil {
+		if err := s.db.WithContext(ctx).Raw(query, model.MessageKindGroupCall, chatIDs[start:end]).Scan(&messages).Error; err != nil {
 			return nil, err
 		}
 
