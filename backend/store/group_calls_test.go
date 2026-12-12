@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"fast_chat/model"
+	"fast_chat/store/migrations"
 )
 
 func containsIndex(indexes []struct{ Name string }, name string) bool {
@@ -37,7 +38,7 @@ func TestGroupCallMigrationCreatesCardKindAndActiveIndex(t *testing.T) {
 	if err := s.DB().Raw("PRAGMA index_list('group_calls')").Scan(&indexes).Error; err != nil {
 		t.Fatal(err)
 	}
-	if !containsIndex(indexes, groupCallActiveIndexName) {
+	if !containsIndex(indexes, migrations.GroupCallActiveIndexName) {
 		t.Fatal("active-call partial index is missing")
 	}
 }
@@ -535,5 +536,68 @@ func TestGroupCallCardIsNotUnreadOrLastMessage(t *testing.T) {
 	// The call view still resolves the card directly.
 	if got, err := s.GetMessage(ctx, chat.ID, card.ID); err != nil || got.CallID != call.ID {
 		t.Fatalf("card lookup = %+v, %v", got, err)
+	}
+}
+
+// Call keys of a long-ended call are pruned; a live call keeps its keys, and
+// so does one that ended inside the retention window.
+func TestPruneGroupCallKeysBefore(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	alice := createTestUser(t, s, "alice")
+	group, err := s.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	endedCall, _, err := s.CreateGroupCall(ctx, group.ID, alice.ID, "call-ended", "card-ended")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Keys are only accepted while the call is active.
+	oldKey := &model.GroupCallKey{CallID: endedCall.ID, Version: 1, Envelopes: "[]", CreatedBy: alice.ID, CreatedAt: time.Now().UTC()}
+	if err := s.PutGroupCallKey(ctx, oldKey); err != nil {
+		t.Fatal(err)
+	}
+
+	// The call has to have started before it can have ended in the past: the
+	// end instant is clamped to the start.
+	cutoff := time.Now().UTC().Add(-7 * 24 * time.Hour)
+	if err := s.DB().Model(&model.GroupCall{}).Where("id = ?", endedCall.ID).
+		Update("started_at", cutoff.Add(-2*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.EndGroupCall(ctx, endedCall.ID, "test", cutoff.Add(-time.Hour)); !ok {
+		t.Fatal("the call was not ended")
+	}
+
+	// A second chat with an active call: its keys must survive.
+	other, err := s.CreateGroupChat(ctx, "active-team", alice.ID, []string{"bob:remote.test"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	activeCall, _, err := s.CreateGroupCall(ctx, other.ID, alice.ID, "call-active", "card-active")
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveKey := &model.GroupCallKey{CallID: activeCall.ID, Version: 1, Envelopes: "[]", CreatedBy: alice.ID, CreatedAt: time.Now().UTC()}
+	if err := s.PutGroupCallKey(ctx, liveKey); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := s.PruneGroupCallKeysBefore(ctx, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed %d keys, want the one of the ended call", removed)
+	}
+	if _, ok := s.LatestGroupCallKey(ctx, endedCall.ID); ok {
+		t.Error("the key of an ended call survived")
+	}
+	if _, ok := s.LatestGroupCallKey(ctx, activeCall.ID); !ok {
+		t.Error("the key of an active call was pruned")
 	}
 }

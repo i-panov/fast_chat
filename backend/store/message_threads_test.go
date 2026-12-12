@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fast_chat/model"
+	"fast_chat/store/migrations"
 )
 
 // threadSetup is the fixture a chat with one thread and two replies in it.
@@ -327,7 +328,7 @@ func TestBackfillMessageThreadID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := backfillMessageThreadID(s.DB()); err != nil {
+	if err := migrations.BackfillMessageThreadID(s.DB()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -347,7 +348,7 @@ func TestBackfillMessageThreadID(t *testing.T) {
 	}
 
 	// A second pass must change nothing.
-	if err := backfillMessageThreadID(s.DB()); err != nil {
+	if err := migrations.BackfillMessageThreadID(s.DB()); err != nil {
 		t.Fatalf("backfill is not idempotent: %v", err)
 	}
 
@@ -388,7 +389,7 @@ func TestBackfillMessageThreadIDMarksOrphans(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := backfillMessageThreadID(s.DB()); err != nil {
+	if err := migrations.BackfillMessageThreadID(s.DB()); err != nil {
 		t.Fatal(err)
 	}
 

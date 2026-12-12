@@ -66,6 +66,14 @@ func (s *Service) sweepOrphanFiles(ctx context.Context) {
 		log().Warn("failed to sweep stale upload temp files", "err", err)
 	}
 
+	// Federated attachment placeholders have no local bytes and their own
+	// retention: the local sweep below only walks uploaded files.
+	if removed, err := s.store.PruneRemoteFilesBefore(ctx, before, orphanFileBatch); err != nil {
+		log().Warn("remote file placeholder cleanup failed", "err", err)
+	} else if removed > 0 {
+		log().Info("removed orphaned remote file placeholders", "count", removed)
+	}
+
 	for {
 		deleted, paths, err := s.store.DeleteOrphanFilesBefore(ctx, before, orphanFileBatch)
 		if err != nil {

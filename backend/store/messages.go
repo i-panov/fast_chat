@@ -589,6 +589,11 @@ func (s *Store) EditRawMessageAt(
 	encryptedPayload *string,
 ) error {
 
+	// Timestamps cross the wire in the federation DTOs; an offset other than
+	// UTC would sort by wall-clock digits against every UTC comparison.
+	editedAt = editedAt.UTC()
+	updatedAt = updatedAt.UTC()
+
 	var existing model.Message
 	if err := s.db.WithContext(ctx).Select("id", "kind").
 		Where("chat_id = ? AND id = ?", chatID, messageID).First(&existing).Error; err != nil {

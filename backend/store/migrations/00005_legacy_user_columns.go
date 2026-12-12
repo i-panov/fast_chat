@@ -36,7 +36,7 @@ func upLegacyUserColumns(_ context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	return migrateLegacyUserColumns(gdb)
+	return MigrateLegacyUserColumns(gdb)
 }
 
 // downLegacyUserColumnsNoop is intentionally a no-op: the migration drops the
@@ -46,14 +46,14 @@ func downLegacyUserColumnsNoop(_ context.Context, _ *sql.Tx) error {
 	return nil
 }
 
-// migrateLegacyUserColumns is the one-way migration away from the
+// MigrateLegacyUserColumns is the one-way migration away from the
 // users.token legacy mirror. It runs after the sessions table exists:
 // existing users with a valid legacy token get a session, then the columns
 // are dropped.
 //
 // It is a no-op on a fresh database and on a database that has already been
 // migrated.
-func migrateLegacyUserColumns(db *gorm.DB) error {
+func MigrateLegacyUserColumns(db *gorm.DB) error {
 	if !db.Migrator().HasColumn(&model.User{}, "token") {
 		return nil
 	}

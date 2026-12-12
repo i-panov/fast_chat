@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"fast_chat/model"
+	"fast_chat/store/migrations"
 )
 
 func TestCreateGroupCallRejectsMissingChat(t *testing.T) {
@@ -376,7 +377,7 @@ func TestInitDBKeepsGroupCallSchemaOnSecondBoot(t *testing.T) {
 	}
 	count := 0
 	for _, index := range indexes {
-		if index.Name == groupCallActiveIndexName {
+		if index.Name == migrations.GroupCallActiveIndexName {
 			count++
 		}
 	}

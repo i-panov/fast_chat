@@ -32,7 +32,7 @@ func newLegacyTestStore(t *testing.T) *Store {
 	if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.Chat{}, &ChatMember{}, &model.Message{}, &model.GroupCall{}, &model.GroupCallKey{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.PinnedChat{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{}, &model.MessageFile{}, &model.DeletedMessage{}, &model.DeletedChat{}, &model.MessageReadStatus{}, &model.PushSubscription{}, &model.FederationOp{}, &model.FederationCursor{}, &model.Bot{}, &model.BotChat{}, &model.BotUpdate{}, &model.BotCallbackQuery{}, &model.BotFatherState{}, &model.AdminAuditLog{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := createGroupCallIndexes(db); err != nil {
+	if err := migrations.CreateBaselineGroupCallIndexes(db); err != nil {
 		t.Fatal(err)
 	}
 
@@ -62,7 +62,7 @@ func TestMigrateLegacyUserColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := migrateLegacyUserColumns(s.DB()); err != nil {
+	if err := migrations.MigrateLegacyUserColumns(s.DB()); err != nil {
 		t.Fatal(err)
 	}
 	if s.DB().Migrator().HasColumn(&model.User{}, "token") {

@@ -53,7 +53,35 @@ func TestCleanupExpiredStateStep(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A call that ended outside the key retention loses its envelopes; the
+	// worker has to wire that pass in, not only the session sweep.
+	group, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, _, err := s.store.CreateGroupCall(ctx, group.ID, alice.ID, "call-old", "card-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := &model.GroupCallKey{
+		CallID: call.ID, Version: 1, Envelopes: "[]", CreatedBy: alice.ID, CreatedAt: time.Now().UTC(),
+	}
+	if err := s.store.PutGroupCallKey(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.DB().Model(&model.GroupCall{}).Where("id = ?", call.ID).
+		Update("started_at", old.Add(-time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.store.EndGroupCall(ctx, call.ID, "test", old); !ok {
+		t.Fatal("the call was not ended")
+	}
+
 	s.cleanupExpiredState(ctx)
+
+	if _, ok := s.store.LatestGroupCallKey(ctx, call.ID); ok {
+		t.Error("the key of a call ended outside the retention survived")
+	}
 
 	if _, ok := s.store.GetSessionByID(ctx, oldSession.ID); ok {
 		t.Error("an expired session survived the cleanup pass")

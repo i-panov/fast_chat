@@ -157,21 +157,21 @@ func createBaselineIndexes(db *gorm.DB) error {
 		}
 	}
 
-	return createBaselineGroupCallIndexes(db)
+	return CreateBaselineGroupCallIndexes(db)
 }
 
-// groupCallActiveIndexName is a frozen copy of the store constant: one active
+// GroupCallActiveIndexName is a frozen copy of the store constant: one active
 // call per chat.
-const groupCallActiveIndexName = "idx_group_calls_active_chat"
+const GroupCallActiveIndexName = "idx_group_calls_active_chat"
 
-// createBaselineGroupCallIndexes enforces one active call per chat. The partial
+// CreateBaselineGroupCallIndexes enforces one active call per chat. The partial
 // unique index makes the invariant hold under concurrent joins, while ended
 // rows keep their history and do not collide. The same index serves the
 // active-call lookup by chat_id.
-func createBaselineGroupCallIndexes(db *gorm.DB) error {
+func CreateBaselineGroupCallIndexes(db *gorm.DB) error {
 	statement := fmt.Sprintf(
 		"CREATE UNIQUE INDEX IF NOT EXISTS %s ON group_calls(chat_id) WHERE status = '%s'",
-		groupCallActiveIndexName, model.GroupCallStatusActive,
+		GroupCallActiveIndexName, model.GroupCallStatusActive,
 	)
 
 	return db.Exec(statement).Error

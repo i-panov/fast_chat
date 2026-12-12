@@ -89,10 +89,12 @@ func (s *Store) DeleteFederationOp(ctx context.Context, id string) error {
 // RescheduleFederationOp puts a failed operation back into the queue with a
 // later attempt time.
 func (s *Store) RescheduleFederationOp(ctx context.Context, id string, attempts int, nextAttemptAt time.Time, lastError string) error {
+	// The outbox compares against a UTC now; a local-zone value would be
+	// ordered by wall-clock digits.
 	return s.db.WithContext(ctx).Model(&model.FederationOp{}).Where("id = ?", id).
 		Updates(map[string]any{
 			"attempts":        attempts,
-			"next_attempt_at": nextAttemptAt,
+			"next_attempt_at": nextAttemptAt.UTC(),
 			"last_error":      lastError,
 		}).Error
 }
@@ -114,7 +116,7 @@ func (s *Store) GetFederationCursor(ctx context.Context, remoteServer string) ti
 
 // SetFederationCursor stores the catch-up position of a peer.
 func (s *Store) SetFederationCursor(ctx context.Context, remoteServer string, at time.Time) error {
-	cursor := model.FederationCursor{RemoteServer: remoteServer, LastSyncAt: at}
+	cursor := model.FederationCursor{RemoteServer: remoteServer, LastSyncAt: at.UTC()}
 
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{UpdateAll: true}).

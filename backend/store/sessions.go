@@ -577,6 +577,8 @@ func (s *Store) TrimSessions(ctx context.Context, userID string, limit int, keep
 // deleted in chunks: SQLite has a bound-variable limit, and an unbounded
 // IN (?) would stop the hourly cleanup from ever succeeding.
 func (s *Store) DeleteOldSessions(ctx context.Context, before time.Time) (int64, error) {
+	before = before.UTC()
+
 	var deleted int64
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

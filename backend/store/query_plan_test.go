@@ -216,11 +216,9 @@ func TestInitDBCreatesTheIndexesTheStoreReliesOn(t *testing.T) {
 		"idx_messages_updated",
 		"idx_messages_edited",
 		"idx_messages_chat_created",
-		"idx_messages_chat_updated",
 		"idx_messages_thread_created",
 		"idx_chat_members_user",
 		"idx_chat_members_chat",
-		"idx_threads_chat",
 		"idx_threads_chat_parent",
 		"idx_message_files_message",
 		"idx_message_read_statuses_read_time",
@@ -240,6 +238,25 @@ func TestInitDBCreatesTheIndexesTheStoreReliesOn(t *testing.T) {
 		}
 		if count != 1 {
 			t.Errorf("index %s is missing from the migrated schema", index)
+		}
+	}
+
+	// The duplicates migration 00014 drops must not come back through a model
+	// tag: two indexes on the same prefix only cost writes.
+	for _, index := range []string{
+		"idx_messages_chat_id",
+		"idx_messages_chat_updated",
+		"idx_threads_chat_id",
+		"idx_federation_ops_remote_server",
+		"idx_federation_ops_next_attempt_at",
+	} {
+		var count int64
+		if err := s.db.Raw("SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?", index).
+			Scan(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Errorf("redundant index %s is still in the migrated schema", index)
 		}
 	}
 }

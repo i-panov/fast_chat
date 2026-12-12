@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"fast_chat/model"
+	"fast_chat/store/migrations"
 )
 
 // TestMessageTimestampsHaveNoColumnDefault guards the root cause of the
@@ -240,7 +241,7 @@ func TestPersistedTimestampsAreUTC(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for table, columns := range utcTimestampColumns {
+	for table, columns := range migrations.UTCTimestampColumns {
 		for _, column := range columns {
 			assertColumnIsUTC(t, s.DB(), table, column)
 		}
@@ -272,7 +273,7 @@ func TestNormalizeTimestampsToUTCMigratesLegacyRows(t *testing.T) {
 		t.Fatalf("precondition: expected the offset-bearing row to be dropped before migration, got %d rows", len(got.Rows))
 	}
 
-	if err := normalizeTimestampsToUTC(s.DB()); err != nil {
+	if err := migrations.NormalizeTimestampsToUTC(s.DB()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -311,12 +312,12 @@ func TestNormalizeTimestampsToUTCIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := normalizeTimestampsToUTC(s.DB()); err != nil {
+	if err := migrations.NormalizeTimestampsToUTC(s.DB()); err != nil {
 		t.Fatal(err)
 	}
 
 	before := snapshotColumn(t, s.DB(), "messages", "updated_at")
-	if err := normalizeTimestampsToUTC(s.DB()); err != nil {
+	if err := migrations.NormalizeTimestampsToUTC(s.DB()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -358,7 +359,7 @@ func TestRepairFrozenUpdatedAt(t *testing.T) {
 		t.Fatalf("precondition: poisoned row should be invisible before repair, got %d rows", len(got.Rows))
 	}
 
-	if err := repairFrozenUpdatedAt(s.DB()); err != nil {
+	if err := migrations.RepairFrozenUpdatedAt(s.DB()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -472,9 +473,9 @@ func TestInitDBRunsTimestampMigrationsCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A table listed in utcTimestampColumns but not created above used to make
+	// A table listed in migrations.UTCTimestampColumns but not created above used to make
 	// the pass fail with "no such table" on every boot.
-	for table := range utcTimestampColumns {
+	for table := range migrations.UTCTimestampColumns {
 		if !db.Migrator().HasTable(table) {
 			t.Errorf("InitDB left %s unmigrated but the timestamp migration expects it", table)
 		}
@@ -513,7 +514,7 @@ func TestInitDBRunsTimestampMigrationsCleanly(t *testing.T) {
 func TestNormalizeTimestampsToUTCSkipsMissingTable(t *testing.T) {
 	s := newTestStore(t) // no push_subscriptions, no message_read_statuses
 
-	if err := normalizeTimestampsToUTC(s.DB()); err != nil {
+	if err := migrations.NormalizeTimestampsToUTC(s.DB()); err != nil {
 		t.Errorf("a missing table must be skipped, got: %v", err)
 	}
 }

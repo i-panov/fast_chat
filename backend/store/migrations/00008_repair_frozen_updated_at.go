@@ -17,7 +17,7 @@ func upRepairFrozenUpdatedAt(_ context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	return repairFrozenUpdatedAt(gdb)
+	return RepairFrozenUpdatedAt(gdb)
 }
 
 // downRepairFrozenUpdatedAtNoop is intentionally a no-op: the repair rewrites
@@ -27,7 +27,7 @@ func downRepairFrozenUpdatedAtNoop(_ context.Context, _ *sql.Tx) error {
 	return nil
 }
 
-// repairFrozenUpdatedAt fixes messages poisoned by the `default:0` tag that
+// RepairFrozenUpdatedAt fixes messages poisoned by the `default:0` tag that
 // model.Message used to carry on CreatedAt/UpdatedAt. GORM resolved that tag
 // to a concrete instant while parsing the schema and then wrote it into every
 // insert that omitted the fields — the whole inbound federation path, which
@@ -40,6 +40,6 @@ func downRepairFrozenUpdatedAtNoop(_ context.Context, _ *sql.Tx) error {
 // reads as "09:31" < "13:30" and would be clobbered). InitDB normalizes to
 // UTC first; the epoch comparison keeps the repair correct even if it ever
 // runs before normalization.
-func repairFrozenUpdatedAt(db *gorm.DB) error {
+func RepairFrozenUpdatedAt(db *gorm.DB) error {
 	return db.Exec("UPDATE messages SET updated_at = created_at WHERE unixepoch(updated_at) < unixepoch(created_at)").Error
 }

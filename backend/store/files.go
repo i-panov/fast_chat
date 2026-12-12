@@ -358,6 +358,8 @@ func (s *Store) DeleteOrphanFilesBefore(ctx context.Context, before time.Time, l
 		return 0, nil, nil
 	}
 
+	before = before.UTC()
+
 	messageFiles := s.db.Model(&model.MessageFile{}).Select("file_id")
 	userAvatars := s.db.Model(&model.User{}).Select("avatar_file_id").Where("avatar_file_id <> ''")
 	chatAvatars := s.db.Model(&model.Chat{}).Select("avatar_file_id").Where("avatar_file_id <> ''")
@@ -483,4 +485,39 @@ func (s *Store) GetFilesByIDs(ctx context.Context, ids []string) map[string]*mod
 		}
 	}
 	return out
+}
+
+// PruneRemoteFilesBefore removes metadata-only placeholders of federated
+// attachments that were never attached to a message. Their bytes live on the
+// peer, so the local orphan sweep skips them (it only walks remote_server =
+// ”), and a placeholder whose message never arrived would otherwise stay
+// forever.
+func (s *Store) PruneRemoteFilesBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+
+	attached := s.db.Model(&model.MessageFile{}).Select("file_id")
+
+	var ids []string
+	if err := s.db.WithContext(ctx).Model(&model.File{}).
+		Where("remote_server <> '' AND created_at < ?", before.UTC()).
+		Where("id NOT IN (?)", attached).
+		Order("created_at ASC").
+		Limit(limit).
+		Pluck("id", &ids).Error; err != nil {
+		return 0, err
+	}
+
+	if len(ids) == 0 {
+		return 0, nil
+	}
+
+	// The reference is checked again inside the delete: an attachment that
+	// lands between the lookup and the delete must keep its file row.
+	result := s.db.WithContext(ctx).
+		Where("id IN ? AND id NOT IN (?)", ids, attached).
+		Delete(&model.File{})
+
+	return result.RowsAffected, result.Error
 }

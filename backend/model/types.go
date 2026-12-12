@@ -183,14 +183,14 @@ const (
 // the field, in preference to GORM's own autoCreateTime/autoUpdateTime
 // tracking. An insert that omits them therefore stores midnight of the first
 // AutoMigrate run and then fails the `updated_at >= since` filter of the sync
-// delta. See store.repairFrozenUpdatedAt.
+// delta. See migrations.RepairFrozenUpdatedAt.
 type Message struct {
 	ID string `gorm:"primaryKey" json:"id"`
 	// ChatID is always the chat the message belongs to, including for thread
 	// messages; ThreadID carries the thread and is empty for chat messages.
 	// Overloading ChatID with the thread id would hide thread messages from
 	// every chat-scoped query (deletion, read receipts, file access).
-	ChatID string `gorm:"index;not null" json:"chatId"`
+	ChatID string `gorm:"not null" json:"chatId"`
 	// ThreadID stays nullable on purpose. AutoMigrate adds a new column as
 	// NULL for existing rows, and the pass that normalises those NULLs to the
 	// empty string runs after it; declaring NOT NULL would fail on the rows
@@ -323,13 +323,13 @@ type PushSubscription struct {
 }
 
 type Thread struct {
-	ID                string    `gorm:"primaryKey"     json:"id"`
-	ChatID            string    `gorm:"index;not null" json:"chatId"`
-	ParentMessageID   string    `gorm:"not null"       json:"parentMessageId"`
-	ParentMessageText string    `gorm:"not null"       json:"parentMessageText"`
-	ParentMessageFrom string    `gorm:"not null"       json:"parentMessageFrom"`
-	CreatedAt         time.Time `gorm:"not null"       json:"createdAt"`
-	MessageCount      int       `gorm:"default:0"      json:"messageCount"`
+	ID                string    `gorm:"primaryKey" json:"id"`
+	ChatID            string    `gorm:"not null"   json:"chatId"`
+	ParentMessageID   string    `gorm:"not null"   json:"parentMessageId"`
+	ParentMessageText string    `gorm:"not null"   json:"parentMessageText"`
+	ParentMessageFrom string    `gorm:"not null"   json:"parentMessageFrom"`
+	CreatedAt         time.Time `gorm:"not null"   json:"createdAt"`
+	MessageCount      int       `gorm:"default:0"  json:"messageCount"`
 }
 
 type MessageReadStatus struct {
@@ -345,12 +345,12 @@ type MessageReadStatus struct {
 // that is down for a minute does not lose the message.
 type FederationOp struct {
 	ID            string    `gorm:"primaryKey"          json:"id"`
-	RemoteServer  string    `gorm:"index;not null"      json:"remoteServer"`
+	RemoteServer  string    `gorm:"not null"            json:"remoteServer"`
 	Method        string    `gorm:"not null"            json:"method"`
 	Path          string    `gorm:"not null"            json:"path"`
 	Body          string    `gorm:"not null;default:''" json:"body"`
 	Attempts      int       `gorm:"not null;default:0"  json:"attempts"`
-	NextAttemptAt time.Time `gorm:"index;not null"      json:"nextAttemptAt"`
+	NextAttemptAt time.Time `gorm:"not null"            json:"nextAttemptAt"`
 	LastError     string    `gorm:"not null;default:''" json:"lastError"`
 	CreatedAt     time.Time `gorm:"not null"            json:"createdAt"`
 }

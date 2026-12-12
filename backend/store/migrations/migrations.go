@@ -1,5 +1,5 @@
 // Package migrations holds the versioned, one-shot SQLite migrations for
-// the store. Each file 00001_*.go … 00013_*.go registers exactly one goose
+// the store. Each file 00001_*.go … 00014_*.go registers exactly one goose
 // Go migration that ports one step of the old InitDB sequence
 // (migrateLegacyUserColumnNames, AutoMigrate, backfills, index builds,
 // cleanups, timestamp passes). The bodies are frozen copies of the store
@@ -26,7 +26,7 @@ import (
 
 // LatestVersion is the newest migration version. Bump it when adding a new
 // 00009_*.go file.
-const LatestVersion = 13
+const LatestVersion = 14
 
 // Apply runs every pending migration against a database opened the same way
 // InitDB opens it. It is a no-op on a database that already carries the

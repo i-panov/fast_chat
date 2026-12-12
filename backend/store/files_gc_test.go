@@ -129,3 +129,60 @@ func TestDeleteOrphanFilesBeforeKeepsSharedStorage(t *testing.T) {
 		t.Fatalf("paths = %v, want the shared blob once", paths)
 	}
 }
+
+// Remote placeholders are metadata for bytes that live on a peer. An
+// unattached one that is old enough is pruned; an attached one keeps the row
+// it shares with its message.
+func TestPruneRemoteFilesBefore(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	alice := createTestUser(t, s, "alice")
+	chat, err := s.CreateChat(ctx, alice.ID, "bob:remote.test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	orphan := &model.File{
+		ID: "remote-orphan", Hash: "h1", MimeType: "image/png", Size: 1,
+		OriginalName: "a.png", UploadedBy: "bob:remote.test", RemoteServer: "remote.test",
+	}
+	if err := s.CreateRemoteFile(ctx, orphan); err != nil {
+		t.Fatal(err)
+	}
+
+	attached := &model.File{
+		ID: "remote-attached", Hash: "h2", MimeType: "image/png", Size: 1,
+		OriginalName: "b.png", UploadedBy: "bob:remote.test", RemoteServer: "remote.test",
+	}
+	if err := s.CreateRemoteFile(ctx, attached); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := s.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "photo", "m1", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetMessageFiles(ctx, "m1", []string{attached.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	old := time.Now().UTC().Add(-8 * 24 * time.Hour)
+	if err := s.DB().Model(&model.File{}).Where("remote_server <> ''").Update("created_at", old).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := s.PruneRemoteFilesBefore(ctx, time.Now().UTC().Add(-7*24*time.Hour), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed %d placeholders, want the unattached one", removed)
+	}
+
+	if _, err := s.GetFile(ctx, orphan.ID); err == nil {
+		t.Error("the unattached placeholder survived")
+	}
+	if _, err := s.GetFile(ctx, attached.ID); err != nil {
+		t.Errorf("the attached placeholder was pruned: %v", err)
+	}
+}

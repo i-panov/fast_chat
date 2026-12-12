@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,5 +182,47 @@ func TestFederationDeadLetters(t *testing.T) {
 	}
 	if err := s.DeleteFederationDeadLetter(ctx, letters[0].ID); !errors.Is(err, ErrFederationDeadLetterNotFound) {
 		t.Fatalf("second delete err = %v, want ErrFederationDeadLetterNotFound", err)
+	}
+}
+
+// A cursor or a retry instant that arrives with a foreign offset is stored in
+// UTC: the outbox and the catch-up compare stored text against a UTC now, and
+// a local-zone value would be ordered by wall-clock digits.
+func TestFederationTimesAreStoredInUTC(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	zone := time.FixedZone("plus3", 3*60*60)
+	at := time.Date(2026, 12, 12, 15, 0, 0, 0, zone)
+
+	mustStore := func(err error) {
+		t.Helper()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mustStore(s.SetFederationCursor(ctx, "peer.test", at))
+	mustStore(s.EnqueueFederationOp(ctx, &model.FederationOp{
+		ID: "op-1", RemoteServer: "peer.test", Method: "POST", Path: "/x",
+		NextAttemptAt: at.Add(time.Minute), CreatedAt: at,
+	}))
+	mustStore(s.RescheduleFederationOp(ctx, "op-1", 1, at.Add(time.Hour), "boom"))
+
+	var cursor, retry string
+	if err := s.DB().Raw("SELECT quote(last_sync_at) FROM federation_cursors WHERE remote_server = 'peer.test'").
+		Scan(&cursor).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB().Raw("SELECT quote(next_attempt_at) FROM federation_ops WHERE id = 'op-1'").
+		Scan(&retry).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	for name, stored := range map[string]string{"cursor": cursor, "retry": retry} {
+		if !strings.HasSuffix(stored, "+00:00'") {
+			t.Errorf("%s stored as %s, want a UTC instant", name, stored)
+		}
 	}
 }

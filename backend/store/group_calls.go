@@ -719,3 +719,16 @@ func (s *Store) GroupCallsByIDs(ctx context.Context, callIDs []string) (map[stri
 
 	return out, nil
 }
+
+// PruneGroupCallKeysBefore removes the key envelopes of calls that ended
+// before the cutoff. The envelopes encrypt the media of a call; nothing joins
+// a call that ended long ago, and the rows otherwise accumulate one per
+// version per call forever.
+func (s *Store) PruneGroupCallKeysBefore(ctx context.Context, before time.Time) (int64, error) {
+	result := s.db.WithContext(ctx).
+		Where("call_id IN (SELECT id FROM group_calls WHERE status = ? AND ended_at IS NOT NULL AND ended_at < ?)",
+			model.GroupCallStatusEnded, before.UTC()).
+		Delete(&model.GroupCallKey{})
+
+	return result.RowsAffected, result.Error
+}

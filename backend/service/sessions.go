@@ -105,6 +105,10 @@ func (s *Service) RefreshSession(ctx context.Context, sessionID string) (*model.
 // kept before the cleanup worker removes them.
 const stateRetention = 30 * 24 * time.Hour
 
+// groupCallKeyRetention is how long the key envelopes of an ended call are
+// kept after its end.
+const groupCallKeyRetention = 7 * 24 * time.Hour
+
 func (s *Service) RunSessionCleanup(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -135,6 +139,15 @@ func (s *Service) cleanupExpiredState(ctx context.Context) {
 		log().Warn("reaction tombstone cleanup failed", "err", err)
 	} else if removed > 0 {
 		log().Info("removed old reaction tombstones", "count", removed)
+	}
+
+	// Call keys only serve the live call; a week of slack covers a late
+	// reconnect, and the envelopes are useless afterwards.
+	keysCutoff := time.Now().UTC().Add(-groupCallKeyRetention)
+	if removed, err := s.store.PruneGroupCallKeysBefore(ctx, keysCutoff); err != nil {
+		log().Warn("group call key cleanup failed", "err", err)
+	} else if removed > 0 {
+		log().Info("removed group call keys of ended calls", "count", removed)
 	}
 }
 

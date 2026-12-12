@@ -17,7 +17,7 @@ func upBackfillMessageThreadID(_ context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	return backfillMessageThreadID(gdb)
+	return BackfillMessageThreadID(gdb)
 }
 
 // downBackfillMessageThreadIDNoop is intentionally a no-op: the backfill
@@ -27,7 +27,7 @@ func downBackfillMessageThreadIDNoop(_ context.Context, _ *sql.Tx) error {
 	return nil
 }
 
-// backfillMessageThreadID splits the overloaded messages.chat_id into the real
+// BackfillMessageThreadID splits the overloaded messages.chat_id into the real
 // chat id and a dedicated thread_id.
 //
 // chat_id used to hold the thread id for thread messages, which hid those rows
@@ -50,14 +50,14 @@ func downBackfillMessageThreadIDNoop(_ context.Context, _ *sql.Tx) error {
 // remaining gap is client-side routing into the thread store, which is why
 // store.MessagesChangedSince still excludes thread messages.
 //
-// Cost of the two statements below: unlike repairFrozenUpdatedAt and the
+// Cost of the two statements below: unlike RepairFrozenUpdatedAt and the
 // normalize pass, they are index-driven rather than scans. SQLite drives them
 // from the small side (threads and chats) and probes messages through
 // idx_messages_chat_updated and idx_messages_thread_created.
 //
 // That is the exception, not the rule. The old per-boot sequence performed
 // about thirteen full scans on every boot: one per column in
-// utcTimestampColumns (three of them on messages) plus repairFrozenUpdatedAt.
+// UTCTimestampColumns (three of them on messages) plus RepairFrozenUpdatedAt.
 // As one-shot migrations that cost is paid once per database, not on every
 // boot. The normalize probe filters on substr(col, -6) <> '+00:00', a
 // function of the column, so no index can serve it and SQLite reads the
@@ -65,9 +65,9 @@ func downBackfillMessageThreadIDNoop(_ context.Context, _ *sql.Tx) error {
 // EXISTS does not change that (measured 23ms against 26ms for count(*)).
 // Each scan only walks a narrow text column, which is why the total stays
 // cheap: roughly 0.3s on 200k messages. Note that the scan count is the
-// number of columns in utcTimestampColumns, so adding one there adds one
+// number of columns in UTCTimestampColumns, so adding one there adds one
 // scan to the upgrade — not to every boot anymore.
-func backfillMessageThreadID(db *gorm.DB) error {
+func BackfillMessageThreadID(db *gorm.DB) error {
 	// AutoMigrate adds thread_id as NULL for existing rows. Normalise first so
 	// every comparison below can rely on the empty string, and so the column
 	// needs no default (a `default:` tag would be resolved by GORM into a

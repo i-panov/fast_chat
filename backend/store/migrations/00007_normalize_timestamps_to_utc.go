@@ -20,7 +20,7 @@ func upNormalizeTimestampsToUTC(_ context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	return normalizeTimestampsToUTC(gdb)
+	return NormalizeTimestampsToUTC(gdb)
 }
 
 // downNormalizeTimestampsToUTCNoop is intentionally a no-op: the pass
@@ -39,7 +39,7 @@ const (
 	fieldEndedAt   = "ended_at"
 )
 
-// utcTimestampColumns lists every persisted timestamp that is later filtered
+// UTCTimestampColumns lists every persisted timestamp that is later filtered
 // or ordered by a SQL comparison, grouped by table.
 //
 // Timestamps are stored as text carrying a numeric UTC offset, so `>=`, `<`
@@ -51,7 +51,7 @@ const (
 // to UTC keeps those comparisons honest, and keeps idx_messages_chat_updated
 // usable — wrapping the column in unixepoch() would parse each row at runtime
 // and force a scan.
-var utcTimestampColumns = map[string][]string{
+var UTCTimestampColumns = map[string][]string{
 	"messages":              {fieldCreatedAt, fieldUpdatedAt, fieldEditedAt},
 	"chats":                 {fieldCreatedAt},
 	"threads":               {fieldCreatedAt},
@@ -71,18 +71,18 @@ var utcTimestampColumns = map[string][]string{
 	"group_call_keys": {fieldCreatedAt},
 }
 
-// normalizeTimestampsToUTC rewrites stored timestamps that carry a non-zero
+// NormalizeTimestampsToUTC rewrites stored timestamps that carry a non-zero
 // offset into UTC, so databases created before this change keep comparing
 // correctly against UTC cursors.
 //
 // A table that does not exist yet is skipped rather than treated as a failure:
-// utcTimestampColumns lists every persisted timestamp, and a future schema
+// UTCTimestampColumns lists every persisted timestamp, and a future schema
 // change that drops or defers one must not disable the pass for the other
 // columns. Real errors are still reported, aggregated.
-func normalizeTimestampsToUTC(db *gorm.DB) error {
+func NormalizeTimestampsToUTC(db *gorm.DB) error {
 	var errs []error
 
-	for table, columns := range utcTimestampColumns {
+	for table, columns := range UTCTimestampColumns {
 		if !db.Migrator().HasTable(table) {
 			continue
 		}
@@ -102,7 +102,7 @@ func normalizeTimestampsToUTC(db *gorm.DB) error {
 // Values the driver wrote always carry an explicit offset ("+00:00", "-04:00"
 // or "Z"), so those are the only ones it can round-trip without guessing a
 // zone; values with no offset at all can only be the frozen column default
-// that repairFrozenUpdatedAt deals with, and are deliberately left alone.
+// that RepairFrozenUpdatedAt deals with, and are deliberately left alone.
 //
 // The filter matches nothing once a column is already UTC, so the migration
 // is idempotent: re-running it rewrites nothing (and goose records the
