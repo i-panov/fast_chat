@@ -439,7 +439,12 @@ func (s *Store) GetChat(ctx context.Context, chatID string) (*model.Chat, bool) 
 	return &chat, true
 }
 
-func (s *Store) GetFederatedChatIDs(ctx context.Context, remoteServer string) []string {
+// GetFederatedChatIDs lists the chats this server shares with remoteServer.
+//
+// A storage failure is returned, not folded into an empty list: the peer's
+// catch-up interprets an empty delta as "nothing changed here" and moves its
+// cursor past changes this server never managed to look up.
+func (s *Store) GetFederatedChatIDs(ctx context.Context, remoteServer string) ([]string, error) {
 	var chatIDs []string
 	// Include chats this server owns but the peer participates in. The old
 	// remote_server-only filter hid every locally created group from the
@@ -449,15 +454,14 @@ func (s *Store) GetFederatedChatIDs(ctx context.Context, remoteServer string) []
 		Where("remote_server = ? OR id IN (SELECT chat_id FROM chat_members WHERE user_id LIKE ? ESCAPE '\\')",
 			remoteServer, memberSuffix).
 		Pluck("id", &chatIDs).Error; err != nil {
-		slog.Warn("GetFederatedChatIDs failed", "err", err)
-		return []string{}
+		return nil, fmt.Errorf("federated chat ids: %w", err)
 	}
 
 	if len(chatIDs) == 0 {
-		return []string{}
+		return []string{}, nil
 	}
 
-	return chatIDs
+	return chatIDs, nil
 }
 
 func (s *Store) CreateRemoteChat(ctx context.Context, chat *model.Chat) error {

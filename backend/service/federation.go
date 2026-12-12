@@ -736,7 +736,10 @@ func (s *Service) SyncFederated(
 	limit int,
 ) (SyncFederatedResponse, error) {
 
-	fedChatIDs := s.store.GetFederatedChatIDs(ctx, serverDomain)
+	fedChatIDs, err := s.store.GetFederatedChatIDs(ctx, serverDomain)
+	if err != nil {
+		return SyncFederatedResponse{}, err
+	}
 
 	// Like the client sync, snapshot the cursor before any read: a row
 	// committed during this request must stay ahead of the saved cursor.

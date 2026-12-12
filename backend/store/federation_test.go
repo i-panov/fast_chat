@@ -106,3 +106,34 @@ func TestFederationCursor(t *testing.T) {
 		t.Errorf("cursor = %v, want %v", got, later)
 	}
 }
+
+// A storage failure while listing the shared chats must reach the caller: an
+// empty list would look like "nothing changed" and let the peer's catch-up
+// advance past changes this server never read.
+func TestGetFederatedChatIDsReportsFailure(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	chat, err := s.CreateChat(ctx, testAlice, testBob, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ids, err := s.GetFederatedChatIDs(ctx, "test")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != chat.ID {
+		t.Fatalf("ids = %v, want [%s]", ids, chat.ID)
+	}
+
+	// The member subquery is what breaks; the chat table alone would still
+	// answer.
+	if err := s.db.Exec("ALTER TABLE chat_members RENAME TO chat_members_gone").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.GetFederatedChatIDs(ctx, "test"); err == nil {
+		t.Fatal("a broken lookup reported no error")
+	}
+}

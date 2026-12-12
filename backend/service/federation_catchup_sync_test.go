@@ -522,3 +522,19 @@ func TestCatchupReloadsMembersBeforeValidatingNewCall(t *testing.T) {
 		t.Fatalf("chat members = %+v, want bob removed", chat)
 	}
 }
+
+// A store failure while listing the shared chats must fail the peer's sync
+// instead of answering an empty delta: the peer's catch-up saves the cursor
+// from the answer, so an empty one would skip every change in between.
+func TestSyncFederatedReportsChatLookupFailure(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	if err := s.store.DB().Exec("ALTER TABLE chat_members RENAME TO chat_members_gone").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.SyncFederated(ctx, "remote.test", time.Now().UTC().Add(-time.Hour), "", 10); err == nil {
+		t.Fatal("SyncFederated answered a delta although the chat lookup failed")
+	}
+}
