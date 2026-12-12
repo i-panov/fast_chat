@@ -1,0 +1,141 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"fast_chat/model"
+	"fast_chat/store"
+)
+
+// One pass of the session cleanup removes both kinds of expired state and
+// leaves fresh rows alone: the worker body has to stay drivable without a
+// ticker, or the retention window is only ever tested through it.
+func TestCleanupExpiredStateStep(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+
+	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oldSession, _, err := s.store.CreateSession(ctx, alice.ID, "old-device", "Old", "test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshSession, _, err := s.store.CreateSession(ctx, alice.ID, "fresh-device", "Fresh", "test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	old := time.Now().UTC().Add(-stateRetention - time.Hour).Truncate(time.Second)
+	if err := s.store.DB().Model(&model.Session{}).
+		Where("id = ?", oldSession.ID).Update("expires_at", old).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	chat, err := s.store.CreateChat(ctx, alice.ID, "bob:remote.test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.store.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "hi", "m1", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.AddMessageReactionAt(ctx, "m1", alice.ID, "👍", old); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.RemoveMessageReactionAt(ctx, "m1", alice.ID, "👍", old); err != nil {
+		t.Fatal(err)
+	}
+
+	s.cleanupExpiredState(ctx)
+
+	if _, ok := s.store.GetSessionByID(ctx, oldSession.ID); ok {
+		t.Error("an expired session survived the cleanup pass")
+	}
+	if _, ok := s.store.GetSessionByID(ctx, freshSession.ID); !ok {
+		t.Error("the cleanup pass removed a live session")
+	}
+
+	var tombstones int64
+	if err := s.store.DB().Model(&model.ReactionDeletion{}).Count(&tombstones).Error; err != nil {
+		t.Fatal(err)
+	}
+	if tombstones != 0 {
+		t.Errorf("reaction tombstones left: %d", tombstones)
+	}
+}
+
+// One pass of the file GC removes an old unattached upload together with its
+// blob on disk.
+func TestSweepOrphanFilesStep(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+
+	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	file, err := s.store.SaveFile(ctx, "orphan-hash", "text/plain", 7, "notes.txt", "orphan/notes.txt", alice.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeBlob(t, s, file.StoragePath)
+
+	old := time.Now().UTC().Add(-orphanFileRetention - time.Hour)
+	if err := s.store.DB().Model(&model.File{}).
+		Where("id = ?", file.ID).Update("created_at", old).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	s.sweepOrphanFiles(ctx)
+
+	if _, err := s.store.GetFile(ctx, file.ID); !errors.Is(err, store.ErrFileNotFound) {
+		t.Fatalf("orphan file row survived: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(s.cfg.Uploads.Dir, file.StoragePath)); !os.IsNotExist(err) {
+		t.Fatalf("orphan blob survived: %v", err)
+	}
+}
+
+// One pass of the reconcile worker ends a call whose chat is gone: a lost
+// webhook must not leave "call in progress" forever.
+func TestReconcileGroupCallsStep(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+
+	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	call, _, err := s.store.CreateGroupCall(ctx, group.ID, alice.ID, "call-orphan", "card-orphan")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The chat row disappears (deleted by another path mid-call).
+	if err := s.store.DB().Exec("DELETE FROM chats WHERE id = ?", group.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	s.reconcileGroupCalls(ctx)
+
+	stored, ok := s.store.GetGroupCall(ctx, call.ID)
+	if !ok {
+		t.Fatal("the call row is gone")
+	}
+	if stored.Status != model.GroupCallStatusEnded || stored.EndReason != "chat_deleted" {
+		t.Fatalf("call = %+v, want it ended as chat_deleted", stored)
+	}
+}

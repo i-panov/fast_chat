@@ -101,6 +101,10 @@ func (s *Service) RefreshSession(ctx context.Context, sessionID string) (*model.
 }
 
 // RunSessionCleanup removes sessions that expired or were revoked long ago.
+// stateRetention is how long expired sessions and reaction tombstones are
+// kept before the cleanup worker removes them.
+const stateRetention = 30 * 24 * time.Hour
+
 func (s *Service) RunSessionCleanup(ctx context.Context, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -110,18 +114,27 @@ func (s *Service) RunSessionCleanup(ctx context.Context, interval time.Duration)
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			cutoff := time.Now().UTC().Add(-30 * 24 * time.Hour)
-			if removed, err := s.store.DeleteOldSessions(ctx, cutoff); err != nil {
-				log().Warn("session cleanup failed", "err", err)
-			} else if removed > 0 {
-				log().Info("removed old sessions", "count", removed)
-			}
-			if removed, err := s.store.PruneReactionDeletions(ctx, cutoff); err != nil {
-				log().Warn("reaction tombstone cleanup failed", "err", err)
-			} else if removed > 0 {
-				log().Info("removed old reaction tombstones", "count", removed)
-			}
+			s.cleanupExpiredState(ctx)
 		}
+	}
+}
+
+// cleanupExpiredState is one pass of the cleanup worker: sessions and reaction
+// tombstones older than the retention window are removed. Split out so a test
+// can run a pass without a ticker.
+func (s *Service) cleanupExpiredState(ctx context.Context) {
+	cutoff := time.Now().UTC().Add(-stateRetention)
+
+	if removed, err := s.store.DeleteOldSessions(ctx, cutoff); err != nil {
+		log().Warn("session cleanup failed", "err", err)
+	} else if removed > 0 {
+		log().Info("removed old sessions", "count", removed)
+	}
+
+	if removed, err := s.store.PruneReactionDeletions(ctx, cutoff); err != nil {
+		log().Warn("reaction tombstone cleanup failed", "err", err)
+	} else if removed > 0 {
+		log().Info("removed old reaction tombstones", "count", removed)
 	}
 }
 
