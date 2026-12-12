@@ -109,10 +109,20 @@ messages(updated_at, id, chat_id, thread_id)`; дельта читается ч�
   решены через `edited_at`/`updated_at`), ретенция tombstone'ов сообщений, версия Go
   в Dockerfile, SMTP-библиотека.
 
+## Проверки (2026-12-12, финальные)
+
+- `make backend:lint` — 0 issues; полный `make lint` — 0 ошибок (44 задокументированных
+  `react-hooks/set-state-in-effect` warnings, biome/eslint/sdk/ruff/mypy чисто).
+- `make backend:test` — `go test -race` по всем пакетам, ok.
+- `make sdk:test`, `make hermes:test` — ok.
+- `make frontend:e2e` — **25/25 passed** (Chromium против живого бэкенда).
+- `frontend:test` (vitest) локально не гонялся: на Node 26.14 в jsdom нет `localStorage`
+  (CI — Node 24); к правкам бэкенда отношения не имеет.
+
 ## Не сделано и не входит в список
 
-- `make frontend:e2e` в этой сессии не запускался.
-- Вики не обновлялась (П14).
+- `frontend:test` локально — см. выше (окружение, не код).
+- Вики обновлена (П14); `docs/wiki/` в корне остаётся untracked и не трогался.
 
 ## Грабли окружения
 
