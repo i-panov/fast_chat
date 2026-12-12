@@ -218,6 +218,10 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: service.ErrNickInvalid.Error(), code: http.StatusBadRequest},
 	},
 	{
+		sentinel: service.ErrDisplayNameInvalid,
+		target:   &statusError{ErrorMessage: service.ErrDisplayNameInvalid.Error(), code: http.StatusBadRequest},
+	},
+	{
 		sentinel: service.ErrNicknameTaken,
 		target:   &statusError{ErrorMessage: "nickname already taken", code: http.StatusConflict},
 	},

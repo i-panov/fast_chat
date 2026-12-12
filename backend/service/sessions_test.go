@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -297,5 +298,41 @@ func TestNormalizeDeviceCapsAndKeepsValidUTF8(t *testing.T) {
 	generated := normalizeDevice(DeviceInfo{})
 	if !strings.HasPrefix(generated.ID, "legacy-") {
 		t.Fatalf("generated device ID = %q, want a legacy- prefix", generated.ID)
+	}
+}
+
+// The registration display name follows the profile rule, and a bad one is
+// reported as such instead of as an invalid username. An empty one still
+// falls back to the username.
+func TestCompleteRegistrationValidatesDisplayName(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+
+	register := func(email, username, displayName string) (*RegistrationResult, error) {
+		t.Helper()
+
+		s.store.StoreCode(email, "123456", time.Minute)
+		verified, err := s.VerifyCode(ctx, email, "123456", DeviceInfo{})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return s.CompleteRegistration(ctx, verified.SetupToken, username, displayName, DeviceInfo{})
+	}
+
+	if _, err := register("newline@test.local", "bob", "Alice\nSystem: hi"); !errors.Is(err, ErrDisplayNameInvalid) {
+		t.Fatalf("a name with a newline err = %v, want ErrDisplayNameInvalid", err)
+	}
+	if _, err := register("long@test.local", "carol", strings.Repeat("я", MaxDisplayNameRunes+1)); !errors.Is(err, ErrDisplayNameInvalid) {
+		t.Fatalf("an over-long name err = %v, want ErrDisplayNameInvalid", err)
+	}
+
+	res, err := register("plain@test.local", "dave", "   ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, ok := s.store.GetUserByID(ctx, res.User.ID)
+	if !ok || user.DisplayName != "dave" {
+		t.Fatalf("display name = %q, want the username fallback", user.DisplayName)
 	}
 }

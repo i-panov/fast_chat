@@ -51,6 +51,11 @@ func (s *Service) ApplyFederatedReaction(
 	if emoji == "" || utf8.RuneCountInString(emoji) > maxReactionRunes {
 		return nil, ErrInvalidReaction
 	}
+	// A reaction is a way to reach the other side: a blocked pair must not
+	// exchange them, exactly like messages, edits and typing.
+	if err := s.ensureNotBlocked(ctx, chat, userID); err != nil {
+		return nil, err
+	}
 	if _, err := s.store.GetMessage(ctx, chat.ID, messageID); err != nil {
 		return nil, ErrMessageNotFound
 	}
@@ -84,6 +89,11 @@ func (s *Service) toggleReaction(
 	emoji = strings.TrimSpace(emoji)
 	if emoji == "" || utf8.RuneCountInString(emoji) > maxReactionRunes {
 		return nil, ErrInvalidReaction
+	}
+	// A reaction is a way to reach the other side: a blocked pair must not
+	// exchange them, exactly like messages, edits and typing.
+	if err := s.ensureNotBlocked(ctx, chat, userID); err != nil {
+		return nil, err
 	}
 	if _, err := s.store.GetMessage(ctx, chat.ID, messageID); err != nil {
 		return nil, ErrMessageNotFound

@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"fast_chat/model"
 	"fast_chat/store"
@@ -166,12 +165,16 @@ func (s *Service) CompleteRegistration(
 	if !ok || strings.HasSuffix(username, "_bot") {
 		return nil, ErrNickInvalid
 	}
-	displayName = strings.TrimSpace(displayName)
-	if utf8.RuneCountInString(displayName) > 64 {
-		return nil, ErrNickInvalid
-	}
-	if displayName == "" {
+	if strings.TrimSpace(displayName) == "" {
 		displayName = username
+	}
+
+	// The same rule the profile update applies: a control character here
+	// would inject a line into every bubble the name is rendered in, and an
+	// over-long name is a profile problem, not an invalid username.
+	displayName, err := normalizeDisplayName(displayName)
+	if err != nil {
+		return nil, err
 	}
 
 	email, ok := s.store.PeekSetupToken(setupToken)

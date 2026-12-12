@@ -308,3 +308,77 @@ func TestSendRejectsOverlongMessageID(t *testing.T) {
 		t.Fatalf("err = %v, want ErrMessageIDInvalid", err)
 	}
 }
+
+// Deleting a message reports what actually went wrong: a retry of an already
+// deleted message is "not found", a foreign message is "not yours", and a
+// system card cannot be deleted at all.
+func TestDeleteMessageErrorMapping(t *testing.T) {
+	svc, hub := newHubbedTestService(t)
+	ctx := context.Background()
+
+	chat, _, _ := privatePair(t, svc, hub, "alice", "bob")
+	aliceID := "alice:test"
+	bobID := "bob:test"
+
+	msg, _, err := svc.SendMessageWithResult(ctx, chat, "", bobID, "bob", &SendMessageInput{ID: "bobs", Text: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.DeleteMessage(ctx, chat, msg.ID, aliceID, 0); !errors.Is(err, ErrNotYourMessage) {
+		t.Fatalf("deleting a foreign message = %v, want ErrNotYourMessage", err)
+	}
+
+	if err := svc.DeleteMessage(ctx, chat, msg.ID, bobID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteMessage(ctx, chat, msg.ID, bobID, 0); !errors.Is(err, ErrMessageNotFound) {
+		t.Fatalf("a deleted message retry = %v, want ErrMessageNotFound", err)
+	}
+
+	// A system card is read-only.
+	if err := svc.store.DB().Create(&model.Message{
+		ID: "card-1", ChatID: chat.ID, FromID: aliceID, FromNick: "alice", Text: "call",
+		Kind: model.MessageKindGroupCall, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteMessage(ctx, chat, "card-1", aliceID, 0); !errors.Is(err, ErrDeletingNotAllowed) {
+		t.Fatalf("deleting a system card = %v, want ErrDeletingNotAllowed", err)
+	}
+}
+
+// A reaction is contact too: a blocked pair must not exchange them, locally or
+// through federation.
+func TestBlockSilencesReactions(t *testing.T) {
+	svc, hub := newHubbedTestService(t)
+	ctx := context.Background()
+
+	chat, aliceEvents, bobEvents := privatePair(t, svc, hub, "alice", "bob")
+	aliceID := "alice:test"
+	bobID := "bob:test"
+
+	msg, _, err := svc.SendMessageWithResult(ctx, chat, "", aliceID, "alice", &SendMessageInput{ID: "from-alice", Text: "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainEvents(aliceEvents)
+	drainEvents(bobEvents)
+
+	if err := svc.store.BlockUser(ctx, bobID, aliceID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.AddReaction(ctx, chat, msg.ID, aliceID, "👍"); !errors.Is(err, ErrUserBlocked) {
+		t.Fatalf("reaction across a block = %v, want ErrUserBlocked", err)
+	}
+	if got := drainEvents(bobEvents); len(got) != 0 {
+		t.Errorf("the blocked user's stream heard about the reaction: %v", got)
+	}
+
+	// The relayed form obeys the same rule on the receiving side.
+	_, err = svc.ApplyFederatedReaction(ctx, chat, msg.ID, bobID, "👍", true, time.Now().UTC())
+	if !errors.Is(err, ErrUserBlocked) {
+		t.Fatalf("relayed reaction across a block = %v, want ErrUserBlocked", err)
+	}
+}

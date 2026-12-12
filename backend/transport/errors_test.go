@@ -58,6 +58,7 @@ func TestMapError_KnownSentinels(t *testing.T) {
 		{service.ErrInvalidCode, http.StatusUnauthorized, "invalid code"},
 		{service.ErrInvalidSetupToken, http.StatusUnauthorized, "invalid setup token"},
 		{service.ErrNickInvalid, http.StatusBadRequest, "username must be 3-32 characters"},
+		{service.ErrDisplayNameInvalid, http.StatusBadRequest, "display name must be 1-64 characters without control characters"},
 		{service.ErrNicknameTaken, http.StatusConflict, "nickname already taken"},
 		{service.ErrEmailAlreadyTaken, http.StatusConflict, "email already registered"},
 		{service.ErrChatNotFound, http.StatusNotFound, "chat not found"},

@@ -869,7 +869,19 @@ func (s *Service) DeleteMessage(ctx context.Context, chat *model.Chat, messageID
 	}
 
 	if err := s.store.DeleteMessage(ctx, chat.ID, messageID, userID); err != nil {
-		return ErrDeleteForbidden
+		switch {
+		case errors.Is(err, store.ErrMessageNotFound):
+			// A retry of an already deleted message is "gone", not
+			// "forbidden": the client shows the latter as a permission
+			// problem.
+			return ErrMessageNotFound
+		case errors.Is(err, store.ErrNotYourMessage):
+			return ErrNotYourMessage
+		case errors.Is(err, store.ErrSystemMessageReadOnly):
+			return ErrDeletingNotAllowed
+		default:
+			return ErrDeleteForbidden
+		}
 	}
 
 	// The delete must stay possible, but a blocked pair must not exchange
