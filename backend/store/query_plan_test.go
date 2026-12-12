@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -228,6 +229,8 @@ func TestInitDBCreatesTheIndexesTheStoreReliesOn(t *testing.T) {
 		"idx_federation_ops_peer_created",
 		"idx_federation_ops_next_attempt",
 		"idx_group_calls_active_chat",
+		"idx_sessions_prev_token_hash",
+		"idx_sessions_user_device",
 	} {
 		var count int64
 		if err := s.db.Raw("SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?", index).
@@ -237,5 +240,41 @@ func TestInitDBCreatesTheIndexesTheStoreReliesOn(t *testing.T) {
 		if count != 1 {
 			t.Errorf("index %s is missing from the migrated schema", index)
 		}
+	}
+}
+
+// The token lookup is two indexed statements: the current token through its
+// unique index, the rotated one through idx_sessions_prev_token_hash. Spelled
+// as one OR without the second index it scanned the whole table.
+func TestSessionLookupUsesTokenIndexes(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	user, err := s.CreateUser(ctx, "alice@test.local", "alice", "test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, token, err := s.CreateSession(ctx, user.ID, "device-1", "Device", "test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	current := explainPlan(t, s, func() {
+		if _, _, err := s.GetSessionByTokenE(ctx, token); err != nil {
+			t.Errorf("current token: %v", err)
+		}
+	})
+	if !planUsesIndex(current, "sessions", "idx_sessions_token_hash") {
+		t.Errorf("the current token does not use its index: %s", joinedPlan(current))
+	}
+
+	unknown := explainPlan(t, s, func() {
+		if _, _, err := s.GetSessionByTokenE(ctx, "no-such-token"); !errors.Is(err, ErrSessionNotFound) {
+			t.Errorf("unknown token: %v", err)
+		}
+	})
+	if !planUsesIndex(unknown, "sessions", "idx_sessions_prev_token_hash") {
+		t.Errorf("the rotated-token fallback does not use its index: %s", joinedPlan(unknown))
 	}
 }

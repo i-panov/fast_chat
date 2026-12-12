@@ -58,20 +58,26 @@ func (s *Store) GetSessionByToken(ctx context.Context, token string) (*model.Ses
 // separately: an expired token and an unreachable database must not look the
 // same to the caller, or a transient outage answers 401 and the client throws
 // away credentials that are still valid.
+//
+// The two ways a token can match are two indexed lookups, not one OR: with
+// prev_token_hash outside any index the OR gave the planner no usable branch
+// and every request scanned the session table (4.5ms per unknown token on
+// 20k sessions). The current token is tried first; the rotated one only
+// within its grace window.
 func (s *Store) GetSessionByTokenE(ctx context.Context, token string) (*model.Session, *model.User, error) {
 	now := time.Now().UTC()
+	tokenHash := hashToken(token)
 
-	var session model.Session
-	err := s.db.WithContext(ctx).
-		Where("(token_hash = ? OR (prev_token_hash = ? AND prev_expires_at > ?)) AND revoked_at IS NULL AND expires_at > ?",
-			hashToken(token), hashToken(token), now, now).
-		First(&session).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil, ErrSessionNotFound
-		}
-
+	session, err := s.activeSessionBy(ctx, "token_hash = ?", []any{tokenHash}, now)
+	if err != nil && !errors.Is(err, ErrSessionNotFound) {
 		return nil, nil, err
+	}
+
+	if errors.Is(err, ErrSessionNotFound) {
+		session, err = s.activeSessionBy(ctx, "prev_token_hash = ? AND prev_expires_at > ?", []any{tokenHash, now}, now)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	var user model.User
@@ -85,7 +91,28 @@ func (s *Store) GetSessionByTokenE(ctx context.Context, token string) (*model.Se
 		return nil, nil, err
 	}
 
-	return &session, &user, nil
+	return session, &user, nil
+}
+
+// activeSessionBy returns the session matching the given (indexed) condition
+// whose activity window covers now. Find instead of First: an unknown token is
+// the normal case for a stale client, and First would log every miss.
+func (s *Store) activeSessionBy(ctx context.Context, match string, args []any, now time.Time) (*model.Session, error) {
+	var session model.Session
+
+	result := s.db.WithContext(ctx).
+		Where(match+" AND revoked_at IS NULL AND expires_at > ?", append(args, now)...).
+		Limit(1).
+		Find(&session)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+
+	if result.RowsAffected == 0 {
+		return nil, ErrSessionNotFound
+	}
+
+	return &session, nil
 }
 
 // CreateSession creates or replaces the session of a device. It returns the
