@@ -3,7 +3,9 @@ package federation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net/http"
 	"sync"
 	"time"
 
@@ -35,6 +37,16 @@ const (
 	// attempts, and the queue moves on. The limit is high enough to survive a
 	// long outage (with the capped backoff it is about four hours).
 	outboxMaxAttempts = 50
+	// outboxMissingAttempts is the shorter leash of an operation the peer
+	// answers with 404. The answer usually means the resource will never
+	// appear there (a message deleted before a member server joined, an
+	// endpoint an older peer does not have), and such an operation must not
+	// hold the queue of its peer for the whole attempt budget. The retries it
+	// still gets cover the one case where the resource is on its way: the
+	// peer learns of a missing chat through its own catch-up, which runs
+	// every 30 seconds, and the delays before these attempts add up to more
+	// than twice that.
+	outboxMissingAttempts = 5
 	// maxDeadLetters bounds the in-memory dead-letter queue: dropped
 	// operations stay inspectable, but a peer that is gone for good must
 	// not grow memory without bound.
@@ -47,6 +59,18 @@ type DeadLetter struct {
 	Op        model.FederationOp
 	Reason    string
 	DroppedAt time.Time
+}
+
+// outboxAttemptLimit returns how many attempts an operation gets for the
+// failure err before it is dropped: a few for a resource the peer does not
+// have, the full budget for a peer that cannot be reached.
+func outboxAttemptLimit(err error) int {
+	var statusErr *StatusError
+	if errors.As(err, &statusErr) && statusErr.Status == http.StatusNotFound {
+		return outboxMissingAttempts
+	}
+
+	return outboxMaxAttempts
 }
 
 // outboxDelay returns the delay before the next attempt of an operation that
@@ -218,11 +242,7 @@ func (c *Client) drainPeer(ctx context.Context, peer string, ops []*model.Federa
 		if IsPermanentError(err) {
 			slog.Error("federation operation was rejected permanently, moving it to the dead-letter queue",
 				"opID", op.ID, "peer", op.RemoteServer, "method", op.Method, "path", op.Path, "err", err)
-			c.deadLetter(op, err.Error())
-
-			if delErr := c.outbox.DeleteFederationOp(ctx, op.ID); delErr != nil {
-				slog.Error("federation operation could not be removed from the queue", "opID", op.ID, "err", delErr)
-			}
+			c.drop(ctx, op, err.Error())
 
 			continue
 		}
@@ -232,14 +252,10 @@ func (c *Client) drainPeer(ctx context.Context, peer string, ops []*model.Federa
 		// The operation has blocked the queue of its peer long enough. It is
 		// moved to the dead-letter queue with a loud log, so the queue of
 		// the peer moves on and the loss stays visible and inspectable.
-		if attempts >= outboxMaxAttempts {
+		if attempts >= outboxAttemptLimit(err) {
 			slog.Error("federation operation gave up after too many attempts, moving it to the dead-letter queue",
 				"opID", op.ID, "peer", op.RemoteServer, "method", op.Method, "path", op.Path, "attempts", attempts, "err", err)
-			c.deadLetter(op, err.Error())
-
-			if delErr := c.outbox.DeleteFederationOp(ctx, op.ID); delErr != nil {
-				slog.Error("federation operation could not be removed from the queue", "opID", op.ID, "err", delErr)
-			}
+			c.drop(ctx, op, err.Error())
 
 			continue
 		}
@@ -253,6 +269,16 @@ func (c *Client) drainPeer(ctx context.Context, peer string, ops []*model.Federa
 		slog.Info("federation operation failed, will retry", "opID", op.ID, "peer", peer, "attempts", attempts, "err", err)
 
 		return
+	}
+}
+
+// drop moves an operation to the dead-letter queue and removes it from the
+// outbox, so the queue of its peer moves on.
+func (c *Client) drop(ctx context.Context, op *model.FederationOp, reason string) {
+	c.deadLetter(op, reason)
+
+	if err := c.outbox.DeleteFederationOp(ctx, op.ID); err != nil {
+		slog.Error("federation operation could not be removed from the queue", "opID", op.ID, "err", err)
 	}
 }
 

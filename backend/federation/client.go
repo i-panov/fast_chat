@@ -53,6 +53,10 @@ var ErrResponseTooLarge = errors.New("federated response is too large")
 // A signed request must reach the peer it was signed for.
 var ErrRedirectRefused = errors.New("federated redirect refused")
 
+// errInvalidURL marks a request whose URL could not be parsed. The operation
+// is stored as is, so every attempt would fail the same way.
+var errInvalidURL = errors.New("invalid federated URL")
+
 // noCrossHostRedirect refuses a redirect that leaves the peer's host or that
 // would turn a mutating request into a GET.
 //
@@ -109,8 +113,8 @@ func (e *StatusError) Unwrap() error {
 // same way next time: a 4xx answer that is not a timeout, a rate limit, a
 // refused signature, or a missing resource.
 //
-// Such an operation must not be retried forever: with the per-peer order of
-// the outbox it would block every later operation of that peer.
+// Such an operation must not be retried: with the per-peer order of the
+// outbox it would block every later operation of that peer.
 //
 // A refused signature (401) is not permanent: it also happens when the clock
 // of the peer is off or when it rotated its key and the cached one is stale.
@@ -118,9 +122,15 @@ func (e *StatusError) Unwrap() error {
 //
 // A 404 is not permanent either: when the creation of a chat is still queued
 // behind a retry, every message of that chat answers 404 until the creation
-// lands. Dropping them as permanent would cascade one failure into the loss
-// of the whole chat, so 404s ride the same bounded retry queue instead.
+// lands. Dropping them at once would cascade one failure into the loss of the
+// whole chat. A 404 does get a much shorter leash than an unreachable peer,
+// though (see outboxAttemptLimit): a resource that is missing for good must
+// not hold the queue for hours.
 func IsPermanentError(err error) bool {
+	if errors.Is(err, errInvalidURL) {
+		return true
+	}
+
 	var statusErr *StatusError
 	if !errors.As(err, &statusErr) {
 		return false
@@ -217,7 +227,7 @@ func (c *Client) RequestWithLimit(ctx context.Context, method, urlStr string, bo
 
 	parsedURL, err := url.Parse(urlStr)
 	if err != nil {
-		return nil, fmt.Errorf("invalid federated URL: %w", err)
+		return nil, fmt.Errorf("%w: %w", errInvalidURL, err)
 	}
 
 	var lastErr error
@@ -350,7 +360,7 @@ func (c *Client) OpenStream(
 
 	parsedURL, err := url.Parse(urlStr)
 	if err != nil {
-		return nil, fmt.Errorf("invalid federated URL: %w", err)
+		return nil, fmt.Errorf("%w: %w", errInvalidURL, err)
 	}
 
 	if limit <= 0 {

@@ -323,6 +323,18 @@ func TestIsPermanentError(t *testing.T) {
 	}
 }
 
+// A URL that cannot be parsed fails the same way on every attempt: such an
+// operation is permanent for the outbox instead of retried.
+func TestRequestReportsAnUnparseableURLAsPermanent(t *testing.T) {
+	m := newTestManager(t, "local.test")
+	c := NewClient(m, "local.test", "http", 5, false)
+
+	_, err := c.Request(context.Background(), http.MethodGet, "http://[::1", nil)
+	if !errors.Is(err, errInvalidURL) || !IsPermanentError(err) {
+		t.Fatalf("Request err = %v, want a permanent errInvalidURL", err)
+	}
+}
+
 // The operations of one peer keep their order: a message must not arrive
 // before the chat it belongs to.
 func TestOutboxKeepsTheOrderOfOnePeer(t *testing.T) {
@@ -476,12 +488,139 @@ func TestOutbox404IsRetriedNotDropped(t *testing.T) {
 
 	// A 404 must ride the retry queue (it may resolve once the chat creation
 	// ahead of it lands), not drop into the dead letters at once.
-	if ops := outbox.snapshot(); len(ops) != 1 {
+	ops := outbox.snapshot()
+	if len(ops) != 1 {
 		t.Fatalf("queued %d operations, want the 404 kept for retry", len(ops))
 	}
 
 	if dead := c.DeadLetters(); len(dead) != 0 {
 		t.Fatalf("dead letters = %+v, want none for a first 404", dead)
+	}
+	if ops[0].Attempts != 1 || !ops[0].NextAttemptAt.After(time.Now().UTC()) {
+		t.Fatalf("the operation was not rescheduled: %+v", ops[0])
+	}
+}
+
+// A 404 usually means the peer will never have the resource (a message deleted
+// before a member server joined, an endpoint an older peer does not have).
+// Such an operation must not hold the queue of its peer for the whole attempt
+// budget: after a few attempts it is dropped and the queue moves on.
+func TestOutboxDropsA404AfterAFewAttempts(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	var paths []string
+	var mu sync.Mutex
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+
+		if r.URL.Path == "/missing" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := NewClient(m, "local.test", "http", 5, false)
+	c.SetHTTPClient(srv.Client())
+
+	outbox := &fakeOutbox{}
+	c.SetOutbox(outbox)
+
+	peer := peerHost(t, srv)
+	c.Post(context.Background(), peer, "/missing", nil)
+	c.Post(context.Background(), peer, "/behind", nil)
+
+	// The operation has used up its 404 retries.
+	outbox.mu.Lock()
+	outbox.ops[0].Attempts = outboxMissingAttempts - 1
+	outbox.mu.Unlock()
+
+	c.drainOutbox(context.Background())
+
+	mu.Lock()
+	delivered := append([]string(nil), paths...)
+	mu.Unlock()
+
+	if len(delivered) != 2 || delivered[0] != "/missing" || delivered[1] != "/behind" {
+		t.Fatalf("delivered %v, want the missing operation tried once and the one behind it delivered", delivered)
+	}
+
+	if ops := outbox.snapshot(); len(ops) != 0 {
+		t.Fatalf("queued %+v, want the operation that answers 404 dropped", ops)
+	}
+
+	dead := c.DeadLetters()
+	if len(dead) != 1 || dead[0].Op.Path != "/missing" {
+		t.Fatalf("dead letters = %+v, want the missing operation preserved", dead)
+	}
+}
+
+// The short leash is for a 404 only. An operation that fails for another
+// reason (the peer is down, a 5xx) keeps the full attempt budget.
+func TestOutboxKeepsTheFullBudgetForOtherFailures(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	c := NewClient(m, "local.test", "http", 5, false)
+	c.SetHTTPClient(srv.Client())
+
+	outbox := &fakeOutbox{}
+	c.SetOutbox(outbox)
+
+	c.Post(context.Background(), peerHost(t, srv), "/first", nil)
+
+	outbox.mu.Lock()
+	outbox.ops[0].Attempts = outboxMissingAttempts - 1
+	outbox.mu.Unlock()
+
+	c.drainOutbox(context.Background())
+
+	ops := outbox.snapshot()
+	if len(ops) != 1 || ops[0].Attempts != outboxMissingAttempts {
+		t.Fatalf("queued %+v, want the operation rescheduled past the 404 limit", ops)
+	}
+}
+
+// The retries of a 404 exist for one reason: the peer may learn of the missing
+// chat through its own catch-up, which runs every 30 seconds. The delays
+// before the last allowed attempt have to outlast more than one such round.
+func TestOutbox404RetriesOutlastTheCatchUpInterval(t *testing.T) {
+	const catchUpInterval = 30 * time.Second
+
+	var total time.Duration
+	for attempts := 1; attempts < outboxMissingAttempts; attempts++ {
+		total += outboxDelay(attempts)
+	}
+
+	if total < 2*catchUpInterval {
+		t.Fatalf("the 404 retries span %v, want at least two catch-up intervals (%v)", total, 2*catchUpInterval)
+	}
+}
+
+func TestOutboxAttemptLimit(t *testing.T) {
+	cases := []struct {
+		err  error
+		want int
+	}{
+		{&StatusError{Status: http.StatusNotFound}, outboxMissingAttempts},
+		{&StatusError{Status: http.StatusBadGateway}, outboxMaxAttempts},
+		{&StatusError{Status: http.StatusUnauthorized}, outboxMaxAttempts},
+		{errNetwork, outboxMaxAttempts},
+	}
+
+	for _, tc := range cases {
+		if got := outboxAttemptLimit(tc.err); got != tc.want {
+			t.Errorf("outboxAttemptLimit(%v) = %d, want %d", tc.err, got, tc.want)
+		}
 	}
 }
 
