@@ -30,13 +30,13 @@ jobs:
         include:
           - language: go
             build-mode: manual
-            queries: ./.github/codeql/go-alert-suppression.ql
+            queries: ./.github/codeql/go-alert-suppression.qls
           - language: javascript-typescript
             build-mode: none
-            queries: ./.github/codeql/js-alert-suppression.ql
+            queries: ./.github/codeql/javascript-alert-suppression.qls
           - language: python
             build-mode: none
-            queries: ./.github/codeql/python-alert-suppression.ql
+            queries: ./.github/codeql/python-alert-suppression.qls
     steps:
       - uses: actions/checkout@v7
 
@@ -54,9 +54,11 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix['build-mode'] }}
           config-file: ./.github/codeql/codeql-config.yml
-          # The default code-scanning suite does not include AlertSuppression;
-          # add the vendored query so inline codeql[...] suppressions work on
-          # GitHub too, as they already do in the local scripts.
+          # The default code-scanning suite does not include AlertSuppression.
+          # The input takes a query suite (.qls), not a bare .ql file: the
+          # code-scanning config silently drops a lone .ql, which is why the
+          # inline codeql[...] suppressions never reached GitHub and the
+          # annotated alerts kept reopening.
           queries: ${{ matrix.queries }}
 
       # The local scripts/codeql-go.sh uses the same command; CodeQL needs the

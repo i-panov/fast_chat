@@ -1,0 +1,14 @@
+# Query suite that adds the in-source alert-suppression interpreter to the
+# JavaScript/TypeScript analysis, so `// codeql[<query-id>]` comments close
+# the alert on GitHub instead of only in the local scripts.
+#
+# The suite, not the bare .ql file, is what the CodeQL code-scanning config
+# accepts: `queries: - uses: ./query.ql` is silently dropped by
+# `codeql database init --codescanning-config`, so the suppression query never
+# reached the analysis and the annotated alerts kept reopening.
+#
+# The query comes from the CodeQL bundle, so it always matches the engine that
+# runs the scan.
+- description: In-source alert suppression for JavaScript/TypeScript
+- query: AlertSuppression.ql
+  from: codeql/javascript-queries
