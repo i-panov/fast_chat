@@ -5,7 +5,7 @@ summary: Админка fast_chat — server.admins с подтверждени�
 tags: [module, admin, ban, audit]
 sources: [raw/session-state-2026-11-30b.md]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-12
 ---
 
 # Admin and bans
@@ -35,11 +35,18 @@ Audit log пишется в той же транзакции, что и изме
 
 ## Federation dead letters
 
-Read-only эндпоинт `GET /api/admin/federation/dead-letters` показывает
-in-memory dead-letter queue федеративного outbox: peer, method, path, число
-попыток, причину и время дропа плюс счётчик вытесненных overflow-записей.
-Очередь ограничена (evict-oldest), пагинация не нужна; ретрая из админки нет —
-повторная отправка остаётся ручной операцией оператора.
+`GET /api/admin/federation/dead-letters` показывает операции, от которых
+отказался федеративный outbox: peer, method, path, число попыток, причину, время
+дропа и `id` строки, плюс счётчик вытесненных in-memory записей. Очередь durable:
+строки `federation_dead_letters` переживают рестарт, ретенция — новейшие 1000
+(старые вытесняются при вставке).
+
+`POST /api/admin/federation/dead-letters/{id}/replay` возвращает операцию в
+outbox как есть (тело уже сериализовано — `EnqueueRaw`) и удаляет строку; вторый
+replay той же строки — 404. Повторная отправка — решение оператора, поэтому
+действие пишется в audit log (`federation.dead_letter.replay`) отдельной
+вставкой: локальной строки, в транзакции которой жил бы аудит, у этого действия
+нет.[^8]
 
 ## Hardening notes
 
@@ -69,3 +76,5 @@ in-memory dead-letter queue федеративного outbox: peer, method, pat
 [^5]: raw/session-state-2026-11-30b.md §Остаток L216-217 — "Первый — Critical по бану (verify-code, sse-auth, закрытие SSE/push) и bootstrap админа по username"
 [^6]: raw/session-state-2026-11-30b.md §Остаток L219-220 — "Minor по pin/unpin, кэшу расшифрованных файлов, SW navigation, last-admin и аудиту."
 [^7]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L50 — "durable admin fan-out"
+
+[^8]: backend/transport/admin.go §admin-replay-federation-dead-letter; backend/service/admin.go §AdminReplayFederationDeadLetter; backend/store/federation.go §AddFederationDeadLetter; backend/store/admin.go §AddAdminAudit.

@@ -18,7 +18,16 @@
 | `ca62660` | П2 | Outbox: 404 после 5 попыток, невалидный URL — permanent |
 | `18e7d61` | П3 | `updated_at` восстановленных catch-up строк = момент применения |
 | `7739b9d` | П4a | `LastMessagesByChats` и дельты сообщений — по индексу |
-| см. `git log` | П4b | Индекс порядка курсора (миграция 00010), `INDEXED BY`, тестовые store на реальных миграциях, тесты планов, фоновый `ANALYZE` |
+| `cb3f052` | П4b | Индекс порядка курсора (00010), `INDEXED BY`, тестовые store на реальных миграциях, тесты планов, фоновый `ANALYZE` |
+| `e8e97de` | П5 | `SyncFederated` не отдаёт пустую дельту при сбое выборки чатов |
+| `8a8e75a` | П6 | Авторизация: два индексированных запроса, `idx_sessions_prev_token_hash` (00011), дроп `idx_sessions_revoked_at` |
+| `caeab69` | П7 | Валидация отчётов о чатах, руны в `RenameFederatedGroup`, правки через catch-up (`Edits`, 00012) |
+| `633b146` | П8 | DLQ outbox в БД (00013) + replay через admin API + аудит |
+| `2b19c70` | П9 | Ключи пиров: fallback на закреплённый ключ, TOFU и в `ProtocolVersion`, границы кэшей |
+| `794a1ea` | П10 | Выделяемые шаги воркеров + тесты (cleanup, file GC, reconcile) |
+| `d8cca07` | П11 | Удалены дубли тел миграций и избыточные индексы (00014), ретенции ключей звонков и remote-файлов, UTC-нормализация |
+| `6d24487` | П12 | Display name при регистрации, маппинг ошибок `DeleteMessage`, реакции и блокировки |
+| `29acfe8` | П13 | `remoteGroupCallDomains` → `RelayDomains`, хелпер `chunked` |
 
 Детали по пунктам.
 
@@ -65,6 +74,7 @@ messages(updated_at, id, chat_id, thread_id)`; дельта читается ч�
 | `ThreadMessagesChangedSince`, без статистики | до 500 мс | 4,8 мс |
 | Полная синхронизация истории (281 страница, 140 тыс. строк) | 50 с | **0,9 с** (худшая страница 6 мс) |
 | `ReadStatusesChangedSince`, без статистики / с ANALYZE | 26 мс / 0,12 мс | 0,2–0,9 мс / 0,11 мс (ANALYZE фоново) |
+| `GetSessionByTokenE`, неизвестный токен, 20 тыс. сессий | 4,5 мс (скан) | **0,08 мс** |
 | `ReactionAggregatesChangedSince`, без / с | 20 мс / 2,5 мс | 2,6–3,3 мс (ANALYZE фоново) |
 | `ANALYZE` полный / с `analysis_limit=1000` | 380 мс / 37 мс | полный (см. ниже) |
 
@@ -89,75 +99,15 @@ messages(updated_at, id, chat_id, thread_id)`; дельта читается ч�
 5. **Тесты работали не на той схеме, что прод** (свой `AutoMigrate` без индексов миграций).
    Исправлено в П4b: все тестовые store строятся через `store.InitDB`.
 
-## Остаток плана (по порядку)
+## Остаток плана
 
-### П5 — SyncFederated
+Все пункты П1–П13 закрыты. Открыты только:
 
-Ошибка вместо пустой дельты при сбое `GetFederatedChatIDs` (`service/federation.go`,
-~стр. 741): сейчас сбой читается как «изменений нет» и курсор пира уезжает вперёд.
-
-### П6 — авторизация
-
-`GetSessionByTokenE`: `token_hash = ? OR prev_token_hash = …` + сортировка. Без статистики
-план идёт по `idx_sessions_revoked_at`; неизвестный токен — 4,5 мс на 20 тыс. сессий и со
-статистикой. Разбить на два индексированных запроса, добавить индекс по `prev_token_hash`
-(миграция 00011), убрать неиспользуемый индекс по `revoked_at`, если он никому не нужен.
-
-### П7 — федерация, приём данных
-
-- Валидация catch-up DTO в `ensureRemoteChatAt` (тип, владелец, участники): сейчас поддельная
-  дельта создаёт чат с `type="self"`, владельцем-локальным пользователем и участниками-призраками.
-- `RenameFederatedGroup`: `len(name) > groupNameMaxLen` считает байты — 35 кириллических букв
-  отклоняются репликой; считать руны, как локальный путь.
-- Применение правок в catch-up (сейчас правки не чинятся); `updated_at` = момент применения.
-
-### П8 — постоянные DLQ outbox
-
-Dead letters хранятся в памяти (`federation/outbox.go`, лимит 1000, теряются при рестарте).
-Перенести в БД через интерфейс `Outbox`, добавить replay через admin API
-(сейчас только чтение `GET /api/admin/federation/dead-letters`).
-
-### П9 — ключи пиров
-
-Fallback на закреплённый ключ при сбое `.well-known`; очистка `negCache`; границы кэшей.
-
-### П10 — тесты
-
-Schema parity уже закрыт в П4b (`TestInitDBCreatesTheIndexesTheStoreReliesOn`, тестовая БД —
-прод-схема). Остаётся: выделимые шаги воркеров (каждый воркер можно дёрнуть по шагу в тесте).
-
-### П11 — схема
-
-Дедуп индексов: `idx_federation_ops_next_attempt` / `idx_federation_ops_next_attempt_at`,
-`idx_threads_chat` / `idx_threads_chat_id`, избыточные `idx_federation_ops_remote_server`,
-`idx_messages_chat_id`; после П4b проверить, нужен ли ещё `idx_messages_chat_updated`.
-Ретенции: `group_call_keys`, remote files. Нормализация времени в store.
-Удалить `store/migrations.go` (дубли тел миграций `00006`–`00008`; сначала проверить
-использование), поправить заголовок `store/migrations/migrations.go` («00001…00008»).
-
-### П12 — мелкие баги
-
-Display name при регистрации (`service/auth.go` `CompleteRegistration`), маппинг ошибок
-`DeleteMessage`, реакции и блокировки.
-
-### П13 — дубли
-
-`remoteGroupCallDomains` (`service/group_calls_federated.go`, ~стр. 470) → `RelayDomains`;
-хелпер чанкования; мёртвый код; устаревшие комментарии.
-
-### П14 — документация
-
-Вики (`wiki-update`): `mod-store.md` (пересмотреть решение от 2026-12-09 о GORM hot paths —
-есть данные профилирования), `api-federation-protocol.md` (Delivery: 404 — 5 попыток,
-остальные — 50; правила id), `dec-sync-page-cursor.md`, новая страница про `federation.Path`
-и `internal/ids`. Обновить `docs/SESSION-STATE.md`, `docs/REVIEW-BACKLOG.md`, закрыть этот файл.
-
-### [решение] — спросить пользователя пакетом
-
-Allowlist пиров; закрепление ключей пиров в БД + ротация; `applied_at` для реакций
-(реакция, восстановленная catch-up, хранит время источника и невидима клиенту,
-синхронизировавшемуся позже — тот же класс, что П3); ретенция tombstone'ов; версия Go в
-Dockerfile; SMTP-библиотека.
+- **[решение]** — см. ниже: allowlist пиров, закрепление ключей в БД + ротация,
+  `applied_at` для реакций (реакция, восстановленная catch-up, хранит время источника
+  и невидима клиенту, синхронизировавшемуся позже — тот же класс, что П3; правки уже
+  решены через `edited_at`/`updated_at`), ретенция tombstone'ов сообщений, версия Go
+  в Dockerfile, SMTP-библиотека.
 
 ## Не сделано и не входит в список
 

@@ -5,7 +5,7 @@ summary: Почему дельта синхронизации режется н�
 tags: [decision, sync, pagination, sqlite, offline]
 sources: [raw/backend-store-sync-2026-11-30.go, raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-12
 ---
 
 # Decision: keyset-paged sync deltas
@@ -25,7 +25,17 @@ updated: 2026-12-06
 **Курсор — ключ строки, а не offset.** Каждый список сортируется по
 `(updated_at, id)` и режется `LIMIT`; клиент продолжает строго после
 `(nextSince, nextID)`. Так страница режется на возобновляемой границе, и строки
-с одинаковым timestamp не теряются и не повторяются.[^1]
+с одинаковым timestamp не теряются и не повторяются.[^1] Курсор сравнивается
+одним row-value `(updated_at, id) > (?, ?)`: записанный как `OR` он не давал
+планировщику диапазона по индексу.[^13]
+
+**Порядок чтения задан индексом явно.** Тот же запрос обслуживает федеративный
+catch-up, поэтому страница читается через `INDEXED BY idx_messages_updated`
+(`messages(updated_at, id, chat_id, thread_id)`, миграция 00010). Без подсказки
+планировщик выбирает чат-первый индекс и на каждой странице сортирует всё
+оставшееся: полная история — 281 страница за 50 с; с индексом — 0,9 с, тонкая
+дельта 2–3 мс. Условие «у каждого списка дельты есть индекс под курсор» теперь
+имеет и обратную силу: индекс назван в запросе, и тест планов это фиксирует.[^14]
 
 **Размер страницы — 500.** Клиент и федеративный catch-up крутят цикл по
 `NextSince`, пока хоть один список полон, поэтому большой бэклог приезжает
@@ -64,7 +74,7 @@ Read-статусы дельты не имеют вовсе — это тот ж
 ## Consequences
 
 - Любой новый список дельты должен иметь индекс под свой курсор, иначе страница
-  превращается в скан.[^9]
+  превращается в скан; дельта сообщений называет такой индекс явно.[^9][^14]
 - Клиент обязан применять дельту идемпотентно: накладка на границе курсора —
   штатное поведение, а не ошибка.
 - Добавление поля в пагинацию (например, реакции/readBy, которых пока нет)
@@ -97,3 +107,6 @@ Read-статусы дельты не имеют вовсе — это тот ж
 [^10]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L72-73 — "Important: реакции/readBy в клиентском delta-sync"
 [^11]: raw/backend-service-sync-2026-11-30.go §attachReactions L135-136 — "s.attachReactions(ctx, messages, userID)" и "s.attachReactions(ctx, threadMessages, userID)"
 [^12]: raw/backend-store-reactions-2026-11-30.go §ReactionsChangedSince L103-105 — "ReactionsChangedSince returns a page of live reactions on messages of the" и "for the federation catch-up"
+
+[^13]: backend/store/sync.go §messagesChangedSince L70-76 — "The cursor is compared as one row value." ... "cannot turn it into a single range on (chat_id, updated_at)."
+[^14]: backend/store/sync.go §messagesChangedSince L77-90 — "The index is named on purpose." ... "340ms for one page and a quadratic full-history sync (50s for 281 pages)"; backend/store/migrations/00010_messages_cursor_index.go; backend/store/query_plan_test.go §TestMessageDeltaReadsThroughTheCursorIndex.

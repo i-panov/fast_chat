@@ -5,7 +5,7 @@ summary: Путь запроса от chi до обработчика — рей
 tags: [flow, auth, middleware, huma, sse]
 sources: [raw/backend-transport-auth-2026-11-30.go, raw/backend-transport-transport-2026-11-30.go, raw/backend-transport-errors-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-12
 ---
 
 # Flow: request authentication
@@ -35,7 +35,11 @@ Middleware включается только для операций, объяв
    креденшела);
 2. пустой токен — 401;
 3. поиск сессии по токену; отсутствие сессии — 401, ошибка хранилища — 500,
-   чтобы клиент не выбросил валидные креды;
+   чтобы клиент не выбросил валидные креды. Поиск — два индексированных
+   запроса, а не один `OR`: текущий токен ищется по уникальному `token_hash`,
+   ротированный — по `prev_token_hash` только внутри grace-окна. Один `OR` без
+   второго индекса заставлял SQLite сканировать таблицу сессий: 4,5 мс на
+   неизвестный токен против 0,08 мс сейчас;[^10]
 4. забаненный пользователь — 403, даже если сессия ещё жива;
 5. `TouchSession` (throttled) и запись `authUser{ID, Nick, SessionID, IsAdmin}`
    в контекст.[^4]
@@ -106,3 +110,5 @@ SSE-поток регистрируется **до** аутентификаци�
 [^10]: raw/backend-transport-auth-2026-11-30.go §registerSSEAuth L304-324 — "BindSession is atomic and reports whether this call created the" ... "svc.BroadcastUserStatus(ctx, user.ID, true)"
 [^11]: raw/backend-transport-transport-2026-11-30.go §checkSSEHeartbeat L589-603 — "The session is the source of truth: logout and per-device" ... "expired = true"
 [^12]: raw/backend-transport-auth-2026-11-30.go §adminFromContext L380-385 — "The role is" ... "if !ok || !u.IsAdmin {"
+
+[^10]: backend/store/sessions.go §GetSessionByTokenE/activeSessionBy — "The two ways a token can match are two indexed lookups, not one OR"; migrations 00011 (`idx_sessions_prev_token_hash`).

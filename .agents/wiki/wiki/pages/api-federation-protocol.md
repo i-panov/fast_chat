@@ -5,7 +5,7 @@ summary: Контракт между серверами: идентичност�
 tags: [api, federation, server-to-server, rsa, group-calls]
 sources: [raw/readme-2026-11-30.md, backend/service/group_calls_federated.go, backend/transport/federated_group_calls.go]
 created: 2026-11-30
-updated: 2026-12-05
+updated: 2026-12-12
 ---
 
 # Federation protocol (server-to-server)
@@ -56,10 +56,45 @@ nonce, поэтому подменить его после отправки не
 соседа, чтобы сообщение не пришло раньше чата, к которому относится.[^11] Отказ,
 который повторится (4xx, кроме отказа по подписи, таймаута и лимита частоты),
 снимает операцию с громким логом; сетевые ошибки, 5xx и отказ по подписи
-ретраятся, но после 50 попыток операция тоже снимается.[^12] Догоняющая
-синхронизация (`GET /api/federated/sync`) забирает у соседей дельту, поэтому
-сообщение, написанное во время недоступности соседа, всё равно доедет; сосед
-также авторитетен по составу участников чата.[^13]
+ретраятся, но после 50 попыток операция тоже снимается. **404 — отдельный
+случай:** он обычно значит, что ресурса у соседа не будет никогда (сообщение
+удалено до того, как сервер-участник вступил, эндпоинт старого пира), поэтому
+на 404 даётся 5 попыток (их задержки — 75 с, больше двух раундов catch-up по
+30 с), а не 50; непарсящийся URL — permanent сразу. Снятые операции попадают в
+durable dead-letter таблицу (ретенция — новейшие 1000) и могут быть возвращены в
+очередь администратором через `POST /api/admin/federation/dead-letters/{id}/replay`
+— с записью в audit log.[^12][^22]
+
+Догоняющая синхронизация (`GET /api/federated/sync`) забирает у соседей дельту,
+поэтому сообщение, написанное во время недоступности соседа, всё равно доедет;
+сосед также авторитетен по составу участников чата. Если выборка общих чатов
+падает, `/sync` отвечает ошибкой, а не пустой дельтой: пустая дельта увела бы
+курсор соседа вперёд и потеряла все изменения между.[^13][^23]
+
+## Identifiers and paths
+
+Идентификаторы, которые выбирает клиент (id сообщения, треда, чата у пира),
+проверяются на входе: только `[A-Za-z0-9._-]`, ≤128 байт, не `.`/`..`
+(`internal/ids.ValidOpaqueID`). Причина — path injection: id едет сегментом пути,
+и `V?x` при конкатенации превращался на пиру в удаление чужого сообщения `V`.
+Все федеративные URL строятся через `federation.Path`/`ChatMessagesPath`/
+`MessagePath`, которые экранируют каждый сегмент; AST-тест запрещает ручную
+склейку литерала `/api/federated/`. Невалидный id от пира — permanent-ошибка, а
+не вечный ретрай.[^24]
+
+Отчёт о чате из catch-up — тоже недоверенный вход. При создании реплики тип может
+быть только `private` (ровно по одному участнику с каждой стороны) или `group`
+(владелец — участник, и он на сервере-отправителе или локальном), участники —
+валидные user id. Иначе поддельная дельта создавала чат `type="self"` с локальным
+владельцем и участниками-призраками. Обновление уже известного чата сохраняет
+авторитет пира по составу, как раньше.[^25]
+
+Правки тоже догоняются: в ответе `/sync` есть список `edits` (по partial index
+`messages(edited_at, …)`), получатель применяет его после страницы сообщений.
+`edited_at` — мгновение источника (по нему отбрасывается устаревший replay),
+`updated_at` строки ставится в момент применения, иначе правка, приехавшая позже,
+осталась бы позади курсора клиентов. Чужой автор и неизвестное сообщение
+пропускаются, не задерживая курсор.[^26]
 
 ## Payload, groups, calls
 
@@ -120,6 +155,8 @@ get/put key), синхронизация и `/.well-known/fast-chat` — чит�
 - `raw/readme-2026-11-30.md` §Федеративные эндпоинты L258-278 — список маршрутов.
 - `raw/readme-2026-11-30.md` §Федеративные группы L532-542 — репликация групп.
 - `backend/transport/federated_group_calls.go` — маршруты федеративных групповых звонков.
+- `backend/federation/path.go`, `backend/internal/ids/validate.go` — экранирование путей и правила id.
+- `docs/REVIEW-FIX-PLAN.md` — замеры и список исправлений ревью 2026-12-12.
 - `backend/service/group_calls_federated.go` — прокси join/read, события, ключи и реплики.
 
 ## Related Concepts
@@ -153,3 +190,9 @@ get/put key), синхронизация и `/.well-known/fast-chat` — чит�
 [^19]: backend/federation/federation.go §CurrentProtocolVersion L52-55 — "Version 3 adds federated group calls; a peer that does not speak it is refused explicitly instead of receiving a route it cannot serve."
 [^20]: backend/service/group_calls_federated.go §applyFederatedChatGroupCall L24-94 — реплика из catch-up, `replica_stale`, замена звонка и отказ от опоздавшего `started`; backend/service/group_calls.go §groupCallIsReplica L120-127 и §userInGroupCallExcept L275-340 — чтение и busy по `ParticipantIDs`.
 [^21]: backend/transport/federated_group_calls.go §registerFederatedGroupCalls L19-170 — маршруты и проверки; backend/service/group_calls_federated.go §JoinFederatedGroupCall/joinFederatedGroupCall L146-204, §ApplyFederatedGroupCallEvent L488-524, §federateGroupCallEvent L399-449, §ApplyFederatedGroupCallKeyEvent L720-748, §putFederatedGroupCallKey/getFederatedGroupCallKey L750-791.
+
+[^22]: backend/federation/outbox.go §outboxAttemptLimit/outboxMissingAttempts L24-100 — "A 404 now gets outboxMissingAttempts (5) attempts" ... "more than two rounds of the peer's catch-up"; backend/store/federation.go §AddFederationDeadLetter; backend/transport/admin.go §admin-replay-federation-dead-letter.
+[^23]: backend/service/federation.go §SyncFederated L739-745 — ошибка выборки общих чатов возвращается вызывающему; backend/store/chats.go §GetFederatedChatIDs — "A storage failure is returned, not folded into an empty list".
+[^24]: backend/internal/ids/validate.go §ValidOpaqueID L10-28; backend/federation/path.go §Path; backend/federation/path_test.go §TestNoHandBuiltPaths.
+[^25]: backend/service/federation.go §validFederatedChatReport — "The shape rules apply when the replica is created".
+[^26]: backend/service/federation.go §FederatedEditDTO/SyncFederated; backend/service/federation_catchup.go §applyFederatedEdit; backend/store/sync.go §EditedMessagesSince; migration 00012.

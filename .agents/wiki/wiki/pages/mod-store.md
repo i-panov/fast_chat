@@ -1,11 +1,11 @@
 ---
 title: Store (SQLite persistence)
 category: Modules
-summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, AutoMigrate, индексы, one-way миграции и in-memory presence.
+summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, 14 goose-миграций, индексы под дельту и статистика планировщика, durable dead letters и in-memory presence.
 tags: [module, store, sqlite, gorm, migrations, presence]
 sources: [raw/backend-store-db-2026-11-30.go, raw/backend-store-migrations-2026-11-30.go, raw/backend-store-store-2026-11-30.go, raw/backend-store-group_calls-2026-12-02.go]
 created: 2026-11-30
-updated: 2026-12-10
+updated: 2026-12-12
 ---
 
 # Store (SQLite persistence)
@@ -30,24 +30,37 @@ updated: 2026-12-10
 
 ## Schema and migrations
 
-Схема версионируется через goose (`backend/store/migrations`, 8 версий,
+Схема версионируется через goose (`backend/store/migrations`, 14 версий,
 `goose_db_version`): 00001 — переименование legacy-колонки `users.nick` →
 `users.username`, 00002 — baseline (весь AutoMigrate-список ниже + индексы),
-далее те же one-way шаги, что раньше гонялись в `InitDB` при каждом старте.
-`InitDB` делает только `goose.Up` — повторный прогон no-op, upgrade со старой
-БД идёт по версиям, тела миграций заморожены вербатим и не следуют за
-рефакторами store.[^6]
+далее one-way шаги. `InitDB(ctx, dsn)` делает только `goose.Up` — повторный
+прогон no-op, upgrade со старой БД идёт по версиям; контекст позволяет
+отменить миграции при остановке.[^6]
 
-Порядок версий повторяет старый `InitDB`:
-
+Порядок версий:
 1. переименование legacy-колонки `users.nick` → `users.username`;
-2. baseline: AutoMigrate по 25 моделям (ниже) + `createIndexes`;
+2. baseline: AutoMigrate по моделям (ниже) + индексы;
 3. backfill `ChatMember.LastReadAt`;
 4. удаление пользователей без e-mail (наследие старой регистрации);
 5. one-way миграция `users.token` → `sessions` с удалением колонок;
 6. backfill `messages.thread_id` (когда-то id треда лежал в `chat_id`);
 7. нормализация всех timestamp-колонок к UTC;
-8. починка «замёрзших» `updated_at`.
+8. починка «замёрзших» `updated_at`;
+9. индекс дельты read-status `message_read_statuses(read_at, message_id, user_id)`;
+10. индекс порядка курсора дельты сообщений `messages(updated_at, id, chat_id, thread_id)`;
+11. индексы авторизации: `sessions(prev_token_hash)`, дроп `sessions(revoked_at)`;
+12. partial index правок `messages(edited_at, id, chat_id) WHERE edited_at IS NOT NULL`;
+13. durable dead letters: таблица `federation_dead_letters`;
+14. дроп избыточных индексов (дубли `chat_id`, `next_attempt_at`, `chat_updated`).
+
+Тела past-миграций — и есть исполняемый код: они заморожены в пакете
+`store/migrations` и экспортированы (`MigrateLegacyUserColumns`,
+`BackfillMessageThreadID`, `RepairFrozenUpdatedAt`, `NormalizeTimestampsToUTC`),
+поэтому тесты гоняют ровно ту логику, что прошла на реальной базе. Старый
+`store/migrations.go` с копиями этих тел удалён — копии уже разошлись с
+оригиналом. Тестовые store тоже строятся через `InitDB` (реальные миграции и
+индексы), а не собственным `AutoMigrate`, иначе схема под тестами отличалась бы
+от прод-схемы.[^17]
 
 Модели baseline: пользователи, сессии, чаты и
 участники, сообщения, реакции, закрепления, блокировки, устройства, треды,
@@ -75,6 +88,28 @@ partial unique index `group_calls(chat_id) WHERE status = 'active'`: он
 строки истории не конфликтуют.[^16] Карточка звонка — обычное сообщение с
 `kind=group_call`; его `kind` получает default `text` при добавлении колонки, а
 unread/last-message фильтруют `group_call` явно.
+
+Дельта сообщений читается по имени: `messages INDEXED BY idx_messages_updated`.
+Без подсказки планировщик для `SELECT *` выбирает чат-первый
+`idx_messages_chat_updated` и на каждой странице собирает и сортирует все
+оставшиеся строки чатов — полная синхронизация истории была квадратичной
+(281 страница, 50 с на 140 тыс. строк и 340 мс на страницу без статистики).
+С индексом порядка курсора та же прогулка занимает 0,9 с (худшая страница
+6 мс), а тонкая дельта — 2–3 мс независимо от статистики. Поэтому
+`idx_messages_chat_updated` удалён миграцией 00014, а его обязанности делят
+`idx_messages_updated` (дельта) и `idx_messages_chat_created` (пагинация).[^18]
+
+## Planner statistics
+
+Некоторым запросам нужны счётчики строк, чтобы выбрать индекс: дельта
+read-status без статистики шла 26 мс, со статистикой — 0,12 мс. `ANALYZE`
+запускает `Store.RunPlannerStatistics`: первый проход сразу после старта, дальше
+раз в час при устаревании (>24 ч) или росте базы в 1,5 раза. Анализ полный:
+`PRAGMA analysis_limit` здесь вреден — на скошенном ключе он читает первые N
+записей индекса и сообщает «1001 строка на ключ» там, где их 300 000, после чего
+дельта снова уходит в полный скан. Полный проход стоит ~0,4 с на 300 тыс. строк
+и берёт write-lock на это время, поэтому он не запускается по короткому
+таймеру.[^19]
 
 ## One-way repairs
 
@@ -104,6 +139,10 @@ Store считает соединения по пользователю и по 
 
 Ещё один кэш — последняя ротация токена сессии: параллельные refresh одного
 устройства не должны выпустить два разных токена и убить друг друга.[^15]
+
+Очередь операций, от которых outbox отказался, durable: строки
+`federation_dead_letters` живут в базе (ретенция — новейшие 1000, replay через
+admin API), а в памяти остаётся только зеркало и счётчик вытесненных записей.[^20]
 
 ## Decisions
 
@@ -148,6 +187,16 @@ EXPLAIN без БД не гонялся сознательно: код и инд
 пересмотр — только по данным профайлинга/медленных запросов
 с прода, а не по подозрениям.
 
+Пересмотр (2026-12-12): профайлинг на базе 300 тыс. сообщений/20 тыс. сессий
+состоялся, и индексы «есть» не значит «выбираются». Список чатов читал всю
+историю `ROW_NUMBER()`-окном (420 мс → 0,4 мс после перехода на спуск по
+`idx_messages_chat_created`); дельта без статистики планировщика уходила в
+`idx_messages_thread_created` (175 мс → 2,8 мс); неизвестный токен авторизации
+сканировал сессии (4,5 мс → 0,08 мс после разделения `OR` на два индексированных
+запроса). Вывод прежний — sqlc не нужен, — но точечные правки запросов и
+индексов по данным профайлинга оказались оправданы. Подробности и замеры —
+`docs/REVIEW-FIX-PLAN.md`.
+
 ## Appearances in Sources
 
 - `raw/backend-store-db-2026-11-30.go` L24-192 — пул, прагмы, `InitDB`.
@@ -160,7 +209,6 @@ EXPLAIN без БД не гонялся сознательно: код и инд
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — как эти индексы используются дельтой.
 - [[mod-reactions](pages/mod-reactions.md)] — таблицы реакций и их tombstone'ы.
 - [[mod-read-status](pages/mod-read-status.md)] — таблица статусов и bulk-upsert.
-- [[flow-message-send](pages/flow-message-send.md)] — путь записи сообщения и его tombstone.
 - [[flow-message-send](pages/flow-message-send.md)] — путь записи сообщения и его tombstone.
 - [[mod-backend](pages/mod-backend.md)] — место `store` среди слоёв.
 - [[mod-group-calls](pages/mod-group-calls.md)] — таблицы звонков, карточки и ключей, partial unique index активного звонка.
@@ -181,3 +229,8 @@ EXPLAIN без БД не гонялся сознательно: код и инд
 [^14]: raw/backend-store-store-2026-11-30.go §SetPresence L163-165 — "SetPresence marks a bot online or offline." ... "so the caller only broadcasts a"
 [^15]: raw/backend-store-store-2026-11-30.go §Store L30-32 — "refreshMu guards lastRotations" ... "mint two different tokens and kill each other."
 [^16]: raw/backend-store-group_calls-2026-12-02.go §CreateGroupCall L32-70 — транзакция звонка и карточки; partial index — `backend/store/migrations.go`.
+
+[^17]: backend/store/migrations/migrations.go §LatestVersion L29 — "const LatestVersion = 14"; backend/store/db.go §InitDB L108-137 — сигнатура `InitDB(ctx, dsn)` и только `goose.Up`; тесты — backend/store/store_test.go §newTestStore.
+[^18]: backend/store/sync.go §messagesChangedSince L70-100 — "The index is named on purpose." ... "340ms for one page and a quadratic full-history sync"; backend/store/migrations/00010_messages_cursor_index.go; `docs/REVIEW-FIX-PLAN.md` §Замеры (50 с → 0,9 с).
+[^19]: backend/store/planner.go §RunPlannerStatistics/refreshPlannerStatistics L27-100 — условия прохода и "PRAGMA analysis_limit must not be used here".
+[^20]: backend/store/federation.go §AddFederationDeadLetter/ListFederationDeadLetters L97-160 — ретенция "newest 1000"; backend/federation/outbox.go §DeadLetterStore; backend/transport/admin.go §admin-replay-federation-dead-letter.

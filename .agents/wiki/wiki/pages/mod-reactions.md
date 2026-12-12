@@ -5,7 +5,7 @@ summary: Реакции на сообщения — идемпотентная �
 tags: [module, reactions, store, last-write-wins, federation]
 sources: [raw/backend-store-reactions-2026-11-30.go, raw/backend-service-reactions-2026-11-30.go, raw/backend-service-sync-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-12
 ---
 
 # Reactions
@@ -62,6 +62,14 @@ Tombstone'ы живут дольше самого медленного курс�
 - `raw/backend-store-reactions-2026-11-30.go` L103-213 — страницы дельты и курсор.
 - `raw/backend-service-reactions-2026-11-30.go` L149-165 — `attachReactions`.
 
+## Blocks
+
+Реакция — такой же канал контакта, как сообщение: для приватной пары
+`ensureNotBlocked` проверяется и в локальном переключателе, и в приёме
+федеративной реакции. Заблокированная пара не обменивается реакциями, а
+relay-форма получает `ErrUserBlocked` и не ретраится (это permanent для
+catch-up).[^9]
+
 ## Related Concepts
 
 - [[mod-read-status](pages/mod-read-status.md)] — вторая «социальная» подсистема, которая тоже не входит в клиентскую дельту.
@@ -79,3 +87,5 @@ Tombstone'ы живут дольше самого медленного курс�
 [^9]: raw/backend-store-reactions-2026-11-30.go §GetReactionsForMessages L239-240 — "for start := 0; start < len(messageIDs); start += 500 {" ... "end := min(start+500, len(messageIDs))"
 [^10]: raw/backend-store-reactions-2026-11-30.go §GetMessageReactionRows L215-223 — "returns the raw rows of one message" и "GetMessageReactionRows"
 [^11]: raw/backend-service-sync-2026-11-30.go §attachReactions L135-136 — "s.attachReactions(ctx, messages, userID)" ... "s.attachReactions(ctx, threadMessages, userID)"
+
+[^9]: backend/service/reactions.go §toggleReaction/ApplyFederatedReaction — "A reaction is a way to reach the other side"; backend/service/block_channels_test.go §TestBlockSilencesReactions.
