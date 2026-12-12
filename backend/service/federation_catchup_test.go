@@ -653,3 +653,47 @@ func (c *sfuCallCounter) CloseRoom(context.Context, string) error {
 	c.closeRoomCalls++
 	return nil
 }
+
+// A message restored by the catch-up carries the timestamp it was sent with.
+// It must still reach a client that synced after that moment: the client delta
+// orders by updated_at, so that is the instant the row was applied.
+func TestCatchupMessageReachesAClientSyncedAfterItWasSent(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.store.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sent := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	cursor := time.Now().UTC().Add(-10 * time.Minute)
+
+	client := &fakeFederationClient{
+		response: SyncFederatedResponse{
+			ServerNow: time.Now().UTC(),
+			Messages: []model.Message{{
+				ID: "msg-1", ChatID: chat.ID, FromID: "bob:remote.test", FromNick: "bob", Text: "hello", CreatedAt: sent,
+			}},
+		},
+	}
+
+	s.SetFederationClient(client)
+
+	s.catchupPeer(ctx, "remote.test")
+
+	resp, err := s.Sync(ctx, alice.ID, cursor, "", 0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(resp.Messages) != 1 || resp.Messages[0].ID != "msg-1" {
+		t.Fatalf("a message applied behind the cursor is missing from the client delta: %+v", resp.Messages)
+	}
+	if !resp.Messages[0].CreatedAt.Equal(sent) {
+		t.Errorf("created_at = %s, want the source timestamp %s kept", resp.Messages[0].CreatedAt, sent)
+	}
+}

@@ -389,13 +389,19 @@ func (s *Store) AddRawMessageOnce(
 	// auto-tracking is bypassed as soon as the field carries a `default:` tag
 	// (see model.Message), which would store a frozen instant and hide the
 	// message from the sync delta.
+	//
+	// updated_at is the instant the row lands here, not the created_at of its
+	// source. The catch-up applies a message with the timestamp it was sent
+	// with, which can lie hours behind the cursor of a client that was online
+	// all along: with updated_at = created_at the delta would never show it
+	// that message.
 	now := time.Now().UTC()
 	if msg.CreatedAt.IsZero() {
 		msg.CreatedAt = now
 	}
 
 	if msg.UpdatedAt.IsZero() {
-		msg.UpdatedAt = msg.CreatedAt
+		msg.UpdatedAt = now
 	}
 
 	// Insert and the client-visible thread counter share one transaction: a

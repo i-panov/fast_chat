@@ -142,7 +142,9 @@ func TestAddRawMessageStampsTimestamps(t *testing.T) {
 }
 
 // TestAddRawMessageKeepsExplicitCreatedAt makes sure the new defaulting does
-// not overwrite a timestamp the caller did supply.
+// not overwrite a timestamp the caller did supply. updated_at is not the
+// caller's: it is the instant the row lands, because that is what the sync
+// delta orders by.
 func TestAddRawMessageKeepsExplicitCreatedAt(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -173,8 +175,47 @@ func TestAddRawMessageKeepsExplicitCreatedAt(t *testing.T) {
 		t.Errorf("created_at = %s, want the caller-supplied %s", msg.CreatedAt, created)
 	}
 
-	if !msg.UpdatedAt.Equal(created) {
-		t.Errorf("updated_at = %s, want it to follow created_at (%s)", msg.UpdatedAt, created)
+	if !msg.UpdatedAt.After(created) {
+		t.Errorf("updated_at = %s, want the instant the row was applied, after %s", msg.UpdatedAt, created)
+	}
+}
+
+// TestAddRawMessageIsVisibleBehindTheCursor covers the catch-up path: the peer
+// sends a message with the timestamp it was created with, which can lie behind
+// the cursor of a client that was online all along. The row has to reach that
+// client's next delta all the same.
+func TestAddRawMessageIsVisibleBehindTheCursor(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	chat, err := s.CreateChat(ctx, testAlice, testBob, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The client synced a minute ago; the message was sent an hour ago and
+	// is applied only now.
+	cursor := time.Now().UTC().Add(-time.Minute)
+	if err := s.AddRawMessage(ctx, &model.Message{
+		ID:        "fed-3",
+		ChatID:    chat.ID,
+		FromID:    "bob:remote.test",
+		FromNick:  "bob",
+		Text:      "delayed by the catch-up",
+		CreatedAt: cursor.Add(-time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := s.MessagesChangedSince(ctx, []string{chat.ID}, cursor, "", 0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(changed.Rows) != 1 || changed.Rows[0].ID != "fed-3" {
+		t.Fatalf("a message applied behind the cursor is missing from the delta: got %+v", changed.Rows)
+	}
+	if !changed.Rows[0].CreatedAt.Equal(cursor.Add(-time.Hour)) {
+		t.Errorf("created_at = %s, want the source timestamp kept", changed.Rows[0].CreatedAt)
 	}
 }
 
