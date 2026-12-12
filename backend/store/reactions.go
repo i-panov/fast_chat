@@ -354,11 +354,10 @@ func (s *Store) GetReactionsForMessages(
 		return out, nil
 	}
 
-	for start := 0; start < len(messageIDs); start += 500 {
-		end := min(start+500, len(messageIDs))
+	for chunk := range chunked(messageIDs, 500) {
 		var rows []model.MessageReaction
 		if err := s.db.WithContext(ctx).
-			Where("message_id IN ?", messageIDs[start:end]).
+			Where("message_id IN ?", chunk).
 			Order("created_at ASC").
 			Find(&rows).Error; err != nil {
 			return nil, err

@@ -41,11 +41,9 @@ func (s *Store) MarkMessagesReadAt(ctx context.Context, messageIDs []string, use
 
 	now := at.UTC()
 
-	for start := 0; start < len(messageIDs); start += readStatusBulkChunk {
-		end := min(start+readStatusBulkChunk, len(messageIDs))
-
-		statuses := make([]model.MessageReadStatus, 0, end-start)
-		for _, msgID := range messageIDs[start:end] {
+	for part := range chunked(messageIDs, readStatusBulkChunk) {
+		statuses := make([]model.MessageReadStatus, 0, len(part))
+		for _, msgID := range part {
 			statuses = append(statuses, model.MessageReadStatus{
 				MessageID: msgID,
 				UserID:    userID,
@@ -85,11 +83,9 @@ func (s *Store) MarkMessagesDelivered(ctx context.Context, messageIDs []string, 
 
 	now := time.Now().UTC()
 
-	for start := 0; start < len(messageIDs); start += readStatusBulkChunk {
-		end := min(start+readStatusBulkChunk, len(messageIDs))
-
-		statuses := make([]model.MessageReadStatus, 0, end-start)
-		for _, msgID := range messageIDs[start:end] {
+	for part := range chunked(messageIDs, readStatusBulkChunk) {
+		statuses := make([]model.MessageReadStatus, 0, len(part))
+		for _, msgID := range part {
 			statuses = append(statuses, model.MessageReadStatus{
 				MessageID: msgID,
 				UserID:    userID,
@@ -192,12 +188,10 @@ func (s *Store) GetMessageReadStatusesBatch(ctx context.Context, messageIDs []st
 	}
 
 	var statuses []model.MessageReadStatus
-	for start := 0; start < len(messageIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(messageIDs))
-
+	for part := range chunked(messageIDs, deleteBatchIDs) {
 		var chunk []model.MessageReadStatus
 		if err := s.db.WithContext(ctx).
-			Where(colMessageID+" IN ? AND "+colUserID+" = ?", messageIDs[start:end], userID).
+			Where(colMessageID+" IN ? AND "+colUserID+" = ?", part, userID).
 			Find(&chunk).Error; err != nil {
 			return nil, err
 		}
@@ -223,12 +217,10 @@ func (s *Store) GetMessageReadStatusesForSender(ctx context.Context, messageIDs 
 
 	// Find messages sent by the sender
 	var sentMessages []*model.Message
-	for start := 0; start < len(messageIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(messageIDs))
-
+	for part := range chunked(messageIDs, deleteBatchIDs) {
 		var chunk []*model.Message
 		if err := s.db.WithContext(ctx).
-			Where("id IN ? AND from_id = ?", messageIDs[start:end], senderID).
+			Where("id IN ? AND from_id = ?", part, senderID).
 			Find(&chunk).Error; err != nil {
 			return nil, err
 		}
@@ -247,12 +239,10 @@ func (s *Store) GetMessageReadStatusesForSender(ctx context.Context, messageIDs 
 
 	// Get read statuses for those messages (excluding the sender themselves)
 	var readStatuses []model.MessageReadStatus
-	for start := 0; start < len(sentIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(sentIDs))
-
+	for part := range chunked(sentIDs, deleteBatchIDs) {
 		var chunk []model.MessageReadStatus
 		if err := s.db.WithContext(ctx).
-			Where(colMessageID+" IN ? AND "+colUserID+" != ? AND "+colStatus+" = ?", sentIDs[start:end], senderID, statusRead).
+			Where(colMessageID+" IN ? AND "+colUserID+" != ? AND "+colStatus+" = ?", part, senderID, statusRead).
 			Find(&chunk).Error; err != nil {
 			return nil, err
 		}
@@ -281,12 +271,10 @@ func (s *Store) GetMessageDeliveryStatuses(ctx context.Context, messageIDs []str
 
 	// Find messages sent by the sender
 	var sentMessages []*model.Message
-	for start := 0; start < len(messageIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(messageIDs))
-
+	for part := range chunked(messageIDs, deleteBatchIDs) {
 		var chunk []*model.Message
 		if err := s.db.WithContext(ctx).
-			Where("id IN ? AND from_id = ?", messageIDs[start:end], senderID).
+			Where("id IN ? AND from_id = ?", part, senderID).
 			Find(&chunk).Error; err != nil {
 			return nil, err
 		}
@@ -305,12 +293,10 @@ func (s *Store) GetMessageDeliveryStatuses(ctx context.Context, messageIDs []str
 
 	// Get all delivery statuses for those messages (excluding the sender)
 	var readStatuses []model.MessageReadStatus
-	for start := 0; start < len(sentIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(sentIDs))
-
+	for part := range chunked(sentIDs, deleteBatchIDs) {
 		var chunk []model.MessageReadStatus
 		if err := s.db.WithContext(ctx).
-			Where(colMessageID+" IN ? AND "+colUserID+" != ?", sentIDs[start:end], senderID).
+			Where(colMessageID+" IN ? AND "+colUserID+" != ?", part, senderID).
 			Find(&chunk).Error; err != nil {
 			return nil, err
 		}
@@ -347,12 +333,10 @@ func (s *Store) GetMessagesByIDs(ctx context.Context, messageIDs []string, chatI
 	}
 
 	var messages []model.Message
-	for start := 0; start < len(messageIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(messageIDs))
-
+	for part := range chunked(messageIDs, deleteBatchIDs) {
 		var chunk []model.Message
 		if err := s.db.WithContext(ctx).
-			Where("id IN ? AND chat_id = ?", messageIDs[start:end], chatID).
+			Where("id IN ? AND chat_id = ?", part, chatID).
 			Find(&chunk).Error; err != nil {
 			return nil, err
 		}
@@ -381,16 +365,14 @@ func (s *Store) UnreadCountsByChats(ctx context.Context, userID string, chatIDs 
 		Count  int
 	}
 
-	for start := 0; start < len(chatIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(chatIDs))
-
+	for part := range chunked(chatIDs, deleteBatchIDs) {
 		var rows []unreadRow
 		if err := s.db.WithContext(ctx).Model(&model.Message{}).
 			Select("messages.chat_id AS chat_id, COUNT(*) AS count").
 			Joins("JOIN chat_members ON chat_members.chat_id = messages.chat_id AND chat_members.user_id = ?", userID).
 			Where("messages.chat_id IN ? AND messages.from_id <> ? AND messages.kind <> ? "+
 				"AND chat_members.last_read_at IS NOT NULL "+
-				"AND messages.created_at > chat_members.last_read_at", chatIDs[start:end], userID, model.MessageKindGroupCall).
+				"AND messages.created_at > chat_members.last_read_at", part, userID, model.MessageKindGroupCall).
 			Group("messages.chat_id").
 			Scan(&rows).Error; err != nil {
 			return nil, err

@@ -410,12 +410,10 @@ func (s *Store) LatestGroupCallKey(ctx context.Context, callID string) (*model.G
 func (s *Store) ActiveGroupCallsByChats(ctx context.Context, chatIDs []string) (map[string]*model.GroupCall, error) {
 	out := make(map[string]*model.GroupCall, len(chatIDs))
 
-	for start := 0; start < len(chatIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(chatIDs))
-
+	for chunk := range chunked(chatIDs, deleteBatchIDs) {
 		var calls []model.GroupCall
 		if err := s.db.WithContext(ctx).
-			Where("chat_id IN ? AND status = ?", chatIDs[start:end], model.GroupCallStatusActive).
+			Where("chat_id IN ? AND status = ?", chunk, model.GroupCallStatusActive).
 			Find(&calls).Error; err != nil {
 			return nil, err
 		}
@@ -704,11 +702,9 @@ func (s *Store) DeleteGroupCallsByChat(ctx context.Context, chatID string) error
 func (s *Store) GroupCallsByIDs(ctx context.Context, callIDs []string) (map[string]*model.GroupCall, error) {
 	out := make(map[string]*model.GroupCall, len(callIDs))
 
-	for start := 0; start < len(callIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(callIDs))
-
+	for chunk := range chunked(callIDs, deleteBatchIDs) {
 		var calls []model.GroupCall
-		if err := s.db.WithContext(ctx).Where("id IN ?", callIDs[start:end]).Find(&calls).Error; err != nil {
+		if err := s.db.WithContext(ctx).Where("id IN ?", chunk).Find(&calls).Error; err != nil {
 			return nil, err
 		}
 

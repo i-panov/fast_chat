@@ -373,10 +373,9 @@ func (s *Store) GetBotsByUserIDs(ctx context.Context, userIDs []string) map[stri
 	if len(userIDs) == 0 {
 		return out
 	}
-	for start := 0; start < len(userIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(userIDs))
+	for chunk := range chunked(userIDs, deleteBatchIDs) {
 		var bots []model.Bot
-		if err := s.db.WithContext(ctx).Where("user_id IN ?", userIDs[start:end]).Find(&bots).Error; err != nil {
+		if err := s.db.WithContext(ctx).Where("user_id IN ?", chunk).Find(&bots).Error; err != nil {
 			slog.Warn("GetBotsByUserIDs failed", "err", err)
 			continue
 		}

@@ -251,11 +251,9 @@ func writeMessageDeleteTombs(tx *gorm.DB, chatID string, at time.Time) error {
 		return nil
 	}
 
-	for start := 0; start < len(msgIDs); start += deleteBatchRows {
-		end := min(start+deleteBatchRows, len(msgIDs))
-
-		tombs := make([]model.DeletedMessage, 0, end-start)
-		for _, mid := range msgIDs[start:end] {
+	for part := range chunked(msgIDs, deleteBatchRows) {
+		tombs := make([]model.DeletedMessage, 0, len(part))
+		for _, mid := range part {
 			tombs = append(tombs, model.DeletedMessage{
 				ChatID:    chatID,
 				MessageID: mid,
@@ -268,10 +266,8 @@ func writeMessageDeleteTombs(tx *gorm.DB, chatID string, at time.Time) error {
 		}
 	}
 
-	for start := 0; start < len(msgIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(msgIDs))
-
-		if err := tx.Where("message_id IN ?", msgIDs[start:end]).Delete(&model.MessageFile{}).Error; err != nil {
+	for part := range chunked(msgIDs, deleteBatchIDs) {
+		if err := tx.Where("message_id IN ?", part).Delete(&model.MessageFile{}).Error; err != nil {
 			return err
 		}
 
@@ -279,7 +275,7 @@ func writeMessageDeleteTombs(tx *gorm.DB, chatID string, at time.Time) error {
 		// they linger forever and are still served for removed messages.
 		// The table may not exist in older test schemas, so probe first.
 		if tx.Migrator().HasTable(&model.MessageReadStatus{}) {
-			if err := tx.Where("message_id IN ?", msgIDs[start:end]).Delete(&model.MessageReadStatus{}).Error; err != nil {
+			if err := tx.Where("message_id IN ?", part).Delete(&model.MessageReadStatus{}).Error; err != nil {
 				return err
 			}
 		}

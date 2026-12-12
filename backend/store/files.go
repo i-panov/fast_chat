@@ -225,15 +225,13 @@ func (s *Store) GetMessageFilesBatch(ctx context.Context, messageIDs []string) (
 	}
 
 	var links []model.MessageFile
-	for start := 0; start < len(messageIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(messageIDs))
-
-		var chunk []model.MessageFile
-		if err := s.db.WithContext(ctx).Where("message_id IN ?", messageIDs[start:end]).Find(&chunk).Error; err != nil {
+	for part := range chunked(messageIDs, deleteBatchIDs) {
+		var linksPage []model.MessageFile
+		if err := s.db.WithContext(ctx).Where("message_id IN ?", part).Find(&linksPage).Error; err != nil {
 			return nil, err
 		}
 
-		links = append(links, chunk...)
+		links = append(links, linksPage...)
 	}
 
 	if len(links) == 0 {
@@ -246,15 +244,13 @@ func (s *Store) GetMessageFilesBatch(ctx context.Context, messageIDs []string) (
 	}
 
 	var files []model.File
-	for start := 0; start < len(fileIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(fileIDs))
-
-		var chunk []model.File
-		if err := s.db.WithContext(ctx).Where("id IN ?", fileIDs[start:end]).Find(&chunk).Error; err != nil {
+	for part := range chunked(fileIDs, deleteBatchIDs) {
+		var filesPage []model.File
+		if err := s.db.WithContext(ctx).Where("id IN ?", part).Find(&filesPage).Error; err != nil {
 			return nil, err
 		}
 
-		files = append(files, chunk...)
+		files = append(files, filesPage...)
 	}
 
 	filesByID := make(map[string]model.File, len(files))
@@ -473,10 +469,9 @@ func (s *Store) GetFilesByIDs(ctx context.Context, ids []string) map[string]*mod
 	if len(ids) == 0 {
 		return out
 	}
-	for start := 0; start < len(ids); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(ids))
+	for chunk := range chunked(ids, deleteBatchIDs) {
 		var files []model.File
-		if err := s.db.WithContext(ctx).Where("id IN ?", ids[start:end]).Find(&files).Error; err != nil {
+		if err := s.db.WithContext(ctx).Where("id IN ?", chunk).Find(&files).Error; err != nil {
 			slog.Warn("GetFilesByIDs failed", "err", err)
 			continue
 		}

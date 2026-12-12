@@ -403,7 +403,7 @@ func (s *Service) federateGroupCallStarted(ctx context.Context, chat *model.Chat
 		"startedByName": card.FromNick,
 	}
 	path := federation.Path("groups", chat.ID, "call", "events")
-	for _, domain := range s.remoteGroupCallDomains(chat) {
+	for _, domain := range s.RelayDomains(chat) {
 		s.queueFederation(ctx, domain, http.MethodPost, path, body)
 	}
 }
@@ -422,7 +422,7 @@ func (s *Service) federateGroupCallEvent(ctx context.Context, chat *model.Chat, 
 	}
 	body := map[string]any{"type": typ, "call": *view}
 	path := federation.Path("groups", chat.ID, "call", "events")
-	for _, domain := range s.remoteGroupCallDomains(chat) {
+	for _, domain := range s.RelayDomains(chat) {
 		if typ == federatedGroupCallUpdated {
 			s.postEphemeralGroupCallEvent(ctx, domain, path, body)
 			continue
@@ -462,24 +462,6 @@ func (s *Service) postEphemeralGroupCallEvent(ctx context.Context, domain, path 
 
 // remoteGroupCallDomains lists the peers that host a member of the chat. The
 // local domain is skipped so a loopback-based setup does not talk to itself.
-func (s *Service) remoteGroupCallDomains(chat *model.Chat) []string {
-	seen := make(map[string]struct{})
-	out := make([]string, 0)
-	for _, memberID := range chat.Members {
-		domain := s.remoteServerFromID(memberID)
-		if domain == "" || domain == s.ServerDomain() {
-			continue
-		}
-		if _, ok := seen[domain]; ok {
-			continue
-		}
-		seen[domain] = struct{}{}
-		out = append(out, domain)
-	}
-
-	return out
-}
-
 // federateGroupCallKey publishes a wrapped key version to the replicas. The
 // key is opaque at the server, so the peers only relay the envelopes.
 func (s *Service) federateGroupCallKey(ctx context.Context, chat *model.Chat, callID string, version int, envelopes string) {
@@ -492,7 +474,7 @@ func (s *Service) federateGroupCallKey(ctx context.Context, chat *model.Chat, ca
 		"envelopes": json.RawMessage(envelopes),
 	}
 	path := federation.Path("group-calls", callID, "key-event")
-	for _, domain := range s.remoteGroupCallDomains(chat) {
+	for _, domain := range s.RelayDomains(chat) {
 		s.queueFederation(ctx, domain, http.MethodPost, path, body)
 	}
 }

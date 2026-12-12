@@ -328,22 +328,20 @@ func (s *Store) GetUsersByIDs(ctx context.Context, userIDs []string) map[string]
 		Username string
 	}
 
-	for start := 0; start < len(userIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(userIDs))
-
-		var chunk []struct {
+	for part := range chunked(userIDs, deleteBatchIDs) {
+		var page []struct {
 			ID       string
 			Username string
 		}
 		query := s.db.WithContext(ctx).Model(&model.User{}).
-			Where("id IN ?", userIDs[start:end]).
+			Where("id IN ?", part).
 			Select(`id, COALESCE(NULLIF(display_name, ''), username) AS username`)
-		if err := query.Scan(&chunk).Error; err != nil {
+		if err := query.Scan(&page).Error; err != nil {
 			slog.Warn("GetUsersByIDs failed", "err", err)
 			return map[string]string{}
 		}
 
-		rows = append(rows, chunk...)
+		rows = append(rows, page...)
 	}
 
 	for _, r := range rows {
@@ -398,10 +396,9 @@ func (s *Store) SearchUsers(ctx context.Context, query, excludeID string) []mode
 // that render many members at once.
 func (s *Store) GetUsersFullByIDs(ctx context.Context, userIDs []string) map[string]*model.User {
 	out := make(map[string]*model.User, len(userIDs))
-	for start := 0; start < len(userIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(userIDs))
+	for chunk := range chunked(userIDs, deleteBatchIDs) {
 		var users []model.User
-		if err := s.db.WithContext(ctx).Where("id IN ?", userIDs[start:end]).Find(&users).Error; err != nil {
+		if err := s.db.WithContext(ctx).Where("id IN ?", chunk).Find(&users).Error; err != nil {
 			slog.Warn("GetUsersFullByIDs failed", "err", err)
 			continue
 		}
@@ -419,13 +416,11 @@ func (s *Store) GetUsersFullByIDs(ctx context.Context, userIDs []string) map[str
 // from the map, which the caller renders as "not seen".
 func (s *Store) LastSeenByUserIDs(ctx context.Context, userIDs []string) map[string]time.Time {
 	out := make(map[string]time.Time, len(userIDs))
-	for start := 0; start < len(userIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(userIDs))
-
+	for chunk := range chunked(userIDs, deleteBatchIDs) {
 		var sessions []model.Session
 		if err := s.db.WithContext(ctx).
 			Select("user_id", "last_seen_at").
-			Where("user_id IN ?", userIDs[start:end]).
+			Where("user_id IN ?", chunk).
 			Find(&sessions).Error; err != nil {
 			slog.Warn("LastSeenByUserIDs failed", "err", err)
 			continue

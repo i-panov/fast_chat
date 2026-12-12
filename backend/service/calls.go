@@ -17,7 +17,7 @@ const (
 	keyNick = "nick"
 	// callChatTypePrivate is the type of a chat with exactly two
 	// participants. A call is only possible in such a chat.
-	callChatTypePrivate = "private"
+	callChatTypePrivate = chatTypePrivate
 	// callIDKey is the name of the call identifier in the event payloads.
 	callIDKey = "callId"
 

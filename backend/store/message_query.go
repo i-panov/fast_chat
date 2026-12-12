@@ -206,11 +206,9 @@ func (s *Store) LastMessagesByChats(ctx context.Context, chatIDs []string) (map[
 		)
 		WHERE c.id IN ?`
 
-	for start := 0; start < len(chatIDs); start += deleteBatchIDs {
-		end := min(start+deleteBatchIDs, len(chatIDs))
-
+	for chunk := range chunked(chatIDs, deleteBatchIDs) {
 		var messages []model.Message
-		if err := s.db.WithContext(ctx).Raw(query, model.MessageKindGroupCall, chatIDs[start:end]).Scan(&messages).Error; err != nil {
+		if err := s.db.WithContext(ctx).Raw(query, model.MessageKindGroupCall, chunk).Scan(&messages).Error; err != nil {
 			return nil, err
 		}
 

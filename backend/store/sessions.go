@@ -217,11 +217,10 @@ func (s *Store) GetSessionsByIDs(ctx context.Context, sessionIDs []string) (map[
 		return out, nil
 	}
 
-	for start := 0; start < len(sessionIDs); start += 500 {
-		end := min(start+500, len(sessionIDs))
+	for part := range chunked(sessionIDs, 500) {
 		var sessions []model.Session
 		if err := s.db.WithContext(ctx).
-			Where("id IN ?", sessionIDs[start:end]).
+			Where("id IN ?", part).
 			Find(&sessions).Error; err != nil {
 			return nil, err
 		}
@@ -589,9 +588,7 @@ func (s *Store) DeleteOldSessions(ctx context.Context, before time.Time) (int64,
 			return err
 		}
 
-		for start := 0; start < len(ids); start += 500 {
-			end := min(start+500, len(ids))
-			chunk := ids[start:end]
+		for chunk := range chunked(ids, 500) {
 			if err := tx.Where("session_id IN ?", chunk).Delete(&model.PushSubscription{}).Error; err != nil {
 				return err
 			}
