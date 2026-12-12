@@ -351,3 +351,46 @@ func TestReactionPruneDropsOldRemovals(t *testing.T) {
 		}
 	}
 }
+
+// The edit delta pages the edited rows by (edited_at, id) and leaves the
+// unedited history alone: it is the recovery path for an edit the live relay
+// lost.
+func TestEditedMessagesSince(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	chat, err := s.CreateChat(ctx, testAlice, testBob, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddMessage(ctx, chat.ID, "", testAlice, "alice", "original", "m1", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddMessage(ctx, chat.ID, "", testAlice, "alice", "untouched", "m2", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	edited := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	if err := s.EditRawMessage(ctx, chat.ID, "m1", "fixed", edited, nil, false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	page, err := s.EditedMessagesSince(ctx, []string{chat.ID}, time.Unix(0, 0).UTC(), "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Rows) != 1 || page.Rows[0].ID != "m1" || page.Rows[0].Text != "fixed" {
+		t.Fatalf("edits = %+v, want only the edited message", page.Rows)
+	}
+	if page.Rows[0].EditedAt == nil || !page.Rows[0].EditedAt.Equal(edited) {
+		t.Fatalf("edited_at = %v, want the edit instant %v", page.Rows[0].EditedAt, edited)
+	}
+	if page.HasMore {
+		t.Fatal("a single edit reported more pages")
+	}
+
+	// The cursor is (edited_at, id): resuming past the row yields nothing.
+	if next, err := s.EditedMessagesSince(ctx, []string{chat.ID}, edited, "m1", 10); err != nil || len(next.Rows) != 0 {
+		t.Fatalf("resumed page = %+v, err = %v, want empty", next.Rows, err)
+	}
+}

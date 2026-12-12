@@ -22,6 +22,8 @@ const (
 	groupNameField  = "name"
 	groupNameMaxLen = 60
 	chatTypeGroup   = "group"
+	// chatTypePrivate is a chat with exactly two participants.
+	chatTypePrivate = "private"
 	// MaxGroupMembers bounds one request's work: every member costs a
 	// block check and a lookup, so an unbounded memberIDs list would tie up
 	// the small SQLite pool for the whole edit of a 1MB body.

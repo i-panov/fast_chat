@@ -236,3 +236,67 @@ func (s *Store) DeletedChatsSince(
 		HasMore:   len(tombs) == limit,
 	}, nil
 }
+
+// EditedMessagesSince returns a page of messages that were edited after the
+// cursor, in the chats of the given page. The keyset cursor is (edited_at, id).
+//
+// The federated edit recovery rides on this: a live edit relayed through the
+// outbox is lost when the peer cannot take it, and the changed text has to
+// arrive through the catch-up instead. Local client sync does not use the
+// list: an edit bumps updated_at, so the message delta already carries it.
+func (s *Store) EditedMessagesSince(
+	ctx context.Context,
+	chatIDs []string,
+	since time.Time,
+	sinceID string,
+	limit int,
+) (DeltaPage[model.Message], error) {
+
+	if len(chatIDs) == 0 {
+		return DeltaPage[model.Message]{}, nil
+	}
+
+	if limit <= 0 {
+		limit = DefaultSyncPageLimit
+	}
+
+	since = since.UTC()
+
+	// INDEXED BY: the index is partial (edited rows only), and the named
+	// predicate keeps SQLite free to use it without proving the implication.
+	var msgs []model.Message
+	if err := s.db.WithContext(ctx).
+		Table("messages INDEXED BY idx_messages_edited").
+		Where("chat_id IN ? AND edited_at IS NOT NULL AND (edited_at, id) > (?, ?)", chatIDs, since, sinceID).
+		Order("edited_at ASC, id ASC").
+		Limit(limit).
+		Find(&msgs).Error; err != nil {
+		return DeltaPage[model.Message]{}, err
+	}
+
+	if len(msgs) == 0 {
+		return DeltaPage[model.Message]{}, nil
+	}
+
+	ids := make([]string, len(msgs))
+	for i := range msgs {
+		ids[i] = msgs[i].ID
+	}
+
+	filesByMsg, err := s.GetMessageFilesBatch(ctx, ids)
+	if err != nil {
+		return DeltaPage[model.Message]{}, err
+	}
+
+	for i := range msgs {
+		msgs[i].Files = filesByMsg[msgs[i].ID]
+	}
+
+	last := msgs[len(msgs)-1]
+	return DeltaPage[model.Message]{
+		Rows:      msgs,
+		NextSince: *last.EditedAt,
+		NextID:    last.ID,
+		HasMore:   len(msgs) == limit,
+	}, nil
+}

@@ -195,6 +195,12 @@ func (s *Service) applyFederatedDelta(ctx context.Context, peer string, delta *S
 		}
 	}
 
+	for i := range delta.Edits {
+		if !s.applyFederatedEdit(ctx, peer, &delta.Edits[i]) {
+			applied = false
+		}
+	}
+
 	for _, deleted := range delta.DeletedMessages {
 		chat, ok := s.store.GetChat(ctx, deleted.ChatID)
 		if !ok {
@@ -419,6 +425,71 @@ func (s *Service) applyFederatedMessage(ctx context.Context, peer string, msg *m
 	return true
 }
 
+// applyFederatedEdit replays an edit the live relay never delivered.
+//
+// A message this server does not have is skipped: the message page of the same
+// delta is applied before the edits, so a missing row here means the peer
+// edited a message this replica never received, and the tombstone path is what
+// cleans the rest up. A replay that is not newer than the edit already on the
+// row is dropped as well: the outbox PATCH and the catch-up can arrive in
+// either order.
+func (s *Service) applyFederatedEdit(ctx context.Context, peer string, dto *FederatedEditDTO) bool {
+	chat, ok := s.store.GetChat(ctx, dto.ChatID)
+	if !ok {
+		log().Info("federation edit skipped: unknown chat", "peer", peer, "chatID", dto.ChatID)
+		return true
+	}
+	if chat.RemoteServer != "" && chat.RemoteServer != peer {
+		log().Info("federation edit skipped: foreign chat", "peer", peer, "chatID", dto.ChatID)
+		return true
+	}
+	if chat.RemoteServer == "" {
+		clone := *chat
+		clone.FederatedPeer = peer
+		chat = &clone
+	}
+
+	stored, err := s.store.GetMessage(ctx, dto.ChatID, dto.MessageID)
+	if err != nil {
+		log().Info("federation edit skipped: unknown message", "peer", peer, "messageID", dto.MessageID)
+		return true
+	}
+	if !s.federatedAuthorAllowed(chat, stored.FromID) {
+		log().Info("federation edit skipped: author belongs to another server",
+			"peer", peer, "messageID", dto.MessageID)
+		return true
+	}
+	if stored.EditedAt != nil && !dto.EditedAt.After(*stored.EditedAt) {
+		return true
+	}
+
+	encrypted := dto.Encrypted
+	payload := dto.EncryptedPayload
+	req := &DecodedEditRequest{
+		Text: dto.Text, FileIDs: dto.FileIDs,
+		Encrypted: &encrypted, EncryptedPayload: &payload,
+	}
+	if dto.Location != nil {
+		raw, marshalErr := json.Marshal(dto.Location)
+		if marshalErr != nil {
+			log().Info("federation edit skipped: unencodable location", "messageID", dto.MessageID, "err", marshalErr)
+			return true
+		}
+		req.Location = raw
+	} else {
+		req.ClearLocation = true
+	}
+
+	if _, err := s.applyFederatedEditAt(
+		ctx, chat, dto.MessageID, dto.ThreadID, req, &stored, dto.EditedAt, time.Now().UTC(),
+	); err != nil {
+		log().Info("federation edit could not be applied", "peer", peer, "messageID", dto.MessageID, "err", err)
+		return isPermanentFederationApplyError(err)
+	}
+
+	return true
+}
+
 // ensureRemoteChat keeps the old signature for callers that have no page
 // snapshot instant.
 //
@@ -438,6 +509,11 @@ func (s *Service) ensureRemoteChat(ctx context.Context, peer string, chat *Feder
 // whether an absent active call in the snapshot is allowed to end the local
 // replica.
 func (s *Service) ensureRemoteChatAt(ctx context.Context, peer string, chat *FederatedChatDTO, snapshotAt time.Time) bool {
+	existing, ok := s.store.GetChat(ctx, chat.ID)
+	if err := validFederatedChatReport(chat, peer, s.ServerDomain(), !ok); err != nil {
+		log().Warn("federated chat report rejected", "peer", peer, "chatID", chat.ID, "err", err)
+		return true
+	}
 	if chat.BotID != "" && !containsMember(chat.Members, chat.BotID) {
 		log().Warn("federated chat has bot outside members", "chatID", chat.ID)
 		return true
@@ -448,7 +524,6 @@ func (s *Service) ensureRemoteChatAt(ctx context.Context, peer string, chat *Fed
 			mode = bot.EncryptionMode
 		}
 	}
-	existing, ok := s.store.GetChat(ctx, chat.ID)
 	if ok {
 		return s.updateRemoteChat(ctx, peer, existing, chat, mode, snapshotAt)
 	}

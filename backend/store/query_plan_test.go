@@ -214,6 +214,7 @@ func TestInitDBCreatesTheIndexesTheStoreReliesOn(t *testing.T) {
 
 	for _, index := range []string{
 		"idx_messages_updated",
+		"idx_messages_edited",
 		"idx_messages_chat_created",
 		"idx_messages_chat_updated",
 		"idx_messages_thread_created",
@@ -277,4 +278,43 @@ func TestSessionLookupUsesTokenIndexes(t *testing.T) {
 	if !planUsesIndex(unknown, "sessions", "idx_sessions_prev_token_hash") {
 		t.Errorf("the rotated-token fallback does not use its index: %s", joinedPlan(unknown))
 	}
+}
+
+// The edit delta reads the partial index: a scan of each shared chat's whole
+// history would make the edit recovery too expensive to run every tick.
+func TestEditDeltaReadsThroughTheEditedIndex(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	chat, err := s.CreateChat(ctx, testAlice, testBob, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddMessage(ctx, chat.ID, "", testAlice, "alice", "original", "m1", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EditRawMessage(ctx, chat.ID, "m1", "fixed", time.Now().UTC(), nil, false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	epoch := time.Unix(0, 0).UTC()
+
+	check := func(stage string) {
+		t.Helper()
+
+		plan := explainPlan(t, s, func() {
+			if _, err := s.EditedMessagesSince(ctx, []string{chat.ID}, epoch, "", 10); err != nil {
+				t.Errorf("EditedMessagesSince: %v", err)
+			}
+		})
+		if !planUsesIndex(plan, "messages", "idx_messages_edited") {
+			t.Errorf("the edit delta (%s) does not read through idx_messages_edited: %s", stage, joinedPlan(plan))
+		}
+	}
+
+	check("no statistics")
+	if err := s.db.Exec("ANALYZE").Error; err != nil {
+		t.Fatal(err)
+	}
+	check("after ANALYZE")
 }

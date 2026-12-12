@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -26,6 +27,11 @@ var (
 	// path segment. It is permanent by nature, so the catch-up skips such a
 	// row instead of pinning the peer's cursor on it.
 	ErrFederatedIDInvalid = errors.New("id contains invalid characters")
+	// ErrFederatedChatInvalid rejects a chat report that cannot describe a
+	// real chat: a type only this server mints, a member that is not a user
+	// id, an owner on a third server. The report is attacker-controlled
+	// input; a row failing these checks is skipped for good.
+	ErrFederatedChatInvalid = errors.New("federated chat report is not valid")
 )
 
 const (
@@ -111,6 +117,60 @@ func FederatedChatMembersValid(members []string, remoteServer, localServer strin
 	}
 
 	return remoteCount == 1 && localCount == 1
+}
+
+// validFederatedChatReport checks the shape of a chat a peer reports in its
+// catch-up delta. The delta is attacker-controlled input: without these checks
+// a forged row created a "self" chat whose owner was a local user, and a group
+// owned by a third server was silently re-owned by the reporting peer (a
+// replica always names the reporter as its RemoteServer, so relays would go to
+// the wrong server).
+//
+// The shape rules apply when the replica is created: that is where a forged
+// chat enters the local graph. An update of a chat this server already knows
+// carries the peer's authoritative membership correction, and its owner field
+// is not read at all, so only the shape of the ids is checked there.
+func validFederatedChatReport(chat *FederatedChatDTO, peer, localDomain string, creating bool) error {
+	if !ids.ValidOpaqueID(chat.ID) {
+		return fmt.Errorf("%w: chat id %q", ErrFederatedChatInvalid, chat.ID)
+	}
+
+	switch chat.Type {
+	case chatTypePrivate, chatTypeGroup:
+	default:
+		return fmt.Errorf("%w: chat %q type %q", ErrFederatedChatInvalid, chat.ID, chat.Type)
+	}
+
+	for _, memberID := range chat.Members {
+		if !ids.ValidUserID(memberID) {
+			return fmt.Errorf("%w: chat %q member %q", ErrFederatedChatInvalid, chat.ID, memberID)
+		}
+	}
+
+	if !creating {
+		return nil
+	}
+
+	switch chat.Type {
+	case chatTypePrivate:
+		// A private chat replica always has exactly one member on each side;
+		// CreateFederatedChat enforces the same shape on the live path.
+		if len(chat.Members) != 2 || !FederatedChatMembersValid(chat.Members, peer, localDomain) {
+			return fmt.Errorf("%w: private chat %q members %v", ErrFederatedChatInvalid, chat.ID, chat.Members)
+		}
+	case chatTypeGroup:
+		if chat.OwnerID == "" || !containsMember(chat.Members, chat.OwnerID) {
+			return fmt.Errorf("%w: group %q owner %q is not a member", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
+		}
+		// The owner is on the reporting server or on this one (a local group
+		// the peer still holds); a third server's group must come from that
+		// server, or the replica would be owned by the wrong host.
+		if !UserIDBelongsToServer(chat.OwnerID, peer) && !UserIDBelongsToServer(chat.OwnerID, localDomain) {
+			return fmt.Errorf("%w: group %q owner %q is on a third server", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
+		}
+	}
+
+	return nil
 }
 
 // validFileIDsForMembers filters fileIDs down to the files uploaded by one of
@@ -552,15 +612,31 @@ func (s *Service) EditFederatedMessage(
 		return nil, ErrEditWindowExpired
 	}
 
+	now := time.Now().UTC()
+
+	return s.applyFederatedEditAt(ctx, chat, messageID, threadID, editReq, &stored, now, now)
+}
+
+// applyFederatedEditAt stores a federated edit. editedAt is the instant the
+// source server recorded (it orders edits against stale replays), updatedAt is
+// the instant this server applies the change (it has to stay ahead of the
+// cursors of the local clients, or the correction is never downloaded).
+func (s *Service) applyFederatedEditAt(
+	ctx context.Context,
+	chat *model.Chat,
+	messageID, threadID string,
+	editReq *DecodedEditRequest,
+	stored *model.Message,
+	editedAt, updatedAt time.Time,
+) (*model.Message, error) {
+
 	edit, err := ParseEditPayload(editReq, stored.Encrypted, stored.EncryptedPayload)
 	if err != nil {
 		return nil, err
 	}
 
-	now := time.Now().UTC()
-
-	if err := s.store.EditRawMessage(
-		ctx, chat.ID, messageID, edit.Text, now,
+	if err := s.store.EditRawMessageAt(
+		ctx, chat.ID, messageID, edit.Text, editedAt, updatedAt,
 		edit.Location, edit.ClearLocation, edit.EncryptedPtr, edit.EncryptedPayloadPtr,
 	); err != nil {
 		return nil, err
@@ -706,9 +782,28 @@ type SyncFederatedResponse struct {
 	DeletedMessages   []model.DeletedMessage   `json:"deletedMessages"`
 	Reactions         []model.MessageReaction  `json:"reactions"`
 	ReactionDeletions []model.ReactionDeletion `json:"reactionDeletions"`
+	Edits             []FederatedEditDTO       `json:"edits"`
 	// NextSince continues the delta, same contract as SyncResponse.
 	NextSince   string `json:"nextSince,omitempty"`
 	NextSinceID string `json:"nextSinceId,omitempty"`
+}
+
+// FederatedEditDTO carries one edit of a message a peer authored. The
+// catch-up replays it when the live PATCH never arrived (the outbox gave up,
+// or the peer was unreachable for too long), so a correction cannot be lost
+// with the queue.
+type FederatedEditDTO struct {
+	ChatID           string          `json:"chatId"`
+	MessageID        string          `json:"messageId"`
+	ThreadID         string          `json:"threadId,omitempty"`
+	Text             string          `json:"text"`
+	FileIDs          []string        `json:"fileIDs,omitempty"`
+	Location         *model.Location `json:"location,omitempty"`
+	Encrypted        bool            `json:"encrypted"`
+	EncryptedPayload string          `json:"encryptedPayload"`
+	// EditedAt is the source instant. The receiver keeps it on the row and
+	// drops a replay that is not newer than the edit already applied.
+	EditedAt time.Time `json:"editedAt"`
 }
 
 // FederatedChatDTO describes a chat that a peer shares with this server. The
@@ -765,6 +860,10 @@ func (s *Service) SyncFederated(
 	if err != nil {
 		return SyncFederatedResponse{}, err
 	}
+	editPage, err := s.store.EditedMessagesSince(ctx, fedChatIDs, since, sinceID, limit)
+	if err != nil {
+		return SyncFederatedResponse{}, err
+	}
 
 	msgs := msgPage.Rows
 	if msgs == nil {
@@ -791,12 +890,34 @@ func (s *Service) SyncFederated(
 		reactionDeletions = []model.ReactionDeletion{}
 	}
 
+	edits := make([]FederatedEditDTO, 0, len(editPage.Rows))
+	for i := range editPage.Rows {
+		msg := &editPage.Rows[i]
+		fileIDs := make([]string, 0, len(msg.Files))
+		for _, file := range msg.Files {
+			fileIDs = append(fileIDs, file.ID)
+		}
+
+		edits = append(edits, FederatedEditDTO{
+			ChatID:           msg.ChatID,
+			MessageID:        msg.ID,
+			ThreadID:         msg.ThreadID,
+			Text:             msg.Text,
+			FileIDs:          fileIDs,
+			Location:         msg.Location,
+			Encrypted:        msg.Encrypted,
+			EncryptedPayload: msg.EncryptedPayload,
+			EditedAt:         *msg.EditedAt,
+		})
+	}
+
 	nextSince, nextSinceID := nextSyncCursor(
 		cursorPage{msgPage.NextSince, msgPage.NextID, msgPage.HasMore},
 		cursorPage{threadPage.NextSince, threadPage.NextID, threadPage.HasMore},
 		cursorPage{deletedPage.NextSince, deletedPage.NextID, deletedPage.HasMore},
 		cursorPage{reactionPage.NextSince, reactionPage.NextID, reactionPage.HasMore},
 		cursorPage{reactionDeletionPage.NextSince, reactionDeletionPage.NextID, reactionDeletionPage.HasMore},
+		cursorPage{editPage.NextSince, editPage.NextID, editPage.HasMore},
 	)
 
 	chats, err := s.federatedChats(ctx, fedChatIDs)
@@ -812,6 +933,7 @@ func (s *Service) SyncFederated(
 		DeletedMessages:   deleted,
 		Reactions:         reactions,
 		ReactionDeletions: reactionDeletions,
+		Edits:             edits,
 		NextSince:         nextSince,
 		NextSinceID:       nextSinceID,
 	}, nil
@@ -875,7 +997,9 @@ func (s *Service) federatedChats(ctx context.Context, chatIDs []string) ([]Feder
 // RenameFederatedGroup applies an owner rename to a local replica.
 func (s *Service) RenameFederatedGroup(ctx context.Context, chatID, name string) (ChatView, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > groupNameMaxLen {
+	// The limit is in runes, like the local path: counting bytes rejected a
+	// 35-letter Cyrillic name the owner had just accepted locally.
+	if name == "" || utf8.RuneCountInString(name) > groupNameMaxLen {
 		return ChatView{}, ErrGroupNameInvalid
 	}
 	updated, err := s.store.UpdateChatName(ctx, chatID, name)

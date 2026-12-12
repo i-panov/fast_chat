@@ -557,10 +557,32 @@ func (s *Store) deleteMessageRowsTx(tx *gorm.DB, chatID, messageID string) error
 		DeletedAt: time.Now().UTC(),
 	}).Error
 }
+
+// EditRawMessage applies an edit whose edit instant is also the moment the
+// row changes. See EditRawMessageAt for the two-instant case.
 func (s *Store) EditRawMessage(
 	ctx context.Context,
 	chatID, messageID, text string,
 	editedAt time.Time,
+	location *model.Location,
+	clearLocation bool,
+	encrypted *bool,
+	encryptedPayload *string,
+) error {
+
+	return s.EditRawMessageAt(ctx, chatID, messageID, text, editedAt, editedAt, location, clearLocation, encrypted, encryptedPayload)
+}
+
+// EditRawMessageAt applies an edit with its source instant kept apart from the
+// moment this server applies it. The catch-up path needs both: edited_at is
+// the owner's instant that orders edits, while updated_at must be the apply
+// time, or a correction replayed hours later stays behind the cursor of every
+// client that synced in between and is never downloaded (the same trap as a
+// restored message, see AddRawMessageOnce).
+func (s *Store) EditRawMessageAt(
+	ctx context.Context,
+	chatID, messageID, text string,
+	editedAt, updatedAt time.Time,
 	location *model.Location,
 	clearLocation bool,
 	encrypted *bool,
@@ -583,7 +605,7 @@ func (s *Store) EditRawMessage(
 	updates := map[string]any{
 		fieldText:      text,
 		fieldEditedAt:  &editedAt,
-		fieldUpdatedAt: editedAt,
+		fieldUpdatedAt: updatedAt,
 	}
 
 	// Patch semantics: only update encryption fields when present.

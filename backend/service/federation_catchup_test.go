@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -430,7 +432,8 @@ func TestCatchupAppliesActiveGroupCallReplica(t *testing.T) {
 		ParticipantIDs: []string{"bob:remote.test"},
 	}
 	created := &FederatedChatDTO{
-		ID: "chat-1", Type: "group", Members: []string{"alice:localhost:8080", "bob:remote.test"},
+		ID: "chat-1", Type: "group", OwnerID: "bob:remote.test",
+		Members:   []string{"alice:localhost:8080", "bob:remote.test"},
 		CreatedAt: started, ActiveGroupCall: view,
 	}
 	if !s.ensureRemoteChat(ctx, "remote.test", created) {
@@ -695,5 +698,235 @@ func TestCatchupMessageReachesAClientSyncedAfterItWasSent(t *testing.T) {
 	}
 	if !resp.Messages[0].CreatedAt.Equal(sent) {
 		t.Errorf("created_at = %s, want the source timestamp %s kept", resp.Messages[0].CreatedAt, sent)
+	}
+}
+
+// A chat report is attacker-controlled input. A forged row must neither
+// create a chat this server would never mint nor re-own a third server's
+// group, and the row is skipped for good rather than retried.
+func TestCatchupRejectsForgedChatReports(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+	created := time.Now().UTC().Add(-time.Hour)
+
+	cases := []struct {
+		name string
+		chat FederatedChatDTO
+	}{
+		{
+			"a self chat is minted by the server only",
+			FederatedChatDTO{ID: "forged-self", Type: "self", OwnerID: "alice:localhost:8080",
+				Members: []string{"alice:localhost:8080"}, CreatedAt: created},
+		},
+		{
+			"a private chat has one member per side",
+			FederatedChatDTO{ID: "forged-private", Type: "private",
+				Members: []string{"alice:localhost:8080", "bob:remote.test", "carol:evil.test"}, CreatedAt: created},
+		},
+		{
+			"a member must be a user id",
+			FederatedChatDTO{ID: "forged-member", Type: "private",
+				Members: []string{"alice:localhost:8080", "bo b:remote.test"}, CreatedAt: created},
+		},
+		{
+			"a group of a third server is not this peer's to report",
+			FederatedChatDTO{ID: "forged-owner", Type: "group", OwnerID: "carol:evil.test",
+				Members: []string{"carol:evil.test", "bob:remote.test"}, CreatedAt: created},
+		},
+		{
+			"a group whose owner is not among its members",
+			FederatedChatDTO{ID: "forged-ghost", Type: "group", OwnerID: "bob:remote.test",
+				Members: []string{"alice:localhost:8080", "carol:remote.test"}, CreatedAt: created},
+		},
+		{
+			"an id that cannot be a path segment",
+			FederatedChatDTO{ID: "forged?id", Type: "private",
+				Members: []string{"alice:localhost:8080", "bob:remote.test"}, CreatedAt: created},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if skipped := s.ensureRemoteChatAt(ctx, "remote.test", &tc.chat, time.Time{}); !skipped {
+				t.Errorf("the forged report was retried instead of skipped")
+			}
+			if _, ok := s.store.GetChat(ctx, tc.chat.ID); ok {
+				t.Fatalf("the forged chat %q was stored", tc.chat.ID)
+			}
+		})
+	}
+}
+
+// A private replica and a locally owned group the peer participates in stay
+// acceptable: the validation must not cut real federation traffic.
+func TestCatchupAcceptsRealChatReports(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+	created := time.Now().UTC().Add(-time.Hour)
+
+	priv := FederatedChatDTO{ID: "real-private", Type: "private",
+		Members: []string{"alice:localhost:8080", "bob:remote.test"}, CreatedAt: created}
+	if skipped := s.ensureRemoteChatAt(ctx, "remote.test", &priv, time.Time{}); !skipped {
+		t.Fatal("a valid private replica was not created")
+	}
+	if _, ok := s.store.GetChat(ctx, "real-private"); !ok {
+		t.Fatal("the private replica is missing")
+	}
+
+	localOwner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := s.store.CreateGroupChat(ctx, "team", localOwner.ID, []string{"bob:remote.test"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report := FederatedChatDTO{ID: group.ID, Type: chatTypeGroup, OwnerID: localOwner.ID,
+		Members: []string{localOwner.ID, "bob:remote.test"}, Name: "team", CreatedAt: created}
+	if skipped := s.ensureRemoteChatAt(ctx, "remote.test", &report, time.Time{}); !skipped {
+		t.Fatal("the local group report was rejected")
+	}
+}
+
+// The rename limit is in runes: 35 Cyrillic letters fit the 60-rune group
+// name and must not be rejected because they are 70 bytes.
+func TestRenameFederatedGroupCountsRunes(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	chat := &model.Chat{
+		ID: "group-runes", Type: chatTypeGroup, Name: "old",
+		Members: []string{"alice:localhost:8080", "bob:remote.test"}, RemoteServer: "remote.test",
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+
+	name := strings.Repeat("я", 35)
+	if _, err := s.RenameFederatedGroup(ctx, chat.ID, name); err != nil {
+		t.Fatalf("a 35-rune Cyrillic name was rejected: %v", err)
+	}
+
+	if _, err := s.RenameFederatedGroup(ctx, chat.ID, strings.Repeat("я", groupNameMaxLen+1)); !errors.Is(err, ErrGroupNameInvalid) {
+		t.Fatalf("an over-long name err = %v, want ErrGroupNameInvalid", err)
+	}
+}
+
+// An edit the live relay lost is replayed by the catch-up: the replica takes
+// the corrected text, keeps the source instant for ordering, and moves
+// updated_at to the apply instant so local clients download the correction.
+func TestCatchupAppliesEdits(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	chat := &model.Chat{
+		ID: "c1", Members: []string{"a:localhost:8080", "b:remote.test"},
+		RemoteServer: "remote.test", CreatedAt: time.Now().UTC().Add(-time.Hour),
+	}
+	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SendFederatedMessage(ctx, chat, &FederatedInboundMessage{
+		ID: "m1", FromID: "b:remote.test", FromNick: "b", Text: "original",
+	}, MaxMessageLen); err != nil {
+		t.Fatal(err)
+	}
+
+	edited := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	client := &fakeFederationClient{
+		response: SyncFederatedResponse{
+			ServerNow: time.Now().UTC(),
+			Edits: []FederatedEditDTO{{
+				ChatID: "c1", MessageID: "m1", Text: "corrected", EditedAt: edited,
+			}},
+		},
+	}
+	s.SetFederationClient(client)
+
+	s.catchupPeer(ctx, "remote.test")
+
+	msg, err := s.store.GetMessage(ctx, "c1", "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Text != "corrected" {
+		t.Fatalf("text = %q, want the corrected one", msg.Text)
+	}
+	if msg.EditedAt == nil || !msg.EditedAt.Equal(edited) {
+		t.Fatalf("editedAt = %v, want the source instant %v", msg.EditedAt, edited)
+	}
+	if !msg.UpdatedAt.After(edited) {
+		t.Fatalf("updated_at = %v, want the apply instant after %v", msg.UpdatedAt, edited)
+	}
+
+	// A replay older than the applied edit changes nothing.
+	staleClient := &fakeFederationClient{
+		response: SyncFederatedResponse{
+			ServerNow: time.Now().UTC(),
+			Edits: []FederatedEditDTO{{
+				ChatID: "c1", MessageID: "m1", Text: "stale", EditedAt: edited.Add(-time.Minute),
+			}},
+		},
+	}
+	s.SetFederationClient(staleClient)
+
+	s.catchupPeer(ctx, "remote.test")
+
+	msg, err = s.store.GetMessage(ctx, "c1", "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Text != "corrected" {
+		t.Fatalf("a stale replay overwrote the text: %q", msg.Text)
+	}
+}
+
+// An edit of a local user's message cannot come from the peer, and an edit of
+// a message this replica never had is skipped for good: both would otherwise
+// wedge or corrupt the local state.
+func TestCatchupSkipsUnauthorisedAndUnknownEdits(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.store.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "mine", "m1", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	edited := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	client := &fakeFederationClient{
+		response: SyncFederatedResponse{
+			ServerNow: time.Now().UTC(),
+			Edits: []FederatedEditDTO{
+				{ChatID: chat.ID, MessageID: "m1", Text: "hijacked", EditedAt: edited},
+				{ChatID: chat.ID, MessageID: "missing", Text: "ghost", EditedAt: edited},
+			},
+		},
+	}
+	s.SetFederationClient(client)
+
+	s.catchupPeer(ctx, "remote.test")
+
+	msg, err := s.store.GetMessage(ctx, chat.ID, "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Text != "mine" {
+		t.Fatalf("a peer edited a local author's message: %q", msg.Text)
+	}
+
+	// The skipped rows must not pin the cursor: the page counted as applied
+	// and the cursor moved to the peer's clock.
+	if cursor := s.store.GetFederationCursor(ctx, "remote.test"); cursor.IsZero() {
+		t.Fatal("the cursor did not advance past a page of skipped edits")
 	}
 }

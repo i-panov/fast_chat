@@ -514,3 +514,42 @@ func TestCreateFederatedChatBroadcastsChatCreated(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 }
+
+// A local edit of a message in a shared chat has to reach the peer through the
+// catch-up too: the live PATCH may have been lost with the outbox.
+func TestSyncFederatedPublishesEdits(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.store.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "original", "m1", "", nil, false, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	edited := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	if err := s.store.EditRawMessage(ctx, chat.ID, "m1", "corrected", edited, nil, false, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := s.SyncFederated(ctx, "remote.test", time.Now().UTC().Add(-10*time.Minute), "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Edits) != 1 {
+		t.Fatalf("edits = %+v, want one", resp.Edits)
+	}
+	edit := resp.Edits[0]
+	if edit.ChatID != chat.ID || edit.MessageID != "m1" || edit.Text != "corrected" {
+		t.Fatalf("edit = %+v", edit)
+	}
+	if !edit.EditedAt.Equal(edited) {
+		t.Errorf("editedAt = %v, want the source instant %v", edit.EditedAt, edited)
+	}
+}
