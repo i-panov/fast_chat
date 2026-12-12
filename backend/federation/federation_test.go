@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -540,4 +541,181 @@ func TestNonceCapIsPerPeer(t *testing.T) {
 	if !m.markNonceFresh("honest.test", "sig") {
 		t.Fatal("an honest peer was refused because of another peer")
 	}
+}
+
+// A peer this server has verified does not become a stranger because its
+// well-known endpoint is briefly down: the pinned key keeps serving, and the
+// domain is not negative-cached, so recovery is immediate.
+func TestPeerKeySurvivesAWellKnownOutage(t *testing.T) {
+	remote := New(mustTestKey(t), "remote.test", "http", 5, false)
+	t.Cleanup(remote.Close)
+
+	pemKey, err := remote.PublicKeyPEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wellKnownPath {
+			http.NotFound(w, r)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"publicKeyPem":     pemKey,
+			"protocolVersions": []int{CurrentProtocolVersion},
+		}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	}))
+
+	m := newTestManager(t, "local.test")
+	m.client = srv.Client()
+	domain := strings.TrimPrefix(srv.URL, "http://")
+
+	first := m.getPublicKey(context.Background(), domain)
+	if first == nil {
+		t.Fatal("the first fetch did not return the peer key")
+	}
+
+	// Expire the cache and take the endpoint down, as a deploy would.
+	m.mu.Lock()
+	m.pubKeyCache[domain].expiresAt = time.Now().Add(-time.Second)
+	m.mu.Unlock()
+	srv.Close()
+
+	second := m.getPublicKey(context.Background(), domain)
+	if second == nil || second.N.Cmp(first.N) != 0 {
+		t.Fatal("a known peer became unknown while its well-known was down")
+	}
+
+	m.mu.RLock()
+	_, negative := m.negCache[domain]
+	cached := m.pubKeyCache[domain]
+	m.mu.RUnlock()
+
+	if negative {
+		t.Error("a known peer was negative-cached during the outage")
+	}
+	if cached == nil || !cached.expiresAt.After(time.Now()) {
+		t.Error("the fallback key was not re-cached")
+	}
+}
+
+// The version refresh goes through the same pin as the key lookup: a hijacked
+// well-known must not slip a foreign key into the shared cache.
+func TestProtocolVersionRefreshKeepsThePinnedKey(t *testing.T) {
+	keyA := mustTestKey(t)
+	keyB := mustTestKey(t)
+
+	remoteA := New(keyA, "remote.test", "http", 5, false)
+	t.Cleanup(remoteA.Close)
+	remoteB := New(keyB, "remote.test", "http", 5, false)
+	t.Cleanup(remoteB.Close)
+
+	pemA, err := remoteA.PublicKeyPEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemB, err := remoteB.PublicKeyPEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var serveB atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != wellKnownPath {
+			http.NotFound(w, r)
+			return
+		}
+
+		pemKey := pemA
+		if serveB.Load() {
+			pemKey = pemB
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"publicKeyPem":     pemKey,
+			"protocolVersions": []int{CurrentProtocolVersion},
+		}); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+
+	m := newTestManager(t, "local.test")
+	m.client = srv.Client()
+	domain := strings.TrimPrefix(srv.URL, "http://")
+
+	// Prime the cache through the key lookup: ProtocolVersion alone assumes
+	// the current version for an unseen peer without fetching.
+	if m.getPublicKey(context.Background(), domain) == nil {
+		t.Fatal("the first fetch did not return the peer key")
+	}
+
+	m.mu.Lock()
+	m.pubKeyCache[domain].expiresAt = time.Now().Add(-time.Second)
+	m.mu.Unlock()
+
+	serveB.Store(true)
+
+	if _, err := m.ProtocolVersion(context.Background(), domain); err != nil {
+		t.Fatal(err)
+	}
+
+	m.mu.RLock()
+	cached := m.pubKeyCache[domain]
+	m.mu.RUnlock()
+	if cached == nil || cached.key.N.Cmp(keyA.PublicKey.N) != 0 {
+		t.Fatal("the version refresh replaced the pinned key")
+	}
+}
+
+// The per-peer maps are keyed by domains an attacker chooses, so they must
+// stay bounded; expired entries are dropped before live ones.
+func TestPerPeerCachesAreBounded(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	m.mu.Lock()
+	for i := range maxCachedPeers + 10 {
+		m.rememberNegativeLocked(fmt.Sprintf("neg%d.test", i))
+		m.storeKeyLocked(fmt.Sprintf("key%d.test", i), &cacheEntry{
+			key:       m.publicKey,
+			expiresAt: time.Now().Add(time.Hour),
+		})
+		m.pinKeyLocked(fmt.Sprintf("pin%d.test", i), m.publicKey)
+	}
+	m.mu.Unlock()
+
+	m.mu.RLock()
+	neg, keys, pins := len(m.negCache), len(m.pubKeyCache), len(m.pinnedKeys)
+	m.mu.RUnlock()
+
+	if neg > maxCachedPeers || keys > maxCachedPeers || pins > maxCachedPeers {
+		t.Fatalf("caches grew past the bound: neg=%d keys=%d pins=%d", neg, keys, pins)
+	}
+
+	// Everything expired: one more insert sweeps them all away first.
+	m.mu.Lock()
+	for domain := range m.negCache {
+		m.negCache[domain] = time.Now().Add(-time.Second)
+	}
+	m.rememberNegativeLocked("fresh.test")
+	afterSweep := len(m.negCache)
+	m.mu.Unlock()
+
+	if afterSweep > 1 {
+		t.Fatalf("expired negative entries were not swept: %d left", afterSweep)
+	}
+}
+
+// mustTestKey generates an RSA key for a test fixture.
+func mustTestKey(t *testing.T) *rsa.PrivateKey {
+	t.Helper()
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return key
 }

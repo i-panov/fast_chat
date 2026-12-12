@@ -57,9 +57,13 @@ const (
 	pubFileName            = "federation.pub"
 	cacheTTL               = 1 * time.Hour
 	negCacheTTL            = 5 * time.Minute
-	replayWindow           = 10 * time.Minute
-	nonceCleanupTick       = 1 * time.Minute
-	timestampTolerance     = 5 * time.Minute
+	// maxCachedPeers bounds the per-peer caches. The keys are domain names an
+	// attacker can choose (every X-Federation-Server header reaches the key
+	// lookup), so the maps must not grow with the traffic.
+	maxCachedPeers     = 4096
+	replayWindow       = 10 * time.Minute
+	nonceCleanupTick   = 1 * time.Minute
+	timestampTolerance = 5 * time.Minute
 	// maxNonces caps the replay-protection map: every (server:signature)
 	// pair lives 10 minutes, so a hostile peer naming fresh nonces could
 	// otherwise grow the sync.Map without bound. Past the cap Verify
@@ -406,18 +410,16 @@ func (m *Manager) ProtocolVersion(ctx context.Context, serverDomain string) (int
 	entry := m.pubKeyCache[serverDomain]
 	m.mu.RUnlock()
 	if entry != nil && !entry.expiresAt.After(time.Now()) {
-		// A peer may have upgraded since the cached well-known. Refresh it;
-		// on failure keep the last known versions.
-		if key, versions, err := m.fetchWellKnown(ctx, serverDomain); err == nil {
-			entry = &cacheEntry{
-				key:       key,
-				versions:  versions,
-				expiresAt: time.Now().Add(cacheTTL),
-			}
-			m.mu.Lock()
-			m.pubKeyCache[serverDomain] = entry
-			m.mu.Unlock()
-		}
+		// A peer may have upgraded since the cached well-known. The refresh
+		// goes through getPublicKey so the TOFU pin applies here too: a
+		// hijacked well-known must not slip a foreign key into the shared
+		// cache through this path. On failure the pinned key and its versions
+		// are kept.
+		m.getPublicKey(ctx, serverDomain)
+
+		m.mu.RLock()
+		entry = m.pubKeyCache[serverDomain]
+		m.mu.RUnlock()
 	}
 	// A known peer with an empty version list has a pre-versioning
 	// well-known (v1): it cannot read our payloads. Only an unseen peer is
@@ -481,11 +483,7 @@ func (m *Manager) getPublicKey(ctx context.Context, serverDomain string) *rsa.Pu
 	if err != nil {
 		slog.Warn("failed to fetch .well-known", "server", serverDomain, "err", err)
 
-		m.mu.Lock()
-		m.negCache[serverDomain] = time.Now().Add(negCacheTTL)
-		m.mu.Unlock()
-
-		return nil
+		return m.keyOnFetchFailure(serverDomain, entry)
 	}
 
 	m.mu.Lock()
@@ -499,28 +497,122 @@ func (m *Manager) getPublicKey(ctx context.Context, serverDomain string) *rsa.Pu
 			slog.Error("federation peer key changed, refusing the new key (DNS or identity takeover?)",
 				"server", serverDomain)
 
-			m.pubKeyCache[serverDomain] = &cacheEntry{
+			m.storeKeyLocked(serverDomain, &cacheEntry{
 				key:       pinned,
 				versions:  versions,
 				expiresAt: time.Now().Add(m.cacheDuration),
-			}
+			})
 			m.mu.Unlock()
 
 			return pinned
 		}
 	} else {
-		m.pinnedKeys[serverDomain] = key
+		m.pinKeyLocked(serverDomain, key)
 	}
 
-	m.pubKeyCache[serverDomain] = &cacheEntry{
+	m.storeKeyLocked(serverDomain, &cacheEntry{
 		key:       key,
 		versions:  versions,
 		expiresAt: time.Now().Add(m.cacheDuration),
-	}
+	})
 	delete(m.negCache, serverDomain)
 	m.mu.Unlock()
 
 	return key
+}
+
+// keyOnFetchFailure answers a failed well-known fetch for a peer this server
+// has already verified: the pinned key is served and re-cached for another
+// TTL. A peer does not become a stranger because its well-known endpoint is
+// briefly down (a deploy, a network partition), and without the fallback every
+// relay to it would fail until the endpoint returns. Only an unknown domain is
+// negative-cached.
+func (m *Manager) keyOnFetchFailure(serverDomain string, expired *cacheEntry) *rsa.PublicKey {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if pinned, ok := m.pinnedKeys[serverDomain]; ok {
+		versions := []int(nil)
+		if expired != nil {
+			versions = expired.versions
+		}
+
+		m.storeKeyLocked(serverDomain, &cacheEntry{
+			key:       pinned,
+			versions:  versions,
+			expiresAt: time.Now().Add(m.cacheDuration),
+		})
+
+		return pinned
+	}
+
+	m.rememberNegativeLocked(serverDomain)
+
+	return nil
+}
+
+// storeKeyLocked caches a peer key, keeping the map bounded: when it is full,
+// expired entries are dropped first and then arbitrary ones, since the map is
+// keyed by an attacker-chosen domain.
+func (m *Manager) storeKeyLocked(serverDomain string, entry *cacheEntry) {
+	if len(m.pubKeyCache) >= maxCachedPeers {
+		now := time.Now()
+		for domain, cached := range m.pubKeyCache {
+			if !cached.expiresAt.After(now) {
+				delete(m.pubKeyCache, domain)
+			}
+		}
+
+		for domain := range m.pubKeyCache {
+			if len(m.pubKeyCache) < maxCachedPeers {
+				break
+			}
+			delete(m.pubKeyCache, domain)
+		}
+	}
+
+	m.pubKeyCache[serverDomain] = entry
+}
+
+// pinKeyLocked remembers the first key of a peer, keeping the TOFU map
+// bounded. Evicting an old pin gives up its protection until the next fetch
+// re-pins it; that is the lesser evil against unbounded growth, and it needs
+// thousands of distinct peers to happen at all.
+func (m *Manager) pinKeyLocked(serverDomain string, key *rsa.PublicKey) {
+	if len(m.pinnedKeys) >= maxCachedPeers {
+		for domain := range m.pinnedKeys {
+			if len(m.pinnedKeys) < maxCachedPeers {
+				break
+			}
+			delete(m.pinnedKeys, domain)
+		}
+	}
+
+	m.pinnedKeys[serverDomain] = key
+}
+
+// rememberNegativeLocked records a failed lookup, sweeping expired entries
+// when the map is full. The keys are arbitrary domains from inbound requests,
+// so the map must stay bounded.
+func (m *Manager) rememberNegativeLocked(serverDomain string) {
+	now := time.Now()
+
+	if len(m.negCache) >= maxCachedPeers {
+		for domain, expiry := range m.negCache {
+			if !expiry.After(now) {
+				delete(m.negCache, domain)
+			}
+		}
+
+		for domain := range m.negCache {
+			if len(m.negCache) < maxCachedPeers {
+				break
+			}
+			delete(m.negCache, domain)
+		}
+	}
+
+	m.negCache[serverDomain] = now.Add(negCacheTTL)
 }
 
 func (m *Manager) timestampFresh(ts int64) bool {
