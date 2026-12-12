@@ -288,3 +288,11 @@ func (s *Store) AdminGetUser(ctx context.Context, userID string) (*model.User, e
 
 	return &user, nil
 }
+
+// AddAdminAudit appends one moderation entry on its own. Most admin actions
+// write their audit row inside the transaction of the action; an action that
+// touches no local row (replaying a federation dead letter) still has to be
+// attributable.
+func (s *Store) AddAdminAudit(ctx context.Context, entry *model.AdminAuditLog) error {
+	return insertAuditTx(s.db.WithContext(ctx), entry)
+}

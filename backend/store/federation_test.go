@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -135,5 +136,50 @@ func TestGetFederatedChatIDsReportsFailure(t *testing.T) {
 
 	if _, err := s.GetFederatedChatIDs(ctx, "test"); err == nil {
 		t.Fatal("a broken lookup reported no error")
+	}
+}
+
+// The durable dead-letter queue keeps newest first, deletes on replay and
+// evicts the oldest rows beyond its bound.
+func TestFederationDeadLetters(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	base := time.Now().UTC().Add(-time.Hour)
+
+	ids := make([]string, 0, federationDeadLetterLimit+3)
+	for i := range federationDeadLetterLimit + 3 {
+		letter := &model.FederationDeadLetter{
+			RemoteServer: "peer.test", Method: "POST", Path: "/api/federated/chats",
+			Attempts: i, Reason: "test",
+			CreatedAt: base.Add(time.Duration(i) * time.Second),
+			DroppedAt: base.Add(time.Duration(i) * time.Second),
+		}
+		if err := s.AddFederationDeadLetter(ctx, letter); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, letter.ID)
+	}
+
+	letters, err := s.ListFederationDeadLetters(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(letters) != federationDeadLetterLimit {
+		t.Fatalf("stored %d letters, want the bound %d", len(letters), federationDeadLetterLimit)
+	}
+	// Newest first, and the oldest rows are the ones evicted.
+	if letters[0].Attempts != federationDeadLetterLimit+2 {
+		t.Errorf("first letter attempts = %d, want the newest", letters[0].Attempts)
+	}
+	if _, err := s.GetFederationDeadLetter(ctx, ids[0]); !errors.Is(err, ErrFederationDeadLetterNotFound) {
+		t.Fatalf("the oldest letter survived the bound: %v", err)
+	}
+
+	if err := s.DeleteFederationDeadLetter(ctx, letters[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFederationDeadLetter(ctx, letters[0].ID); !errors.Is(err, ErrFederationDeadLetterNotFound) {
+		t.Fatalf("second delete err = %v, want ErrFederationDeadLetterNotFound", err)
 	}
 }

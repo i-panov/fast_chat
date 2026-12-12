@@ -7,15 +7,16 @@ import (
 	"testing"
 	"time"
 
-	"fast_chat/federation"
 	"fast_chat/model"
+	"fast_chat/store"
 )
 
-// stubDeadLetterFederation plants dead letters without a real peer: the
-// queue semantics stay in the federation package, the service only maps.
+// stubDeadLetterFederation answers as the federation sender and records the
+// replayed operations. The queue itself is a table now, so the test plants rows
+// through the store and checks the mapping.
 type stubDeadLetterFederation struct {
-	letters  []federation.DeadLetter
 	overflow int
+	replayed []string
 }
 
 func (f *stubDeadLetterFederation) URL(remoteServer, path string) string {
@@ -26,12 +27,12 @@ func (f *stubDeadLetterFederation) Request(context.Context, string, string, any)
 	return nil, nil
 }
 
-func (f *stubDeadLetterFederation) DeadLetters() []federation.DeadLetter {
-	return append([]federation.DeadLetter(nil), f.letters...)
-}
-
 func (f *stubDeadLetterFederation) DeadLetterDropped() int {
 	return f.overflow
+}
+
+func (f *stubDeadLetterFederation) EnqueueRaw(_ context.Context, remoteServer, method, path string, body []byte) {
+	f.replayed = append(f.replayed, remoteServer+" "+method+" "+path+" "+string(body))
 }
 
 func TestAdminListFederationDeadLetters(t *testing.T) {
@@ -45,10 +46,11 @@ func TestAdminListFederationDeadLetters(t *testing.T) {
 		t.Fatalf("err = %v, want ErrAdminRequired", err)
 	}
 
-	// Without a dead-letter queue the answer is an empty list, not an error.
 	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
+
+	// An empty queue is a valid answer, not an error.
 	page, err := s.AdminListFederationDeadLetters(ctx, alice.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -58,21 +60,21 @@ func TestAdminListFederationDeadLetters(t *testing.T) {
 	}
 
 	droppedAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	s.SetFederationClient(&stubDeadLetterFederation{
-		letters: []federation.DeadLetter{
-			{
-				Op: model.FederationOp{
-					RemoteServer: "peer.test",
-					Method:       http.MethodPost,
-					Path:         "/api/federated/chats/chat-1/messages",
-					Attempts:     50,
-				},
-				Reason:    "too many attempts",
-				DroppedAt: droppedAt,
-			},
-		},
-		overflow: 3,
-	})
+	letter := &model.FederationDeadLetter{
+		RemoteServer: "peer.test",
+		Method:       http.MethodPost,
+		Path:         "/api/federated/chats/chat-1/messages",
+		Body:         `{"id":"m1"}`,
+		Attempts:     50,
+		Reason:       "too many attempts",
+		CreatedAt:    droppedAt.Add(-time.Hour),
+		DroppedAt:    droppedAt,
+	}
+	if err := s.store.AddFederationDeadLetter(ctx, letter); err != nil {
+		t.Fatal(err)
+	}
+
+	s.SetFederationClient(&stubDeadLetterFederation{overflow: 3})
 
 	page, err = s.AdminListFederationDeadLetters(ctx, alice.ID)
 	if err != nil {
@@ -86,6 +88,7 @@ func TestAdminListFederationDeadLetters(t *testing.T) {
 	}
 	item := page.Items[0]
 	want := AdminDeadLetterView{
+		ID:        letter.ID,
 		Peer:      "peer.test",
 		Method:    http.MethodPost,
 		Path:      "/api/federated/chats/chat-1/messages",
@@ -95,5 +98,50 @@ func TestAdminListFederationDeadLetters(t *testing.T) {
 	}
 	if item != want {
 		t.Errorf("item = %+v, want %+v", item, want)
+	}
+}
+
+// A replay is an operator action: it is refused to non-admins, refused for an
+// unknown row, and puts the stored operation back into the outbox as is.
+func TestAdminReplayFederationDeadLetter(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	alice, _ := newAdminUser(t, s, "alice")
+
+	letter := &model.FederationDeadLetter{
+		RemoteServer: "peer.test", Method: http.MethodPatch,
+		Path: "/api/federated/chats/chat-1/messages/m1",
+		Body: `{"text":"fixed"}`, CreatedAt: time.Now().UTC(), DroppedAt: time.Now().UTC(),
+	}
+	if err := s.store.AddFederationDeadLetter(ctx, letter); err != nil {
+		t.Fatal(err)
+	}
+
+	fed := &stubDeadLetterFederation{}
+	s.SetFederationClient(fed)
+
+	if err := s.AdminReplayFederationDeadLetter(ctx, alice.ID, letter.ID); !errors.Is(err, ErrAdminRequired) {
+		t.Fatalf("err = %v, want ErrAdminRequired", err)
+	}
+
+	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.AdminReplayFederationDeadLetter(ctx, alice.ID, "missing"); !errors.Is(err, ErrAdminDeadLetterNotFound) {
+		t.Fatalf("missing letter err = %v, want ErrAdminDeadLetterNotFound", err)
+	}
+
+	if err := s.AdminReplayFederationDeadLetter(ctx, alice.ID, letter.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(fed.replayed) != 1 ||
+		fed.replayed[0] != `peer.test PATCH /api/federated/chats/chat-1/messages/m1 {"text":"fixed"}` {
+
+		t.Fatalf("replayed = %q", fed.replayed)
+	}
+
+	if _, err := s.store.GetFederationDeadLetter(ctx, letter.ID); !errors.Is(err, store.ErrFederationDeadLetterNotFound) {
+		t.Fatalf("the replayed letter is still queued: %v", err)
 	}
 }

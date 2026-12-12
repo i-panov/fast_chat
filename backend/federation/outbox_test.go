@@ -21,7 +21,19 @@ type fakeOutbox struct {
 	ops        []*model.FederationOp
 	deleted    []string
 	resched    []model.FederationOp
+	letters    []model.FederationDeadLetter
 	enqueueErr error
+}
+
+// AddFederationDeadLetter makes the fake a DeadLetterStore: the client
+// persists every dropped operation when its outbox can take one.
+func (f *fakeOutbox) AddFederationDeadLetter(_ context.Context, letter *model.FederationDeadLetter) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.letters = append(f.letters, *letter)
+
+	return nil
 }
 
 func (f *fakeOutbox) EnqueueFederationOp(_ context.Context, op *model.FederationOp) error {
@@ -116,6 +128,13 @@ func (f *fakeOutbox) snapshot() []model.FederationOp {
 	}
 
 	return out
+}
+
+func (f *fakeOutbox) deadLetters() []model.FederationDeadLetter {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]model.FederationDeadLetter(nil), f.letters...)
 }
 
 func TestPostQueuesTheOperation(t *testing.T) {
@@ -708,4 +727,40 @@ func TestOutboxDrainsPeersIndependently(t *testing.T) {
 
 	cancel()
 	<-done
+}
+
+// A dropped operation has to outlive the process: when the outbox can store a
+// row, the dead letter is persisted next to the in-memory copy.
+func TestOutboxPersistsDroppedOpsInTheStore(t *testing.T) {
+	m := newTestManager(t, "local.test")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("no"))
+	}))
+	defer srv.Close()
+
+	c := NewClient(m, "local.test", "http", 5, false)
+	c.SetHTTPClient(srv.Client())
+
+	outbox := &fakeOutbox{}
+	c.SetOutbox(outbox)
+
+	c.Post(context.Background(), peerHost(t, srv), "/api/federated/chats", map[string]string{"op": "create"})
+	c.drainOutbox(context.Background())
+
+	letters := outbox.deadLetters()
+	if len(letters) != 1 {
+		t.Fatalf("stored %d dead letters, want 1", len(letters))
+	}
+	letter := letters[0]
+	if letter.RemoteServer == "" || letter.Method != http.MethodPost || letter.Path != "/api/federated/chats" {
+		t.Fatalf("letter = %+v", letter)
+	}
+	if letter.Body != `{"op":"create"}` {
+		t.Errorf("body = %q, want the serialized operation", letter.Body)
+	}
+	if letter.Reason == "" || letter.DroppedAt.IsZero() {
+		t.Errorf("letter lost its reason or drop instant: %+v", letter)
+	}
 }

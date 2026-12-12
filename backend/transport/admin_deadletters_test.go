@@ -8,19 +8,17 @@ import (
 	"testing"
 	"time"
 
-	"fast_chat/federation"
 	"fast_chat/model"
 	"fast_chat/service"
+	"fast_chat/store"
 )
 
-// fakeDeadLetterFederation is a canned dead-letter queue. It satisfies the
-// service's federation sender (URL+Request) plus the optional dead-letter
-// provider interface, so the test plants queue entries without touching
-// outbox semantics (order, retries and DLQ logic stay in the federation
-// package).
+// fakeDeadLetterFederation answers as the federation sender and records the
+// replayed operations. The queue listing itself reads the durable table, so the
+// test plants rows through the store.
 type fakeDeadLetterFederation struct {
-	letters  []federation.DeadLetter
 	overflow int
+	replayed []string
 }
 
 func (f *fakeDeadLetterFederation) URL(remoteServer, path string) string {
@@ -31,16 +29,17 @@ func (f *fakeDeadLetterFederation) Request(context.Context, string, string, any)
 	return nil, nil
 }
 
-func (f *fakeDeadLetterFederation) DeadLetters() []federation.DeadLetter {
-	return append([]federation.DeadLetter(nil), f.letters...)
-}
-
 func (f *fakeDeadLetterFederation) DeadLetterDropped() int {
 	return f.overflow
 }
 
+func (f *fakeDeadLetterFederation) EnqueueRaw(_ context.Context, remoteServer, method, path string, body []byte) {
+	f.replayed = append(f.replayed, remoteServer+" "+method+" "+path+" "+string(body))
+}
+
 type adminDeadLettersPage struct {
 	Items []struct {
+		ID        string `json:"id"`
 		Peer      string `json:"peer"`
 		Method    string `json:"method"`
 		Path      string `json:"path"`
@@ -53,27 +52,27 @@ type adminDeadLettersPage struct {
 
 func TestAdminFederationDeadLetters(t *testing.T) {
 	droppedAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	fed := &fakeDeadLetterFederation{
-		letters: []federation.DeadLetter{
-			{
-				Op: model.FederationOp{
-					RemoteServer: "peer.test",
-					Method:       http.MethodPost,
-					Path:         "/api/federated/chats/chat-1/messages",
-					Attempts:     50,
-				},
-				Reason:    "too many attempts",
-				DroppedAt: droppedAt,
-			},
-		},
-		overflow: 2,
-	}
+	fed := &fakeDeadLetterFederation{overflow: 2}
 
 	st := newTestStore(t)
 	hub := newTestHub()
 	svc := service.New(st, testAPIConfig(), hub, nil)
 	svc.SetFederationClient(fed)
 	tr := New(&Deps{Hub: hub, Store: st, Svc: svc, Cfg: testAPIConfig()})
+
+	letter := &model.FederationDeadLetter{
+		RemoteServer: "peer.test",
+		Method:       http.MethodPost,
+		Path:         "/api/federated/chats/chat-1/messages",
+		Body:         `{"id":"m1"}`,
+		Attempts:     50,
+		Reason:       "too many attempts",
+		CreatedAt:    droppedAt.Add(-time.Hour),
+		DroppedAt:    droppedAt,
+	}
+	if err := st.AddFederationDeadLetter(context.Background(), letter); err != nil {
+		t.Fatal(err)
+	}
 
 	admin := createTestUser(t, st)
 	plain, err := st.CreateUser(context.Background(), "bob@test.local", "bob", "localhost:8080", time.Hour)
@@ -100,13 +99,26 @@ func TestAdminFederationDeadLetters(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
+	assertDeadLetterItem(t, page, droppedAt)
+
+	assertDeadLetterReplay(t, tr, st, fed, admin.Token, page.Items[0].ID)
+}
+
+// assertDeadLetterItem checks the wire shape of the listed dead letter.
+func assertDeadLetterItem(t *testing.T, page adminDeadLettersPage, droppedAt time.Time) {
+	t.Helper()
+
 	if page.DroppedOverflow != 2 {
 		t.Errorf("droppedOverflow = %d, want 2", page.DroppedOverflow)
 	}
 	if len(page.Items) != 1 {
 		t.Fatalf("items = %+v, want exactly one dead letter", page.Items)
 	}
+
 	item := page.Items[0]
+	if item.ID == "" {
+		t.Error("the item has no id, so it cannot be replayed")
+	}
 	if item.Peer != "peer.test" {
 		t.Errorf("peer = %q, want peer.test", item.Peer)
 	}
@@ -126,6 +138,79 @@ func TestAdminFederationDeadLetters(t *testing.T) {
 		t.Error("item has no droppedAt timestamp")
 	} else if ts, err := time.Parse(time.RFC3339, item.DroppedAt); err != nil || !ts.Equal(droppedAt) {
 		t.Errorf("droppedAt = %q (err %v), want %v", item.DroppedAt, err, droppedAt)
+	}
+}
+
+// assertDeadLetterReplay replays the letter and checks the whole round trip:
+// the operation goes back to the outbox with its stored body, the row leaves
+// the queue, the action lands in the audit log, and a second replay is a 404.
+func assertDeadLetterReplay(t *testing.T, tr *Transport, st *store.Store, fed *fakeDeadLetterFederation, token, letterID string) {
+	t.Helper()
+
+	rec := adminRequest(t, tr, http.MethodPost, "/api/admin/federation/dead-letters/"+letterID+"/replay", token, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("replay = %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(fed.replayed) != 1 ||
+		fed.replayed[0] != `peer.test POST /api/federated/chats/chat-1/messages {"id":"m1"}` {
+
+		t.Fatalf("replayed = %q", fed.replayed)
+	}
+
+	if _, err := st.GetFederationDeadLetter(context.Background(), letterID); err == nil {
+		t.Fatal("the replayed dead letter is still queued")
+	}
+
+	audit, err := st.AdminListAudit(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	found := false
+	for i := range audit {
+		entry := &audit[i]
+		if entry.Action == "federation.dead_letter.replay" && entry.TargetID == letterID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the replay is missing from the audit log: %+v", audit)
+	}
+
+	rec = adminRequest(t, tr, http.MethodPost, "/api/admin/federation/dead-letters/"+letterID+"/replay", token, "")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("second replay = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A non-administrator cannot requeue operations.
+func TestAdminReplayFederationDeadLetterIsAdminOnly(t *testing.T) {
+	fed := &fakeDeadLetterFederation{}
+	st := newTestStore(t)
+	hub := newTestHub()
+	svc := service.New(st, testAPIConfig(), hub, nil)
+	svc.SetFederationClient(fed)
+	tr := New(&Deps{Hub: hub, Store: st, Svc: svc, Cfg: testAPIConfig()})
+
+	letter := &model.FederationDeadLetter{
+		RemoteServer: "peer.test", Method: http.MethodPost, Path: "/api/federated/groups",
+		CreatedAt: time.Now().UTC(), DroppedAt: time.Now().UTC(),
+	}
+	if err := st.AddFederationDeadLetter(context.Background(), letter); err != nil {
+		t.Fatal(err)
+	}
+
+	plain, err := st.CreateUser(context.Background(), "carol@test.local", "carol", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := adminRequest(t, tr, http.MethodPost, "/api/admin/federation/dead-letters/"+letter.ID+"/replay", plain.Token, "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin replay = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+	if len(fed.replayed) != 0 {
+		t.Fatal("a non-admin replay reached the outbox")
 	}
 }
 

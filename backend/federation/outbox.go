@@ -22,6 +22,13 @@ type Outbox interface {
 	RescheduleFederationOp(ctx context.Context, id string, attempts int, nextAttemptAt time.Time, lastError string) error
 }
 
+// DeadLetterStore keeps dropped operations across restarts. The client
+// asserts it on the outbox, so a queue that only lives in memory (tests, the
+// one-shot tools) keeps compiling and working.
+type DeadLetterStore interface {
+	AddFederationDeadLetter(ctx context.Context, letter *model.FederationDeadLetter) error
+}
+
 const (
 	// outboxBatchSize bounds how many operations are sent per tick.
 	outboxBatchSize = 32
@@ -131,7 +138,7 @@ func (c *Client) enqueue(ctx context.Context, remoteServer, method, path string,
 			slog.Error("federation operation could not be queued", "method", method, "path", path, "err", err)
 			// The local user already got success: the loss must at least stay
 			// inspectable instead of vanishing into a log line.
-			c.deadLetter(op, "enqueue failed: "+err.Error())
+			c.deadLetter(ctx, op, "enqueue failed: "+err.Error())
 
 			return
 		}
@@ -148,6 +155,39 @@ func (c *Client) enqueue(ctx context.Context, remoteServer, method, path string,
 	}
 
 	c.background(ctx, remoteServer, path, method, body)
+}
+
+// EnqueueRaw queues an already serialized operation. It is the replay path of
+// the dead-letter queue: the body of a stored operation is a JSON document, and
+// marshaling it again would wrap it in a string.
+func (c *Client) EnqueueRaw(ctx context.Context, remoteServer, method, path string, body []byte) {
+	if remoteServer == "" {
+		return
+	}
+
+	if c.outbox == nil {
+		slog.Error("federation replay needs the outbox", "method", method, "path", path)
+		return
+	}
+
+	op := &model.FederationOp{
+		RemoteServer: remoteServer,
+		Method:       method,
+		Path:         path,
+		Body:         string(body),
+	}
+
+	if err := c.outbox.EnqueueFederationOp(ctx, op); err != nil {
+		slog.Error("federation replay could not be queued", "method", method, "path", path, "err", err)
+		c.deadLetter(ctx, op, "replay enqueue failed: "+err.Error())
+
+		return
+	}
+
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
 }
 
 func marshalBody(body any) ([]byte, error) {
@@ -275,7 +315,7 @@ func (c *Client) drainPeer(ctx context.Context, peer string, ops []*model.Federa
 // drop moves an operation to the dead-letter queue and removes it from the
 // outbox, so the queue of its peer moves on.
 func (c *Client) drop(ctx context.Context, op *model.FederationOp, reason string) {
-	c.deadLetter(op, reason)
+	c.deadLetter(ctx, op, reason)
 
 	if err := c.outbox.DeleteFederationOp(ctx, op.ID); err != nil {
 		slog.Error("federation operation could not be removed from the queue", "opID", op.ID, "err", err)
@@ -296,13 +336,18 @@ func (c *Client) deliverOp(ctx context.Context, op *model.FederationOp) error {
 	return err
 }
 
-// deadLetter preserves a dropped operation for manual inspection. The queue
-// is bounded: beyond maxDeadLetters the oldest entry is evicted first and
-// counted, so a permanently unreachable peer cannot grow memory without
-// bound.
-func (c *Client) deadLetter(op *model.FederationOp, reason string) {
+// deadLetter preserves a dropped operation for manual inspection. The
+// in-memory queue is bounded: beyond maxDeadLetters the oldest entry is
+// evicted first and counted, so a permanently unreachable peer cannot grow
+// memory without bound.
+//
+// When the outbox can store the row, the operation is persisted too: the
+// in-memory copy is gone on restart, and a dropped operation must stay
+// replayable after one.
+func (c *Client) deadLetter(ctx context.Context, op *model.FederationOp, reason string) {
+	droppedAt := time.Now().UTC()
+
 	c.dlqMu.Lock()
-	defer c.dlqMu.Unlock()
 
 	if len(c.deadLetters) >= maxDeadLetters {
 		c.deadLetters = append(c.deadLetters[:0], c.deadLetters[1:]...)
@@ -312,8 +357,29 @@ func (c *Client) deadLetter(op *model.FederationOp, reason string) {
 	c.deadLetters = append(c.deadLetters, DeadLetter{
 		Op:        *op,
 		Reason:    reason,
-		DroppedAt: time.Now().UTC(),
+		DroppedAt: droppedAt,
 	})
+	c.dlqMu.Unlock()
+
+	persist, ok := c.outbox.(DeadLetterStore)
+	if !ok {
+		return
+	}
+
+	letter := &model.FederationDeadLetter{
+		RemoteServer: op.RemoteServer,
+		Method:       op.Method,
+		Path:         op.Path,
+		Body:         op.Body,
+		Attempts:     op.Attempts,
+		Reason:       reason,
+		LastError:    op.LastError,
+		CreatedAt:    op.CreatedAt,
+		DroppedAt:    droppedAt,
+	}
+	if err := persist.AddFederationDeadLetter(ctx, letter); err != nil {
+		slog.Error("federation dead letter could not be stored", "opID", op.ID, "err", err)
+	}
 }
 
 // DeadLetters returns a copy of the operations the outbox gave up on.

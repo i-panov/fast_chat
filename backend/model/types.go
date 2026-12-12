@@ -428,3 +428,21 @@ type InlineKeyboardButton struct {
 type InlineKeyboardMarkup struct {
 	InlineKeyboard [][]InlineKeyboardButton `json:"inline_keyboard"` //nolint:tagliatelle // Bot API uses snake_case
 }
+
+// FederationDeadLetter is an outbox operation the worker gave up on. The row
+// outlives the process: a dropped operation must stay inspectable and
+// replayable after a restart, which an in-memory queue cannot offer.
+type FederationDeadLetter struct {
+	ID           string `gorm:"primaryKey"          json:"id"`
+	RemoteServer string `gorm:"not null"            json:"remoteServer"`
+	Method       string `gorm:"not null"            json:"method"`
+	Path         string `gorm:"not null"            json:"path"`
+	Body         string `gorm:"not null;default:''" json:"body"`
+	Attempts     int    `gorm:"not null;default:0"  json:"attempts"`
+	Reason       string `gorm:"not null;default:''" json:"reason"`
+	LastError    string `gorm:"not null;default:''" json:"lastError"`
+	// CreatedAt is when the operation was queued; DroppedAt is when the
+	// worker gave up on it.
+	CreatedAt time.Time `gorm:"not null"       json:"createdAt"`
+	DroppedAt time.Time `gorm:"index;not null" json:"droppedAt"`
+}

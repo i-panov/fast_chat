@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"fast_chat/model"
@@ -132,4 +134,79 @@ func (s *Store) GetFederatedServers(ctx context.Context) ([]string, error) {
 	}
 
 	return servers, nil
+}
+
+// federationDeadLetterLimit bounds the durable dead-letter queue. Dropped
+// operations are kept for inspection, not forever: the oldest rows are
+// evicted once the queue is full, like the in-memory mirror does.
+const federationDeadLetterLimit = 1000
+
+// AddFederationDeadLetter stores an operation the outbox gave up on and
+// evicts the oldest rows beyond the retention bound. The insert must never
+// cost the outbox loop anything: one extra delete on a small table.
+func (s *Store) AddFederationDeadLetter(ctx context.Context, letter *model.FederationDeadLetter) error {
+	if letter.ID == "" {
+		letter.ID = GenerateID()
+	}
+
+	if letter.DroppedAt.IsZero() {
+		letter.DroppedAt = time.Now().UTC()
+	}
+
+	if err := s.db.WithContext(ctx).Create(letter).Error; err != nil {
+		return err
+	}
+
+	return s.db.WithContext(ctx).Exec(`DELETE FROM federation_dead_letters WHERE id NOT IN (
+		SELECT id FROM federation_dead_letters ORDER BY dropped_at DESC, id DESC LIMIT ?
+	)`, federationDeadLetterLimit).Error
+}
+
+// ListFederationDeadLetters returns the dropped operations, newest first.
+func (s *Store) ListFederationDeadLetters(ctx context.Context, limit int) ([]model.FederationDeadLetter, error) {
+	if limit <= 0 || limit > federationDeadLetterLimit {
+		limit = federationDeadLetterLimit
+	}
+
+	var letters []model.FederationDeadLetter
+	if err := s.db.WithContext(ctx).
+		Order("dropped_at DESC, id DESC").
+		Limit(limit).
+		Find(&letters).Error; err != nil {
+		return nil, err
+	}
+
+	return letters, nil
+}
+
+// ErrFederationDeadLetterNotFound reports a dead letter that is not in the
+// queue (already replayed or evicted).
+var ErrFederationDeadLetterNotFound = errors.New("federation dead letter not found")
+
+// GetFederationDeadLetter loads one dropped operation.
+func (s *Store) GetFederationDeadLetter(ctx context.Context, id string) (*model.FederationDeadLetter, error) {
+	var letter model.FederationDeadLetter
+	if err := s.db.WithContext(ctx).First(&letter, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrFederationDeadLetterNotFound
+		}
+
+		return nil, err
+	}
+
+	return &letter, nil
+}
+
+// DeleteFederationDeadLetter removes one dropped operation (after a replay).
+func (s *Store) DeleteFederationDeadLetter(ctx context.Context, id string) error {
+	result := s.db.WithContext(ctx).Where("id = ?", id).Delete(&model.FederationDeadLetter{})
+	if result.Error != nil {
+		return result.Error
+	}
+
+	if result.RowsAffected == 0 {
+		return ErrFederationDeadLetterNotFound
+	}
+
+	return nil
 }

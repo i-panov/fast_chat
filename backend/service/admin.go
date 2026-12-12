@@ -37,6 +37,12 @@ var (
 	ErrAdminSelfAction    = errors.New("cannot moderate your own account")
 	ErrAdminLastAdmin     = errors.New("cannot remove the last administrator")
 	ErrAdminTargetInvalid = errors.New("invalid moderation target")
+	// ErrAdminDeadLetterNotFound reports a dead letter that is not in the
+	// queue: already replayed, or evicted by the retention bound.
+	ErrAdminDeadLetterNotFound = errors.New("federation dead letter not found")
+	// ErrAdminReplayUnavailable reports a replay request on a server without
+	// the federation outbox.
+	ErrAdminReplayUnavailable = errors.New("federation replay is unavailable")
 )
 
 // AdminUserPage is one page of the user list.
@@ -166,6 +172,8 @@ func mapAdminStoreError(err error) error {
 		return ErrMessageNotFound
 	case errors.Is(err, store.ErrLastAdmin):
 		return ErrAdminLastAdmin
+	case errors.Is(err, store.ErrFederationDeadLetterNotFound):
+		return ErrAdminDeadLetterNotFound
 	default:
 		return err
 	}
@@ -486,6 +494,7 @@ func (s *Service) AdminListFederationPeers(ctx context.Context, actorID string) 
 // up on, as the operator sees it. It carries no retry control: resending is
 // a manual operator action outside this endpoint's scope.
 type AdminDeadLetterView struct {
+	ID        string    `json:"id"`
 	Peer      string    `json:"peer"`
 	Method    string    `json:"method"`
 	Path      string    `json:"path"`
@@ -501,42 +510,87 @@ type AdminDeadLettersPage struct {
 	DroppedOverflow int                   `json:"droppedOverflow"`
 }
 
-// deadLetterProvider is the optional interface of the federation client that
-// keeps the dropped operations. It is asserted, not added to
-// federationSender, so the existing fakes keep compiling and a service
-// without a dead-letter queue answers with an empty list.
-type deadLetterProvider interface {
-	DeadLetters() []federation.DeadLetter
+// deadLetterOverflow is the optional counter of the federation client: the
+// number of in-memory entries evicted by its bound. The listing itself reads
+// the durable queue, which outlives the process.
+type deadLetterOverflow interface {
 	DeadLetterDropped() int
 }
 
+// federationReplayer is the optional enqueue path of the federation client: a
+// stored operation is already serialized, so it is queued as is instead of
+// being marshaled again.
+type federationReplayer interface {
+	EnqueueRaw(ctx context.Context, remoteServer, method, path string, body []byte)
+}
+
 // AdminListFederationDeadLetters returns the operations the federation outbox
-// gave up on. Read-only: it never reorders, retries or drops the queue.
+// gave up on, newest first. Read-only: it never reorders, retries or drops the
+// queue.
 func (s *Service) AdminListFederationDeadLetters(ctx context.Context, actorID string) (AdminDeadLettersPage, error) {
 	if err := s.requireAdmin(ctx, actorID); err != nil {
 		return AdminDeadLettersPage{}, err
 	}
 
-	page := AdminDeadLettersPage{Items: []AdminDeadLetterView{}}
-	provider, ok := s.fed.(deadLetterProvider)
-	if !ok {
-		return page, nil
+	letters, err := s.store.ListFederationDeadLetters(ctx, 0)
+	if err != nil {
+		return AdminDeadLettersPage{}, err
 	}
-	letters := provider.DeadLetters()
+
+	page := AdminDeadLettersPage{Items: make([]AdminDeadLetterView, 0, len(letters))}
 	for i := range letters {
-		dl := &letters[i]
+		letter := &letters[i]
 		page.Items = append(page.Items, AdminDeadLetterView{
-			Peer:      dl.Op.RemoteServer,
-			Method:    dl.Op.Method,
-			Path:      dl.Op.Path,
-			Attempts:  dl.Op.Attempts,
-			Reason:    dl.Reason,
-			DroppedAt: dl.DroppedAt,
+			ID:        letter.ID,
+			Peer:      letter.RemoteServer,
+			Method:    letter.Method,
+			Path:      letter.Path,
+			Attempts:  letter.Attempts,
+			Reason:    letter.Reason,
+			DroppedAt: letter.DroppedAt,
 		})
 	}
-	page.DroppedOverflow = provider.DeadLetterDropped()
+
+	if counter, ok := s.fed.(deadLetterOverflow); ok {
+		page.DroppedOverflow = counter.DeadLetterDropped()
+	}
 
 	return page, nil
+}
+
+// AdminReplayFederationDeadLetter puts a dropped operation back into the
+// outbox, so the worker retries it from scratch, and removes it from the
+// dead-letter queue. The replay is an operator decision: the queue gave up
+// because the peer kept refusing the operation, and the operator vouches that
+// the cause is gone.
+func (s *Service) AdminReplayFederationDeadLetter(ctx context.Context, actorID, letterID string) error {
+	if err := s.requireAdmin(ctx, actorID); err != nil {
+		return err
+	}
+
+	letter, err := s.store.GetFederationDeadLetter(ctx, letterID)
+	if err != nil {
+		return mapAdminStoreError(err)
+	}
+
+	replayer, ok := s.fed.(federationReplayer)
+	if !ok {
+		return ErrAdminReplayUnavailable
+	}
+
+	replayer.EnqueueRaw(ctx, letter.RemoteServer, letter.Method, letter.Path, []byte(letter.Body))
+
+	if err := s.store.DeleteFederationDeadLetter(ctx, letterID); err != nil {
+		return mapAdminStoreError(err)
+	}
+
+	entry := auditEntry(ctx, actorID, "federation.dead_letter.replay", "federation_dead_letter", letterID,
+		letter.RemoteServer+" "+letter.Method+" "+letter.Path)
+	if err := s.store.AddAdminAudit(ctx, entry); err != nil {
+		log().Warn("failed to record the dead-letter replay", "letterID", letterID, "err", err)
+	}
+
+	return nil
 }
 
 // AdminListAudit returns the newest audit entries.

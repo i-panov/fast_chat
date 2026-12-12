@@ -85,6 +85,10 @@ type adminDeadLettersOutput struct {
 	Body service.AdminDeadLettersPage
 }
 
+type adminDeadLetterReplayInput struct {
+	ID string `path:"id"`
+}
+
 type adminAuditInput struct {
 	Limit int `query:"limit"`
 }
@@ -318,6 +322,27 @@ func RegisterAdmin(api huma.API, svc *service.Service) {
 	})
 
 	huma.Register(api, huma.Operation{
+		OperationID: "admin-replay-federation-dead-letter",
+		Method:      http.MethodPost,
+		Path:        "/api/admin/federation/dead-letters/{id}/replay",
+		Summary:     "Requeue a dropped federation operation (administrators only)",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *adminDeadLetterReplayInput) (*statusOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		if err := svc.AdminReplayFederationDeadLetter(ctx, user.ID, input.ID); err != nil {
+			return nil, mapAdminError(err)
+		}
+
+		var out statusOutput
+		out.Body.Status = "queued"
+
+		return &out, nil
+	})
+
+	huma.Register(api, huma.Operation{
 		OperationID: "admin-list-audit",
 		Method:      http.MethodGet,
 		Path:        "/api/admin/audit",
@@ -366,6 +391,10 @@ func mapAdminError(err error) huma.StatusError { //nolint:ireturn // huma.Status
 		return &statusError{ErrorMessage: msgChatNotFound, code: http.StatusNotFound}
 	case errors.Is(err, service.ErrMessageNotFound):
 		return &statusError{ErrorMessage: msgMessageNotFound, code: http.StatusNotFound}
+	case errors.Is(err, service.ErrAdminDeadLetterNotFound):
+		return &statusError{ErrorMessage: err.Error(), code: http.StatusNotFound}
+	case errors.Is(err, service.ErrAdminReplayUnavailable):
+		return &statusError{ErrorMessage: err.Error(), code: http.StatusServiceUnavailable}
 	default:
 		return errInternal
 	}
