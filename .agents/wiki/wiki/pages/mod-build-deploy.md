@@ -3,9 +3,9 @@ title: Build, CI and deployment
 category: Modules
 summary: Модель сборки и эксплуатации — Makefile с порт-производными путями, CI-матрица по таймзонам, статический анализ (CodeQL, ruff, biome, actionlint), e2e, Docker, bare metal и федеративный стенд с owner-hosted LiveKit.
 tags: [module, build, ci, deployment, docker, baremetal, ops]
-sources: [raw/Makefile-2026-12-05.mk, raw/Makefile-2026-12-03.mk, raw/deslop-allow-2026-12-03.txt, raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/docker-compose-2026-12-03.yml, raw/livekit-config-2026-12-02.yaml, raw/livekit-config-2026-12-03.yaml, raw/livekit-config-2026-12-06.yaml, raw/livekit-readme-2026-12-03.md, raw/deploy-ru-2026-12-03.md, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh, raw/docker-compose-2026-12-06.yml, raw/docker-compose-override-example-2026-12-06.yml, raw/coturn-compose-2026-12-06.yml, raw/coturn-entrypoint-2026-12-06.sh, raw/coturn-readme-2026-12-06.md, raw/coturn-override-example-2026-12-06.yml, raw/deploy-ru-2026-12-06b.md, raw/docker-prod-yaml-example-2026-12-06b.yaml, raw/livekit-readme-2026-12-06.md, raw/baremetal-caddyfile-2026-12-06]
+sources: [raw/Makefile-2026-12-05.mk, raw/Makefile-2026-12-03.mk, raw/deslop-allow-2026-12-03.txt, raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/docker-compose-2026-12-03.yml, raw/livekit-config-2026-12-02.yaml, raw/livekit-config-2026-12-03.yaml, raw/livekit-config-2026-12-06.yaml, raw/livekit-readme-2026-12-03.md, raw/deploy-ru-2026-12-03.md, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh, raw/docker-compose-2026-12-06.yml, raw/docker-compose-override-example-2026-12-06.yml, raw/coturn-compose-2026-12-06.yml, raw/coturn-entrypoint-2026-12-06.sh, raw/coturn-readme-2026-12-06.md, raw/coturn-override-example-2026-12-06.yml, raw/deploy-ru-2026-12-06b.md, raw/docker-prod-yaml-example-2026-12-06b.yaml, raw/livekit-readme-2026-12-06.md, raw/baremetal-caddyfile-2026-12-06, raw/codeql-2026-12-12.yml, raw/codeql-go-alert-suppression-2026-12-12.qls]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-12
 ---
 
 # Build, CI and deployment
@@ -134,10 +134,14 @@ CodeQL идёт отдельным workflow `.github/workflows/codeql.yml` на 
 еженедельно. Матрица покрывает три языка: Go (ручная сборка), JavaScript/
 TypeScript (без сборки) и Python (без сборки), поэтому в анализ попадают
 frontend, TypeScript SDK, DeepSeek Harness bridge, Python SDK, Hermes-плагин и
-wiki-скрипты.[^26] К стандартному code-scanning suite добавлены вендоренные
-`AlertSuppression.ql` для каждого языка, чтобы inline-комментарии
-`// codeql[...]` / `# codeql[...]` гасили ложные срабатывания и на GitHub, а не
-только в локальных `make codeql`.[^27]
+wiki-скрипты.[^26] К стандартному code-scanning suite добавлен интерпретатор
+inline-подавлений `AlertSuppression.ql` для каждого языка: он берётся из
+CodeQL-бандла и подключается suite-файлом
+`.github/codeql/<lang>-alert-suppression.qls`, поэтому `// codeql[...]` /
+`# codeql[...]` гасят ложные срабатывания и на GitHub, а не только в локальных
+`make codeql`.[^27] Голый `.ql` в `queries:` не годится: `codeql database init
+--codescanning-config` молча выбрасывает такую запись, и suppression-запрос не
+попадает в план анализа — комментарии в исходниках при этом не действуют.[^37]
 
 Туда же попадают находки `golangci-lint`: UTC-ветка backend после обычного
 линта собирает SARIF (`make backend:lint:sarif`, файл `golangci.sarif` в
@@ -299,6 +303,7 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 [^34]: docs/DEPLOY.ru.md §Введение L11-16 — owner-hosted LiveKit, WSS и WebRTC-порты, member без LiveKit, protocol v3; backend/federation/federation.go §CurrentProtocolVersion L52-55.
 [^35]: raw/Makefile-2026-12-05.mk L189-191 — `build\:frontend` ставит зависимости TS SDK (`cd sdk/typescript && npm ci`) перед `npm ci && npm run build` фронтенда.
 [^36]: raw/docker-compose-2026-12-06.yml L1-68 — `no-new-privileges`, `cap_drop`, `cpus`/`mem_limit`; raw/docker-compose-override-example-2026-12-06.yml L1-28 — порт и fail-closed ключи LiveKit; raw/baremetal-caddyfile-2026-12-06 L1-12 — `Permissions-Policy`.
+[^37]: raw/codeql-2026-12-12.yml L30-39,L57-64 — matrix `queries` указывает на `.qls`-файлы; raw/codeql-go-alert-suppression-2026-12-12.qls L14-15 — suite из одной `AlertSuppression.ql` пакета `codeql/go-queries` (аналог — `codeql/js-alert-suppression.ql` до 2026-12-12, выброшенный CLI в прогоне 48843017723).
 [^33]: raw/Makefile-2026-12-03.mk §deslop L165-167 — цель `make deslop`; raw/deslop-allow-2026-12-03.txt L1-28 — принятый layout/DI-долг.
 [^19]: raw/baremetal-service-2026-11-30 [synthesis] L1-26 — unit: `fastchat`, `/opt/fastchat`, `/etc/fastchat/prod.yaml`, `EnvironmentFile`, hardening.
 [^20]: raw/baremetal-caddyfile-2026-11-30 L1-7 — `chat.example.com { reverse_proxy 127.0.0.1:8085 }`.
