@@ -10,9 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	"fast_chat/config"
 	"fast_chat/model"
 	"fast_chat/store"
@@ -21,13 +18,17 @@ import (
 func newTestService(t *testing.T) *Service {
 	t.Helper()
 
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	return newTestServiceContext(t.Context(), t)
+}
 
-	if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{}, &model.Message{}, &model.GroupCall{}, &model.GroupCallKey{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.PinnedChat{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{}, &model.MessageFile{}, &model.DeletedMessage{}, &model.DeletedChat{}, &model.PushSubscription{},
-		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{}, &model.Bot{}, &model.BotChat{}, &model.BotUpdate{}, &model.BotCallbackQuery{}, &model.BotFatherState{}, &model.AdminAuditLog{}); err != nil {
+// newTestServiceContext is newTestService for a caller that already holds a
+// context worth threading into the store: a cancelled test then stops its
+// migrations instead of leaving them to the helper's own context.
+func newTestServiceContext(ctx context.Context, t *testing.T) *Service {
+	t.Helper()
+
+	db, err := store.InitDB(ctx, filepath.Join(t.TempDir(), "db.sqlite"))
+	if err != nil {
 		t.Fatal(err)
 	}
 

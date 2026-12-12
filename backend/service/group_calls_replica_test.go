@@ -343,7 +343,7 @@ func TestReplicaBusyCheckRequiresChatMembership(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("chat row is gone", func(t *testing.T) {
-		s := newTestService(t)
+		s := newTestServiceContext(ctx, t)
 		replica := &model.GroupCall{
 			ID: "call-orphan", ChatID: "missing-chat", Room: "chat:missing-chat",
 			StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),

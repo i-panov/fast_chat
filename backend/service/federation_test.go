@@ -3,11 +3,9 @@ package service
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
 
 	"fast_chat/config"
 	"fast_chat/model"
@@ -18,21 +16,8 @@ import (
 func newFedTestService(t *testing.T) *Service {
 	t.Helper()
 
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := store.InitDB(t.Context(), filepath.Join(t.TempDir(), "db.sqlite"))
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := db.AutoMigrate(
-		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
-		&model.Message{}, &model.GroupCall{}, &model.GroupCallKey{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.PinnedChat{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{},
-		&model.MessageFile{}, &model.DeletedMessage{},
-		&model.DeletedChat{}, &model.PushSubscription{}, &model.FederationOp{}, &model.FederationCursor{},
-		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
-		&model.AdminAuditLog{},
-		// SearchUsers excludes soft-deleted bots with a subquery on bots.
-		&model.Bot{},
-	); err != nil {
 		t.Fatal(err)
 	}
 

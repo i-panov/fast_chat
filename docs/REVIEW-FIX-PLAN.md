@@ -17,7 +17,8 @@
 | `4cf316b` | П1 | Валидация клиентских id + единый хелпер пути |
 | `ca62660` | П2 | Outbox: 404 после 5 попыток, невалидный URL — permanent |
 | `18e7d61` | П3 | `updated_at` восстановленных catch-up строк = момент применения |
-| см. `git log` | П4a | `LastMessagesByChats` и дельты сообщений — по индексу |
+| `7739b9d` | П4a | `LastMessagesByChats` и дельты сообщений — по индексу |
+| см. `git log` | П4b | Индекс порядка курсора (миграция 00010), `INDEXED BY`, тестовые store на реальных миграциях, тесты планов, фоновый `ANALYZE` |
 
 Детали по пунктам.
 
@@ -41,7 +42,19 @@
 **П4a.** `LastMessagesByChats` — спуск по `idx_messages_chat_created` на каждый чат.
 Дельты сообщений (`messagesChangedSince`): фильтр треда — функция столбца
 (`ifnull(thread_id, '') = ''` / `<> ''`), курсор — одно row-value
-`(updated_at, id) > (?, ?)`. Оба запроса больше не зависят от статистики планировщика.
+`(updated_at, id) > (?, ?)`.
+
+**П4b.** Миграция `00010` создаёт `idx_messages_updated ON
+messages(updated_at, id, chat_id, thread_id)`; дельта читается через
+`Table("messages INDEXED BY idx_messages_updated")` — индекс закреплён, потому
+что для `SELECT *` планировщик иначе выбирает по-чатовый индекс. Тестовые store
+всех пакетов строятся через `store.InitDB` (реальные миграции), `InitDB` получил
+`ctx`. Тесты `TestMessageDeltaReadsThroughTheCursorIndex`,
+`TestLastMessagesReadPerChat` (as-bound `EXPLAIN` через GORM-callback, с
+`ANALYZE` и без) и `TestInitDBCreatesTheIndexesTheStoreReliesOn` — схема-паритет.
+`Store.RunPlannerStatistics` — полный `ANALYZE` (без `analysis_limit`) на старте
+и далее раз в час при устаревании (>24 ч) или росте БД в 1,5 раза; подключён в
+`server/run.go`.
 
 ## Замеры (база 300 тыс. сообщений, 181 чат, 20 тыс. сессий, SQLite 3.54.1, STAT4 включён)
 
@@ -50,9 +63,9 @@
 | `LastMessagesByChats`, 60 чатов | 420 мс | 0,4 мс |
 | `MessagesChangedSince`, тонкая дельта, без статистики | 175 мс | 2,8 мс |
 | `ThreadMessagesChangedSince`, без статистики | до 500 мс | 4,8 мс |
-| Полная синхронизация истории (281 страница, 140 тыс. строк) | 50 с | **не исправлено** (0,3 с с индексом порядка курсора — П4b) |
-| `ReadStatusesChangedSince`, без статистики / с ANALYZE | 26 мс / 0,12 мс | зависит от ANALYZE (П4b) |
-| `ReactionAggregatesChangedSince`, без / с | 20 мс / 2,5 мс | зависит от ANALYZE (П4b) |
+| Полная синхронизация истории (281 страница, 140 тыс. строк) | 50 с | **0,9 с** (худшая страница 6 мс) |
+| `ReadStatusesChangedSince`, без статистики / с ANALYZE | 26 мс / 0,12 мс | 0,2–0,9 мс / 0,11 мс (ANALYZE фоново) |
+| `ReactionAggregatesChangedSince`, без / с | 20 мс / 2,5 мс | 2,6–3,3 мс (ANALYZE фоново) |
 | `ANALYZE` полный / с `analysis_limit=1000` | 380 мс / 37 мс | полный (см. ниже) |
 
 Стенд — временный, вне репозитория: `/tmp/fastchat-review/probe` (отдельный Go-модуль с
@@ -71,35 +84,12 @@
 3. **Кэш подготовленных выражений вводит в заблуждение при замерах.** После `DROP TABLE
    sqlite_stat*` соединение продолжает выполнять прежний план, а `EXPLAIN QUERY PLAN`
    показывает новый. Каждый режим статистики мерить в отдельном процессе.
-4. **Полная синхронизация истории квадратична** (каждая страница собирает и сортирует всё
-   оставшееся). Линейно её делает покрывающий индекс `(updated_at, id, chat_id, thread_id)`:
-   281 страница за 0,3 с, худшая — 2 мс. Происходит на каждом новом устройстве/логине.
-5. **Тесты работают не на той схеме, что прод.** Прод-схема создаётся один раз миграцией
-   `00002` (AutoMigrate + явные индексы), тесты — своим `AutoMigrate` без этих индексов
-   (79 индексов против десятков). Любой `INDEXED BY` в прод-запросе требует, чтобы тесты
-   строились через `store.InitDB`.
+4. ~~**Полная синхронизация истории квадратична.**~~ Исправлено в П4b: индекс порядка
+   курсора, 281 страница за 0,9 с (было 50 с).
+5. **Тесты работали не на той схеме, что прод** (свой `AutoMigrate` без индексов миграций).
+   Исправлено в П4b: все тестовые store строятся через `store.InitDB`.
 
 ## Остаток плана (по порядку)
-
-### П4b — закончить производительность
-
-1. Миграция `00010`: `CREATE INDEX IF NOT EXISTS idx_messages_updated ON
-   messages(updated_at, id, chat_id, thread_id)`; `LatestVersion = 10`; down — `DROP INDEX`.
-2. `messagesChangedSince`: закрепить индекс (`FROM messages INDEXED BY idx_messages_updated`,
-   raw SQL + `Scan(&msgs)`), иначе полная история остаётся квадратичной.
-3. Перевести тестовые store на реальные миграции: `store.InitDB(":memory:")` вместо
-   `gorm.Open(":memory:") + AutoMigrate` (для конкурентных тестов — файл). Места:
-   `store/store_test.go` (`newTestStore`), `store/read_statuses_test.go`, `store/timestamps_test.go`,
-   `service/files_test.go`, `service/federation_test.go` (`newFedTestService`), `service/push_test.go`,
-   `transport/test_helpers.go`, `transport/transport_test.go`, `server/run_test.go` (3 места),
-   `server/middleware_test.go`. Без этого `INDEXED BY` падает с «no such index».
-4. Тесты планов (as-bound `EXPLAIN`, как `planOf` стенда: GORM-callback + те же Vars):
-   страница дельты идёт по `idx_messages_updated`, `LastMessagesByChats` — по
-   `idx_messages_chat_created` — и без статистики, и с ней.
-5. `ANALYZE` — полный, в `InitDB` после миграций + `Store.RunPlannerStatistics(ctx)`:
-   проверка раз в час, перезапуск при росте `PRAGMA page_count` в ≥1,5 раза или раз в 24 ч
-   (полный ANALYZE держит write-lock ~0,4 c на 300 тыс. строк — поэтому не по короткому таймеру).
-   Подключить в `server/run.go` (`startWorkers` нужен `st`).
 
 ### П5 — SyncFederated
 
@@ -133,9 +123,8 @@ Fallback на закреплённый ключ при сбое `.well-known`; �
 
 ### П10 — тесты
 
-Реальные миграции в transport/service (совпадает с П4b п.3), тесты планов (П4b п.4),
-schema parity (тест, сравнивающий схему тестовой БД и прод: список индексов), выделимые
-шаги воркеров.
+Schema parity уже закрыт в П4b (`TestInitDBCreatesTheIndexesTheStoreReliesOn`, тестовая БД —
+прод-схема). Остаётся: выделимые шаги воркеров (каждый воркер можно дёрнуть по шагу в тесте).
 
 ### П11 — схема
 

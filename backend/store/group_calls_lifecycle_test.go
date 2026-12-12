@@ -276,7 +276,7 @@ func TestDeleteChatEndsCallAndDropsKeys(t *testing.T) {
 }
 
 func TestCreateGroupCallConcurrentJoinsShareOneCall(t *testing.T) {
-	db, err := InitDB(filepath.Join(t.TempDir(), "concurrent.db"))
+	db, err := InitDB(t.Context(), filepath.Join(t.TempDir(), "concurrent.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestCreateGroupCallConcurrentJoinsShareOneCall(t *testing.T) {
 func TestInitDBKeepsGroupCallSchemaOnSecondBoot(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "twice.db")
 
-	first, err := InitDB(dsn)
+	first, err := InitDB(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestInitDBKeepsGroupCallSchemaOnSecondBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	second, err := InitDB(dsn)
+	second, err := InitDB(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -105,7 +105,7 @@ func withPragmas(dsn string) string {
 	return base + "?" + query.Encode()
 }
 
-func InitDB(dsn string) (*gorm.DB, error) {
+func InitDB(ctx context.Context, dsn string) (*gorm.DB, error) {
 	db, err := gorm.Open(sqlite.Open(withPragmas(dsn)), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Warn),
 		// GORM defaults to time.Now().Local() for fields it fills in itself
@@ -127,7 +127,7 @@ func InitDB(dsn string) (*gorm.DB, error) {
 	// One-shot versioned migrations (goose): baseline schema plus the former
 	// sequence of backfills, cleanups and timestamp passes. A second boot on
 	// a migrated database applies nothing.
-	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
+	if err := migrations.Apply(ctx, sqlDB); err != nil {
 		return nil, fmt.Errorf("apply migrations: %w", err)
 	}
 

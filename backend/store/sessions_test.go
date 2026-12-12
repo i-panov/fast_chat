@@ -761,7 +761,7 @@ func newTrimStormStore(t *testing.T) (*Store, *model.User) {
 
 	ctx := context.Background()
 
-	db, err := InitDB(filepath.Join(t.TempDir(), "trim-concurrent.sqlite"))
+	db, err := InitDB(t.Context(), filepath.Join(t.TempDir(), "trim-concurrent.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}

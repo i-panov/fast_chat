@@ -3,11 +3,9 @@ package store
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
 
 	"fast_chat/model"
 )
@@ -22,15 +20,8 @@ const (
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
 
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := InitDB(t.Context(), filepath.Join(t.TempDir(), "db.sqlite"))
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.Chat{}, &ChatMember{}, &model.Message{}, &model.GroupCall{}, &model.GroupCallKey{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.PinnedChat{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{}, &model.MessageFile{}, &model.DeletedMessage{}, &model.DeletedChat{}, &model.MessageReadStatus{}, &model.PushSubscription{}, &model.FederationOp{}, &model.FederationCursor{}, &model.Bot{}, &model.BotChat{}, &model.BotUpdate{}, &model.BotCallbackQuery{}, &model.BotFatherState{}, &model.AdminAuditLog{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := createGroupCallIndexes(db); err != nil {
 		t.Fatal(err)
 	}
 

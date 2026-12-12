@@ -71,9 +71,18 @@ func (s *Store) messagesChangedSince(
 	// "updated_at > ? OR (updated_at = ? AND id > ?)" it is an OR to the
 	// planner, which cannot turn it into a single range on
 	// (chat_id, updated_at).
+	//
+	// The index is named on purpose. The planner may also serve the page
+	// from idx_messages_chat_updated, and that shape gathers and sorts
+	// every remaining row of these chats before LIMIT applies: measured
+	// 340ms for one page and a quadratic full-history sync (50s for 281
+	// pages), against about 1ms through idx_messages_updated (migration
+	// 00010), with or without planner statistics.
 	var msgs []model.Message
 	query := "chat_id IN ? AND " + threadFilter + " AND (updated_at, id) > (?, ?)"
-	if err := s.db.WithContext(ctx).Where(query, chatIDs, since, sinceID).
+	if err := s.db.WithContext(ctx).
+		Table("messages INDEXED BY idx_messages_updated").
+		Where(query, chatIDs, since, sinceID).
 		Order("updated_at ASC, id ASC").
 		Limit(limit).
 		Find(&msgs).Error; err != nil {

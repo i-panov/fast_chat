@@ -16,13 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	"fast_chat/calls"
 	"fast_chat/config"
 	"fast_chat/federation"
-	"fast_chat/model"
 	"fast_chat/ratelimit"
 	"fast_chat/service"
 	"fast_chat/sse"
@@ -36,18 +32,8 @@ import (
 func TestShutdownEndsCallsBeforeTheHub(t *testing.T) {
 	dir := t.TempDir()
 
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "t.db")), &gorm.Config{})
+	db, err := store.InitDB(t.Context(), filepath.Join(dir, "t.db"))
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := db.AutoMigrate(
-		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
-		&model.Message{}, &model.Thread{}, &model.File{},
-		&model.MessageFile{}, &model.DeletedMessage{},
-		&model.DeletedChat{}, &model.PushSubscription{},
-		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
-	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -111,18 +97,8 @@ func TestShutdownEndsCallsBeforeTheHub(t *testing.T) {
 func TestShutdownDrainsWithAnOpenSSEStream(t *testing.T) {
 	dir := t.TempDir()
 
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "t.db")), &gorm.Config{})
+	db, err := store.InitDB(t.Context(), filepath.Join(dir, "t.db"))
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := db.AutoMigrate(
-		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
-		&model.Message{}, &model.Thread{}, &model.File{},
-		&model.MessageFile{}, &model.DeletedMessage{},
-		&model.DeletedChat{}, &model.PushSubscription{},
-		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
-	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -446,18 +422,8 @@ func TestCloseAllClosesEveryLimiter(t *testing.T) {
 func newTestStore(t *testing.T, dir string) *store.Store {
 	t.Helper()
 
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "t.db")), &gorm.Config{})
+	db, err := store.InitDB(t.Context(), filepath.Join(dir, "t.db"))
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := db.AutoMigrate(
-		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
-		&model.Message{}, &model.Thread{}, &model.File{},
-		&model.MessageFile{}, &model.DeletedMessage{},
-		&model.DeletedChat{}, &model.PushSubscription{},
-		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
-	); err != nil {
 		t.Fatal(err)
 	}
 

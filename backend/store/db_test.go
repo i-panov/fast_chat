@@ -17,7 +17,7 @@ import (
 func initTestDB(t *testing.T) *Store {
 	t.Helper()
 
-	db, err := InitDB(filepath.Join(t.TempDir(), "test.db"))
+	db, err := InitDB(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("InitDB: %v", err)
 	}
@@ -223,7 +223,7 @@ func TestReadThenWriteTransactionSurvivesAConcurrentCommit(t *testing.T) {
 func TestEveryPooledConnectionCarriesTheBusyTimeout(t *testing.T) {
 	const want = 5000
 
-	db, err := InitDB(filepath.Join(t.TempDir(), "pragma.db"))
+	db, err := InitDB(t.Context(), filepath.Join(t.TempDir(), "pragma.db"))
 	if err != nil {
 		t.Fatalf("InitDB: %v", err)
 	}

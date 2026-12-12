@@ -2,10 +2,8 @@ package store
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
-
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
 
 	"fast_chat/model"
 )
@@ -15,12 +13,8 @@ import (
 func newTestStoreWithRead(t *testing.T) *Store {
 	t.Helper()
 
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := InitDB(t.Context(), filepath.Join(t.TempDir(), "db.sqlite"))
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.Chat{}, &ChatMember{}, &model.Message{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{}, &model.MessageFile{}, &model.DeletedMessage{}, &model.DeletedChat{}, &model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{}); err != nil {
 		t.Fatal(err)
 	}
 

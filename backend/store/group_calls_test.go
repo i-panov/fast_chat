@@ -189,7 +189,7 @@ func TestInitDBMigratesLegacyMessagesToTextKind(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db, err := InitDB(dsn)
+	db, err := InitDB(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

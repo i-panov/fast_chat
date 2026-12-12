@@ -38,6 +38,10 @@ const (
 	// lost. One minute keeps a stale "call in progress" badge short-lived
 	// without adding noticeable load.
 	groupCallReconcileInterval = time.Minute
+
+	// plannerStatsInterval is how often the planner-statistics worker checks
+	// whether ANALYZE is due (a missing or stale pass, or a grown database).
+	plannerStatsInterval = time.Hour
 )
 
 // dbInMemoryPath is the SQLite DSN for a throwaway in-memory database.
@@ -99,7 +103,7 @@ func Run(cfg *config.Config, version, commit, buildNumber, webClientVersion stri
 		}
 	}
 
-	db, err := store.InitDB(cfg.Database.Path)
+	db, err := store.InitDB(context.Background(), cfg.Database.Path)
 	if err != nil {
 		return fmt.Errorf("initialize database: %w", err)
 	}
@@ -164,7 +168,7 @@ func Run(cfg *config.Config, version, commit, buildNumber, webClientVersion stri
 	// The in-memory verification codes are cleaned by a worker too: its loop
 	// must stop before the store is closed like every other background loop.
 	st.StartCodeCleanup(workerCtx, time.Minute)
-	workers := startWorkers(workerCtx, fedClient, svc, callManager)
+	workers := startWorkers(workerCtx, st, fedClient, svc, callManager)
 	workers.Go(func() {
 		svc.RunBotPresence(workerCtx, time.Minute)
 	})
@@ -314,12 +318,19 @@ func sweepUploadTempFiles(uploadsDir string) {
 // waits for them.
 func startWorkers(
 	ctx context.Context,
+	st *store.Store,
 	fedClient *federation.Client,
 	svc *service.Service,
 	callManager *calls.Manager,
 ) *sync.WaitGroup {
 
 	var workers sync.WaitGroup
+
+	// Planner statistics decide some of the delta plans; the first pass runs
+	// right away, later ones follow the growth of the database.
+	workers.Go(func() {
+		st.RunPlannerStatistics(ctx, plannerStatsInterval)
+	})
 
 	workers.Go(func() {
 		fedClient.RunOutbox(ctx, federationOutboxInterval)

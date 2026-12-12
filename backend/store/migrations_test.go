@@ -9,11 +9,35 @@ import (
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
+	"gorm.io/gorm"
 
 	"fast_chat/model"
 	"fast_chat/store/migrations"
 )
+
+// newLegacyTestStore builds a database the way InitDB did before the goose
+// migrations: AutoMigrate only, without the version table and without the
+// secondary indexes. It is the starting point of the upgrade-path tests; every
+// other test gets the real schema through newTestStore.
+func newLegacyTestStore(t *testing.T) *Store {
+	t.Helper()
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.AutoMigrate(&model.User{}, &model.Session{}, &model.Chat{}, &ChatMember{}, &model.Message{}, &model.GroupCall{}, &model.GroupCallKey{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.PinnedChat{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{}, &model.MessageFile{}, &model.DeletedMessage{}, &model.DeletedChat{}, &model.MessageReadStatus{}, &model.PushSubscription{}, &model.FederationOp{}, &model.FederationCursor{}, &model.Bot{}, &model.BotChat{}, &model.BotUpdate{}, &model.BotCallbackQuery{}, &model.BotFatherState{}, &model.AdminAuditLog{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := createGroupCallIndexes(db); err != nil {
+		t.Fatal(err)
+	}
+
+	return New(db)
+}
 
 func TestMigrateLegacyUserColumns(t *testing.T) {
 	s := newTestStore(t)
@@ -90,7 +114,7 @@ var gooseAppliedTables = []any{
 func TestGooseMigrationsApplyFreshAndIdempotent(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "test.db")
 
-	db, err := InitDB(dsn)
+	db, err := InitDB(t.Context(), dsn)
 	if err != nil {
 		t.Fatalf("InitDB: %v", err)
 	}
@@ -129,7 +153,7 @@ func TestGooseMigrationsApplyFreshAndIdempotent(t *testing.T) {
 	}
 
 	// Second boot on the same file: one-shot migrations must not run again.
-	db2, err := InitDB(dsn)
+	db2, err := InitDB(t.Context(), dsn)
 	if err != nil {
 		t.Fatalf("second InitDB: %v", err)
 	}
@@ -317,7 +341,7 @@ func assertLegacyUpgradeSemantics(t *testing.T, s *Store, sqlDB *sql.DB, fix *le
 // a legacy-shaped database and requires both row survival and the rewrite
 // semantics — not just counts.
 func TestGooseMigrationsUpgradePathKeepsRows(t *testing.T) {
-	s := newTestStore(t)
+	s := newLegacyTestStore(t)
 	sqlDB, err := s.DB().DB()
 	if err != nil {
 		t.Fatalf("db.DB: %v", err)

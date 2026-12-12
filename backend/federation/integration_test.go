@@ -116,7 +116,7 @@ func newFedInstance(t *testing.T, domain string) *fedInstance {
 		t.Fatalf("load federation keys: %v", err)
 	}
 
-	db, err := store.InitDB(filepath.Join(t.TempDir(), "app.db"))
+	db, err := store.InitDB(t.Context(), filepath.Join(t.TempDir(), "app.db"))
 	if err != nil {
 		t.Fatalf("init sqlite db: %v", err)
 	}

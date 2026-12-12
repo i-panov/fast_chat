@@ -8,16 +8,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-
 	"fast_chat/config"
-	"fast_chat/model"
 	"fast_chat/ratelimit"
 	"fast_chat/service"
 	"fast_chat/sse"
@@ -49,19 +46,8 @@ func newTransportFixture(t *testing.T, rl *RateLimiters) (*Transport, *sse.Hub, 
 	t.Helper()
 
 	hub := sse.NewHub(service.TypingThrottleInterval * 5)
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := store.InitDB(t.Context(), filepath.Join(t.TempDir(), "db.sqlite"))
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := db.AutoMigrate(
-		&model.User{}, &model.Session{}, &model.Chat{}, &store.ChatMember{},
-		&model.Message{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{},
-		&model.MessageFile{}, &model.DeletedMessage{},
-		&model.DeletedChat{}, &model.PushSubscription{}, &model.FederationOp{}, &model.FederationCursor{},
-		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
-		&model.AdminAuditLog{},
-	); err != nil {
 		t.Fatal(err)
 	}
 

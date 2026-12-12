@@ -715,7 +715,7 @@ func markGroupParticipant(admin *fakeLiveKitAdmin, chatID, userID string) {
 func newReplicaCallService(t *testing.T, ctx context.Context) (*Service, *model.GroupCall) {
 	t.Helper()
 
-	s := newTestService(t)
+	s := newTestServiceContext(ctx, t)
 	s.cfg.LiveKit = config.LiveKitConfig{
 		Enabled: true, URL: "wss://livekit.example.com",
 		APIKey: "k", APISecret: "0123456789abcdef0123456789abcdef",

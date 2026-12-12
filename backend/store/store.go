@@ -27,6 +27,13 @@ type Store struct {
 	// the flag.
 	offlineSince map[string]time.Time
 
+	// plannerMu guards the planner-statistics state of RunPlannerStatistics:
+	// when the last ANALYZE ran and how large the database was then.
+	plannerMu    sync.Mutex
+	plannerAt    time.Time
+	plannerPages int64
+	plannerRuns  int
+
 	// refreshMu guards lastRotations: the token issued by the latest rotation
 	// of a session, kept briefly so concurrent refreshes of one device do not
 	// mint two different tokens and kill each other.

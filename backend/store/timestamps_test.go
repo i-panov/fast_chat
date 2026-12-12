@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 
 	"fast_chat/model"
@@ -70,18 +69,8 @@ func columnDefaults(t *testing.T, db *gorm.DB, table string) map[string]*string 
 func newTimestampTestStore(t *testing.T) *Store {
 	t.Helper()
 
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := InitDB(t.Context(), filepath.Join(t.TempDir(), "db.sqlite"))
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := db.AutoMigrate(
-		&model.User{}, &model.Session{}, &model.Chat{}, &ChatMember{},
-		&model.Message{}, &model.GroupCall{}, &model.GroupCallKey{}, &model.MessageReaction{}, &model.ReactionDeletion{}, &model.ReactionDeletion{}, &model.ChatPin{}, &model.UserBlock{}, &model.UserDevice{}, &model.Thread{}, &model.File{},
-		&model.MessageFile{}, &model.DeletedMessage{},
-		&model.DeletedChat{}, &model.PushSubscription{}, &model.FederationOp{}, &model.FederationCursor{},
-		&model.MessageReadStatus{}, &model.FederationOp{}, &model.FederationCursor{},
-	); err != nil {
 		t.Fatal(err)
 	}
 
@@ -478,7 +467,7 @@ func TestInitDBRunsTimestampMigrationsCleanly(t *testing.T) {
 
 	defer slog.SetDefault(previous)
 
-	db, err := InitDB(dsn)
+	db, err := InitDB(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
