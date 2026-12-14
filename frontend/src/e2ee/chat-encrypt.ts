@@ -4,15 +4,23 @@ import { chatsRepo } from "../db/chatsRepo.ts";
 import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
 import type { PendingBlob } from "../db/schema.ts";
 import i18n from "../i18n.ts";
-import type { Location, PendingFile } from "../types/api.ts";
+import type { Location, MemberInfo, PendingFile } from "../types/api.ts";
 import { emitNotification } from "../utils/notify.ts";
+import { channelAdminIds, loadOrRotateChannelKey } from "./channelKeys.ts";
 import {
+	type ChannelPostEnvelope,
+	channelAAD,
+	channelPostBinding,
 	type Envelope,
 	encryptContent,
 	ensureSodium,
 	type FileMeta,
+	type IdentityKeyPair,
 	samePublicKey,
+	sealChannelBox,
+	sealChannelBoxBytes,
 	sealMessageKey,
+	signChannelPost,
 	signSenderBinding,
 } from "./crypto.ts";
 import type { FileKey } from "./file-crypto.ts";
@@ -29,13 +37,46 @@ import {
 export interface EncryptResult {
 	ciphertext: string;
 	nonce: string;
-	envelopes: Envelope[];
+	envelopes: Envelope[] | ChannelPostEnvelope[];
+	version: 3 | 4;
 	// v3: account-key envelopes and the identity signature.
-	version: 3;
-	senderKey: string;
-	identityKey: string;
-	identitySig: string;
+	senderKey?: string;
+	identityKey?: string;
+	identitySig?: string;
 	identityChain?: Array<{ from: string; to: string; signature: string }>;
+	// v4: anonymous channel post signed by the channel key.
+	channelKeyVersion?: number;
+	channelSignKey?: string;
+	channelBoxKey?: string;
+	signature?: string;
+	authorEnvelopes?: ChannelPostEnvelope[];
+}
+
+// encryptedPayloadJSON renders the wire payload for both encrypted message
+// formats. Keeping it in one place stops the send and edit paths from drifting
+// apart on the v4 channel fields.
+export function encryptedPayloadJSON(result: EncryptResult): string {
+	if (result.version === 4) {
+		return JSON.stringify({
+			v: 4,
+			nonce: result.nonce,
+			channelKeyVersion: result.channelKeyVersion,
+			channelSignKey: result.channelSignKey,
+			channelBoxKey: result.channelBoxKey,
+			signature: result.signature,
+			envelopes: result.envelopes,
+			authorEnvelopes: result.authorEnvelopes,
+		});
+	}
+	return JSON.stringify({
+		v: 3,
+		nonce: result.nonce,
+		senderKey: result.senderKey,
+		identityKey: result.identityKey,
+		identitySig: result.identitySig,
+		identityChain: result.identityChain,
+		envelopes: result.envelopes,
+	});
 }
 
 // Message binding authenticated as AEAD associated data. The server may
@@ -54,6 +95,109 @@ export function messageAAD(parts: {
 		parts.fromId,
 		parts.threadId ?? "",
 	].join("|");
+}
+
+interface ChannelPostParams {
+	token: string;
+	chatId: string;
+	ownerId: string;
+	members: Iterable<MemberInfo>;
+	recipients: Array<{
+		keyId: string;
+		publicKey: string;
+		keyVersion: number;
+	}>;
+	contentBlob: {
+		text: string;
+		location?: Location;
+		fileKeys: Record<string, FileKey>;
+		fileMeta?: Record<string, FileMeta>;
+	};
+	identity: IdentityKeyPair;
+	binding: {
+		messageId: string;
+		fromId: string;
+		threadId?: string;
+	};
+}
+
+async function encryptChannelPost(
+	params: ChannelPostParams,
+): Promise<EncryptResult> {
+	const { token, chatId, ownerId, members, recipients, contentBlob } = params;
+	const { identity, binding } = params;
+	const adminIds = channelAdminIds({ ownerId }, members);
+	const adminSet = new Set(adminIds);
+	if (!adminSet.has(binding.fromId)) {
+		throw new Error("only channel admins can post");
+	}
+	const adminRecipients = [
+		...new Map(
+			recipients
+				.filter((recipient) => adminSet.has(recipient.keyId))
+				.map((recipient) => [recipient.keyId, recipient]),
+		).values(),
+	];
+	if (adminIds.some((id) => !adminRecipients.some((r) => r.keyId === id))) {
+		throw new Error("missing channel admin key");
+	}
+
+	const channelKey = await loadOrRotateChannelKey(
+		token,
+		chatId,
+		adminIds,
+		binding.fromId,
+	);
+	const aad = channelAAD({
+		chatId,
+		messageId: binding.messageId,
+		threadId: binding.threadId,
+	});
+	const msgKey = sodium.randombytes_buf(
+		sodium.crypto_aead_xchacha20poly1305_ietf_KEYBYTES,
+	);
+	const encrypted = await encryptContent(contentBlob, msgKey, aad);
+	const envelopes: ChannelPostEnvelope[] = [];
+	for (const recipient of recipients) {
+		envelopes.push({
+			keyId: recipient.keyId,
+			keyVersion: recipient.keyVersion,
+			box: await sealChannelBoxBytes(msgKey, recipient.publicKey),
+		});
+	}
+	const postBinding = channelPostBinding({
+		aad,
+		channelKeyVersion: channelKey.version,
+		channelSignKey: channelKey.signPublicKey,
+		channelBoxKey: channelKey.boxPublicKey,
+		nonce: encrypted.nonce,
+		ciphertext: encrypted.ciphertext,
+	});
+	const authorRecord = JSON.stringify({
+		authorId: binding.fromId,
+		identityKey: identity.publicKey,
+		identitySig: await signSenderBinding(identity, postBinding, binding.fromId),
+		identityChain: await getIdentityChain(),
+	});
+	const authorEnvelopes: ChannelPostEnvelope[] = [];
+	for (const recipient of adminRecipients) {
+		authorEnvelopes.push({
+			keyId: recipient.keyId,
+			keyVersion: recipient.keyVersion,
+			box: await sealChannelBox(authorRecord, recipient.publicKey),
+		});
+	}
+	return {
+		ciphertext: encrypted.ciphertext,
+		nonce: encrypted.nonce,
+		envelopes,
+		version: 4,
+		channelKeyVersion: channelKey.version,
+		channelSignKey: channelKey.signPublicKey,
+		channelBoxKey: channelKey.boxPublicKey,
+		signature: await signChannelPost(channelKey.signPrivateKey, postBinding),
+		authorEnvelopes,
+	};
 }
 
 // encryptForChat encrypts the full message content (text, location, file keys)
@@ -194,26 +338,44 @@ export async function encryptForChat(
 			fileKeys,
 			fileMeta,
 		};
-		const aad = messageAAD({
-			chatId,
-			messageId: binding.messageId,
-			fromId: binding.fromId,
-			threadId: binding.threadId,
-		});
 		const identity = await ensureIdentityKeys();
-		const encrypted = await encryptContent(contentBlob, msgKey, aad);
-		const envelopes = await sealMessageKey(msgKey, recipients, myKeys);
 
-		const result: EncryptResult = {
-			ciphertext: encrypted.ciphertext,
-			nonce: encrypted.nonce,
-			envelopes,
-			version: 3,
-			senderKey: myKeys.publicKey,
-			identityKey: identity.publicKey,
-			identitySig: await signSenderBinding(identity, aad, myKeys.publicKey),
-			identityChain: await getIdentityChain(),
-		};
+		let result: EncryptResult;
+		if (chat.type === "channel" && chat.encryptionMode === "e2ee") {
+			result = await encryptChannelPost({
+				token,
+				chatId,
+				ownerId: chat.ownerId,
+				members: members.values(),
+				recipients,
+				contentBlob,
+				identity,
+				binding: {
+					messageId: binding.messageId,
+					fromId: binding.fromId,
+					threadId: binding.threadId,
+				},
+			});
+		} else {
+			const aad = messageAAD({
+				chatId,
+				messageId: binding.messageId,
+				fromId: binding.fromId,
+				threadId: binding.threadId,
+			});
+			const encrypted = await encryptContent(contentBlob, msgKey, aad);
+			const envelopes = await sealMessageKey(msgKey, recipients, myKeys);
+			result = {
+				ciphertext: encrypted.ciphertext,
+				nonce: encrypted.nonce,
+				envelopes,
+				version: 3,
+				senderKey: myKeys.publicKey,
+				identityKey: identity.publicKey,
+				identitySig: await signSenderBinding(identity, aad, myKeys.publicKey),
+				identityChain: await getIdentityChain(),
+			};
+		}
 		if (new TextEncoder().encode(JSON.stringify(result)).length > 60000) {
 			emitNotification(i18n.t("error.groupTooLarge"));
 			return null;

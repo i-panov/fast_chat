@@ -271,7 +271,7 @@ func registerThreadLifecycle(api huma.API, svc *service.Service) {
 		}
 
 		var out threadsOutput
-		out.Body.Threads = svc.GetThreads(ctx, input.ID)
+		out.Body.Threads = svc.GetThreads(ctx, input.ID, user.ID)
 
 		return &out, nil
 	})

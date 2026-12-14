@@ -204,6 +204,29 @@ export interface GroupCallKeyEvent {
 	envelopes: GroupCallEnvelopes;
 }
 
+// ChannelKeyEnvelope is the opaque sealed copy of the channel private key for
+// one admin. Subscribers never receive it.
+export interface ChannelKeyEnvelope {
+	keyId: string;
+	keyVersion: number;
+	box: string;
+}
+
+// ChannelKeyInfo is one E2EE channel key version. Subscribers receive only the
+// public signing/encryption keys; admins also receive the sealed envelopes.
+export interface ChannelKeyInfo {
+	chatId: string;
+	version: number;
+	signPublicKey: string;
+	boxPublicKey: string;
+	envelopes?: ChannelKeyEnvelope[];
+	createdBy: string;
+	publisherKey?: string;
+	publisherIdentityKey?: string;
+	publisherIdentitySig?: string;
+	createdAt: string;
+}
+
 export interface IdentityChangeInfo {
 	fromId: string;
 	// own is set when another device of this account replaced the identity;
@@ -230,6 +253,10 @@ export interface Message {
 	groupCall?: GroupCall;
 	encrypted?: boolean;
 	encryptedPayload?: string;
+	// channelAuthorId is the verified author of an anonymous channel post. It is
+	// present only when this account is a channel admin and could open the
+	// author envelope; subscribers never see it.
+	channelAuthorId?: string;
 	// Set when the client could not decrypt this message (missing key,
 	// changed key, or envelope mismatch). The UI renders it distinctly.
 	undecryptable?: boolean;

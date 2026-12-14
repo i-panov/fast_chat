@@ -214,6 +214,9 @@ func (s *Service) sendBotMessage(
 		if bot.EncryptionMode != EncryptionModeE2EE && chat.EncryptionMode == ChannelModeE2EE {
 			return nil, ErrBotEncryptionRequired
 		}
+		if err := s.validateChannelMessagePayload(ctx, chat, encrypted, payload); err != nil {
+			return nil, err
+		}
 	}
 	text = strings.TrimSpace(text)
 	maxLen := MaxMessageLen
@@ -279,7 +282,10 @@ func (s *Service) sendBotMessage(
 			if err := s.store.ClearChatDeletes(ctx, chat.ID, recipient); err != nil {
 				log().Warn("failed to unhide bot chat after a message", "chat", chat.ID, "err", err)
 			}
-			s.sendEvent(recipient, sse.Event{Event: eventNewMessage, Data: msg})
+			s.sendEvent(recipient, sse.Event{
+				Event: eventNewMessage,
+				Data:  maskChannelMessageForViewer(chat, recipient, msg),
+			})
 			s.SendPushForMessage(ctx, chat, msg, "", recipient)
 		}
 		if chat.RemoteServer != "" && s.fed != nil {
@@ -429,6 +435,12 @@ func (s *Service) EditBotMessage(
 	}
 	if err := validateInlineKeyboard(markup); err != nil {
 		return nil, err
+	}
+	if channelMode {
+		chat, _ := s.store.GetChat(ctx, chatID)
+		if err := s.validateChannelMessagePayload(ctx, chat, encrypted, payload); err != nil {
+			return nil, err
+		}
 	}
 	if !encrypted {
 		payload = ""

@@ -17,7 +17,7 @@ func (s *Store) DeleteChat(ctx context.Context, chatID string) error {
 		return ErrChatNotFound
 	}
 
-	if chat.Type != chatTypeGroup {
+	if chat.Type != chatTypeGroup && chat.Type != chatTypeChannel {
 		return ErrDeleteNonGroup
 	}
 
@@ -124,12 +124,18 @@ func endChatGroupCallsTx(tx *gorm.DB, chatID string, now time.Time) error {
 		return err
 	}
 
-	if !tx.Migrator().HasTable(&model.GroupCallKey{}) {
+	if tx.Migrator().HasTable(&model.GroupCallKey{}) {
+		if err := tx.Where("call_id IN (SELECT id FROM group_calls WHERE chat_id = ?)", chatID).
+			Delete(&model.GroupCallKey{}).Error; err != nil {
+			return err
+		}
+	}
+
+	if !tx.Migrator().HasTable(&model.ChannelKey{}) {
 		return nil
 	}
 
-	return tx.Where("call_id IN (SELECT id FROM group_calls WHERE chat_id = ?)", chatID).
-		Delete(&model.GroupCallKey{}).Error
+	return tx.Where("chat_id = ?", chatID).Delete(&model.ChannelKey{}).Error
 }
 
 func (s *Store) deleteChatTx(ctx context.Context, chat *model.Chat, audit *model.AdminAuditLog) error {

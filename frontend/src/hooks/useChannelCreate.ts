@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { createChat } from "../api.ts";
 import { chatsRepo } from "../db/chatsRepo.ts";
+import { rotateChannelKeyForChat } from "../e2ee/channelKeys.ts";
 
 export interface ChannelCreateInput {
 	name: string;
@@ -39,6 +40,7 @@ export function useChannelCreate({
 				username: input.username,
 			});
 			await chatsRepo.upsert(chat);
+			await rotateChannelKeyForChat(token, chat, chat.ownerId);
 			setCreateChannelOpen(false);
 			selectChat(chat.id);
 		},

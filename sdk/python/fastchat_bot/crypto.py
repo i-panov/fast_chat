@@ -49,6 +49,20 @@ class FileKey:
     key: str
 
 
+@dataclass(frozen=True, slots=True)
+class ChannelKey:
+    """Per-channel signing and encryption key pair.
+
+    The private halves are a 32-byte Ed25519 seed and a 32-byte X25519 key, the
+    same shape the browser encrypts into the admin envelopes.
+    """
+
+    sign_public_key: str
+    sign_private_key: str
+    box_public_key: str
+    box_private_key: str
+
+
 def generate_key_pair() -> EncryptionKeyPair:
     public, private = crypto_box_keypair()
     return EncryptionKeyPair(_b64(public), _b64(private))
@@ -65,6 +79,274 @@ def message_aad(
     chat_id: str, message_id: str, from_id: str, thread_id: str | None = None
 ) -> str:
     return "|".join([chat_id, message_id, from_id, thread_id or ""])
+
+
+def channel_aad(
+    chat_id: str, message_id: str, thread_id: str | None = None
+) -> str:
+    return "|".join([chat_id, message_id, "channel", thread_id or ""])
+
+
+def channel_post_binding(
+    aad: str,
+    version: int,
+    sign_public_key: str,
+    box_public_key: str,
+    nonce: str,
+    ciphertext: str,
+) -> str:
+    return "|".join(
+        [
+            aad,
+            "channel-post",
+            str(version),
+            sign_public_key,
+            box_public_key,
+            nonce,
+            ciphertext,
+        ]
+    )
+
+
+def channel_key_binding(
+    chat_id: str, version: int, sign_public_key: str, box_public_key: str
+) -> str:
+    return ":".join(
+        ["channel-key", chat_id, str(version), sign_public_key, box_public_key]
+    )
+
+
+def generate_channel_key() -> ChannelKey:
+    signing = SigningKey.generate()
+    box_public, box_private = crypto_box_keypair()
+    return ChannelKey(
+        sign_public_key=_b64(bytes(signing.verify_key)),
+        sign_private_key=_b64(bytes(signing)),
+        box_public_key=_b64(box_public),
+        box_private_key=_b64(box_private),
+    )
+
+
+def seal_channel_key(
+    channel_key: ChannelKey, devices: list[DeviceKey]
+) -> list[dict[str, Any]]:
+    """Seal the channel private halves into one envelope per admin device."""
+    secret = json.dumps(
+        {
+            "signPrivateKey": channel_key.sign_private_key,
+            "boxPrivateKey": channel_key.box_private_key,
+            "signPublicKey": channel_key.sign_public_key,
+            "boxPublicKey": channel_key.box_public_key,
+        },
+        separators=(",", ":"),
+    ).encode()
+    return [
+        {
+            "keyId": device.id,
+            "keyVersion": max(1, device.key_version),
+            "box": _b64(crypto_box_seal(secret, _unb64(device.public_key))),
+        }
+        for device in devices
+    ]
+
+
+def channel_key_binding_signature(
+    identity_key: EncryptionKeyPair, binding: str, publisher_key: str
+) -> str:
+    signature = SigningKey(_unb64(identity_key.private_key)[:32]).sign(
+        f"{binding}|{publisher_key}".encode()
+    ).signature
+    return _b64(signature)
+
+
+def verify_channel_key_record(record: dict[str, Any]) -> None:
+    binding = channel_key_binding(
+        str(record.get("chatId", "")),
+        int(record.get("version", 0)),
+        str(record.get("signPublicKey", "")),
+        str(record.get("boxPublicKey", "")),
+    )
+    publisher_key = str(record.get("publisherKey", ""))
+    identity_key = str(record.get("publisherIdentityKey", ""))
+    signature = str(record.get("publisherIdentitySig", ""))
+    try:
+        VerifyKey(_unb64(identity_key)).verify(
+            f"{binding}|{publisher_key}".encode(), _unb64(signature)
+        )
+    except Exception as exc:
+        raise ValueError("channel key publisher signature is invalid") from exc
+
+
+def open_channel_key(
+    record: dict[str, Any], key_id: str, encryption_key: EncryptionKeyPair
+) -> ChannelKey:
+    verify_channel_key_record(record)
+    for envelope in record.get("envelopes") or []:
+        if str(envelope.get("keyId", "")) != key_id:
+            continue
+        try:
+            plain = crypto_box_seal_open(
+                _unb64(str(envelope["box"])),
+                _unb64(encryption_key.public_key),
+                _unb64(encryption_key.private_key),
+            )
+            secret = json.loads(plain.decode())
+            sign_public = str(record["signPublicKey"])
+            box_public = str(record["boxPublicKey"])
+            if secret.get("signPublicKey") not in (None, sign_public):
+                continue
+            if secret.get("boxPublicKey") not in (None, box_public):
+                continue
+            return ChannelKey(
+                sign_public_key=sign_public,
+                sign_private_key=str(secret["signPrivateKey"]),
+                box_public_key=box_public,
+                box_private_key=str(secret["boxPrivateKey"]),
+            )
+        except Exception:  # noqa: BLE001, S112 - an unreadable envelope is skipped
+            continue
+    raise ValueError("channel key has no readable envelope for this bot")
+
+
+def sign_channel_post(channel_key: ChannelKey, binding: str) -> str:
+    signature = SigningKey(_unb64(channel_key.sign_private_key)[:32]).sign(
+        binding.encode()
+    ).signature
+    return _b64(signature)
+
+
+def verify_channel_post(
+    sign_public_key: str, binding: str, signature: str
+) -> None:
+    try:
+        VerifyKey(_unb64(sign_public_key)).verify(
+            binding.encode(), _unb64(signature)
+        )
+    except Exception as exc:
+        raise ValueError("channel post signature is invalid") from exc
+
+
+def encrypt_channel_content(
+    content: dict[str, Any],
+    devices: list[DeviceKey],
+    *,
+    channel_key: ChannelKey,
+    channel_key_version: int,
+    author_id: str,
+    identity_key: EncryptionKeyPair,
+    author_devices: list[DeviceKey],
+    binding: dict[str, str],
+) -> tuple[str, str]:
+    """Encrypt and sign an anonymous v4 channel post."""
+    if not devices:
+        raise ValueError("no channel subscriber device keys")
+    if not author_devices:
+        raise ValueError("no channel admin device keys")
+    message_key = os.urandom(crypto_aead_xchacha20poly1305_ietf_KEYBYTES)
+    nonce = os.urandom(crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
+    aad = channel_aad(
+        binding["chatId"], binding["messageId"], binding.get("threadId")
+    )
+    plaintext = json.dumps(content, separators=(",", ":")).encode()
+    ciphertext = crypto_aead_xchacha20poly1305_ietf_encrypt(
+        plaintext, aad.encode(), nonce, message_key
+    )
+    nonce_b64 = _b64(nonce)
+    ciphertext_b64 = _b64(ciphertext)
+    envelopes = [
+        {
+            "keyId": device.id,
+            "keyVersion": max(1, device.key_version),
+            "box": _b64(crypto_box_seal(message_key, _unb64(device.public_key))),
+        }
+        for device in devices
+    ]
+    post_binding = channel_post_binding(
+        aad,
+        channel_key_version,
+        channel_key.sign_public_key,
+        channel_key.box_public_key,
+        nonce_b64,
+        ciphertext_b64,
+    )
+    author_sig = SigningKey(_unb64(identity_key.private_key)[:32]).sign(
+        f"{post_binding}|{author_id}".encode()
+    ).signature
+    author_record = json.dumps(
+        {
+            "authorId": author_id,
+            "identityKey": identity_key.public_key,
+            "identitySig": _b64(author_sig),
+        },
+        separators=(",", ":"),
+    ).encode()
+    author_envelopes = [
+        {
+            "keyId": device.id,
+            "keyVersion": max(1, device.key_version),
+            "box": _b64(
+                crypto_box_seal(author_record, _unb64(device.public_key))
+            ),
+        }
+        for device in author_devices
+    ]
+    payload = {
+        "v": 4,
+        "nonce": nonce_b64,
+        "channelKeyVersion": channel_key_version,
+        "channelSignKey": channel_key.sign_public_key,
+        "channelBoxKey": channel_key.box_public_key,
+        "signature": sign_channel_post(channel_key, post_binding),
+        "envelopes": envelopes,
+        "authorEnvelopes": author_envelopes,
+    }
+    return ciphertext_b64, json.dumps(payload, separators=(",", ":"))
+
+
+def decrypt_channel_content(
+    text: str,
+    encrypted_payload: str,
+    key_id: str,
+    key: EncryptionKeyPair,
+    binding: dict[str, str],
+) -> dict[str, Any]:
+    """Open a v4 channel post; the channel signature is verified first."""
+    payload = json.loads(encrypted_payload)
+    if payload.get("v") != 4:
+        raise ValueError("unsupported encrypted payload version")
+    aad = channel_aad(
+        binding["chatId"], binding["messageId"], binding.get("threadId")
+    )
+    post_binding = channel_post_binding(
+        aad,
+        int(payload["channelKeyVersion"]),
+        str(payload["channelSignKey"]),
+        str(payload["channelBoxKey"]),
+        str(payload["nonce"]),
+        text,
+    )
+    verify_channel_post(
+        str(payload["channelSignKey"]), post_binding, str(payload["signature"])
+    )
+    for envelope in payload.get("envelopes", []):
+        if str(envelope.get("keyId", "")) != key_id:
+            continue
+        try:
+            message_key = crypto_box_seal_open(
+                _unb64(str(envelope["box"])),
+                _unb64(key.public_key),
+                _unb64(key.private_key),
+            )
+            plaintext = crypto_aead_xchacha20poly1305_ietf_decrypt(
+                _unb64(text),
+                aad.encode(),
+                _unb64(str(payload["nonce"])),
+                message_key,
+            )
+            return json.loads(plaintext.decode())
+        except Exception:  # noqa: BLE001, S112 - try next envelope
+            continue
+    raise ValueError("no channel envelope for this key")
 
 
 def encrypt_content(

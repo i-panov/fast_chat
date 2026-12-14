@@ -7,6 +7,7 @@ chats.
 
 from .client import BotAPIError, BotClient
 from .crypto import (
+    ChannelKey,
     DeviceKey,
     EncryptionKeyPair,
     FileKey,
@@ -35,6 +36,7 @@ __all__ = [
     "BotMessage",
     "BotUpdate",
     "BotUser",
+    "ChannelKey",
     "DeviceKey",
     "EncryptionKeyPair",
     "FileKey",

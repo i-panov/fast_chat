@@ -13,21 +13,29 @@ import uuid
 from typing import Any, Callable
 
 from .crypto import (
+    ChannelKey,
     DeviceKey,
     EncryptionKeyPair,
     FileKey,
+    channel_key_binding,
+    channel_key_binding_signature,
     decrypt_callback_data,
     decrypt_content,
+    encrypt_channel_content,
     encrypt_content,
     encrypt_file_bytes,
     encrypt_reply_markup,
+    generate_channel_key,
     generate_file_key,
     generate_key_pair,
     generate_signing_key_pair,
+    open_channel_key,
+    seal_channel_key,
 )
 from .types import (
     BotCallbackQuery,
     BotChat,
+    BotChatMember,
     BotFile,
     BotLocation,
     BotMessage,
@@ -275,9 +283,134 @@ class BotClient:
                     type=str(item.get("type", "private")),
                     username=str(item.get("username", "")),
                     display_name=str(item.get("name", item.get("username", ""))),
+                    owner_id=str(item.get("ownerId", "")),
+                    encryption_mode=str(item.get("encryptionMode", "")),
+                    members=[
+                        BotChatMember.from_api(member)
+                        for member in (item.get("members") or [])
+                        if isinstance(member, dict)
+                    ],
                 )
             )
         return out
+
+    def get_channel_keys(self, chat_id: str) -> list[dict[str, Any]]:
+        raw = self._request(
+            "POST",
+            "/api/bot-api/getChannelKeys",
+            {"chatId": chat_id},
+        )
+        if not isinstance(raw, list):
+            return []
+        return [item for item in raw if isinstance(item, dict)]
+
+    def _channel_context(self, chat_id: str) -> tuple[list[str], list[DeviceKey], dict[str, DeviceKey]]:
+        if self.encryption_key is None:
+            raise BotAPIError("bot is in e2ee mode; an encryption key is required")
+        channels = self.get_my_channels()
+        channel = next((item for item in channels if item.id == chat_id), None)
+        if channel is None:
+            raise BotAPIError("channel not found")
+        admin_ids = channel.admin_ids()
+        grouped = self.get_channel_device_keys(chat_id)
+        all_devices: list[DeviceKey] = []
+        admin_devices: dict[str, DeviceKey] = {}
+        for user_id, keys in grouped:
+            for key in keys:
+                if not key.id or not key.public_key:
+                    continue
+                all_devices.append(key)
+                if user_id in admin_ids and user_id not in admin_devices:
+                    admin_devices[user_id] = key
+        if self._bot_id is not None and self._bot_id in admin_ids:
+            admin_devices.setdefault(
+                self._bot_id,
+                DeviceKey(
+                    id=self._bot_id,
+                    public_key=self.encryption_key.public_key,
+                    key_version=1,
+                ),
+            )
+        missing = [admin_id for admin_id in admin_ids if admin_id not in admin_devices]
+        if missing:
+            raise BotAPIError(f"missing channel admin device keys: {', '.join(missing)}")
+        return admin_ids, all_devices, admin_devices
+
+    def _publish_channel_key(
+        self,
+        chat_id: str,
+        version: int,
+        admin_devices: dict[str, DeviceKey],
+    ) -> tuple[ChannelKey, int]:
+        if self.encryption_key is None or self.identity_key is None:
+            raise BotAPIError("bot is in e2ee mode; encryption and identity keys are required")
+        if self._bot_id is None:
+            self.get_me()
+        if self._bot_id is None:
+            raise BotAPIError("bot identity is not loaded; call get_me() first")
+        key = generate_channel_key()
+        envelopes = seal_channel_key(key, list(admin_devices.values()))
+        binding = channel_key_binding(
+            chat_id, version, key.sign_public_key, key.box_public_key
+        )
+        identity_sig = channel_key_binding_signature(
+            self.identity_key, binding, self.encryption_key.public_key
+        )
+        self._request(
+            "PUT",
+            "/api/bot-api/channel-key",
+            {
+                "chatId": chat_id,
+                "version": version,
+                "signPublicKey": key.sign_public_key,
+                "boxPublicKey": key.box_public_key,
+                "envelopes": envelopes,
+                "publisherKey": self.encryption_key.public_key,
+                "publisherIdentityKey": self.identity_key.public_key,
+                "publisherIdentitySig": identity_sig,
+            },
+        )
+        return key, version
+
+    def _ensure_channel_key(
+        self,
+        chat_id: str,
+        admin_ids: list[str],
+        admin_devices: dict[str, DeviceKey],
+    ) -> tuple[ChannelKey, int]:
+        if self.encryption_key is None or self.identity_key is None:
+            raise BotAPIError("bot is in e2ee mode; encryption and identity keys are required")
+        if self._bot_id is None:
+            self.get_me()
+        if self._bot_id is None:
+            raise BotAPIError("bot identity is not loaded; call get_me() first")
+        for _ in range(3):
+            keys = self.get_channel_keys(chat_id)
+            latest = max(keys, key=lambda item: int(item.get("version", 0)), default=None)
+            if latest is not None:
+                recipients = sorted(
+                    {
+                        str(envelope.get("keyId", ""))
+                        for envelope in (latest.get("envelopes") or [])
+                        if isinstance(envelope, dict)
+                    }
+                )
+                if recipients == admin_ids:
+                    try:
+                        return (
+                            open_channel_key(latest, self._bot_id, self.encryption_key),
+                            int(latest.get("version", 0)),
+                        )
+                    except ValueError:
+                        pass
+            next_version = int(latest.get("version", 0)) + 1 if latest else 1
+            try:
+                return self._publish_channel_key(chat_id, next_version, admin_devices)
+            except BotAPIError as exc:
+                if exc.status == 409:
+                    continue
+                raise
+        raise BotAPIError("could not publish a channel key version")
 
     def get_channel_device_keys(self, chat_id: str) -> list[tuple[str, list[DeviceKey]]]:
         raw = self._request(
@@ -331,22 +464,26 @@ class BotClient:
         if self._bot_id is None:
             raise BotAPIError("bot identity is not loaded; call get_me() first")
 
-        subscriber_keys: list[DeviceKey] = []
-        for _, (_, keys) in self.get_channel_device_keys(chat_id):
-            subscriber_keys.extend(keys)
-        if not subscriber_keys:
+        admin_ids, all_devices, admin_devices = self._channel_context(chat_id)
+        if not all_devices:
             raise BotAPIError("channel has no subscriber keys")
+        channel_key, channel_key_version = self._ensure_channel_key(
+            chat_id, admin_ids, admin_devices
+        )
 
         message_id = uuid.uuid4().hex
         content: dict[str, Any] = {"text": text}
         markup = encrypt_reply_markup(reply_markup, self.encryption_key.public_key)
         if markup is not None:
             content["replyMarkup"] = markup
-        ciphertext, payload = encrypt_content(
+        ciphertext, payload = encrypt_channel_content(
             content,
-            subscriber_keys,
-            sender_key=self.encryption_key,
+            all_devices,
+            channel_key=channel_key,
+            channel_key_version=channel_key_version,
+            author_id=self._bot_id,
             identity_key=self.identity_key,
+            author_devices=list(admin_devices.values()),
             binding={
                 "chatId": chat_id,
                 "messageId": message_id,

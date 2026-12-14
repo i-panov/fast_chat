@@ -157,8 +157,10 @@ func isEncryptedPayloadError(err error) bool {
 		errors.Is(err, service.ErrUnsupportedPayloadVersion) ||
 		errors.Is(err, service.ErrInvalidNonce) ||
 		errors.Is(err, service.ErrMissingEnvelopes) ||
+		errors.Is(err, service.ErrMissingAuthorEnvelopes) ||
 		errors.Is(err, service.ErrEmptyKeyID) ||
-		errors.Is(err, service.ErrInvalidBox)
+		errors.Is(err, service.ErrInvalidBox) ||
+		errors.Is(err, service.ErrChannelPayloadRequired)
 }
 
 // sentinelErrPair links a service sentinel to its Huma status error.
@@ -322,6 +324,26 @@ var sentinelErrors = []sentinelErrPair{
 	{
 		sentinel: service.ErrChannelFull,
 		target:   &statusError{ErrorMessage: "channel has reached its subscriber limit", code: http.StatusConflict},
+	},
+	{
+		sentinel: service.ErrChannelKeyUnsupported,
+		target:   &statusError{ErrorMessage: service.ErrChannelKeyUnsupported.Error(), code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrInvalidChannelKey,
+		target:   &statusError{ErrorMessage: service.ErrInvalidChannelKey.Error(), code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrChannelKeyStale,
+		target: &statusError{
+			ErrorMessage: service.ErrChannelKeyStale.Error(),
+			ErrorCode:    "channel-key-stale",
+			code:         http.StatusConflict,
+		},
+	},
+	{
+		sentinel: service.ErrChannelKeyNotFound,
+		target:   &statusError{ErrorMessage: service.ErrChannelKeyNotFound.Error(), code: http.StatusConflict},
 	},
 	{
 		sentinel: service.ErrTooManyMembers,

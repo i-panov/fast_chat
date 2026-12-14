@@ -19,6 +19,17 @@ func (s *Service) GetThreadMessages(ctx context.Context, threadID, userID string
 		return nil, "", err
 	}
 
+	if thread, err := s.store.GetThreadE(ctx, threadID); err == nil {
+		if chat, ok := s.store.GetChat(ctx, thread.ChatID); ok {
+			for i := range messages {
+				masked := maskChannelMessageForViewer(chat, userID, &messages[i])
+				if masked != &messages[i] {
+					messages[i] = *masked
+				}
+			}
+		}
+	}
+
 	if len(messages) > 0 {
 		filesByMsg, err := s.store.GetMessageFilesBatch(ctx, messageIDsOf(messages))
 		if err == nil {
@@ -59,16 +70,27 @@ func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, me
 	}
 
 	for _, memberID := range chat.Members {
-		s.sendEvent(memberID, sse.Event{Event: eventThreadCreated, Data: thread})
+		masked := maskChannelThreadForViewer(chat, memberID, thread)
+		s.sendEvent(memberID, sse.Event{Event: eventThreadCreated, Data: masked})
 	}
 	s.RelayThreadCreated(ctx, chat, thread, "")
 
 	return thread, nil
 }
 
-// GetThreads returns all threads for a chat.
-func (s *Service) GetThreads(ctx context.Context, chatID string) []model.Thread {
-	return s.store.GetThreadsForChat(ctx, chatID)
+// GetThreads returns all threads for a chat, with the parent author masked
+// for subscribers of an encrypted channel.
+func (s *Service) GetThreads(ctx context.Context, chatID, viewerID string) []model.Thread {
+	threads := s.store.GetThreadsForChat(ctx, chatID)
+	chat, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return threads
+	}
+	for i := range threads {
+		threads[i] = *maskChannelThreadForViewer(chat, viewerID, &threads[i])
+	}
+
+	return threads
 }
 
 // FederatedThread describes a thread creation relayed by a peer.

@@ -1,13 +1,21 @@
 import {
+	channelKeyBinding,
+	channelKeyBindingSignature,
 	decryptBotMessage,
 	decryptCallbackData,
 	encryptBotReply,
 	encryptCallbackData,
+	encryptChannelContent,
 	encryptFileBytes,
+	generateChannelKey,
 	generateEncryptionKeyPair,
 	generateFileKey,
 	generateSigningKeyPair,
 	hashBytes,
+	openChannelKey,
+	sealChannelKey,
+	type ChannelKey,
+	type ChannelKeyRecord,
 	type EncryptionKeyPair,
 } from "./crypto.js";
 
@@ -29,11 +37,22 @@ export interface InlineKeyboardMarkup {
 	inlineKeyboard: InlineKeyboardButton[][];
 }
 
+export interface BotChatMember {
+	id: string;
+	role?: string;
+	username?: string;
+	displayName?: string;
+	isBot?: boolean;
+}
+
 export interface BotChat {
 	id: string;
 	type: "private" | "channel";
 	username: string;
 	displayName: string;
+	ownerId?: string;
+	encryptionMode?: string;
+	members?: BotChatMember[];
 }
 
 export interface BotFile {
@@ -605,11 +624,231 @@ export class BotClient {
 	}
 
 	async getMyChannels(): Promise<BotChat[]> {
-		const res = await this.request<{ result: BotChat[] }>(
+		const res = await this.request<BotChat[] | { result: BotChat[] }>(
 			"GET",
 			"/api/bot-api/getMyChannels",
 		);
+		if (Array.isArray(res)) return res;
 		return res.result ?? [];
+	}
+
+	async getChannelKeys(chatId: string): Promise<ChannelKeyRecord[]> {
+		const raw = await this.request<ChannelKeyRecord[]>(
+			"POST",
+			"/api/bot-api/getChannelKeys",
+			{ chatId },
+		);
+		return Array.isArray(raw) ? raw : [];
+	}
+
+	private async getChannelDeviceKeys(
+		chatId: string,
+	): Promise<Array<{ userId: string; keys: UserDeviceKey[] }>> {
+		type RawChannelKeys = {
+			userId: string;
+			keys: Array<{ id: string; publicKey: string; keyVersion?: number }>;
+		};
+		const raw = await this.request<RawChannelKeys[]>(
+			"POST",
+			"/api/bot-api/getChannelDeviceKeys",
+			{ chatId },
+		);
+		if (!Array.isArray(raw)) return [];
+		return raw.map((item) => ({
+			userId: item.userId,
+			keys: (item.keys ?? [])
+				.filter((key) => key.id !== "" && key.publicKey !== "")
+				.map((key) => ({
+					id: key.id,
+					publicKey: key.publicKey,
+					keyVersion: key.keyVersion ?? 1,
+				})),
+		}));
+	}
+
+	private async ensureChannelKey(
+		chatId: string,
+		chat: BotChat,
+		adminDevices: Map<string, UserDeviceKey>,
+	): Promise<{ key: ChannelKey; version: number }> {
+		if (this.encryptionKey === undefined || this.identityKey === undefined) {
+			throw new BotApiError(
+				"bot is in e2ee mode; encryption and identity keys are required",
+				0,
+				0,
+			);
+		}
+		if (this.botID === undefined) await this.getMe();
+		if (this.botID === undefined) {
+			throw new BotApiError("bot identity is not loaded; call getMe() first", 0, 0);
+		}
+		const adminIds = new Set<string>();
+		if (chat.ownerId !== undefined && chat.ownerId !== "") {
+			adminIds.add(chat.ownerId);
+		}
+		for (const member of chat.members ?? []) {
+			if (member.role === "owner" || member.role === "admin") {
+				adminIds.add(member.id);
+			}
+		}
+		const sortedAdmins = [...adminIds].sort();
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			const keys = await this.getChannelKeys(chatId);
+			const latest = [...keys].sort((a, b) => a.version - b.version).at(-1);
+			if (latest !== undefined) {
+				const recipients = [
+					...new Set((latest.envelopes ?? []).map((item) => item.keyId)),
+				].sort();
+				if (
+					recipients.length === sortedAdmins.length &&
+					recipients.every((id, index) => id === sortedAdmins[index])
+				) {
+					try {
+						return {
+							key: await openChannelKey(latest, this.botID, this.encryptionKey),
+							version: latest.version,
+						};
+					} catch {
+						// Rotate below.
+					}
+				}
+			}
+			const nextVersion = (latest?.version ?? 0) + 1;
+			const key = await generateChannelKey();
+			const envelopes = await sealChannelKey(key, [...adminDevices.values()]);
+			const binding = channelKeyBinding(
+				chatId,
+				nextVersion,
+				key.signPublicKey,
+				key.boxPublicKey,
+			);
+			const identitySig = await channelKeyBindingSignature(
+				this.identityKey,
+				binding,
+				this.encryptionKey.publicKey,
+			);
+			try {
+				await this.request("PUT", "/api/bot-api/channel-key", {
+					chatId,
+					version: nextVersion,
+					signPublicKey: key.signPublicKey,
+					boxPublicKey: key.boxPublicKey,
+					envelopes,
+					publisherKey: this.encryptionKey.publicKey,
+					publisherIdentityKey: this.identityKey.publicKey,
+					publisherIdentitySig: identitySig,
+				});
+				return { key, version: nextVersion };
+			} catch (err) {
+				if (err instanceof BotApiError && err.status === 409) continue;
+				throw err;
+			}
+		}
+		throw new BotApiError("could not publish a channel key version", 0, 0);
+	}
+
+	async sendChannelMessage(
+		chatId: string,
+		text: string,
+		options?: { replyMarkup?: InlineKeyboardMarkup },
+	): Promise<BotMessage> {
+		const mode = await this.requireMode();
+		if (mode === "server") {
+			return this.sendMessage(chatId, text, options);
+		}
+		if (this.encryptionKey === undefined || this.identityKey === undefined) {
+			throw new BotApiError(
+				"bot is in e2ee mode; encryption and identity keys are required",
+				0,
+				0,
+			);
+		}
+		if (this.botID === undefined) await this.getMe();
+		if (this.botID === undefined) {
+			throw new BotApiError("bot identity is not loaded; call getMe() first", 0, 0);
+		}
+		const channels = await this.getMyChannels();
+		const chat = channels.find((item) => item.id === chatId);
+		if (chat === undefined) throw new BotApiError("channel not found", 0, 0);
+		const adminIds = new Set<string>();
+		if (chat.ownerId !== undefined && chat.ownerId !== "") adminIds.add(chat.ownerId);
+		for (const member of chat.members ?? []) {
+			if (member.role === "owner" || member.role === "admin") adminIds.add(member.id);
+		}
+		const groups = await this.getChannelDeviceKeys(chatId);
+		const allDevices: UserDeviceKey[] = [];
+		const adminDevices = new Map<string, UserDeviceKey>();
+		for (const group of groups) {
+			for (const key of group.keys) {
+				allDevices.push(key);
+				if (adminIds.has(group.userId) && !adminDevices.has(group.userId)) {
+					adminDevices.set(group.userId, key);
+				}
+			}
+		}
+		if (adminIds.has(this.botID)) {
+			adminDevices.set(this.botID, {
+				id: this.botID,
+				publicKey: this.encryptionKey.publicKey,
+				keyVersion: 1,
+			});
+		}
+		for (const adminId of adminIds) {
+			if (!adminDevices.has(adminId)) {
+				throw new BotApiError(`missing channel admin device keys: ${adminId}`, 0, 0);
+			}
+		}
+		if (allDevices.length === 0) {
+			throw new BotApiError("channel has no subscriber keys", 0, 0);
+		}
+		const { key: channelKey, version } = await this.ensureChannelKey(
+			chatId,
+			chat,
+			adminDevices,
+		);
+		const messageId = randomMessageID();
+		const content: {
+			text: string;
+			replyMarkup?: { inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> };
+		} = { text };
+		if (options?.replyMarkup !== undefined) {
+			const markup = await this.encryptedMarkup(options.replyMarkup);
+			if (markup !== undefined) {
+				content.replyMarkup = {
+					inline_keyboard: markup.map((row) =>
+						row.map((button) => ({
+							text: button.text,
+							callback_data: button.callbackData,
+							url: button.url,
+						})),
+					),
+				};
+			}
+		}
+		const encrypted = await encryptChannelContent(
+			content,
+			allDevices,
+			{
+				channelKey,
+				channelKeyVersion: version,
+				authorId: this.botID,
+				identityKey: this.identityKey,
+				authorDevices: [...adminDevices.values()],
+				binding: { chatId, messageId, fromId: this.botID },
+			},
+		);
+		const raw = await this.request<RawMessage>(
+			"POST",
+			"/api/bot-api/sendMessage",
+			{
+				id: messageId,
+				chat_id: chatId,
+				text: encrypted.text,
+				encrypted: true,
+				encrypted_payload: encrypted.payload,
+			},
+		);
+		return { ...(await this.toMessage(raw, false)), text };
 	}
 
 	async sendChatAction(chatId: string, action = "typing"): Promise<void> {
@@ -989,16 +1228,30 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export {
+	channelKeyBinding,
+	channelKeyBindingSignature,
 	decryptBotMessage,
 	decryptCallbackData,
+	decryptChannelContent,
 	decryptFileBytes,
 	encryptBotReply,
 	encryptCallbackData,
+	encryptChannelContent,
 	encryptFileBytes,
+	generateChannelKey,
 	generateEncryptionKeyPair,
 	generateFileKey,
 	generateSigningKeyPair,
 	hashBytes,
+	openChannelKey,
+	sealChannelKey,
+	verifyChannelKeyRecord,
 } from "./crypto.js";
-export type { FileKey, FileMeta } from "./crypto.js";
+export type {
+	ChannelKey,
+	ChannelKeyRecord,
+	ChannelPostEnvelope,
+	FileKey,
+	FileMeta,
+} from "./crypto.js";
 export type { EncryptionKeyPair } from "./crypto.js";

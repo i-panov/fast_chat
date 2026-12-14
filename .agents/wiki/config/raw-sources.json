@@ -120,5 +120,14 @@
   "frontend-callSurfaces-2026-12-06.tsx": "frontend/src/components/call/CallSurfaces.tsx",
   "backend-service-channels-2026-12-14.go": "backend/service/channels.go",
   "backend-service-channel-invites-2026-12-14.go": "backend/service/channel_invites.go",
-  "frontend-channel-settings-2026-12-14.tsx": "frontend/src/components/chat/ChannelSettingsModal.tsx"
+  "frontend-channel-settings-2026-12-14.tsx": "frontend/src/components/chat/ChannelSettingsModal.tsx",
+  "backend-service-channel-keys-2026-12-14.go": "backend/service/channel_keys.go",
+  "backend-service-channel-anonymity-2026-12-14.go": "backend/service/channel_anonymity.go",
+  "backend-store-channel-keys-2026-12-14.go": "backend/store/channel_keys.go",
+  "backend-model-channel-keys-2026-12-14.go": "backend/model/channel_keys.go",
+  "frontend-e2ee-channelKeys-2026-12-14.ts": "frontend/src/e2ee/channelKeys.ts",
+  "frontend-e2ee-chat-encrypt-2026-12-14.ts": "frontend/src/e2ee/chat-encrypt.ts",
+  "frontend-e2ee-crypto-2026-12-14.ts": "frontend/src/e2ee/crypto.ts",
+  "sdk-python-crypto-2026-12-14.py": "sdk/python/fastchat_bot/crypto.py",
+  "backend-service-messages-2026-12-14.go": "backend/service/messages.go"
 }

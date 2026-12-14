@@ -23,6 +23,7 @@ func RegisterChats(api huma.API, svc *service.Service, fed *federation.Client, c
 	registerChatPinList(api, svc)
 	registerChatInvites(api, svc)
 	registerChannelHandles(api, svc)
+	registerChannelKeys(api, svc)
 }
 
 // registerChatLifecycle registers a subset of the operations.

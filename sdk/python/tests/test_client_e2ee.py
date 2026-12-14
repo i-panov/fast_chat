@@ -4,7 +4,11 @@ import unittest
 from unittest.mock import patch
 
 from fastchat_bot import BotAPIError, BotClient, DeviceKey, generate_key_pair
-from fastchat_bot.crypto import encrypt_content, generate_signing_key_pair
+from fastchat_bot.crypto import (
+    decrypt_channel_content,
+    encrypt_content,
+    generate_signing_key_pair,
+)
 
 
 class EncryptedClientTests(unittest.TestCase):
@@ -193,6 +197,81 @@ class EncryptedClientTests(unittest.TestCase):
         self.assertTrue(sent[0]["encrypted"])
         self.assertNotEqual(sent[0]["text"], "done")
         self.assertIn("encrypted_payload", sent[0])
+
+    def test_send_channel_message_publishes_key_and_posts_v4(self) -> None:
+        bot_key = generate_key_pair()
+        owner_key = generate_key_pair()
+        sub_key = generate_key_pair()
+        client = BotClient("token", encryption_key=bot_key)
+        client.identity_key = generate_signing_key_pair()
+        client._mode = "e2ee"
+        client._bot_id = "bot:test"
+        published: list[dict] = []
+        sent: list[dict] = []
+
+        def fake_request(method, path, body=None, **kwargs):
+            if path == "/api/bot-api/getMyChannels":
+                return [
+                    {
+                        "id": "chan-1",
+                        "type": "channel",
+                        "ownerId": "owner:test",
+                        "encryptionMode": "e2ee",
+                        "members": [
+                            {"id": "owner:test", "role": "owner"},
+                            {"id": "bot:test", "role": "admin"},
+                            {"id": "sub:test", "role": "subscriber"},
+                        ],
+                    }
+                ]
+            if path == "/api/bot-api/getChannelKeys":
+                return []
+            if path == "/api/bot-api/getChannelDeviceKeys":
+                return [
+                    {"userId": "owner:test", "keys": [{"id": "owner:test", "publicKey": owner_key.public_key, "keyVersion": 1}]},
+                    {"userId": "bot:test", "keys": [{"id": "bot:test", "publicKey": bot_key.public_key, "keyVersion": 1}]},
+                    {"userId": "sub:test", "keys": [{"id": "sub:test", "publicKey": sub_key.public_key, "keyVersion": 1}]},
+                ]
+            if path == "/api/bot-api/channel-key":
+                published.append(body or {})
+                return {}
+            if path == "/api/bot-api/sendMessage":
+                sent.append(body or {})
+                return {
+                    "message_id": (body or {}).get("id", "m1"),
+                    "chat_id": "chan-1",
+                    "from": {
+                        "id": "bot:test",
+                        "username": "bot",
+                        "display_name": "Bot",
+                        "is_bot": True,
+                    },
+                    "text": (body or {}).get("text", ""),
+                    "date": "2026-01-01T00:00:00Z",
+                }
+            raise AssertionError(path)
+
+        with patch.object(client, "_request", side_effect=fake_request):
+            reply = client.send_channel_message("chan-1", "hello channel")
+
+        self.assertEqual(reply.text, "hello channel")
+        self.assertEqual(published[0]["version"], 1)
+        self.assertEqual(
+            sorted(item["keyId"] for item in published[0]["envelopes"]),
+            ["bot:test", "owner:test"],
+        )
+        self.assertTrue(sent[0]["encrypted"])
+        payload = sent[0]["encrypted_payload"]
+        self.assertIn('"v":4', payload)
+        self.assertNotIn("senderKey", payload)
+        opened = decrypt_channel_content(
+            sent[0]["text"],
+            payload,
+            "sub:test",
+            sub_key,
+            {"chatId": "chan-1", "messageId": sent[0]["id"], "fromId": "bot:test"},
+        )
+        self.assertEqual(opened["text"], "hello channel")
 
     def test_edit_rejects_attachments(self) -> None:
         client = BotClient("token", encryption_key=generate_key_pair())

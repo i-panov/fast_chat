@@ -50,6 +50,7 @@ var (
 	ErrUnsupportedPayloadVersion = errors.New("unsupported encrypted payload version")
 	ErrInvalidNonce              = errors.New("invalid nonce")
 	ErrMissingEnvelopes          = errors.New("missing envelopes")
+	ErrMissingAuthorEnvelopes    = errors.New("missing author envelopes")
 	ErrEmptyKeyID                = errors.New("empty keyId in envelope")
 	ErrInvalidBox                = errors.New("invalid box in envelope")
 )
@@ -240,33 +241,61 @@ func ValidateEncryptedPayload(encrypted bool, payload string) error {
 	}
 
 	var data struct {
-		V           int    `json:"v"`
-		Nonce       string `json:"nonce"`
-		SenderKey   string `json:"senderKey"`
-		IdentityKey string `json:"identityKey"`
-		IdentitySig string `json:"identitySig"`
-		Envelopes   []struct {
-			KeyID      string `json:"keyId"`
-			KeyVersion int    `json:"keyVersion"`
-			Box        string `json:"box"`
-			Nonce      string `json:"nonce"`
-		} `json:"envelopes"`
+		V           int                 `json:"v"`
+		Nonce       string              `json:"nonce"`
+		SenderKey   string              `json:"senderKey"`
+		IdentityKey string              `json:"identityKey"`
+		IdentitySig string              `json:"identitySig"`
+		Envelopes   []encryptedEnvelope `json:"envelopes"`
+
+		// v4 channel post fields.
+		ChannelKeyVersion int                  `json:"channelKeyVersion"`
+		ChannelSignKey    string               `json:"channelSignKey"`
+		ChannelBoxKey     string               `json:"channelBoxKey"`
+		Signature         string               `json:"signature"`
+		AuthorEnvelopes   []ChannelKeyEnvelope `json:"authorEnvelopes"`
 	}
 
 	if err := json.Unmarshal([]byte(payload), &data); err != nil {
 		return ErrInvalidEncryptedPayload
 	}
 
-	if data.V != 3 {
+	switch data.V {
+	case 3:
+		return validateV3EncryptedPayload(data.Nonce, data.SenderKey, data.IdentityKey, data.IdentitySig, data.Envelopes)
+	case 4:
+		return validateV4EncryptedPayload(
+			data.Nonce,
+			data.ChannelKeyVersion,
+			data.ChannelSignKey,
+			data.ChannelBoxKey,
+			data.Signature,
+			data.Envelopes,
+			data.AuthorEnvelopes,
+		)
+	default:
 		return ErrUnsupportedPayloadVersion
 	}
+}
 
-	senderKey, err := decodeEncryptedBase64(data.SenderKey)
+type encryptedEnvelope struct {
+	KeyID      string `json:"keyId"`
+	KeyVersion int    `json:"keyVersion"`
+	Box        string `json:"box"`
+	Nonce      string `json:"nonce"`
+}
+
+func validateV3EncryptedPayload(
+	nonce, senderKeyField, identityKeyField, identitySigField string,
+	envelopes []encryptedEnvelope,
+) error {
+
+	senderKey, err := decodeEncryptedBase64(senderKeyField)
 	if err != nil || len(senderKey) != x25519KeyLen {
 		return ErrInvalidEncryptedPayload
 	}
-	identityKey, keyErr := decodeEncryptedBase64(data.IdentityKey)
-	identitySig, sigErr := decodeEncryptedBase64(data.IdentitySig)
+	identityKey, keyErr := decodeEncryptedBase64(identityKeyField)
+	identitySig, sigErr := decodeEncryptedBase64(identitySigField)
 	if keyErr != nil || sigErr != nil ||
 		len(identityKey) != ed25519KeyLen || len(identitySig) != ed25519SigLen {
 
@@ -275,16 +304,16 @@ func ValidateEncryptedPayload(encrypted bool, payload string) error {
 
 	// XChaCha20 nonce is exactly 24 bytes (libsodium
 	// crypto_aead_xchacha20poly1305_ietf_NPUBBYTES).
-	nonceRaw, err := decodeEncryptedBase64(data.Nonce)
+	nonceRaw, err := decodeEncryptedBase64(nonce)
 	if err != nil || len(nonceRaw) != xchachaNonceLen {
 		return ErrInvalidNonce
 	}
 
-	if len(data.Envelopes) == 0 {
+	if len(envelopes) == 0 {
 		return ErrMissingEnvelopes
 	}
 
-	for _, envelope := range data.Envelopes {
+	for _, envelope := range envelopes {
 		if envelope.KeyID == "" {
 			return ErrEmptyKeyID
 		}
@@ -298,6 +327,67 @@ func ValidateEncryptedPayload(encrypted bool, payload string) error {
 		nonceRaw, nonceErr := decodeEncryptedBase64(envelope.Nonce)
 		if nonceErr != nil || len(nonceRaw) != xchachaNonceLen {
 			return ErrInvalidNonce
+		}
+	}
+
+	return nil
+}
+
+func validateV4EncryptedPayload(
+	nonce string,
+	channelKeyVersion int,
+	channelSignKey, channelBoxKey, signature string,
+	envelopes []encryptedEnvelope,
+	authorEnvelopes []ChannelKeyEnvelope,
+) error {
+
+	if channelKeyVersion < 1 {
+		return ErrInvalidEncryptedPayload
+	}
+	signKey, err := decodeEncryptedBase64(channelSignKey)
+	if err != nil || len(signKey) != ed25519KeyLen {
+		return ErrInvalidEncryptedPayload
+	}
+	boxKey, err := decodeEncryptedBase64(channelBoxKey)
+	if err != nil || len(boxKey) != x25519KeyLen {
+		return ErrInvalidEncryptedPayload
+	}
+	sig, err := decodeEncryptedBase64(signature)
+	if err != nil || len(sig) != ed25519SigLen {
+		return ErrInvalidEncryptedPayload
+	}
+	nonceRaw, err := decodeEncryptedBase64(nonce)
+	if err != nil || len(nonceRaw) != xchachaNonceLen {
+		return ErrInvalidNonce
+	}
+	if len(envelopes) == 0 {
+		return ErrMissingEnvelopes
+	}
+	for _, envelope := range envelopes {
+		if envelope.KeyID == "" {
+			return ErrEmptyKeyID
+		}
+		if envelope.KeyVersion < 1 {
+			return ErrInvalidEncryptedPayload
+		}
+		boxRaw, err := decodeEncryptedBase64(envelope.Box)
+		if err != nil || len(boxRaw) < channelKeyEnvelopeMin {
+			return ErrInvalidBox
+		}
+	}
+	if len(authorEnvelopes) == 0 {
+		return ErrMissingAuthorEnvelopes
+	}
+	for _, envelope := range authorEnvelopes {
+		if envelope.KeyID == "" {
+			return ErrEmptyKeyID
+		}
+		if envelope.KeyVersion < 1 {
+			return ErrInvalidEncryptedPayload
+		}
+		boxRaw, err := decodeEncryptedBase64(envelope.Box)
+		if err != nil || len(boxRaw) < channelKeyEnvelopeMin {
+			return ErrInvalidBox
 		}
 	}
 
@@ -399,6 +489,12 @@ func (s *Service) EnrichMessagesWithStatuses(
 	}
 
 	s.attachGroupCallViews(ctx, messages)
+	for i := range messages {
+		masked := maskChannelMessageForViewer(chat, userID, &messages[i])
+		if masked != &messages[i] {
+			messages[i] = *masked
+		}
+	}
 
 	messageIDs := messageIDsOf(messages)
 	filesByMsg, err := s.store.GetMessageFilesBatch(ctx, messageIDs)
@@ -558,6 +654,9 @@ func (s *Service) SendMessageWithResult(
 	if !CanPost(chat, fromID) {
 		return nil, false, ErrChannelReadOnly
 	}
+	if err := s.validateChannelMessagePayload(ctx, chat, input.Encrypted, input.EncryptedPayload); err != nil {
+		return nil, false, err
+	}
 	botMode, err := s.botChatEncryptionMode(ctx, chat)
 	if err != nil {
 		return nil, false, err
@@ -662,7 +761,15 @@ func (s *Service) notifyMessageSent(ctx context.Context, chat *model.Chat, msg *
 	}
 
 	for _, memberID := range chat.Members {
-		s.sendEvent(memberID, sse.Event{Event: eventName, Data: eventData})
+		data := eventData
+		if masked := maskChannelMessageForViewer(chat, memberID, msg); masked != msg {
+			if threadID != "" {
+				data = map[string]any{keyThreadID: threadID, keyMessage: masked}
+			} else {
+				data = masked
+			}
+		}
+		s.sendEvent(memberID, sse.Event{Event: eventName, Data: data})
 	}
 
 	delivered := false
@@ -739,6 +846,12 @@ func (s *Service) EditMessage(
 	edit, err := ParseEditPayload(req, msg.Encrypted, msg.EncryptedPayload)
 	if err != nil {
 		return model.Message{}, EditPayload{}, err
+	}
+
+	if hasChat {
+		if err := s.validateChannelMessagePayload(ctx, chat, edit.Encrypted, edit.EncryptedPayload); err != nil {
+			return model.Message{}, EditPayload{}, err
+		}
 	}
 
 	if hasChat && chat.BotID != "" {
@@ -831,11 +944,13 @@ func (s *Service) BroadcastMessageUpdated(ctx context.Context, chat *model.Chat,
 	rows, haveRows := s.reactionRowsFor(ctx, message)
 
 	for _, memberID := range chat.Members {
-		payload := message
+		payload := maskChannelMessageForViewer(chat, memberID, message)
 		if haveRows {
-			copied := *message
-			copied.Reactions = reactionSummaries(rows, memberID)
-			payload = &copied
+			if payload == message {
+				copied := *message
+				payload = &copied
+			}
+			payload.Reactions = reactionSummaries(rows, memberID)
 		}
 
 		if threadID != "" {

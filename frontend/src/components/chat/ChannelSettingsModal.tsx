@@ -23,6 +23,7 @@ import {
 	setMemberRole,
 	updateChat,
 } from "../../api.ts";
+import { rotateChannelKeyForChat } from "../../e2ee/channelKeys.ts";
 import { useAuth } from "../../hooks/useAuth.tsx";
 import type { Chat, ChatInvite } from "../../types/api.ts";
 import { OnlineDot } from "../shared/OnlineDot.tsx";
@@ -432,12 +433,13 @@ export function ChannelSettingsModal({
 					onToggleRole={(userId, promote) => {
 						void run(async () => {
 							if (token === undefined) return;
-							await setMemberRole(
+							const { chat: updated } = await setMemberRole(
 								token,
 								chat.id,
 								userId,
 								promote ? "admin" : "subscriber",
 							);
+							await rotateChannelKeyForChat(token, updated, myId);
 						});
 					}}
 					onRemove={(userId) => {

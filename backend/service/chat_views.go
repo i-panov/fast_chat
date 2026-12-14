@@ -181,6 +181,7 @@ func (s *Service) ChatViewFor(ctx context.Context, c *model.Chat, viewerID strin
 	view.Description = c.Description
 	view.EncryptionMode = c.EncryptionMode
 	view.MyRole = RoleOf(c, viewerID)
+	view.LastMessage = maskChannelLastMessageForViewer(c, viewerID, view.LastMessage)
 	s.maskBlockedPeerPresence(ctx, &view, viewerID)
 
 	return view

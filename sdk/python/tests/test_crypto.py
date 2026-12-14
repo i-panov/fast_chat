@@ -1,16 +1,25 @@
 from __future__ import annotations
 
+import json
 import unittest
 
 from fastchat_bot.crypto import (
+    ChannelKey,
     DeviceKey,
+    channel_key_binding,
+    channel_key_binding_signature,
     decrypt_callback_data,
+    decrypt_channel_content,
     decrypt_content,
     encrypt_callback_data,
+    encrypt_channel_content,
     encrypt_content,
     encrypt_reply_markup,
+    generate_channel_key,
     generate_key_pair,
     generate_signing_key_pair,
+    open_channel_key,
+    seal_channel_key,
 )
 
 BINDING = {"chatId": "c1", "messageId": "m1", "fromId": "bot:test"}
@@ -91,6 +100,83 @@ class CryptoTests(unittest.TestCase):
         buttons = markup["inline_keyboard"][0]
         self.assertTrue(buttons[0]["callback_data"].startswith("fcbenc:"))
         self.assertEqual(buttons[1]["url"], "https://example.com")
+
+    def test_channel_key_round_trip_and_signing(self) -> None:
+        channel_key = generate_channel_key()
+        bot = generate_key_pair()
+        bot_identity = generate_signing_key_pair()
+        admin = generate_key_pair()
+        envelopes = seal_channel_key(
+            channel_key,
+            [
+                DeviceKey("bot:test", bot.public_key, 1),
+                DeviceKey("admin:test", admin.public_key, 1),
+            ],
+        )
+        binding = channel_key_binding(
+            "chan-1",
+            1,
+            channel_key.sign_public_key,
+            channel_key.box_public_key,
+        )
+        record = {
+            "chatId": "chan-1",
+            "version": 1,
+            "signPublicKey": channel_key.sign_public_key,
+            "boxPublicKey": channel_key.box_public_key,
+            "envelopes": envelopes,
+            "publisherKey": bot.public_key,
+            "publisherIdentityKey": bot_identity.public_key,
+            "publisherIdentitySig": channel_key_binding_signature(
+                bot_identity, binding, bot.public_key
+            ),
+        }
+        opened = open_channel_key(record, "admin:test", admin)
+        self.assertIsInstance(opened, ChannelKey)
+        self.assertEqual(opened.sign_private_key, channel_key.sign_private_key)
+        self.assertEqual(opened.box_private_key, channel_key.box_private_key)
+
+    def test_channel_post_is_anonymous_for_subscribers_and_attributable_for_admins(self) -> None:
+        channel_key = generate_channel_key()
+        bot_identity = generate_signing_key_pair()
+        admin = generate_key_pair()
+        subscriber = generate_key_pair()
+        ciphertext, payload_json = encrypt_channel_content(
+            {"text": "channel secret"},
+            [DeviceKey("sub:test", subscriber.public_key, 1)],
+            channel_key=channel_key,
+            channel_key_version=1,
+            author_id="bot:test",
+            identity_key=bot_identity,
+            author_devices=[DeviceKey("admin:test", admin.public_key, 1)],
+            binding={"chatId": "chan-1", "messageId": "m1", "fromId": "bot:test"},
+        )
+        self.assertNotIn("channel secret", ciphertext)
+        payload = json.loads(payload_json)
+        self.assertEqual(payload["v"], 4)
+        self.assertNotIn("senderKey", payload)
+        self.assertNotIn("identityKey", payload)
+        self.assertEqual(
+            [item["keyId"] for item in payload["authorEnvelopes"]], ["admin:test"]
+        )
+        opened = decrypt_channel_content(
+            ciphertext,
+            payload_json,
+            "sub:test",
+            subscriber,
+            {"chatId": "chan-1", "messageId": "m1", "fromId": "bot:test"},
+        )
+        self.assertEqual(opened["text"], "channel secret")
+        bad = json.loads(payload_json)
+        bad["signature"] = "A" + bad["signature"][1:]
+        with self.assertRaises(ValueError):
+            decrypt_channel_content(
+                ciphertext,
+                json.dumps(bad),
+                "sub:test",
+                subscriber,
+                {"chatId": "chan-1", "messageId": "m1", "fromId": "bot:test"},
+            )
 
     def test_file_round_trip(self) -> None:
         from fastchat_bot.crypto import (

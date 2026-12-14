@@ -13,6 +13,7 @@ import {
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
+import { rotateChannelKeyForChat } from "../e2ee/channelKeys.ts";
 import {
 	dropIntentsForChat,
 	queueChatIntent,
@@ -218,6 +219,7 @@ function closeAndDeselect(
 	}
 }
 
+// eslint-disable-next-line max-lines-per-function -- the hook composes group settings and channel key rotation; splitting it would scatter the settings state.
 export function useGroupSettings({
 	token,
 	userId,
@@ -322,8 +324,11 @@ export function useGroupSettings({
 			if (openSeqRef.current !== seq) return;
 			setGroupSettings(chat);
 			await chatsRepo.upsert(chat);
+			if (userId !== undefined) {
+				await rotateChannelKeyForChat(token, chat, userId);
+			}
 		},
-		[token, groupSettingsChatId],
+		[token, groupSettingsChatId, userId],
 	);
 
 	const handleRemoveGroupMember = useCallback(
@@ -365,6 +370,9 @@ export function useGroupSettings({
 			}
 			setGroupSettings(chat);
 			await chatsRepo.upsert(chat);
+			if (userId !== undefined) {
+				await rotateChannelKeyForChat(token, chat, userId);
+			}
 		},
 		[
 			token,

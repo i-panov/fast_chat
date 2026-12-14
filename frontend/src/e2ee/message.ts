@@ -8,13 +8,19 @@ import type {
 	Message,
 } from "../types/api.ts";
 import { fileTypeForMime } from "../utils/fileType.ts";
+import { openChannelAuthor, openChannelMessageKey } from "./channel-decrypt.ts";
 import { messageAAD } from "./chat-encrypt.ts";
 import {
+	channelAAD,
+	channelPostBinding,
 	decryptContent,
 	type EncryptedPayload,
+	type EncryptedPayloadV3,
+	type EncryptedPayloadV4,
 	type FileMeta,
 	type KeyPair,
 	openMessageKeyV2,
+	verifyChannelPost,
 	verifySenderBinding,
 } from "./crypto.ts";
 import type { FileKey } from "./file-crypto.ts";
@@ -92,7 +98,7 @@ function sanitizeMarkup(value: unknown): InlineKeyboardMarkup | undefined {
 // Every field of the binding is required: without them neither the AEAD nor
 // the signature can prove where the ciphertext belongs.
 async function openBoundV3(
-	payload: EncryptedPayload,
+	payload: EncryptedPayloadV3,
 	msg: EncryptedContentSource,
 ): Promise<string> {
 	const { senderKey, identityKey, identitySig } = payload;
@@ -123,7 +129,7 @@ async function openBoundV3(
 }
 
 async function openAnyEnvelope(
-	payload: EncryptedPayload,
+	payload: EncryptedPayloadV3,
 	userId: string,
 	key: KeyPair,
 ): Promise<Uint8Array> {
@@ -188,6 +194,9 @@ export interface DecryptedContent {
 	fileKeys: Record<string, FileKey>;
 	fileMeta: Record<string, FileMeta>;
 	replyMarkup?: InlineKeyboardMarkup;
+	// authorId is set only for channel posts whose author envelope this account
+	// could open (admins). Subscribers never receive it.
+	authorId?: string;
 }
 
 type DecryptContentResult =
@@ -208,6 +217,9 @@ async function decryptMessageContentDetailed(
 
 	// encryptedPayload carries the msgKey envelopes + content nonce.
 	const payload = JSON.parse(msg.encryptedPayload) as EncryptedPayload;
+	if (payload.v === 4) {
+		return decryptChannelV4(payload, msg, userId, key);
+	}
 	if (payload.v !== 3) {
 		throw new Error("unsupported encrypted payload version");
 	}
@@ -248,6 +260,86 @@ async function decryptMessageContentDetailed(
 			fileKeys: content.fileKeys ?? {},
 			fileMeta: content.fileMeta ?? {},
 			replyMarkup: sanitizeMarkup(content.replyMarkup),
+		},
+	};
+}
+
+async function decryptChannelV4(
+	payload: EncryptedPayloadV4,
+	msg: EncryptedContentSource,
+	userId: string,
+	key: KeyPair,
+): Promise<DecryptContentResult> {
+	const { chatId, id } = msg;
+	if (
+		chatId === undefined ||
+		id === undefined ||
+		typeof payload.nonce !== "string" ||
+		typeof payload.channelKeyVersion !== "number" ||
+		typeof payload.channelSignKey !== "string" ||
+		typeof payload.channelBoxKey !== "string" ||
+		typeof payload.signature !== "string" ||
+		!Array.isArray(payload.envelopes) ||
+		!Array.isArray(payload.authorEnvelopes)
+	) {
+		throw new Error("v4 channel message is missing its binding fields");
+	}
+	const aad = channelAAD({ chatId, messageId: id, threadId: msg.threadId });
+	const postBinding = channelPostBinding({
+		aad,
+		channelKeyVersion: payload.channelKeyVersion,
+		channelSignKey: payload.channelSignKey,
+		channelBoxKey: payload.channelBoxKey,
+		nonce: payload.nonce,
+		ciphertext: msg.text,
+	});
+	if (
+		!(await verifyChannelPost(
+			payload.channelSignKey,
+			postBinding,
+			payload.signature,
+		))
+	) {
+		throw new Error("channel post signature is invalid");
+	}
+
+	const msgKey = await openChannelMessageKey(payload.envelopes, userId, key);
+	let content: Awaited<ReturnType<typeof decryptContent>>;
+	try {
+		content = await decryptContent(
+			{ v: 1, nonce: payload.nonce, ciphertext: msg.text },
+			msgKey,
+			aad,
+		);
+	} catch {
+		return null;
+	}
+	if (typeof content.text !== "string") return null;
+
+	const author = await openChannelAuthor(payload, userId, key, postBinding);
+	if (author !== null) {
+		try {
+			await pinSenderIdentity(
+				author.authorId,
+				author.identityKey,
+				userId,
+				author.identityChain,
+			);
+		} catch (err) {
+			if (err instanceof SenderIdentityChangedError) {
+				return { identityChange: err.change };
+			}
+			return null;
+		}
+	}
+	return {
+		content: {
+			text: content.text,
+			location: sanitizeLocation(content.location),
+			fileKeys: content.fileKeys ?? {},
+			fileMeta: content.fileMeta ?? {},
+			replyMarkup: sanitizeMarkup(content.replyMarkup),
+			authorId: author?.authorId,
 		},
 	};
 }
@@ -419,6 +511,9 @@ export async function decryptMessage(
 			out.location = content.location;
 			out.replyMarkup = content.replyMarkup;
 			out.fileKeys = content.fileKeys;
+			if (content.authorId !== undefined) {
+				out.channelAuthorId = content.authorId;
+			}
 			const authenticatedFiles = (serverFiles ?? []).filter(
 				(file) =>
 					file.hash !== undefined &&

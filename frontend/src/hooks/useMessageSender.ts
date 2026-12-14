@@ -16,6 +16,7 @@ import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import {
 	buildFileMaps,
 	type EncryptResult,
+	encryptedPayloadJSON,
 	encryptForChat,
 	type PreparedFile,
 	prepareFilePayloads,
@@ -278,15 +279,7 @@ async function doSendMessage(
 		return false;
 	}
 
-	const payload = JSON.stringify({
-		v: encrypted.version,
-		nonce: encrypted.nonce,
-		senderKey: encrypted.senderKey,
-		identityKey: encrypted.identityKey,
-		identitySig: encrypted.identitySig,
-		identityChain: encrypted.identityChain,
-		envelopes: encrypted.envelopes,
-	});
+	const payload = encryptedPayloadJSON(encrypted);
 
 	const stored: Message = {
 		id: msgId,
@@ -501,15 +494,7 @@ async function doEditMessage(
 		return false;
 	}
 
-	const payload = JSON.stringify({
-		v: encrypted.version,
-		nonce: encrypted.nonce,
-		senderKey: encrypted.senderKey,
-		identityKey: encrypted.identityKey,
-		identitySig: encrypted.identitySig,
-		identityChain: encrypted.identityChain,
-		envelopes: encrypted.envelopes,
-	});
+	const payload = encryptedPayloadJSON(encrypted);
 
 	const updated: Message = {
 		...base,

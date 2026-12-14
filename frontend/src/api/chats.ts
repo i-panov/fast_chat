@@ -1,4 +1,6 @@
 import type {
+	ChannelKeyEnvelope,
+	ChannelKeyInfo,
 	Chat,
 	ChatInvite,
 	CreateChatOptions,
@@ -77,6 +79,35 @@ export function setMemberRole(
 		`/api/chats/${chatId}/members/${userId}`,
 		token,
 		{ method: "PATCH", body: JSON.stringify({ role }) },
+	);
+}
+
+export function getChannelKeys(token: string, chatId: string) {
+	return request<{ keys: ChannelKeyInfo[] }>(
+		`/api/chats/${chatId}/channel-keys`,
+		token,
+	);
+}
+
+export interface PutChannelKeyParams {
+	version: number;
+	signPublicKey: string;
+	boxPublicKey: string;
+	envelopes: ChannelKeyEnvelope[];
+	publisherKey: string;
+	publisherIdentityKey: string;
+	publisherIdentitySig: string;
+}
+
+export function putChannelKey(
+	token: string,
+	chatId: string,
+	params: PutChannelKeyParams,
+) {
+	return request<{ status: string }>(
+		`/api/chats/${chatId}/channel-keys`,
+		token,
+		{ method: "PUT", body: JSON.stringify(params) },
 	);
 }
 

@@ -182,6 +182,21 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		threadMessages = []model.Message{}
 	}
 
+	chatsByID := make(map[string]*model.Chat, len(chats))
+	for _, chat := range chats {
+		chatsByID[chat.ID] = chat
+	}
+	for i := range messages {
+		if chat, ok := chatsByID[messages[i].ChatID]; ok {
+			messages[i] = *maskChannelMessageForViewer(chat, userID, &messages[i])
+		}
+	}
+	for i := range threadMessages {
+		if chat, ok := chatsByID[threadMessages[i].ChatID]; ok {
+			threadMessages[i] = *maskChannelMessageForViewer(chat, userID, &threadMessages[i])
+		}
+	}
+
 	s.attachReactions(ctx, messages, userID)
 	s.attachReactions(ctx, threadMessages, userID)
 	s.attachGroupCallViews(ctx, messages)
@@ -441,6 +456,7 @@ func (s *Service) enrichSyncChat(
 	}
 
 	applyChatListState(&view, chat.ID, state)
+	view.LastMessage = maskChannelLastMessageForViewer(chat, viewerID, view.LastMessage)
 
 	return view
 }

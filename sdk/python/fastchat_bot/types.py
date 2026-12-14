@@ -73,8 +73,36 @@ class BotUpdate:
 
 
 @dataclass(slots=True)
+class BotChatMember:
+    id: str
+    role: str = ""
+    username: str = ""
+    display_name: str = ""
+    is_bot: bool = False
+
+    @classmethod
+    def from_api(cls, data: dict[str, Any]) -> "BotChatMember":
+        return cls(
+            id=str(data.get("id", "")),
+            role=str(data.get("role", "")),
+            username=str(data.get("username", "")),
+            display_name=str(data.get("displayName", "")),
+            is_bot=bool(data.get("isBot", False)),
+        )
+
+
+@dataclass(slots=True)
 class BotChat:
     id: str
     type: str
     username: str
     display_name: str
+    owner_id: str = ""
+    encryption_mode: str = ""
+    members: list[BotChatMember] = field(default_factory=list)
+
+    def admin_ids(self) -> list[str]:
+        ids = {member.id for member in self.members if member.role in ("owner", "admin")}
+        if self.owner_id:
+            ids.add(self.owner_id)
+        return sorted(ids)

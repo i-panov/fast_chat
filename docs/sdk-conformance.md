@@ -1,8 +1,8 @@
 # SDK conformance: TypeScript vs Python
 
 > Задача 5B.4, вариант **(а)**: публичные поверхности SDK в основном совпадают
-> (один транспорт — Bot API по HTTP, одно назначение — боты, общий E2EE
-> wire-формат v3). Этот документ — таблица соответствия, а
+> (один транспорт — Bot API по HTTP, одно назначение — боты, общие E2EE
+> wire-форматы v3 и анонимного канала v4). Этот документ — таблица соответствия, а
 > `sdk/typescript/test/conformance.test.ts` — лёгкий тест, падающий при
 > рассинхроне. Источники: `sdk/typescript/src/index.ts`, `src/crypto.ts`,
 > `sdk/python/fastchat_bot/client.py`, `crypto.py`, `types.py`, `__init__.py`.
@@ -40,6 +40,8 @@ blocking-цикл, инжекция fetch vs timeout) и три мелкие ф�
 | `answerCallbackQuery(id, text?, showAlert?)` | `answer_callback_query(callback_query_id, text, show_alert)` | ✅ |
 | `enableE2EE()` | `enable_e2ee(encryption_key?, identity_key?)` | ✅ (Python принимает готовые ключи — идемпотентный ретрай; TS генерирует внутри) |
 | `getUserDeviceKeys(userID)` | `get_user_device_keys(user_id)` | ⚠️ форма ответа (гэп 1) |
+| `getChannelKeys(chatId)` | `get_channel_keys(chat_id)` | ✅ (ключи канала v4) |
+| `sendChannelMessage(chatId, text, options?)` | `send_channel_message(chat_id, text, reply_markup=None)` | ✅ (анонимный v4-пост) |
 | `BotApiError(message, status, code)` | `BotAPIError(message, status)` | ⚠️ поле `code` только в TS (гэп 2) |
 
 ## Таблица соответствия: crypto
@@ -54,6 +56,9 @@ blocking-цикл, инжекция fetch vs timeout) и три мелкие ф�
 | `generateFileKey()` | `generate_file_key()` | ✅ |
 | `encryptFileBytes()` / `decryptFileBytes()` | `encrypt_file_bytes()` / `decrypt_file_bytes()` | ✅ |
 | `messageAAD(binding)` | `message_aad(...)` | ✅ |
+| `channelAAD(...)` / `channelPostBinding(...)` / `channelKeyBinding(...)` | `channel_aad(...)` / `channel_post_binding(...)` / `channel_key_binding(...)` | ✅ (формат канала v4) |
+| `generateChannelKey()` / `sealChannelKey()` / `openChannelKey()` | `generate_channel_key()` / `seal_channel_key()` / `open_channel_key()` | ✅ |
+| `encryptChannelContent(...)` / `decryptChannelContent(...)` | `encrypt_channel_content(...)` / `decrypt_channel_content(...)` | ✅ |
 | `hashBytes(data)` | — (встроенный `hashlib.sha256` в `send()`) | ⚠️ гэп 5, только хелпер |
 | (приватный `encryptedMarkup`) | `encrypt_reply_markup(markup, bot_public_key)` (публичная) | ℹ️ Python шире; не гэп |
 

@@ -17,7 +17,7 @@ export interface Envelope {
 	nonce: string; // base64 per-recipient nonce
 }
 
-export interface EncryptedPayload {
+export interface EncryptedPayloadV3 {
 	v: 3;
 	nonce: string; // base64 content nonce
 	// The sender's master encryption key and the account identity that
@@ -27,6 +27,92 @@ export interface EncryptedPayload {
 	identitySig: string;
 	identityChain?: Array<{ from: string; to: string; signature: string }>;
 	envelopes: Envelope[];
+}
+
+// ChannelPostEnvelope is one sealed copy of a channel post key or of the
+// author record. Unlike an Envelope, crypto_box_seal carries its own ephemeral
+// key and nonce, so there is no sender key and no nonce field.
+export interface ChannelPostEnvelope {
+	keyId: string;
+	keyVersion: number;
+	box: string;
+}
+
+// EncryptedPayloadV4 is an anonymous channel post. The content is signed by the
+// channel's Ed25519 key; the message key and the author record are sealed to
+// each subscriber/admin respectively, so a subscriber can verify that the post
+// belongs to the channel without learning which admin authored it.
+export interface EncryptedPayloadV4 {
+	v: 4;
+	nonce: string;
+	channelKeyVersion: number;
+	channelSignKey: string;
+	channelBoxKey: string;
+	signature: string;
+	envelopes: ChannelPostEnvelope[];
+	authorEnvelopes: ChannelPostEnvelope[];
+}
+
+export type EncryptedPayload = EncryptedPayloadV3 | EncryptedPayloadV4;
+
+// ChannelAuthorRecord is sealed only to the channel admins. The author's
+// identity signs the same channel post binding as the channel key, which lets
+// admins attribute the post without exposing the author to subscribers.
+export interface ChannelAuthorRecord {
+	authorId: string;
+	identityKey: string;
+	identitySig: string;
+	identityChain?: Array<{ from: string; to: string; signature: string }>;
+}
+
+// ChannelAAD binds encrypted channel content to its place without naming the
+// author: the author is hidden from subscribers, so fromId cannot be in it.
+export function channelAAD(parts: {
+	chatId: string;
+	messageId: string;
+	threadId?: string;
+}): string {
+	return [parts.chatId, parts.messageId, "channel", parts.threadId ?? ""].join(
+		"|",
+	);
+}
+
+// channelPostBinding is signed twice: once by the channel signing key (every
+// member verifies it) and once by the author's identity (admins verify it).
+export function channelPostBinding(parts: {
+	aad: string;
+	channelKeyVersion: number;
+	channelSignKey: string;
+	channelBoxKey: string;
+	nonce: string;
+	ciphertext: string;
+}): string {
+	return [
+		parts.aad,
+		"channel-post",
+		String(parts.channelKeyVersion),
+		parts.channelSignKey,
+		parts.channelBoxKey,
+		parts.nonce,
+		parts.ciphertext,
+	].join("|");
+}
+
+// channelKeyBinding authenticates a published channel key version to the
+// admins that open its envelopes.
+export function channelKeyBinding(parts: {
+	chatId: string;
+	version: number;
+	signPublicKey: string;
+	boxPublicKey: string;
+}): string {
+	return [
+		"channel-key",
+		parts.chatId,
+		String(parts.version),
+		parts.signPublicKey,
+		parts.boxPublicKey,
+	].join(":");
 }
 
 // samePublicKey compares key material by decoded bytes: the server stores
@@ -109,6 +195,125 @@ export async function verifySenderBinding(
 
 function senderBindingMessage(aad: string, senderKey: string): string {
 	return `${aad}|${senderKey}`;
+}
+
+// Channel keys keep the Ed25519 private half as a 32-byte seed so the Python
+// SDK can read the same envelope and sign with PyNaCl. libsodium's native
+// secret key is 64 bytes, so accept both shapes.
+function signingSecretKey(privateKey: string): Uint8Array {
+	const raw = decodeBase64(privateKey);
+	if (raw.length === 64) return raw;
+	return sodium.crypto_sign_seed_keypair(raw).privateKey;
+}
+
+export interface ChannelKeyPair {
+	signPublicKey: string; // base64 Ed25519
+	signPrivateKey: string; // base64 32-byte Ed25519 seed
+	boxPublicKey: string; // base64 X25519
+	boxPrivateKey: string; // base64 X25519
+}
+
+// generateChannelKeyPair creates the channel's own signing and encryption
+// keys. The private halves are distributed only to the channel admins in
+// sealed envelopes; subscribers never receive them.
+export async function generateChannelKeyPair(): Promise<ChannelKeyPair> {
+	await ensureSodium();
+	const seed = sodium.randombytes_buf(32);
+	const sign = sodium.crypto_sign_seed_keypair(seed);
+	const box = sodium.crypto_box_keypair();
+	return {
+		signPublicKey: sodium.to_base64(sign.publicKey),
+		signPrivateKey: sodium.to_base64(seed),
+		boxPublicKey: sodium.to_base64(box.publicKey),
+		boxPrivateKey: sodium.to_base64(box.privateKey),
+	};
+}
+
+// signChannelPost signs the post binding with the channel's Ed25519 key. Any
+// member can verify it with the channel public key, but only admins holding
+// the channel private key can produce it.
+export async function signChannelPost(
+	signPrivateKey: string,
+	binding: string,
+): Promise<string> {
+	await ensureSodium();
+	const signature = sodium.crypto_sign_detached(
+		sodium.from_string(binding),
+		signingSecretKey(signPrivateKey),
+	);
+	return sodium.to_base64(signature);
+}
+
+export async function verifyChannelPost(
+	signPublicKey: string,
+	binding: string,
+	signature: string,
+): Promise<boolean> {
+	await ensureSodium();
+	try {
+		return sodium.crypto_sign_verify_detached(
+			decodeBase64(signature),
+			sodium.from_string(binding),
+			decodeBase64(signPublicKey),
+		);
+	} catch {
+		return false;
+	}
+}
+
+// sealChannelBox is an anonymous public-key encryption primitive: the sender
+// needs no key pair of its own, so the sealed box does not identify the admin.
+export async function sealChannelBox(
+	plaintext: string,
+	recipientPublicKey: string,
+): Promise<string> {
+	await ensureSodium();
+	return sodium.to_base64(
+		sodium.crypto_box_seal(
+			sodium.from_string(plaintext),
+			decodeBase64(recipientPublicKey),
+		),
+	);
+}
+
+export async function openChannelBox(
+	box: string,
+	recipientPublicKey: string,
+	recipientPrivateKey: string,
+): Promise<string> {
+	await ensureSodium();
+	const plain = sodium.crypto_box_seal_open(
+		decodeBase64(box),
+		decodeBase64(recipientPublicKey),
+		decodeBase64(recipientPrivateKey),
+	);
+	return sodium.to_string(plain);
+}
+
+// sealChannelBoxBytes / openChannelBoxBytes are the binary form used for the
+// per-message key envelopes. Keeping the 32 raw key bytes avoids a base64
+// round trip in the wire format and matches the SDKs byte for byte.
+export async function sealChannelBoxBytes(
+	message: Uint8Array,
+	recipientPublicKey: string,
+): Promise<string> {
+	await ensureSodium();
+	return sodium.to_base64(
+		sodium.crypto_box_seal(message, decodeBase64(recipientPublicKey)),
+	);
+}
+
+export async function openChannelBoxBytes(
+	box: string,
+	recipientPublicKey: string,
+	recipientPrivateKey: string,
+): Promise<Uint8Array> {
+	await ensureSodium();
+	return sodium.crypto_box_seal_open(
+		decodeBase64(box),
+		decodeBase64(recipientPublicKey),
+		decodeBase64(recipientPrivateKey),
+	);
 }
 
 // identityFingerprint renders a human-comparable digest of an Ed25519

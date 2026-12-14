@@ -25,6 +25,7 @@ func registerBots(api huma.API, st *store.Store, svc *service.Service, fed *fede
 	registerBotsFiles(api, st, svc, fed, cfg)
 	registerBotsMessages(api, svc)
 	registerBotsChannels(api, svc)
+	registerBotsChannelKeys(api, svc)
 	registerBotsMisc(api, svc)
 }
 
@@ -49,7 +50,11 @@ func botFromContext(ctx context.Context, svc *service.Service) (*model.Bot, *mod
 	return bot, user, nil
 }
 
+//nolint:cyclop // the Bot API error mapper has one branch per sentinel
 func botError(err error) error {
+	if mapped := botChannelKeyError(err); mapped != nil {
+		return mapped
+	}
 	switch {
 	case errors.Is(err, service.ErrBotUsernameInvalid):
 		return &statusError{ErrorMessage: "invalid bot username", code: http.StatusBadRequest}
@@ -99,5 +104,20 @@ func botError(err error) error {
 		return &statusError{ErrorMessage: "message id already used", code: http.StatusConflict}
 	default:
 		return errInternal
+	}
+}
+
+func botChannelKeyError(err error) error {
+	switch {
+	case errors.Is(err, service.ErrChannelKeyStale):
+		return &statusError{ErrorMessage: err.Error(), ErrorCode: "channel-key-stale", code: http.StatusConflict}
+	case errors.Is(err, service.ErrChannelKeyNotFound):
+		return &statusError{ErrorMessage: err.Error(), code: http.StatusConflict}
+	case errors.Is(err, service.ErrInvalidChannelKey), errors.Is(err, service.ErrChannelKeyUnsupported):
+		return &statusError{ErrorMessage: err.Error(), code: http.StatusBadRequest}
+	case errors.Is(err, service.ErrChannelRoleForbidden), errors.Is(err, service.ErrNotParticipant):
+		return &statusError{ErrorMessage: err.Error(), code: http.StatusForbidden}
+	default:
+		return nil
 	}
 }

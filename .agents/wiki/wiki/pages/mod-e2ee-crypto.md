@@ -1,11 +1,11 @@
 ---
 title: E2EE primitives (client)
 category: Modules
-summary: Криптографические примитивы клиента — конверты crypto_box_easy, подпись sender-binding, XChaCha20-Poly1305 для содержимого и структура MessageContent.
-tags: [module, e2ee, crypto, libsodium, envelopes]
-sources: [raw/frontend-e2ee-crypto-2026-11-30.ts]
+summary: Криптографические примитивы клиента — конверты crypto_box_easy, подпись sender-binding, XChaCha20-Poly1305 для содержимого, crypto_box_seal и формат анонимного channel payload v4.
+tags: [module, e2ee, crypto, libsodium, envelopes, channels]
+sources: [raw/frontend-e2ee-crypto-2026-11-30.ts, raw/frontend-e2ee-crypto-2026-12-14.ts]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-14
 ---
 
 # E2EE primitives (client)
@@ -49,6 +49,15 @@ markup, координаты, превью ответа, `fileKeys` и `fileMeta
 одному и тому же содержимому у разных аккаунтов.[^10] Один blob означает, что
 сервер не видит ни текст, ни локацию, ни имена файлов.
 
+## Channel payload v4
+
+Для приватных каналов добавлен анонимный формат `EncryptedPayloadV4`: вместо
+`fromId` в AAD используется `channelAAD` (`chatId|messageId|channel|threadId`),
+ключ сообщения запечатывается `crypto_box_seal` под ключ каждого участника, а
+подпись канала Ed25519 покрывает `channelPostBinding` (AAD, версия и публичные
+ключи канала, nonce, шифротекст). Автор `{authorId, identityKey, identitySig}`
+подписан своей identity и запечатан отдельными конвертами только админам.[^12]
+
 ## Base64 compatibility
 
 Сервер хранит ключи в padded StdEncoding, а libsodium выдаёт URL-safe unpadded
@@ -67,6 +76,8 @@ markup, координаты, превью ответа, `fileKeys` и `fileMeta
 - [[mod-e2ee-keystore](pages/mod-e2ee-keystore.md)] — откуда берутся пары и как они защищены локально.
 - [[mod-e2ee](pages/mod-e2ee.md)] — модель E2EE v3 на уровне системы.
 - [[dec-account-master-key](pages/dec-account-master-key.md)] — почему ключ один на аккаунт.
+
+[^12]: raw/frontend-e2ee-crypto-2026-12-14.ts §channelAAD L62-95, §generateChannelKeyPair L216-236, §verifyChannelPost L247-262, §sealChannelBoxBytes L293-310 — примитивы анонимного канала.
 
 [^1]: raw/frontend-e2ee-crypto-2026-11-30.ts §imports L1-5 — "libsodium-wrappers" и "file-crypto"
 [^2]: raw/frontend-e2ee-crypto-2026-11-30.ts §EncryptedPayload L14-24 — "export interface EncryptedPayload {" ... "envelopes: Envelope[];"
