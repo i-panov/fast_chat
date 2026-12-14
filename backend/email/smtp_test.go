@@ -102,7 +102,9 @@ func TestSendCodeDeliversTheCode(t *testing.T) {
 		if !strings.Contains(body, "123456") {
 			t.Fatalf("delivered body has no code: %q", body)
 		}
-		if !strings.Contains(body, "To: alice@example.test") {
+		// go-mail renders the address in the angle-bracket form; the
+		// recipient only has to be there.
+		if !strings.Contains(body, "To: <alice@example.test>") && !strings.Contains(body, "To: alice@example.test") {
 			t.Fatalf("delivered body has no recipient: %q", body)
 		}
 	case <-time.After(2 * time.Second):
@@ -134,7 +136,9 @@ func TestSendCodeUsesBareAddressInMailFrom(t *testing.T) {
 
 	select {
 	case body := <-messages:
-		if !strings.Contains(body, "From: Fast Chat <fast_chat@example.test>") {
+		// The library quotes a display name that contains a space; both
+		// renderings keep the name and the bare address.
+		if !strings.Contains(body, "From: \"Fast Chat\" <fast_chat@example.test>") && !strings.Contains(body, "From: Fast Chat <fast_chat@example.test>") {
 			t.Fatalf("delivered body lost the display name: %q", body)
 		}
 	case <-time.After(2 * time.Second):

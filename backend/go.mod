@@ -10,6 +10,7 @@ require (
 	github.com/livekit/protocol v1.56.0
 	github.com/livekit/server-sdk-go/v2 v2.20.1
 	github.com/pressly/goose/v3 v3.30.2
+	github.com/wneessen/go-mail v0.8.2
 	gopkg.in/yaml.v3 v3.0.1
 	gorm.io/gorm v1.31.2
 )

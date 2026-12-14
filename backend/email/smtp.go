@@ -1,18 +1,13 @@
 package email
 
 import (
-	"bytes"
-	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
-	"mime"
-	"net"
-	"net/mail"
-	"net/smtp"
-	"strconv"
+	netmail "net/mail"
 	"strings"
 	"time"
+
+	"github.com/wneessen/go-mail"
 )
 
 // smtpTimeout bounds the whole SMTP exchange, not only the connect. The
@@ -50,123 +45,65 @@ func (s *SMTPSender) SendCode(recipient, code string) error {
 		return err
 	}
 
-	body := fmt.Sprintf("Your verification code: %s\r\n\r\nIt expires in 10 minutes.", code)
-	message := buildMessage(s.from, recipient, subjectVerificationCode, body)
+	if _, err := netmail.ParseAddress(s.from); err != nil {
+		return fmt.Errorf("smtp sender address: %w", err)
+	}
 
-	return s.send(recipient, message)
+	if _, err := netmail.ParseAddress(recipient); err != nil {
+		return fmt.Errorf("smtp recipient address: %w", err)
+	}
+
+	body := fmt.Sprintf("Your verification code: %s\r\n\r\nIt expires in 10 minutes.", code)
+
+	message := mail.NewMsg()
+	if err := message.From(s.from); err != nil {
+		return fmt.Errorf("smtp from header: %w", err)
+	}
+	if err := message.To(recipient); err != nil {
+		return fmt.Errorf("smtp to header: %w", err)
+	}
+	message.Subject(subjectVerificationCode)
+	message.SetBodyString(mail.TypeTextPlain, body)
+
+	client, err := s.client()
+	if err != nil {
+		return err
+	}
+
+	return client.DialAndSend(message)
 }
 
-// send performs the SMTP dialogue with a deadline covering every step after
-// the dial. STARTTLS is used when the server advertises it; the deployment is
-// expected to point at a relay that does, since credentials travel in the
-// dialogue.
-func (s *SMTPSender) send(recipient string, message []byte) error {
-	addr := net.JoinHostPort(s.host, strconv.Itoa(s.port))
-	ctx := context.Background()
-
-	dialer := &net.Dialer{Timeout: smtpTimeout}
-
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return fmt.Errorf("smtp dial: %w", err)
-	}
-	// Deadline for the whole exchange: read, write, TLS handshake and the
-	// final QUIT. Without it a stalled server hangs the login flow.
-	if deadlineErr := conn.SetDeadline(time.Now().Add(smtpTimeout)); deadlineErr != nil {
-		conn.Close() //nolint:errcheck,gosec // already failing
-
-		return fmt.Errorf("smtp deadline: %w", deadlineErr)
+// client builds the go-mail client for this sender. The TLS policy is
+// opportunistic: STARTTLS is used whenever the server advertises it, and a
+// plaintext relay still works (the deployment is expected to point at a relay
+// that does advertise TLS, since credentials travel in the dialogue). Port 465
+// is implicit TLS from the first byte.
+func (s *SMTPSender) client() (*mail.Client, error) {
+	options := []mail.Option{
+		mail.WithPort(s.port),
+		mail.WithTimeout(smtpTimeout),
 	}
 
 	if s.port == 465 {
-		tlsConn := tls.Client(conn, &tls.Config{ServerName: s.host, MinVersion: tls.VersionTLS12})
-		if handshakeErr := tlsConn.HandshakeContext(ctx); handshakeErr != nil {
-			conn.Close() //nolint:errcheck,gosec // already failing
-
-			return fmt.Errorf("smtp tls handshake: %w", handshakeErr)
-		}
-		conn = tlsConn
-	}
-
-	client, err := smtp.NewClient(conn, s.host)
-	if err != nil {
-		conn.Close() //nolint:errcheck,gosec // already failing
-
-		return fmt.Errorf("smtp client: %w", err)
-	}
-	defer client.Close() //nolint:errcheck // best-effort: the message is already delivered
-
-	if s.port != 465 {
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			if tlsErr := client.StartTLS(&tls.Config{ServerName: s.host, MinVersion: tls.VersionTLS12}); tlsErr != nil {
-				return fmt.Errorf("smtp starttls: %w", tlsErr)
-			}
-		}
+		options = append(options, mail.WithSSL())
+	} else {
+		options = append(options, mail.WithTLSPolicy(mail.TLSOpportunistic))
 	}
 
 	if s.username != "" {
-		auth := smtp.PlainAuth("", s.username, s.password, s.host)
-		if authErr := client.Auth(auth); authErr != nil {
-			return fmt.Errorf("smtp auth: %w", authErr)
-		}
+		options = append(options,
+			mail.WithSMTPAuth(mail.SMTPAuthPlain),
+			mail.WithUsername(s.username),
+			mail.WithPassword(s.password),
+		)
 	}
 
-	if err := client.Mail(envelopeAddress(s.from)); err != nil {
-		return fmt.Errorf("smtp mail from: %w", err)
-	}
-	if err := client.Rcpt(recipient); err != nil {
-		return fmt.Errorf("smtp rcpt to: %w", err)
-	}
-
-	writer, err := client.Data()
+	client, err := mail.NewClient(s.host, options...)
 	if err != nil {
-		return fmt.Errorf("smtp data: %w", err)
-	}
-	if _, err := writer.Write(message); err != nil {
-		writer.Close() //nolint:errcheck,gosec // already failing
-
-		return fmt.Errorf("smtp write: %w", err)
-	}
-	if err := writer.Close(); err != nil {
-		return fmt.Errorf("smtp close data: %w", err)
+		return nil, fmt.Errorf("smtp client: %w", err)
 	}
 
-	return client.Quit()
-}
-
-// envelopeAddress returns the bare address for the SMTP envelope. net/smtp
-// wraps the argument in angle brackets verbatim, so a configured display name
-// ("Fast Chat <bot@example.com>") reaches the server as a malformed MAIL FROM
-// and is rejected (Stalwart answers 501 5.1.8 Bad sender's system address).
-// The header keeps the original value; only the envelope is reduced. On an
-// unparsable value the caller's string is passed through unchanged, preserving
-// the previous behaviour.
-func envelopeAddress(from string) string {
-	addr, err := mail.ParseAddress(from)
-	if err != nil {
-		return from
-	}
-
-	return addr.Address
-}
-
-// buildMessage renders a single-part UTF-8 text message. The subject is
-// encoded so a non-ASCII subject stays a valid header.
-func buildMessage(from, to, subject, body string) []byte {
-	var buf bytes.Buffer
-
-	buf.WriteString("From: " + from + "\r\n")
-	buf.WriteString("To: " + to + "\r\n")
-	buf.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
-	buf.WriteString("Date: " + time.Now().Format(time.RFC1123Z) + "\r\n")
-	buf.WriteString("MIME-Version: 1.0\r\n")
-	buf.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
-	buf.WriteString("Content-Transfer-Encoding: 8bit\r\n")
-	buf.WriteString("\r\n")
-	buf.WriteString(body)
-	buf.WriteString("\r\n")
-
-	return buf.Bytes()
+	return client, nil
 }
 
 // checkHeaderValue rejects CR/LF in an address used as a mail header: a
