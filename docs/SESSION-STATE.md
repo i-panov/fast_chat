@@ -3,27 +3,139 @@
 Живое состояние работ по fast_chat. Нужен, чтобы состояние проекта не жило только
 в истории чата: новая сессия поднимается за один ход по этому файлу.
 
-- Обновлено: 2026-12-12 (исправления по ревью бэкенда: П1–П3 и П4a закоммичены).
-- **Текущая работа и остаток списка — `docs/REVIEW-FIX-PLAN.md`** (самодостаточный
-  план: что сделано, замеры, ключевые находки, остаток по пунктам). Пункты П1–П13
-  закрыты; открыты только вопросы из раздела `[решение]` (нужен ответ пользователя).
-- База: `master`; исправления по ревью лежат в `master` (коммиты `4cf316b`, `ca62660`,
-  `18e7d61` и следующий за ними `perf(store)`), push не делался. Более ранняя ветка
-  `review-followup-phase1` (worktree `.worktrees/review-phase1`) — Фазы 1–5 закоммичены.
-- Правила работы — `AGENTS.md`. Проверки — `make lint`, `make test`, `make frontend:e2e`, `make deslop`.
+- Обновлено: 2026-12-14 (полный handoff по исправлениям ревью бэкенда).
+- **Главный документ по работе — этот раздел.** Детальный план с замерами и
+  находками — `docs/REVIEW-FIX-PLAN.md`. Правила — `AGENTS.md`, проверки —
+  `make lint`, `make test`, `make frontend:e2e`.
+- База: `master`, **впереди `origin/master` на 19 коммитов, push не делался**
+  (пользователь разрешил коммитить самостоятельно, push — нет). Более ранняя
+  ветка `review-followup-phase1` (worktree `.worktrees/review-phase1`) — Фазы 1–5
+  закоммичены.
 - Обновлять при изменении состава остатка, а не после каждого шага.
 
-## Текущая сессия: исправления по ревью бэкенда (2026-12-12) — приостановлена
+## Handoff: исправления по ревью бэкенда (2026-12-12) — работа закрыта
 
-Готово: П1 (валидация клиентских id, `federation.Path`, `RelayDomains`/`RelayHolders`),
-П2 (outbox: 404 после 5 попыток), П3 (`updated_at` строк, восстановленных catch-up),
-П4a (`LastMessagesByChats` 420 мс → 0,4 мс; дельты сообщений по индексу), П4b (индекс
-порядка курсора + `INDEXED BY`: полная синхронизация истории 50 с → 0,9 с; тестовые store
-на реальных миграциях; фоновый `ANALYZE`), П5–П13 (SyncFederated, авторизация 4,5 мс →
-0,08 мс, валидация catch-up и правки через дельту, DLQ в БД + replay, ключи пиров,
-шаги воркеров, дедуп индексов и ретенции, мелкие баги, `chunked`/`RelayDomains`).
-Замеры, гейты (e2e 25/25) и находки — в `docs/REVIEW-FIX-PLAN.md`. Открыты только
-вопросы `[решение]` из его конца.
+Ревью бэкенда (архитектура, БД, федерация, тесты) дало список из 14 пунктов.
+**П1–П14 выполнены и закоммичены; открыты только 5 решений за пользователем**
+(раздел «Открытые решения» ниже; рекомендации там же, ничего не реализовано).
+
+### Коммиты (все в `master`, push не делался)
+
+| Коммит | Пункт | Что изменено |
+|---|---|---|
+| `4cf316b` | П1 | `internal/ids.ValidOpaqueID`/`ValidUserID`; `federation.Path`/`ChatMessagesPath`/`MessagePath`; `service.RelayDomains`/`RelayHolders`; id проверяются на входе (user API, Bot API, id от пира); `ErrFederatedIDInvalid` permanent для catch-up |
+| `ca62660` | П2 | outbox: 404 — 5 попыток (`outboxMissingAttempts`), невалидный URL — permanent; общий `drop()` |
+| `18e7d61` | П3 | `AddRawMessageOnce`: пустой `updated_at` = момент применения (не `created_at` источника) |
+| `7739b9d` | П4a | `LastMessagesByChats` — спуск по `idx_messages_chat_created` на чат; дельта: `ifnull(thread_id,'')`, row-value курсор |
+| `cb3f052` | П4b | миграция 00010 `idx_messages_updated`; дельта `INDEXED BY`; тестовые store на `InitDB(ctx, dsn)`; тесты планов; `Store.RunPlannerStatistics` (полный `ANALYZE`, не `analysis_limit`) |
+| `e8e97de` | П5 | `GetFederatedChatIDs` возвращает ошибку; `SyncFederated` не отдаёт пустую дельту |
+| `8a8e75a` | П6 | авторизация: два индексированных запроса; миграция 00011 (`idx_sessions_prev_token_hash`, дроп `idx_sessions_revoked_at`); `Find` вместо `First` |
+| `caeab69` | П7 | `validFederatedChatReport` (тип/владелец/участники при создании реплики); руны в `RenameFederatedGroup`; `Edits` в фед. дельте + миграция 00012 + применение на приёмнике |
+| `633b146` | П8 | `federation_dead_letters` (00013) + reтенция 1000 + `POST …/dead-letters/{id}/replay` + аудит |
+| `2b19c70` | П9 | fallback на закреплённый ключ при сбое `.well-known`; TOFU и в `ProtocolVersion`; границы кэшей `maxCachedPeers` |
+| `794a1ea` | П10 | `cleanupExpiredState` + шаговые тесты cleanup/file-GC/reconcile |
+| `d8cca07` | П11 | удалён `store/migrations.go` (тела экспортированы из `store/migrations`); 00014 дроп 5 дублей индексов; ретенции ключей звонков и remote-файлов; UTC-нормализация в store |
+| `6d24487` | П12 | display name при регистрации (общий валидатор, маппинг 400); маппинг ошибок `DeleteMessage`; реакции проверяют блокировку |
+| `29acfe8` | П13 | `remoteGroupCallDomains` → `RelayDomains`; хелпер `store.chunked` на все IN-списки; `callChatTypePrivate = chatTypePrivate` |
+| `4eaa8ac` | П14 | вики: mod-store, api-federation-protocol, dec-sync-page-cursor, mod-admin, mod-reactions, flow-request-auth |
+| `bfcc948`, `8b5178e`, `1949185` | П14 | REVIEW-BACKLOG, итоги гейтов, открытые вопросы с рекомендациями |
+
+### Состояние по областям (что уже сделано — не переделывать)
+
+- **Идентификаторы:** `internal/ids` — единственное место правил; `MaxIDLen = 128`,
+  charset `[A-Za-z0-9._-]`, `.`/`..` запрещены. `service.MaxMessageIDLen = ids.MaxIDLen`.
+  `ErrFederatedIDInvalid` входит в `isPermanentFederationApplyError`.
+- **Пути федерации:** только `federation.Path`/`ChatMessagesPath`/`MessagePath`;
+  `federation/path_test.go:TestNoHandBuiltPaths` (AST) запрещает литерал
+  `"/api/federated/"` в конкатенации.
+- **Релеи:** `service/federation_relay.go` — `RelayDomains`, `RelayHolders`,
+  `canRelayFrom`; transport использует `svc.RelayHolders` (свой
+  `federatedMutationTargets` удалён).
+- **Outbox:** `federation/outbox.go`; 404 — 5 попыток; прочие 4xx — сразу;
+  5xx/сеть/401 — 50; DLQ пишется в БД через `DeadLetterStore` (assert на outbox);
+  `EnqueueRaw` — replay.
+- **Дельта синка:** `store/sync.go`: `messagesChangedSince` с `INDEXED BY
+  idx_messages_updated`; `EditedMessagesSince` — `INDEXED BY idx_messages_edited`
+  (partial). Любой новый список дельты обязан называть свой индекс, тесты планов —
+  в `store/query_plan_test.go`.
+- **Тесты и схема:** все тестовые store строятся `store.InitDB(t.Context(), …)`
+  (реальные миграции); `TestInitDBCreatesTheIndexesTheStoreReliesOn` фиксирует и
+  наличие нужных индексов, и отсутствие удалённых. `LatestVersion = 14`.
+  Добавляя миграцию — поднять `LatestVersion` (тест сверяет число файлов).
+- **ANALYZE:** `store/planner.go`, воркер в `server/run.go`; полный, без
+  `analysis_limit`; условия — нет статистики / >24 ч / рост ×1,5.
+- **Федеративный приём:** `validFederatedChatReport` (форма только при создании
+  реплики); правки — `applyFederatedEdit` (source `edited_at` для порядка,
+  `updated_at` = момент применения; устаревший replay отбрасывается).
+- **Ключи пиров:** `federation/federation.go`: пин в памяти + fallback при сбое
+  `.well-known`; `ProtocolVersion` рефрешит через `getPublicKey` (TOFU не обходится).
+- **Авторизация:** `store/sessions.go`: `token_hash`, затем `prev_token_hash`
+  в grace-окне; `activeSessionBy` на `Find` (без лога not-found).
+
+### Замеры (база 300 тыс. сообщений / 20 тыс. сессий, SQLite 3.54.1)
+
+- `LastMessagesByChats`, 60 чатов: 420 мс → 0,4 мс.
+- Дельта сообщений, тонкая, без статистики: 175 мс → 2,8 мс; тредовая 500 → 4,8 мс.
+- Полная синхронизация истории (281 страница, 140 тыс. строк): 50 с → 0,9 с.
+- Авторизация, неизвестный токен: 4,5 мс → 0,08 мс.
+- `ANALYZE` полный: ~0,38 с на 300 тыс. строк; `analysis_limit` использовать нельзя
+  (даёт ложное среднее 1001 вместо 300 000 и возвращает медленный план).
+
+### Проверки (2026-12-12, финальные)
+
+- `make backend:lint` — 0 issues; полный `make lint` — 0 ошибок (44 задокументированных
+  `react-hooks/set-state-in-effect` warnings; biome/eslint/sdk/ruff/mypy чисто).
+- `make backend:test` (`go test -race`, все пакеты) — ok; `make sdk:test`,
+  `make hermes:test` — ok.
+- `make frontend:e2e` — 25/25 passed.
+- `frontend:test` (vitest) локально не гонялся: Node 26.14 без `localStorage` в jsdom,
+  CI на Node 24; к бэкенду отношения не имеет.
+
+### Открытые решения (нужен ответ пользователя; рекомендации — мои)
+
+Заданы 2026-12-12, ответа нет; в `docs/REVIEW-FIX-PLAN.md` — то же с деталями.
+Реализация каждого пункта не начата.
+
+1. **Allowlist пиров.** Рекомендую `federation.allowed_servers` в
+   `config/config_federation.go` + проверка в `federation.Client` (исходящие) и в
+   `FederatedAuthMiddleware` (входящие). Альтернативы: TOFU-allowlist в БД; оставить.
+2. **Ключи пиров в БД + ротация.** Рекомендую таблицу `federation_peer_keys`
+   (миграция 00015), пин из БД при старте, admin-эндпоинт ротации с аудитом.
+   Альтернатива — оставить как есть (пин в памяти, ротация = рестарт).
+3. **`applied_at` для реакций.** Рекомендую `applied_at` в `message_reactions`
+   (миграция 00016) и сортировку дельты реакций по нему; время источника остаётся
+   для last-write-wins. Иначе реакция, приехавшая только catch-up, не видна
+   «догоняющему» клиенту (тот же класс, что П3).
+4. **Ретенция `deleted_messages`.** Рекомендую 30 дней в `cleanupExpiredState`
+   (`store.PruneDeletedMessagesBefore`). Альтернативы: 7 дней / бессрочно.
+5. **SMTP-библиотека.** `backend/email` на `net/smtp` (пакет заморожен). Рекомендую
+   `github.com/wneessen/go-mail`; это новая зависимость — без согласия не ставил.
+6. Версия Go в Dockerfile — вопрос снят: `golang:1.27.4-bookworm`, `go.mod` 1.26.12.
+
+### Окружение и грабли (важно для следующей сессии)
+
+- Go: локальный 1.26.11 < go.mod 1.26.12 → все go-команды с `GOTOOLCHAIN=auto`.
+- Хуки: `make setup` (задаёт `core.hooksPath=.agents/wiki/bin/hooks`). В этом клоне
+  уже выполнен. Pre-commit гоняет wiki-гейты и бампает `backend/VERSION`.
+  `backend/VERSION` руками не править.
+- `make lint` может упасть на frontend/sdk из-за устаревших `node_modules` (biome
+  2.4.5 vs 2.6.10) → `npm install --no-audit --no-fund` в `frontend/` и
+  `sdk/typescript/`. Уже сделано в этой копии.
+- `docs/wiki/` в корне — untracked, НЕ НАШ и не трогать. Индексировать только явные
+  пути (`git add -A` нельзя: подтянет его).
+- Фронтовые vitest локально красные на Node 26 (jsdom без localStorage); e2e — зелёный.
+- Стенд замеров был в `/tmp/fastchat-review/probe` (может быть вычищен): отдельный
+  Go-модуль с `replace fast_chat => backend`; подкоманды `scale`, `last`, `analyze*`.
+  Профилирование повторять только по реальным данным/жалобам.
+
+### Как проверять и продолжать
+
+- Проверки: `make backend:lint backend:test`, полный `make lint`, `make frontend:e2e`.
+- Если пользователь ответил на «Открытые решения» — реализовать пункт, добавить
+  тест, прогнать проверки, закоммитить; миграции нумеровать с 00015.
+- Если появилась новая задача — сначала вики (`.agents/wiki/wiki/index.md`,
+  после `python3 .agents/wiki/bin/generate-index.py`), затем `docs/REVIEW-FIX-PLAN.md`.
+- Push не делать без явной команды. Коммиты разрешены.
 
 ## Предыдущая сессия: статический анализ — depguard + SARIF + fuzz (не закоммичено)
 

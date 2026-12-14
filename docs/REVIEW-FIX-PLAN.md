@@ -124,6 +124,11 @@ messages(updated_at, id, chat_id, thread_id)`; дельта читается ч�
 6. **Версия Go в Dockerfile** — вопрос снят: образ пинится
    `golang:1.27.4-bookworm`, `go.mod` требует 1.26.12.
 
+## Handoff
+
+Точка входа для следующей сессии — `docs/SESSION-STATE.md` (раздел «Handoff»)
+и страница вики `handoff-2026-12-12` (в оглавлении `.agents/wiki/wiki/index.md`).
+
 ## Проверки (2026-12-12, финальные)
 
 - `make backend:lint` — 0 issues; полный `make lint` — 0 ошибок (44 задокументированных
