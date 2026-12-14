@@ -125,6 +125,17 @@ E2EE-канал новые `v = 3` и plaintext не принимаются; п�
   `RemoveChatMember`/`DELETE /api/federated/groups/{id}/members/{userId}`;
   управление ролями и админами удалённых подписчиков в v1 не поддержано.
 
+## Резервирование старых ников
+
+После переименования канала или очистки ника старый handle не освобождается
+сразу: он записывается в `channel_handle_reservations` (`handle`, `chat_id`,
+`reserved_at`, миграция `00022`) и держится `30` дней
+(`ChannelHandleReservationTTL`).[^11] В это время его не может занять другой
+канал или новый пользователь (`ErrHandleTaken` / `ErrNicknameTaken`); сам
+исходный канал может вернуть свой старый ник, и тогда резервация снимается.
+Просроченная резервация лениво удаляется при проверке и больше не блокирует
+ник.[^12]
+
 ## Просмотры
 
 `message_read_statuses` не растёт с числом подписчиков: для каналов вместо
@@ -158,8 +169,6 @@ per-reader строк и `readBy` используется счётчик `messa
 
 ## Что осталось за рамками v1
 
-- **Политика освобождения ника** при переименовании: старый ник освобождается
-  сразу, резервирования нет.
 - **Тесты.** Покрыты роли, запрет записи подписчику, создание канала, UI
   создания, инвайты, гонка `max_uses`, бот-админ, уникальность ников и ключи
   канала/анонимный `v = 4`.
@@ -174,3 +183,5 @@ per-reader строк и `readBy` используется счётчик `messa
 [^8]: raw/backend-service-channel-federation-2026-12-14.go §FederatedChannelCard L109-120, §SubscribeFederatedChannel L123-153, §CreateFederatedChannel L156-248, §GetChannelByHandle L326-385, §SubscribeChannelByHandle L388-435; raw/backend-transport-federated-channels-2026-12-14.go §registerFederatedChannels L14-55.
 [^9]: raw/backend-store-read_statuses-2026-12-14.go §MarkChannelMessagesRead L64-135 — watermark `last_read_at` и инкремент `view_count` без per-reader строк; raw/backend-service-message_read-2026-12-14.go §markChannelMessagesRead L12-46 — SSE `message_views_updated` автору.
 [^10]: raw/backend-store-migrations-00021-2026-12-14.go §upMessageViewCount L18-55 — ADD COLUMN `view_count`, backfill и удаление channel-строк `message_read_statuses`.
+[^11]: raw/backend-model-channel-handles-2026-12-14.go §ChannelHandleReservationTTL и §ChannelHandleReservation L6-17 — 30-дневная политика и поле `reserved_at`; raw/backend-store-migrations-00022-2026-12-14.go §upChannelHandleReservations L18-27 — таблица резерваций.
+[^12]: raw/backend-service-channel-handle-reservations-2026-12-14.go §channelHandleReserved L15-37 — проверка срока, разрешение своему каналу и ленивое удаление; raw/backend-service-channels-2026-12-14b.go §UpdateChannelProfile L240-275 — резервация старого ника и снятие резервации нового.

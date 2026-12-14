@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"fast_chat/federation"
@@ -69,6 +70,13 @@ func (s *Service) CreateChannel(
 		}
 		existing, err := s.store.GetChannelByUsername(ctx, username)
 		if err == nil && existing != nil {
+			return ChatView{}, ErrHandleTaken
+		}
+		reserved, err := s.channelHandleReserved(ctx, username, "")
+		if err != nil {
+			return ChatView{}, err
+		}
+		if reserved {
 			return ChatView{}, ErrHandleTaken
 		}
 	}
@@ -244,6 +252,19 @@ func (s *Service) UpdateChannelProfile(
 		return ChatView{}, err
 	}
 
+	if username != nil && chat.Username != *username {
+		if chat.Username != "" {
+			if err := s.store.ReserveChannelHandle(ctx, chat.Username, chatID, time.Now().UTC()); err != nil {
+				return ChatView{}, err
+			}
+		}
+		if *username != "" {
+			if err := s.store.DeleteChannelHandleReservation(ctx, *username); err != nil {
+				return ChatView{}, err
+			}
+		}
+	}
+
 	updated, ok := s.store.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
@@ -287,6 +308,13 @@ func (s *Service) validateChannelHandle(ctx context.Context, chatID, current, ne
 	}
 	existing, err := s.store.GetChannelByUsername(ctx, trimmed)
 	if err == nil && existing != nil && existing.ID != chatID {
+		return "", ErrHandleTaken
+	}
+	reserved, err := s.channelHandleReserved(ctx, trimmed, chatID)
+	if err != nil {
+		return "", err
+	}
+	if reserved {
 		return "", ErrHandleTaken
 	}
 

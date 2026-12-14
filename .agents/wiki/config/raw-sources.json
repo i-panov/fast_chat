@@ -134,5 +134,10 @@
   "backend-transport-federated-channels-2026-12-14.go": "backend/transport/federated_channels.go",
   "backend-store-read_statuses-2026-12-14.go": "backend/store/read_statuses.go",
   "backend-service-message_read-2026-12-14.go": "backend/service/message_read.go",
-  "backend-store-migrations-00021-2026-12-14.go": "backend/store/migrations/00021_message_view_count.go"
+  "backend-store-migrations-00021-2026-12-14.go": "backend/store/migrations/00021_message_view_count.go",
+  "backend-service-channel-handle-reservations-2026-12-14.go": "backend/service/channel_handle_reservations.go",
+  "backend-service-channels-2026-12-14b.go": "backend/service/channels.go",
+  "backend-model-channel-handles-2026-12-14.go": "backend/model/channel_handles.go",
+  "backend-store-channel-handles-2026-12-14.go": "backend/store/channel_handles.go",
+  "backend-store-migrations-00022-2026-12-14.go": "backend/store/migrations/00022_channel_handle_reservations.go"
 }

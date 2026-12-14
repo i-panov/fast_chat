@@ -184,6 +184,12 @@ func (s *Service) CompleteRegistration(
 
 	device = normalizeDevice(device)
 
+	if reserved, err := s.channelHandleReserved(ctx, username, ""); err != nil {
+		return nil, err
+	} else if reserved {
+		return nil, ErrNicknameTaken
+	}
+
 	user, session, token, err := s.store.CreateUserWithSession(
 		ctx, email, username, displayName, s.cfg.Server.Domain,
 		device.ID, device.Name, device.UserAgent, s.sessionTTL(),

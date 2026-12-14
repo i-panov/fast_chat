@@ -225,6 +225,14 @@ func (s *Store) CreateChannel(
 	name, ownerID, description, encryptionMode, username string,
 ) (*model.Chat, error) {
 
+	if username != "" {
+		if reservation, ok := s.GetChannelHandleReservation(ctx, username); ok &&
+			time.Since(reservation.ReservedAt) < model.ChannelHandleReservationTTL {
+
+			return nil, ErrHandleTaken
+		}
+	}
+
 	id := GenerateID()
 	now := time.Now().UTC()
 	chat := &model.Chat{

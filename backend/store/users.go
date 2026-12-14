@@ -94,8 +94,14 @@ func (s *Store) CreateUserWithSession(
 		session.DeviceID = "legacy-" + GenerateID()
 	}
 
-	// Shared namespace: a nickname must not collide with a channel handle.
+	// Shared namespace: a nickname must not collide with a channel handle or
+	// a handle still held after a channel rename.
 	if _, err := s.GetChannelByUsername(ctx, username); err == nil {
+		return nil, nil, "", ErrNicknameTaken
+	}
+	if reservation, ok := s.GetChannelHandleReservation(ctx, username); ok &&
+		time.Since(reservation.ReservedAt) < model.ChannelHandleReservationTTL {
+
 		return nil, nil, "", ErrNicknameTaken
 	}
 
