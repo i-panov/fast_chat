@@ -131,5 +131,8 @@
   "backend-transport-bots-2026-12-06.go": "backend/transport/bots.go",
   "frontend-callStage-2026-12-06b.tsx": "frontend/src/components/call/CallStage.tsx",
   "frontend-callOverlay-2026-12-06b.tsx": "frontend/src/components/call/CallOverlay.tsx",
-  "frontend-callSurfaces-2026-12-06.tsx": "frontend/src/components/call/CallSurfaces.tsx"
+  "frontend-callSurfaces-2026-12-06.tsx": "frontend/src/components/call/CallSurfaces.tsx",
+  "backend-service-channels-2026-12-14.go": "backend/service/channels.go",
+  "backend-service-channel-invites-2026-12-14.go": "backend/service/channel_invites.go",
+  "frontend-channel-settings-2026-12-14.tsx": "frontend/src/components/chat/ChannelSettingsModal.tsx"
 }
