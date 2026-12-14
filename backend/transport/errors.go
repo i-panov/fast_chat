@@ -256,6 +256,74 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: "group name must be 1-60 characters", code: http.StatusBadRequest},
 	},
 	{
+		sentinel: service.ErrChannelReadOnly,
+		target:   &statusError{ErrorMessage: "only the channel owner and admins can post", code: http.StatusForbidden},
+	},
+	{
+		sentinel: service.ErrChannelNameInvalid,
+		target:   &statusError{ErrorMessage: "channel name must be 1-60 characters", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrChannelDescriptionInvalid,
+		target:   &statusError{ErrorMessage: "channel description must be at most 255 characters", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrChannelModeInvalid,
+		target:   &statusError{ErrorMessage: "channel encryption mode must be server or e2ee", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrChannelRoleInvalid,
+		target:   &statusError{ErrorMessage: "role must be admin or subscriber", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrChannelRoleForbidden,
+		target:   &statusError{ErrorMessage: "only the channel owner can change roles", code: http.StatusForbidden},
+	},
+	{
+		sentinel: service.ErrNotChannel,
+		target:   &statusError{ErrorMessage: "not a channel", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrChannelOwnerImmutable,
+		target:   &statusError{ErrorMessage: "the channel owner's role cannot be changed", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrInviteInvalid,
+		target:   &statusError{ErrorMessage: "invite expiry and max-uses must be positive", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrChannelHandleInvalid,
+		target:   &statusError{ErrorMessage: "channel handle must be 3-32 lowercase letters, digits or underscores", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrHandleTaken,
+		target:   &statusError{ErrorMessage: "handle is already taken", code: http.StatusConflict},
+	},
+	{
+		sentinel: store.ErrInviteNotFound,
+		target:   &statusError{ErrorMessage: "invite not found", code: http.StatusNotFound},
+	},
+	{
+		sentinel: store.ErrInviteRevoked,
+		target:   &statusError{ErrorMessage: "invite revoked", code: http.StatusGone},
+	},
+	{
+		sentinel: store.ErrInviteExpired,
+		target:   &statusError{ErrorMessage: "invite expired", code: http.StatusGone},
+	},
+	{
+		sentinel: store.ErrInviteExhausted,
+		target:   &statusError{ErrorMessage: "invite exhausted", code: http.StatusGone},
+	},
+	{
+		sentinel: store.ErrInviteNotChannel,
+		target:   &statusError{ErrorMessage: "invites are for channels only", code: http.StatusBadRequest},
+	},
+	{
+		sentinel: service.ErrChannelFull,
+		target:   &statusError{ErrorMessage: "channel has reached its subscriber limit", code: http.StatusConflict},
+	},
+	{
 		sentinel: service.ErrTooManyMembers,
 		target:   &statusError{ErrorMessage: "too many members", code: http.StatusBadRequest},
 	},

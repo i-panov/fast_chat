@@ -39,7 +39,7 @@ function groupCallInProgress(phase: UseGroupCallResult["phase"]): boolean {
 	return ui === "active" || ui === "joining";
 }
 
-// eslint-disable-next-line max-lines-per-function -- the chat view composes header, messages, selection and pin/forward dialogs.
+// eslint-disable-next-line max-lines-per-function, complexity -- the chat view composes header, messages, selection and pin/forward dialogs.
 export function ActiveChatView({
 	s,
 	userId,
@@ -66,7 +66,15 @@ export function ActiveChatView({
 	onRequestDirectCall: (chatId: string) => void;
 }) {
 	const { t } = useTranslation();
-	const showAuthorForGroup = s.activeChat?.type === "group";
+	// In a channel the author is an admin-only fact (variant A: the UI hides
+	// it from subscribers; the payload still carries it, see the wiki page
+	// mod-channels-deferred-anonymity). So the author line shows for groups
+	// and for channel admins, never for subscribers.
+	const isChannel = s.activeChat?.type === "channel";
+	const isAdmin =
+		s.activeChat?.myRole === "owner" || s.activeChat?.myRole === "admin";
+	const showAuthorForChannelOrGroup =
+		s.activeChat?.type === "group" || (isChannel && isAdmin);
 	// Display names come from the chat members, so a renamed member is
 	// labelled with the current profile name instead of the nick captured
 	// in the message when it was sent. The map is memoized by its content:
@@ -98,7 +106,12 @@ export function ActiveChatView({
 	const groupCallStatus = groupCallAvailability(chat, groupCallsEnabled);
 	const pinnedIds = new Set(chat?.pinnedMessageIds ?? []);
 	const canPin =
-		chat !== undefined && (chat.type !== "group" || chat.ownerId === userId);
+		chat !== undefined &&
+		(chat.type === "group"
+			? chat.ownerId === userId
+			: chat.type === "channel"
+				? chat.myRole === "owner" || chat.myRole === "admin"
+				: true);
 	const identityChanges = useMemo(
 		() => collectIdentityChanges(s.activeMessages),
 		[s.activeMessages],
@@ -228,7 +241,7 @@ export function ActiveChatView({
 						if (message !== undefined) setForwarding(message);
 					}}
 					pinnedIds={pinnedIds}
-					showAuthorForGroup={showAuthorForGroup}
+					showAuthorForGroup={showAuthorForChannelOrGroup}
 					authorNames={authorNames}
 					isOffline={!s.isOnline}
 				/>
@@ -318,7 +331,23 @@ export function ActiveChatView({
 						onJoin={onRequestGroupJoin}
 					/>
 				)}
-			<ChatInputBar s={s} withTyping authorNames={authorNames} />
+			{isChannel && !isAdmin ? (
+				<Paper
+					withBorder
+					p="sm"
+					style={{
+						borderRadius: 0,
+						background: PANEL_BACKGROUND,
+						borderTop: PANEL_BORDER,
+					}}
+				>
+					<Text size="sm" c="dimmed" ta="center">
+						{t("channel.readOnly")}
+					</Text>
+				</Paper>
+			) : (
+				<ChatInputBar s={s} withTyping authorNames={authorNames} />
+			)}
 		</>
 	);
 }

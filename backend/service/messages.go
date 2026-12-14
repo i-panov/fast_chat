@@ -552,6 +552,12 @@ func (s *Service) SendMessageWithResult(
 	if err := s.ValidateSendInput(input); err != nil {
 		return nil, false, err
 	}
+	// A channel is read-only for its subscribers: the client hides the
+	// composer, but a direct API call must be refused here, or the
+	// read-only promise is only cosmetic.
+	if !CanPost(chat, fromID) {
+		return nil, false, ErrChannelReadOnly
+	}
 	botMode, err := s.botChatEncryptionMode(ctx, chat)
 	if err != nil {
 		return nil, false, err

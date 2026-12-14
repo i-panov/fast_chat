@@ -51,6 +51,8 @@ const (
 // to UTC keeps those comparisons honest, and keeps idx_messages_chat_updated
 // usable — wrapping the column in unixepoch() would parse each row at runtime
 // and force a scan.
+//
+//nolint:goconst // migration data table, string literal is clearer than a const
 var UTCTimestampColumns = map[string][]string{
 	"messages":              {fieldCreatedAt, fieldUpdatedAt, fieldEditedAt},
 	"chats":                 {fieldCreatedAt},

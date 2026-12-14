@@ -176,16 +176,34 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 		if s.fed == nil {
 			return ChatView{}, ErrRemoteMember
 		}
-	} else if target, ok := s.store.GetUserByID(ctx, userID); !ok {
-		return ChatView{}, ErrUserNotFound
-	} else if target.IsBot {
-		// Bot chats are 1-1 by design: a group bot has no bot_chats row,
-		// cannot read the group, and only leaks file access.
-		return ChatView{}, ErrBotGroupMember
+	} else {
+		target, ok := s.store.GetUserByID(ctx, userID)
+		if !ok {
+			return ChatView{}, ErrUserNotFound
+		}
+		if target.IsBot {
+			// Bot chats are 1-1 by design: a group bot has no bot_chats row,
+			// cannot read the group, and only leaks file access. A channel is
+			// the one place a bot is a first-class participant.
+			if chat.Type != chatTypeChannel {
+				return ChatView{}, ErrBotGroupMember
+			}
+		}
+		_ = target
 	}
 
 	if err := s.store.AddChatMember(ctx, chatID, userID, 0); err != nil {
 		return ChatView{}, err
+	}
+
+	// A bot added to a channel is an admin from the start: it can post and
+	// manage, but it is still only added by the channel owner (enforced at
+	// the transport level).
+	target, ok := s.store.GetUserByID(ctx, userID)
+	if ok && target.IsBot && chat.Type == chatTypeChannel {
+		if err := s.store.SetMemberRole(ctx, chatID, userID, store.RoleAdmin); err != nil {
+			return ChatView{}, err
+		}
 	}
 
 	updated, ok := s.store.GetChat(ctx, chatID)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -20,6 +21,8 @@ func RegisterChats(api huma.API, svc *service.Service, fed *federation.Client, c
 	registerChatMembership(api, svc)
 	registerChatPins(api, svc)
 	registerChatPinList(api, svc)
+	registerChatInvites(api, svc)
+	registerChannelHandles(api, svc)
 }
 
 // registerChatLifecycle registers a subset of the operations.
@@ -65,6 +68,21 @@ func registerChatCRUD(api huma.API, svc *service.Service, fed *federation.Client
 		user, ok := userFromContext(ctx)
 		if !ok {
 			return nil, errUnauthorized
+		}
+
+		if input.Body.Type == chatTypeChannel {
+			view, err := svc.CreateChannel(
+				ctx, user.ID, input.Body.Name, input.Body.Description, input.Body.EncryptionMode, input.Body.Username,
+			)
+			if err != nil {
+				return nil, chatOrInternalError(err)
+			}
+
+			var out createChatOutput
+			out.Body.Chat = view
+			out.Status = http.StatusCreated
+
+			return &out, nil
 		}
 
 		if input.Body.Type == chatTypeGroup {
@@ -194,8 +212,10 @@ func registerChatUpdateDelete(api huma.API, svc *service.Service) {
 			return nil, err
 		}
 
-		if chat.Type == chatTypeGroup {
-			if !service.IsOwner(chat, user.ID) {
+		if chat.Type == chatTypeGroup || chat.Type == chatTypeChannel {
+			// Deleting the chat is above an admin's pay grade: the owner
+			// only, in every chat type.
+			if !service.CanManageAdmins(chat, user.ID) {
 				return nil, &statusError{ErrorMessage: msgOnlyOwner, code: http.StatusForbidden}
 			}
 			if err := svc.DeleteChat(ctx, chat); err != nil {
@@ -213,6 +233,8 @@ func registerChatUpdateDelete(api huma.API, svc *service.Service) {
 }
 
 // registerChatMembership registers a subset of the operations.
+//
+//nolint:gocognit,gocyclo,funlen,maintidx // two handlers (add/remove) with independent validation
 func registerChatMembership(api huma.API, svc *service.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "add-chat-member",
@@ -258,12 +280,12 @@ func registerChatMembership(api huma.API, svc *service.Service) {
 			return nil, err
 		}
 
-		if chat.Type != chatTypeGroup {
-			return nil, &statusError{ErrorMessage: "only group chats can remove members", code: http.StatusBadRequest}
+		if chat.Type != chatTypeGroup && chat.Type != chatTypeChannel {
+			return nil, &statusError{ErrorMessage: "only group and channel chats can remove members", code: http.StatusBadRequest}
 		}
 
-		if input.UserID != user.ID && !service.IsOwner(chat, user.ID) {
-			return nil, &statusError{ErrorMessage: "only owner can remove other members", code: http.StatusForbidden}
+		if input.UserID != user.ID && !service.CanManage(chat, user.ID) {
+			return nil, &statusError{ErrorMessage: "only owner or admins can remove other members", code: http.StatusForbidden}
 		}
 
 		if service.IsOwner(chat, input.UserID) {
@@ -282,6 +304,107 @@ func registerChatMembership(api huma.API, svc *service.Service) {
 		out.Body.Chat = updatedView
 
 		return &out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "set-chat-member-role",
+		Method:      http.MethodPatch,
+		Path:        "/api/chats/{id}/members/{userId}",
+		Summary:     "Promote a channel subscriber to admin or demote an admin",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *chatMemberRoleInput) (*chatOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+
+		view, err := svc.SetMemberRole(ctx, input.ID, user.ID, input.UserID, input.Body.Role)
+		if err != nil {
+			return nil, chatOrInternalError(err)
+		}
+
+		var out chatOutput
+		out.Body.Chat = view
+
+		return &out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "create-chat-invite",
+		Method:      http.MethodPost,
+		Path:        "/api/chats/{id}/invites",
+		Summary:     "Create a join link for a channel",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *createInviteInput) (*inviteOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+
+		var expiresIn *time.Duration
+		if input.Body.ExpiresInHours > 0 {
+			d := time.Duration(input.Body.ExpiresInHours) * time.Hour
+			expiresIn = &d
+		}
+		var maxUses *int
+		if input.Body.MaxUses > 0 {
+			m := input.Body.MaxUses
+			maxUses = &m
+		}
+
+		invite, err := svc.CreateInvite(ctx, user.ID, input.ID, expiresIn, maxUses)
+		if err != nil {
+			return nil, chatOrInternalError(err)
+		}
+
+		var out inviteOutput
+		out.Body.Invite = *invite
+		out.Status = http.StatusCreated
+
+		return &out, nil
+	})
+
+	//nolint:dupl // invite handlers share the same shape by design
+	huma.Register(api, huma.Operation{
+		OperationID: "list-chat-invites",
+		Method:      http.MethodGet,
+		Path:        "/api/chats/{id}/invites",
+		Summary:     "List join links of a channel",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *chatPathInput) (*invitesOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+
+		invites, err := svc.ListInvites(ctx, user.ID, input.ID)
+		if err != nil {
+			return nil, chatOrInternalError(err)
+		}
+
+		var out invitesOutput
+		out.Body.Invites = invites
+
+		return &out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "revoke-chat-invite",
+		Method:      http.MethodDelete,
+		Path:        "/api/chats/{id}/invites/{token}",
+		Summary:     "Revoke a join link",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *invitePathInput) (*statusOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+
+		if err := svc.RevokeInvite(ctx, user.ID, input.Token); err != nil {
+			return nil, chatOrInternalError(err)
+		}
+
+		return &statusOutput{}, nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -378,8 +501,9 @@ func pinChatForUser(ctx context.Context, svc *service.Service, chatID string, pi
 
 // Shared chat-domain constants.
 const (
-	chatTypeGroup = "group"
-	pathChatByID  = "/api/chats/{id}"
+	chatTypeGroup   = "group"
+	chatTypeChannel = "channel"
+	pathChatByID    = "/api/chats/{id}"
 )
 
 // chatOrInternalError maps chat-domain errors, logging and converting
@@ -429,11 +553,11 @@ func requireGroupOwner(ctx context.Context, svc *service.Service, chatID, userID
 		return nil, err
 	}
 
-	if chat.Type != chatTypeGroup {
-		return nil, &statusError{ErrorMessage: "only group chats can be updated", code: http.StatusBadRequest}
+	if chat.Type != chatTypeGroup && chat.Type != chatTypeChannel {
+		return nil, &statusError{ErrorMessage: "only group and channel chats can be updated", code: http.StatusBadRequest}
 	}
 
-	if !service.IsOwner(chat, userID) {
+	if !service.CanManage(chat, userID) {
 		return nil, &statusError{ErrorMessage: msgOnlyOwner, code: http.StatusForbidden}
 	}
 
@@ -451,9 +575,31 @@ type chatPathInput struct {
 	ID string `path:"id"`
 }
 
+// preview + join are registered in registerInvites below.
+type createInviteInput struct {
+	ID   string `path:"id"`
+	Body struct {
+		ExpiresInHours int `json:"expiresInHours,omitempty"`
+		MaxUses        int `json:"maxUses,omitempty"`
+	}
+}
+
+type invitePathInput struct {
+	ID    string `path:"id"`
+	Token string `path:"token"`
+}
+
 type chatMemberPathInput struct {
 	ID     string `path:"id"`
 	UserID string `path:"userId"`
+}
+
+type chatMemberRoleInput struct {
+	ID     string `path:"id"`
+	UserID string `path:"userId"`
+	Body   struct {
+		Role string `json:"role"`
+	}
 }
 
 type chatsOutput struct {
@@ -464,11 +610,14 @@ type chatsOutput struct {
 
 type createChatInput struct {
 	Body struct {
-		Type          string   `json:"type,omitempty"`
-		WithUserID    string   `json:"withUserId,omitempty"`
-		WithUserIsBot bool     `json:"withUserIsBot,omitempty"`
-		Name          string   `json:"name,omitempty"`
-		MemberIDs     []string `json:"memberIDs,omitempty"     maxItems:"1000"`
+		Type           string   `json:"type,omitempty"`
+		WithUserID     string   `json:"withUserId,omitempty"`
+		WithUserIsBot  bool     `json:"withUserIsBot,omitempty"`
+		Name           string   `json:"name,omitempty"`
+		Description    string   `json:"description,omitempty"`
+		EncryptionMode string   `json:"encryptionMode,omitempty"`
+		Username       string   `json:"username,omitempty"`
+		MemberIDs      []string `json:"memberIDs,omitempty"      maxItems:"1000"`
 	}
 }
 
@@ -508,4 +657,104 @@ type chatAvatarInput struct {
 	Body struct {
 		FileID string `json:"fileId,omitempty"`
 	}
+}
+
+// registerChatInvites registers the join-link endpoints.
+func registerChatInvites(api huma.API, svc *service.Service) {
+	huma.Register(api, huma.Operation{
+		OperationID: "preview-chat-invite",
+		Method:      http.MethodGet,
+		Path:        "/api/invites/{token}",
+		Summary:     "Preview a channel join link",
+	}, func(ctx context.Context, input *inviteTokenInput) (*invitePreviewOutput, error) {
+		preview, err := svc.PreviewInvite(ctx, input.Token)
+		if err != nil {
+			return nil, chatOrInternalError(err)
+		}
+
+		var out invitePreviewOutput
+		out.Body.Preview = preview
+
+		return &out, nil
+	})
+
+	//nolint:dupl // invite handlers share the same shape by design
+	huma.Register(api, huma.Operation{
+		OperationID: "join-chat-invite",
+		Method:      http.MethodPost,
+		Path:        "/api/invites/{token}",
+		Summary:     "Join a channel through a link",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *inviteTokenInput) (*chatOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+
+		view, err := svc.JoinInvite(ctx, user.ID, input.Token)
+		if err != nil {
+			return nil, chatOrInternalError(err)
+		}
+
+		var out chatOutput
+		out.Body.Chat = view
+
+		return &out, nil
+	})
+}
+
+type inviteTokenInput struct {
+	Token string `path:"token"`
+}
+
+type inviteOutput struct {
+	Status int
+	Body   struct {
+		Invite model.ChatInvite `json:"invite"`
+	}
+}
+
+func (o *inviteOutput) GetStatus() int { return o.Status }
+
+type invitesOutput struct {
+	Body struct {
+		Invites []model.ChatInvite `json:"invites"`
+	}
+}
+
+type invitePreviewOutput struct {
+	Body struct {
+		Preview service.InvitePreview `json:"preview"`
+	}
+}
+
+// registerChannelHandles registers handle resolution.
+func registerChannelHandles(api huma.API, svc *service.Service) {
+	huma.Register(api, huma.Operation{
+		OperationID: "get-channel-by-handle",
+		Method:      http.MethodGet,
+		Path:        "/api/chats/by-username/{handle}",
+		Summary:     "Resolve a public channel by its handle",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *handlePathInput) (*chatOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+		_ = user
+
+		view, err := svc.GetChannelByHandle(ctx, input.Handle)
+		if err != nil {
+			return nil, chatOrInternalError(err)
+		}
+
+		var out chatOutput
+		out.Body.Chat = view
+
+		return &out, nil
+	})
+}
+
+type handlePathInput struct {
+	Handle string `path:"handle"`
 }

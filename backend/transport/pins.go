@@ -78,7 +78,7 @@ func pinChat(ctx context.Context, svc *service.Service, chatID string) (*model.C
 	if err != nil {
 		return nil, nil, err
 	}
-	if chat.Type == chatTypeGroup && !service.IsOwner(chat, user.ID) {
+	if (chat.Type == chatTypeGroup || chat.Type == chatTypeChannel) && !service.CanManage(chat, user.ID) {
 		return nil, nil, &statusError{ErrorMessage: msgOnlyOwner, code: http.StatusForbidden}
 	}
 	return chat, user, nil

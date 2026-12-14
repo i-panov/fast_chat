@@ -31,7 +31,7 @@ export interface InlineKeyboardMarkup {
 
 export interface BotChat {
 	id: string;
-	type: "private";
+	type: "private" | "channel";
 	username: string;
 	displayName: string;
 }
@@ -602,6 +602,14 @@ export class BotClient {
 		return this.request<BotChat>("POST", "/api/bot-api/getChat", {
 			chat_id: chatId,
 		});
+	}
+
+	async getMyChannels(): Promise<BotChat[]> {
+		const res = await this.request<{ result: BotChat[] }>(
+			"GET",
+			"/api/bot-api/getMyChannels",
+		);
+		return res.result ?? [];
 	}
 
 	async sendChatAction(chatId: string, action = "typing"): Promise<void> {

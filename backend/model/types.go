@@ -77,6 +77,18 @@ type Chat struct {
 	BotID string `gorm:"default:'';index" json:"botId,omitempty"`
 	// BotEncryptionMode is cached for remote bots; local bots resolve it live.
 	BotEncryptionMode string `gorm:"default:''" json:"botEncryptionMode,omitempty"`
+	// Description is the channel blurb shown in the header and invite cards.
+	Description string `gorm:"default:''" json:"description,omitempty"`
+	// EncryptionMode decides how channel posts are encrypted: "server" for a
+	// public channel (content is public by definition), "e2ee" for a private
+	// one. Empty means "not a channel" and follows the per-message flag.
+	EncryptionMode string `gorm:"default:''" json:"encryptionMode,omitempty"`
+	// Username is the channel handle (@name) in the same namespace as user
+	// nicknames. Empty means "no public handle" (private channels).
+	Username string `gorm:"default:''" json:"username,omitempty"`
+	// Roles holds the member roles loaded with the chat. Not persisted on the
+	// chat row itself: it is a projection of chat_members.role.
+	Roles map[string]string `gorm:"-" json:"-"`
 	// FederatedPeer is the authenticated peer of the current inbound action.
 	// It is not persisted; the transport sets it so service code can tell a
 	// direct peer action from a relayed one.
@@ -301,6 +313,21 @@ type DeletedMessage struct {
 	ChatID    string    `gorm:"primaryKey"     json:"chatId"`
 	MessageID string    `gorm:"primaryKey"     json:"messageId"`
 	DeletedAt time.Time `gorm:"index;not null" json:"deletedAt"`
+}
+
+// ChatInvite is a link that lets a user join a channel. A token is random and
+// unguessable; expiry and max-uses cap its lifetime, and revoked_at disables it
+// without deleting the row (so old links still report "revoked" rather than
+// "not found").
+type ChatInvite struct {
+	Token     string     `gorm:"primaryKey"          json:"token"`
+	ChatID    string     `gorm:"index;not null"      json:"chatId"`
+	CreatedBy string     `gorm:"not null"            json:"createdBy"`
+	CreatedAt time.Time  `gorm:"not null"            json:"createdAt"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	MaxUses   *int       `json:"maxUses,omitempty"`
+	Uses      int        `gorm:"not null;default:0"  json:"uses"`
+	RevokedAt *time.Time `json:"revokedAt,omitempty"`
 }
 
 type DeletedChat struct {

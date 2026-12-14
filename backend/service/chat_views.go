@@ -17,6 +17,10 @@ type MemberView struct {
 	IsBot       bool   `json:"isBot,omitempty"`
 	Online      bool   `json:"online,omitempty"`
 	AvatarURL   string `json:"avatarUrl,omitempty"`
+	// Role is the member's standing in the chat (owner/admin/member/
+	// subscriber). A channel needs it on the client to label admins and to
+	// seal the post author to them.
+	Role string `json:"role,omitempty"`
 	// LastSeenAt is filled for the members of a private chat only. A group
 	// view is shared with everyone in it, and a coarse "last seen" there
 	// would leak activity that the row has no use for.
@@ -27,20 +31,28 @@ type MemberView struct {
 // matches the pre-migration handler DTO so SSE events and HTTP payloads stay
 // byte-identical during the migration.
 type ChatView struct {
-	ID                string             `json:"id"`
-	Type              string             `json:"type"`
-	Name              string             `json:"name"`
-	OwnerID           string             `json:"ownerId"`
-	AvatarURL         string             `json:"avatarUrl,omitempty"`
-	PinnedMessageIDs  []string           `json:"pinnedMessageIds,omitempty"` //nolint:tagliatelle // the API uses lower-case Id
-	Members           []MemberView       `json:"members"`
-	BotID             string             `json:"botId,omitempty"`
-	IsBotChat         bool               `json:"isBotChat,omitempty"`
-	BotEncryptionMode string             `json:"botEncryptionMode,omitempty"`
-	CreatedAt         time.Time          `json:"createdAt"`
-	LastMessage       *model.LastMessage `json:"lastMessage,omitempty"`
-	UnreadCount       int                `json:"unreadCount"`
-	PinnedAt          *time.Time         `json:"pinnedAt,omitempty"`
+	ID                string       `json:"id"`
+	Type              string       `json:"type"`
+	Name              string       `json:"name"`
+	OwnerID           string       `json:"ownerId"`
+	AvatarURL         string       `json:"avatarUrl,omitempty"`
+	PinnedMessageIDs  []string     `json:"pinnedMessageIds,omitempty"` //nolint:tagliatelle // the API uses lower-case Id
+	Members           []MemberView `json:"members"`
+	BotID             string       `json:"botId,omitempty"`
+	IsBotChat         bool         `json:"isBotChat,omitempty"`
+	BotEncryptionMode string       `json:"botEncryptionMode,omitempty"`
+	Description       string       `json:"description,omitempty"`
+	// EncryptionMode is the channel's mode ("server" for a public channel,
+	// "e2ee" for a private one). Empty for every other chat type.
+	EncryptionMode string `json:"encryptionMode,omitempty"`
+	// MyRole is the viewer's role in this chat: owner/admin may post in a
+	// channel, subscriber may only read. The client hides the composer from
+	// the last group; the server enforces the same rule.
+	MyRole      string             `json:"myRole,omitempty"`
+	CreatedAt   time.Time          `json:"createdAt"`
+	LastMessage *model.LastMessage `json:"lastMessage,omitempty"`
+	UnreadCount int                `json:"unreadCount"`
+	PinnedAt    *time.Time         `json:"pinnedAt,omitempty"`
 	// ActiveGroupCall renders the "call in progress" badge and lets a page
 	// load resume the call screen without waiting for an SSE event.
 	ActiveGroupCall *GroupCallView `json:"activeGroupCall,omitempty"`
@@ -125,7 +137,10 @@ func (s *Service) enrichChatFromNicks(
 			nick = member
 		}
 
-		memberView := MemberView{ID: member, Nick: nick, Online: s.store.IsOnline(member), AvatarURL: avatarURL}
+		memberView := MemberView{
+			ID: member, Nick: nick, Online: s.store.IsOnline(member), AvatarURL: avatarURL,
+			Role: chat.Roles[member],
+		}
 		if profile != nil {
 			memberView.Username = profile.Username
 			memberView.DisplayName = profile.DisplayName
@@ -163,6 +178,9 @@ func (s *Service) EnrichChat(ctx context.Context, chat *model.Chat) ChatView {
 // the blocked user.
 func (s *Service) ChatViewFor(ctx context.Context, c *model.Chat, viewerID string) ChatView {
 	view := s.EnrichChatFromNicks(ctx, c, nil, viewerID)
+	view.Description = c.Description
+	view.EncryptionMode = c.EncryptionMode
+	view.MyRole = RoleOf(c, viewerID)
 	s.maskBlockedPeerPresence(ctx, &view, viewerID)
 
 	return view

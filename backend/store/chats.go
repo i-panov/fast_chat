@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -19,6 +20,7 @@ import (
 const (
 	chatTypePrivate = "private"
 	chatTypeGroup   = "group"
+	chatTypeChannel = "channel"
 	chatTypeSelf    = "self"
 )
 
@@ -35,6 +37,7 @@ var (
 	ErrDeleteSelfChat     = errors.New("the favorites chat cannot be deleted")
 	ErrSelfPrivateChat    = errors.New("private chat with self must use EnsureSelfChat")
 	ErrNotMember          = errors.New("user is not a member of the chat")
+	ErrHandleTaken        = errors.New("handle is already taken")
 )
 
 func (s *Store) CreateChat(ctx context.Context, member1, member2, remoteServer string) (*model.Chat, error) {
@@ -64,7 +67,7 @@ func (s *Store) CreateChat(ctx context.Context, member1, member2, remoteServer s
 	now := time.Now().UTC()
 	for _, memberID := range memberIDs {
 		readAt := now
-		members = append(members, ChatMember{ChatID: id, UserID: memberID, LastReadAt: &readAt})
+		members = append(members, ChatMember{ChatID: id, UserID: memberID, Role: RoleMember, LastReadAt: &readAt})
 	}
 
 	// Lookup and insert share one write transaction: _txlock=immediate
@@ -190,9 +193,13 @@ func (s *Store) CreateGroupChat(ctx context.Context, name, ownerID string, membe
 
 	members := make([]ChatMember, 0, len(dedup))
 	now := time.Now().UTC()
-	for _, m := range dedup {
+	for _, memberID := range dedup {
 		readAt := now
-		members = append(members, ChatMember{ChatID: id, UserID: m, LastReadAt: &readAt})
+		role := RoleMember
+		if memberID == ownerID {
+			role = RoleOwner
+		}
+		members = append(members, ChatMember{ChatID: id, UserID: memberID, Role: role, LastReadAt: &readAt})
 	}
 
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -208,6 +215,75 @@ func (s *Store) CreateGroupChat(ctx context.Context, name, ownerID string, membe
 	chat.Members = dedup
 
 	return chat, nil
+}
+
+// CreateChannel creates a broadcast chat owned by ownerID. Subscribers are not
+// passed here: a channel is joined through an invite or its public handle, so
+// creation only mints the owner's membership row.
+func (s *Store) CreateChannel(
+	ctx context.Context,
+	name, ownerID, description, encryptionMode, username string,
+) (*model.Chat, error) {
+
+	id := GenerateID()
+	now := time.Now().UTC()
+	chat := &model.Chat{
+		ID:             id,
+		Type:           chatTypeChannel,
+		Name:           name,
+		OwnerID:        ownerID,
+		Description:    description,
+		EncryptionMode: encryptionMode,
+		Username:       username,
+		CreatedAt:      now,
+	}
+
+	member := ChatMember{ChatID: id, UserID: ownerID, Role: RoleOwner, LastReadAt: &now}
+
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(chat).Error; err != nil {
+			return err
+		}
+
+		return tx.Create(&member).Error
+	}); err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "username") {
+			return nil, ErrHandleTaken
+		}
+		return nil, err
+	}
+
+	chat.Members = []string{ownerID}
+	chat.Roles = map[string]string{ownerID: RoleOwner}
+
+	return chat, nil
+}
+
+// SetMemberRole stores role for one member of chat. The caller decides which
+// roles are allowed; the store only guarantees the row exists.
+func (s *Store) SetMemberRole(ctx context.Context, chatID, userID, role string) error {
+	result := s.db.WithContext(ctx).Model(&ChatMember{}).
+		Where("chat_id = ? AND user_id = ?", chatID, userID).
+		Update("role", role)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotMember
+	}
+
+	return nil
+}
+
+// GetChannelByUsername resolves a channel by its public handle.
+func (s *Store) GetChannelByUsername(ctx context.Context, username string) (*model.Chat, error) {
+	var chat model.Chat
+	if err := s.db.WithContext(ctx).Where("username = ? AND type = ?", username, chatTypeChannel).First(&chat).Error; err != nil {
+		return nil, err
+	}
+
+	return &chat, nil
 }
 
 func selfChatID(userID string) string {
@@ -226,7 +302,7 @@ func (s *Store) EnsureSelfChat(ctx context.Context, userID string) (*model.Chat,
 
 		readAt := time.Now().UTC()
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&ChatMember{ChatID: chatID, UserID: userID, LastReadAt: &readAt}).Error; err != nil {
+			Create(&ChatMember{ChatID: chatID, UserID: userID, Role: RoleOwner, LastReadAt: &readAt}).Error; err != nil {
 			return err
 		}
 
@@ -428,13 +504,27 @@ func (s *Store) GetChat(ctx context.Context, chatID string) (*model.Chat, bool) 
 		return nil, false
 	}
 
-	var members []string
+	var rows []struct {
+		UserID string
+		Role   string
+	}
 
-	if err := s.db.WithContext(ctx).Model(&ChatMember{}).Where("chat_id = ?", chatID).Pluck("user_id", &members).Error; err != nil {
+	if err := s.db.WithContext(ctx).Model(&ChatMember{}).
+		Select("user_id", "role").
+		Where("chat_id = ?", chatID).
+		Scan(&rows).Error; err != nil {
 		slog.Warn("GetChat: failed to load members", "chatID", chatID, "err", err)
 		return nil, false
 	}
+
+	members := make([]string, 0, len(rows))
+	roles := make(map[string]string, len(rows))
+	for _, row := range rows {
+		members = append(members, row.UserID)
+		roles[row.UserID] = row.Role
+	}
 	chat.Members = members
+	chat.Roles = roles
 
 	return &chat, true
 }

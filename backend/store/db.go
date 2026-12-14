@@ -17,9 +17,23 @@ import (
 	"fast_chat/store/migrations"
 )
 
+// Chat roles. A group has one owner and plain members; a channel adds
+// admins that may post and manage it on the owner's behalf, and the rest of
+// its members are subscribers who may only read.
+const (
+	RoleOwner      = "owner"
+	RoleAdmin      = "admin"
+	RoleMember     = "member"
+	RoleSubscriber = "subscriber"
+)
+
 type ChatMember struct {
 	ChatID string `gorm:"primaryKey"`
 	UserID string `gorm:"primaryKey"`
+	// Role is the member's standing in the chat (see the Role* constants).
+	// It is empty only for rows written before the migration, which the
+	// backfill turns into owner/member; readers treat "" as RoleMember.
+	Role string `gorm:"default:''"`
 	// LastReadAt is the instant the member last read the chat. A nil value
 	// means the row predates the unread counter; such chats report zero
 	// unread messages instead of counting the whole history.

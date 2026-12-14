@@ -62,6 +62,7 @@ func upBaseline(_ context.Context, tx *sql.Tx) error {
 		&model.BotCallbackQuery{},
 		&model.BotFatherState{},
 		&model.AdminAuditLog{},
+		&model.ChatInvite{},
 	); err != nil {
 		return err
 	}

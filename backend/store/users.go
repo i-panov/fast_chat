@@ -94,6 +94,11 @@ func (s *Store) CreateUserWithSession(
 		session.DeviceID = "legacy-" + GenerateID()
 	}
 
+	// Shared namespace: a nickname must not collide with a channel handle.
+	if _, err := s.GetChannelByUsername(ctx, username); err == nil {
+		return nil, nil, "", ErrNicknameTaken
+	}
+
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(user).Error; err != nil {
 			return err
@@ -195,6 +200,18 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (*model.User, bool) 
 }
 
 // GetUserByEmail resolves a user by their verified email address.
+
+// GetUserByUsername resolves a user by their nickname. Used to check handle
+// collisions in the shared user/channel namespace.
+func (s *Store) GetUserByUsername(ctx context.Context, username string) (*model.User, bool) {
+	var user model.User
+	if err := s.db.WithContext(ctx).Where("username = ?", username).First(&user).Error; err != nil {
+		return nil, false
+	}
+
+	return &user, true
+}
+
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (*model.User, bool) {
 	var user model.User
 	if err := s.db.WithContext(ctx).Where("email = ?", email).First(&user).Error; err != nil {

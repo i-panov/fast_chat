@@ -25,6 +25,29 @@ export interface User {
 	isAdmin?: boolean;
 }
 
+export type ChatRole = "owner" | "admin" | "member" | "subscriber";
+
+export interface ChatInvite {
+	token: string;
+	chatId: string;
+	createdBy: string;
+	createdAt: string;
+	expiresAt?: string | null;
+	maxUses?: number | null;
+	uses: number;
+	revokedAt?: string | null;
+}
+
+export interface InvitePreview {
+	token: string;
+	chatId: string;
+	name: string;
+	description?: string;
+	avatarUrl?: string;
+	memberCount: number;
+	expiresAt?: string | null;
+}
+
 export interface MemberInfo {
 	id: string;
 	username?: string;
@@ -33,6 +56,9 @@ export interface MemberInfo {
 	isBot?: boolean;
 	online?: boolean;
 	avatarUrl?: string;
+	// role is the member's standing in the chat. A channel labels its admins
+	// and seals the post author to them, so the client needs it per member.
+	role?: ChatRole;
 	// lastSeenAt is the newest session activity of a private-chat peer. It
 	// is absent for groups, bots and peers without a retained session.
 	lastSeenAt?: string;
@@ -61,7 +87,7 @@ export interface ChatLastMessage {
 
 export interface Chat {
 	id: string;
-	type: "private" | "group" | "self";
+	type: "private" | "group" | "self" | "channel";
 	name: string;
 	ownerId: string;
 	avatarUrl?: string;
@@ -70,6 +96,11 @@ export interface Chat {
 	botId?: string;
 	isBotChat?: boolean;
 	botEncryptionMode?: "server" | "e2ee";
+	// Channel fields. encryptionMode is "server" for a public channel and
+	// "e2ee" for a private one; myRole decides whether the composer shows.
+	description?: string;
+	encryptionMode?: "server" | "e2ee";
+	myRole?: ChatRole;
 	createdAt: string;
 	lastMessage?: ChatLastMessage;
 	unreadCount?: number;

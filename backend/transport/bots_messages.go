@@ -14,6 +14,7 @@ import (
 
 //nolint:funlen,gocognit,gocyclo,cyclop,maintidx // one function registers the Bot API messaging surface.
 func registerBotsMessages(api huma.API, svc *service.Service) {
+	//nolint:dupl // bot endpoint shape mirrors bots_channels
 	huma.Register(api, huma.Operation{
 		OperationID: "bot-get-chat",
 		Method:      http.MethodPost,

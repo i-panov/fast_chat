@@ -1,4 +1,9 @@
-import type { Chat, CreateChatOptions } from "../types/api.ts";
+import type {
+	Chat,
+	ChatInvite,
+	CreateChatOptions,
+	InvitePreview,
+} from "../types/api.ts";
 import { request } from "./client.ts";
 
 export function createChat(token: string, opts: CreateChatOptions) {
@@ -71,4 +76,44 @@ export function uploadChatAvatar(
 		method: "POST",
 		body: JSON.stringify({ fileId }),
 	});
+}
+
+export function previewInvite(token: string, authToken?: string) {
+	return request<{ preview: InvitePreview }>(
+		`/api/invites/${token}`,
+		authToken,
+	);
+}
+
+export function joinInvite(token: string, authToken: string) {
+	return request<{ chat: Chat }>(`/api/invites/${token}`, authToken, {
+		method: "POST",
+	});
+}
+
+export function createInvite(
+	authToken: string,
+	chatId: string,
+	body: { expiresInHours?: number; maxUses?: number },
+) {
+	return request<{ invite: ChatInvite }>(
+		`/api/chats/${chatId}/invites`,
+		authToken,
+		{ method: "POST", body: JSON.stringify(body) },
+	);
+}
+
+export function listInvites(authToken: string, chatId: string) {
+	return request<{ invites: ChatInvite[] }>(
+		`/api/chats/${chatId}/invites`,
+		authToken,
+	);
+}
+
+export function revokeInvite(authToken: string, chatId: string, token: string) {
+	return request<{ status: string }>(
+		`/api/chats/${chatId}/invites/${token}`,
+		authToken,
+		{ method: "DELETE" },
+	);
 }

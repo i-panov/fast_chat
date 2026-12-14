@@ -24,6 +24,7 @@ func registerBots(api huma.API, st *store.Store, svc *service.Service, fed *fede
 	registerBotsManage(api, svc)
 	registerBotsFiles(api, st, svc, fed, cfg)
 	registerBotsMessages(api, svc)
+	registerBotsChannels(api, svc)
 	registerBotsMisc(api, svc)
 }
 

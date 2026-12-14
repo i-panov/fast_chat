@@ -260,6 +260,115 @@ class BotClient:
             },
         }
 
+    def get_my_channels(self) -> list[BotChat]:
+        raw = self._request("GET", "/api/bot-api/getMyChannels")
+        result = raw.get("result", raw) if isinstance(raw, dict) else raw
+        if not isinstance(result, list):
+            return []
+        out = []
+        for item in result:
+            if not isinstance(item, dict):
+                continue
+            out.append(
+                BotChat(
+                    id=str(item.get("id", "")),
+                    type=str(item.get("type", "private")),
+                    username=str(item.get("username", "")),
+                    display_name=str(item.get("name", item.get("username", ""))),
+                )
+            )
+        return out
+
+    def get_channel_device_keys(self, chat_id: str) -> list[tuple[str, list[DeviceKey]]]:
+        raw = self._request(
+            "POST",
+            "/api/bot-api/getChannelDeviceKeys",
+            {"chatId": chat_id},
+        )
+        result = raw.get("result", raw) if isinstance(raw, dict) else raw
+        out: list[tuple[str, list[DeviceKey]]] = []
+        if not isinstance(result, list):
+            return out
+        for item in result:
+            if not isinstance(item, dict):
+                continue
+            user_id = str(item.get("userId", ""))
+            keys = [
+                DeviceKey(
+                    id=str(k.get("id", "")),
+                    public_key=str(k.get("publicKey", "")),
+                    key_version=int(k.get("keyVersion", 1) or 1),
+                )
+                for k in (item.get("keys") or [])
+                if k.get("id") and k.get("publicKey")
+            ]
+            out.append((user_id, keys))
+        return out
+
+    def send_channel_message(
+        self,
+        chat_id: str,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> BotMessage:
+        """Post to a channel the bot admins.
+
+        Plaintext channels go through the normal send path. E2EE channels are
+        encrypted to every subscriber; the author travels only to the admins.
+        """
+        mode = self._require_mode()
+        if mode == "server":
+            body: dict[str, Any] = {"chat_id": chat_id, "text": text}
+            if reply_markup is not None:
+                body["reply_markup"] = reply_markup
+            return _message(self._request("POST", "/api/bot-api/sendMessage", body))
+
+        if self.encryption_key is None or self.identity_key is None:
+            raise BotAPIError("bot is in e2ee mode; encryption and identity keys are required")
+        if self._bot_id is None:
+            self.get_me()
+        if self._bot_id is None:
+            raise BotAPIError("bot identity is not loaded; call get_me() first")
+
+        subscriber_keys: list[DeviceKey] = []
+        for _, (_, keys) in self.get_channel_device_keys(chat_id):
+            subscriber_keys.extend(keys)
+        if not subscriber_keys:
+            raise BotAPIError("channel has no subscriber keys")
+
+        message_id = uuid.uuid4().hex
+        content: dict[str, Any] = {"text": text}
+        markup = encrypt_reply_markup(reply_markup, self.encryption_key.public_key)
+        if markup is not None:
+            content["replyMarkup"] = markup
+        ciphertext, payload = encrypt_content(
+            content,
+            subscriber_keys,
+            sender_key=self.encryption_key,
+            identity_key=self.identity_key,
+            binding={
+                "chatId": chat_id,
+                "messageId": message_id,
+                "fromId": self._bot_id,
+            },
+        )
+        raw = self._request(
+            "POST",
+            "/api/bot-api/sendMessage",
+            {
+                "id": message_id,
+                "chat_id": chat_id,
+                "text": ciphertext,
+                "encrypted": True,
+                "encrypted_payload": payload,
+            },
+        )
+        message = _message(raw)
+        message.text = text
+        message.reply_markup = reply_markup
+        return message
+
     def send_message(
         self,
         chat_id: str,

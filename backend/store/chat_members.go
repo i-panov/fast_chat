@@ -18,7 +18,7 @@ func (s *Store) AddChatMember(ctx context.Context, chatID, userID string, maxMem
 		return ErrChatNotFound
 	}
 
-	if chat.Type != chatTypeGroup {
+	if chat.Type != chatTypeGroup && chat.Type != chatTypeChannel {
 		return ErrAddMemberToPrivate
 	}
 
@@ -41,9 +41,14 @@ func (s *Store) AddChatMember(ctx context.Context, chatID, userID string, maxMem
 			return ErrTooManyMembers
 		}
 
+		role := RoleMember
+		if chat.Type == chatTypeChannel {
+			role = RoleSubscriber
+		}
+
 		readAt := time.Now().UTC()
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
-			Create(&ChatMember{ChatID: chatID, UserID: userID, LastReadAt: &readAt}).Error; err != nil {
+			Create(&ChatMember{ChatID: chatID, UserID: userID, Role: role, LastReadAt: &readAt}).Error; err != nil {
 			return err
 		}
 
@@ -67,7 +72,7 @@ func (s *Store) RemoveChatMember(ctx context.Context, chatID, userID string) err
 		return ErrChatNotFound
 	}
 
-	if chat.Type != chatTypeGroup {
+	if chat.Type != chatTypeGroup && chat.Type != chatTypeChannel {
 		return ErrRemoveFromPrivate
 	}
 

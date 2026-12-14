@@ -555,5 +555,9 @@
 	"call.switchCamera": "Switch camera",
 	"call.focusParticipant": "Focus {{name}}",
 	"call.you": "You",
-	"update.availableCached": "A new version has been downloaded — reload to apply it"
+	"update.availableCached": "A new version has been downloaded — reload to apply it",
+	"channel.readOnly": "Read-only channel",
+	"channel.joinTitle": "Join channel",
+	"channel.subscribers": "{{count}} subscribers",
+	"channel.join": "Join"
 }

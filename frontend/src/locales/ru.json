@@ -557,5 +557,9 @@
 	"call.switchCamera": "Сменить камеру",
 	"call.focusParticipant": "Показать участника {{name}}",
 	"call.you": "Вы",
-	"update.availableCached": "Новая версия уже загружена — перезагрузите страницу"
+	"update.availableCached": "Новая версия уже загружена — перезагрузите страницу",
+	"channel.readOnly": "Канал только для чтения",
+	"channel.joinTitle": "Присоединиться к каналу",
+	"channel.subscribers": "{{count}} подписчиков",
+	"channel.join": "Присоединиться"
 }

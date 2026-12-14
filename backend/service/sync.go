@@ -23,6 +23,9 @@ type SyncChatDTO struct {
 	BotID             string             `json:"botId,omitempty"`
 	IsBotChat         bool               `json:"isBotChat,omitempty"`
 	BotEncryptionMode string             `json:"botEncryptionMode,omitempty"`
+	Description       string             `json:"description,omitempty"`
+	EncryptionMode    string             `json:"encryptionMode,omitempty"`
+	MyRole            string             `json:"myRole,omitempty"`
 	CreatedAt         time.Time          `json:"createdAt"`
 	LastMessage       *model.LastMessage `json:"lastMessage,omitempty"`
 	UnreadCount       int                `json:"unreadCount"`
@@ -362,7 +365,7 @@ func (s *Service) buildChats(
 	}
 
 	for _, chat := range chats {
-		view := s.enrichSyncChat(chat, users, bots, files, pins, lastSeen, onlineStatus, state)
+		view := s.enrichSyncChat(chat, users, bots, files, pins, lastSeen, onlineStatus, state, viewerID)
 		if call, ok := state.activeCalls[chat.ID]; ok {
 			live := s.groupCallViewWithLive(ctx, call)
 			view.ActiveGroupCall = &live
@@ -382,11 +385,15 @@ func (s *Service) enrichSyncChat(
 	lastSeen map[string]time.Time,
 	onlineStatus map[string]bool,
 	state chatListState,
+	viewerID string,
 ) ChatView {
 
 	view := ChatView{
 		ID: chat.ID, Type: chat.Type, Name: chat.Name, OwnerID: chat.OwnerID,
 		BotID: chat.BotID, IsBotChat: chat.BotID != "", BotEncryptionMode: chat.BotEncryptionMode,
+		Description:    chat.Description,
+		EncryptionMode: chat.EncryptionMode,
+		MyRole:         RoleOf(chat, viewerID),
 		CreatedAt:      chat.CreatedAt,
 		HostedRemotely: chat.RemoteServer != "",
 	}
@@ -405,7 +412,7 @@ func (s *Service) enrichSyncChat(
 		if onlineStatus == nil {
 			online = s.store.IsOnline(memberID)
 		}
-		memberView := MemberView{ID: memberID, Nick: nick, Online: online}
+		memberView := MemberView{ID: memberID, Nick: nick, Online: online, Role: chat.Roles[memberID]}
 		if user, ok := users[memberID]; ok {
 			// nosemgrep: go.lang.correctness.eqeq-is-bad -- empty-string check, not a self-comparison
 			if nick == "" {

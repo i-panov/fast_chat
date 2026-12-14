@@ -129,7 +129,7 @@ func (s *Service) queueFederation(ctx context.Context, remoteServer, method, pat
 	}
 }
 
-//nolint:gocyclo,gocognit,cyclop // attachments, markup, push and federation share one send path.
+//nolint:gocyclo,gocognit,cyclop,funlen,maintidx // bot send path covers plaintext, files, location and encrypted branches
 func (s *Service) sendBotMessage(
 	ctx context.Context,
 	botID, chatID, text string,
@@ -168,13 +168,32 @@ func (s *Service) sendBotMessage(
 		return nil, ErrBotEncryptionForbidden
 	}
 	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	channelMode := false
 	if !ok || bc.BotID != botID {
-		return nil, ErrChatNotFound
+		// A bot may also post into a channel where it is an admin. There is
+		// no single recipient to block-check against, so the channel path
+		// skips the block gate (subscribers block the bot through the
+		// channel's own mechanisms).
+		chat, found := s.store.GetChat(ctx, chatID)
+		if !found || chat.Type != chatTypeChannel {
+			return nil, ErrChatNotFound
+		}
+		role := chat.Roles[botID]
+		if role != store.RoleAdmin && role != store.RoleOwner {
+			return nil, ErrChatNotFound
+		}
+		if chat.RemoteServer != "" {
+			return nil, ErrChatNotFound
+		}
+		channelMode = true
+		_ = chat
 	}
-	// Blocking a bot is the user's only way to stop unsolicited messages;
-	// the bot path must honour it just like a private user-to-user chat.
-	if s.IsBlockedBetween(ctx, botID, bc.UserID) {
-		return nil, ErrUserBlocked
+	if !channelMode {
+		// Blocking a bot is the user's only way to stop unsolicited messages;
+		// the bot path must honour it just like a private user-to-user chat.
+		if s.IsBlockedBetween(ctx, botID, bc.UserID) {
+			return nil, ErrUserBlocked
+		}
 	}
 	user, ok := s.store.GetUserByID(ctx, botID)
 	if !ok {
@@ -183,6 +202,18 @@ func (s *Service) sendBotMessage(
 	chat, ok := s.store.GetChat(ctx, chatID)
 	if !ok {
 		return nil, ErrChatNotFound
+	}
+
+	// Encryption mode gate for channels: a bot may only post into a channel
+	// whose mode matches its own. An E2EE bot in a server-mode channel (or
+	// vice versa) would produce unreadable posts.
+	if channelMode {
+		if bot.EncryptionMode == EncryptionModeE2EE && chat.EncryptionMode != ChannelModeE2EE {
+			return nil, ErrBotEncryptionForbidden
+		}
+		if bot.EncryptionMode != EncryptionModeE2EE && chat.EncryptionMode == ChannelModeE2EE {
+			return nil, ErrBotEncryptionRequired
+		}
 	}
 	text = strings.TrimSpace(text)
 	maxLen := MaxMessageLen
@@ -239,11 +270,18 @@ func (s *Service) sendBotMessage(
 	if created {
 		// A bot message is still a new message: it must bring a hidden chat
 		// back, otherwise the push arrives while the chat stays invisible.
-		if err := s.store.ClearChatDeletes(ctx, chat.ID, bc.UserID); err != nil {
-			log().Warn("failed to unhide bot chat after a message", "chat", chat.ID, "err", err)
+		recipients := []string{bc.UserID}
+		if channelMode {
+			// A channel post goes to every subscriber, not to one chat peer.
+			recipients = chat.Members
 		}
-		s.sendEvent(bc.UserID, sse.Event{Event: eventNewMessage, Data: msg})
-		s.SendPushForMessage(ctx, chat, msg, "", bc.UserID)
+		for _, recipient := range recipients {
+			if err := s.store.ClearChatDeletes(ctx, chat.ID, recipient); err != nil {
+				log().Warn("failed to unhide bot chat after a message", "chat", chat.ID, "err", err)
+			}
+			s.sendEvent(recipient, sse.Event{Event: eventNewMessage, Data: msg})
+			s.SendPushForMessage(ctx, chat, msg, "", recipient)
+		}
 		if chat.RemoteServer != "" && s.fed != nil {
 			s.queueFederation(ctx, chat.RemoteServer, "POST", federation.ChatMessagesPath(chat.ID, ""), map[string]any{
 				"id": msg.ID, "fromId": botID, "fromNick": user.DisplayName,

@@ -16,6 +16,7 @@ import (
 	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
+	"fast_chat/store"
 )
 
 const (
@@ -24,6 +25,10 @@ const (
 	chatTypeGroup   = "group"
 	// chatTypePrivate is a chat with exactly two participants.
 	chatTypePrivate = "private"
+	// chatTypeChannel is a broadcast chat: only the owner and admins may post,
+	// everyone else is a read-only subscriber.
+	chatTypeChannel = "channel"
+	chatTypeSelf    = "self"
 	// MaxGroupMembers bounds one request's work: every member costs a
 	// block check and a lookup, so an unbounded memberIDs list would tie up
 	// the small SQLite pool for the whole edit of a 1MB body.
@@ -65,6 +70,9 @@ var (
 	ErrRemoteMember     = errors.New("members must be on the same server")
 	ErrFileIDRequired   = errors.New("fileId required")
 	ErrFileNotFound     = errors.New("file not found")
+	// ErrChannelReadOnly refuses a write into a channel from anybody but its
+	// owner or admins. The client hides the composer; the server is the gate.
+	ErrChannelReadOnly = errors.New("only the channel owner and admins can post")
 )
 
 // chatListState carries the per-user fields of a chat list. The fields are
@@ -237,6 +245,59 @@ func IsMember(chat *model.Chat, userID string) bool {
 // IsOwner reports whether userID owns chat.
 func IsOwner(chat *model.Chat, userID string) bool {
 	return chat.OwnerID != "" && chat.OwnerID == userID
+}
+
+// RoleOf resolves the viewer's role in the chat. chat.Roles is the projection
+// loaded with the chat; an empty entry means a row written before roles
+// existed, which is a plain member unless the chat row names them owner.
+func RoleOf(chat *model.Chat, userID string) string {
+	if role, ok := chat.Roles[userID]; ok && role != "" {
+		return role
+	}
+	if chat.Type == chatTypeSelf && IsMember(chat, userID) {
+		return store.RoleOwner
+	}
+	if IsOwner(chat, userID) {
+		return store.RoleOwner
+	}
+	if IsMember(chat, userID) {
+		return store.RoleMember
+	}
+
+	return ""
+}
+
+// CanPost reports whether the viewer may write into the chat. In a channel
+// only the owner and its admins may post.
+func CanPost(chat *model.Chat, userID string) bool {
+	role := RoleOf(chat, userID)
+	if role == "" {
+		return false
+	}
+	if chat.Type != chatTypeChannel {
+		return true
+	}
+
+	return role == store.RoleOwner || role == store.RoleAdmin
+}
+
+// CanManage reports whether the viewer may change the chat.
+func CanManage(chat *model.Chat, userID string) bool {
+	role := RoleOf(chat, userID)
+	if role == "" {
+		return false
+	}
+	if chat.Type == chatTypeChannel {
+		return role == store.RoleOwner || role == store.RoleAdmin
+	}
+
+	return role == store.RoleOwner || IsOwner(chat, userID)
+}
+
+// CanManageAdmins reports who may promote or demote admins and delete the
+// chat itself: the owner only, in every chat type.
+func CanManageAdmins(chat *model.Chat, userID string) bool {
+	return IsOwner(chat, userID)
 }
 
 // Chat loads a chat by ID.
