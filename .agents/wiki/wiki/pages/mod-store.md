@@ -194,8 +194,9 @@ EXPLAIN без БД не гонялся сознательно: код и инд
 `idx_messages_thread_created` (175 мс → 2,8 мс); неизвестный токен авторизации
 сканировал сессии (4,5 мс → 0,08 мс после разделения `OR` на два индексированных
 запроса). Вывод прежний — sqlc не нужен, — но точечные правки запросов и
-индексов по данным профайлинга оказались оправданы. Подробности и замеры —
-`docs/REVIEW-FIX-PLAN.md`.
+индексов по данным профайлинга оказались оправданы. Замеры и история правок
+жили в удалённом плане ревью; сами индексы и их обоснование — в
+`backend/store/migrations/` и в `store/sync.go`.
 
 ## Appearances in Sources
 
@@ -231,6 +232,6 @@ EXPLAIN без БД не гонялся сознательно: код и инд
 [^16]: raw/backend-store-group_calls-2026-12-02.go §CreateGroupCall L32-70 — транзакция звонка и карточки; partial index — `backend/store/migrations.go`.
 
 [^17]: backend/store/migrations/migrations.go §LatestVersion L29 — "const LatestVersion = 14"; backend/store/db.go §InitDB L108-137 — сигнатура `InitDB(ctx, dsn)` и только `goose.Up`; тесты — backend/store/store_test.go §newTestStore.
-[^18]: backend/store/sync.go §messagesChangedSince L70-100 — "The index is named on purpose." ... "340ms for one page and a quadratic full-history sync"; backend/store/migrations/00010_messages_cursor_index.go; `docs/REVIEW-FIX-PLAN.md` §Замеры (50 с → 0,9 с).
+[^18]: backend/store/sync.go §messagesChangedSince L70-100 — "The index is named on purpose." ... "340ms for one page and a quadratic full-history sync"; backend/store/migrations/00010_messages_cursor_index.go.
 [^19]: backend/store/planner.go §RunPlannerStatistics/refreshPlannerStatistics L27-100 — условия прохода и "PRAGMA analysis_limit must not be used here".
 [^20]: backend/store/federation.go §AddFederationDeadLetter/ListFederationDeadLetters L97-160 — ретенция "newest 1000"; backend/federation/outbox.go §DeadLetterStore; backend/transport/admin.go §admin-replay-federation-dead-letter.

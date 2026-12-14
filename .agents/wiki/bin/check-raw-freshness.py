@@ -19,6 +19,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "raw"
 MANIFEST = ROOT / "config" / "raw-sources.json"
+# Snapshots whose live source was retired. They stay in raw/ because pages cite
+# them and line numbers must not move, but there is nothing left to compare them
+# with, so they are neither fresh nor unlisted.
+RETIRED = ROOT / "config" / "raw-retired.json"
 
 
 def load_manifest():
@@ -58,13 +62,24 @@ def main(argv):
         else:
             stale.append(f"{snapshot} -> {source}")
 
-    known = set(manifest)
+    retired = set()
+    if RETIRED.exists():
+        try:
+            retired = set(json.loads(RETIRED.read_text(encoding="utf-8")))
+        except json.JSONDecodeError as err:
+            print(f"error: retired manifest is not valid JSON: {err}", file=sys.stderr)
+            return 2
+
+    known = set(manifest) | retired
     unlisted = sorted(
         p.name for p in RAW.iterdir()
         if p.is_file() and not p.name.startswith(".") and p.name not in known
     )
 
-    print(f"raw freshness: {len(ok)} ok, {len(stale)} stale, {len(missing)} missing")
+    print(
+        f"raw freshness: {len(ok)} ok, {len(stale)} stale, "
+        f"{len(missing)} missing, {len(retired)} retired"
+    )
     for line in stale:
         print(f"  STALE   {line}")
     for line in missing:

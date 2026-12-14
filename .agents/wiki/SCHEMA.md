@@ -3,7 +3,7 @@
 ## Identity
 - **Path:** /home/ilya/Projects/fast_chat/.agents/wiki
 - **Domain:** Architecture and behaviour of fast_chat — a self-hosted E2EE messenger with a Go backend, React frontend, federation between servers, and bot support.
-- **Source types:** code files and package trees (Go packages, React modules, TypeScript/Python SDKs); README and `docs/` (README.md, docs/SESSION-STATE.md, docs/REVIEW-BACKLOG.md, docs/reviews/)
+- **Source types:** code files and package trees (Go packages, React modules, TypeScript/Python SDKs); README and `docs/` (README.md, docs/STATE.md, docs/COMPARISON.md, docs/DEPLOY.ru.md)
 - **Created:** 2026-11-30
 
 ## Page Frontmatter
@@ -300,11 +300,14 @@ than overloading (`mod-backend` / `api-backend-admin`).
   README, also evaluate it for gaps and suggest edits.
 - **Code as source:** snapshot the file into `raw/` before citing it, and cite the
   snapshot's line numbers — never a moving path in the working tree.
-- **Repo `docs/` is a source, not a wiki page:** `docs/SESSION-STATE.md`,
-  `docs/REVIEW-BACKLOG.md` and `docs/reviews/` describe work history; wiki pages
-  synthesize them and link back.
+- **Repo `docs/` is a source, not a wiki page:** `docs/STATE.md` carries the
+  current state and the remaining plan; wiki pages synthesize it and link back.
+  Session history and review reports used to live here and were retired — the
+  `raw/session-state-*.md` snapshots stay as immutable citations.
 - **Raw freshness:** every file in `raw/` is a dated snapshot of one source file;
-  `config/raw-sources.json` maps snapshot → source path. Run
+  `config/raw-sources.json` maps snapshot → source path. A snapshot whose source
+  was retired (the file no longer exists) is listed in `config/raw-retired.json`
+  with the reason: it stays citable, but there is nothing left to compare it with. Run
   `python3 bin/check-raw-freshness.py` after changing code: it compares bytes and
   lists stale/missing/unlisted snapshots. The check is report-only (exit 0; add
   `--strict` for an opt-in CI gate) — it is deliberately NOT part of the pre-commit

@@ -156,7 +156,6 @@ get/put key), синхронизация и `/.well-known/fast-chat` — чит�
 - `raw/readme-2026-11-30.md` §Федеративные группы L532-542 — репликация групп.
 - `backend/transport/federated_group_calls.go` — маршруты федеративных групповых звонков.
 - `backend/federation/path.go`, `backend/internal/ids/validate.go` — экранирование путей и правила id.
-- `docs/REVIEW-FIX-PLAN.md` — замеры и список исправлений ревью 2026-12-12.
 - `backend/service/group_calls_federated.go` — прокси join/read, события, ключи и реплики.
 
 ## Related Concepts
