@@ -6,7 +6,6 @@ import { CreateChannelModal } from "./CreateChannelModal.tsx";
 
 const CREATE_RE = /Create channel|Создать канал/i;
 const NAME_RE = /Channel name|Название канала/i;
-const PUBLIC_RE = /Public$|Публичный/i;
 const PRIVATE_RE = /Private$|Приватный/i;
 const HANDLE_RE = /^Handle$|^Ник$/i;
 

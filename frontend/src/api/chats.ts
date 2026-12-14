@@ -20,7 +20,7 @@ export function getChatInfo(token: string, chatId: string) {
 export function updateChat(
 	token: string,
 	chatId: string,
-	body: { name?: string },
+	body: { name?: string; description?: string; username?: string },
 ) {
 	return request<{ chat: Chat }>(`/api/chats/${chatId}`, token, {
 		method: "PATCH",

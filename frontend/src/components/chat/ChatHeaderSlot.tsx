@@ -155,6 +155,7 @@ export function ChatHeaderSlot({
 	}
 
 	const isGroup = s.activeChat.type === "group";
+	const isChannel = s.activeChat.type === "channel";
 	const isSelf = s.activeChat.type === "self";
 	const isBotChat = s.activeChat.isBotChat === true;
 	// A direct chat already names the peer in the title, so the typing line
@@ -227,7 +228,7 @@ export function ChatHeaderSlot({
 				/>
 			}
 			onOpenSettings={
-				isGroup
+				isGroup || isChannel
 					? () => {
 							if (s.activeChat !== undefined) {
 								void s.openGroupSettings(s.activeChat.id);

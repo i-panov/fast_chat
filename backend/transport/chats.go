@@ -176,6 +176,24 @@ func registerChatUpdateDelete(api huma.API, svc *service.Service) {
 			return nil, err
 		}
 
+		// A channel carries its own profile: description and public handle are
+		// editable here, while the name goes through the shared rename path.
+		if chat.Type == chatTypeChannel {
+			if input.Body.Description != nil || input.Body.Username != nil {
+				view, err := svc.UpdateChannelProfile(
+					ctx, user.ID, input.ID, input.Body.Description, input.Body.Username,
+				)
+				if err != nil {
+					return nil, chatOrInternalError(err)
+				}
+
+				var out chatOutput
+				out.Body.Chat = view
+
+				return &out, nil
+			}
+		}
+
 		// If no updatable field is present, echo the current chat unchanged.
 		if input.Body.Name == nil {
 			var out chatOutput
@@ -649,7 +667,9 @@ type chatOutput struct {
 type updateChatInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Name *string `json:"name,omitempty"`
+		Name        *string `json:"name,omitempty"`
+		Description *string `json:"description,omitempty"`
+		Username    *string `json:"username,omitempty"`
 	}
 }
 

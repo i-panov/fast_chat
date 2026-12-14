@@ -214,3 +214,86 @@ func (s *Service) ChannelSubscriberDeviceKeys(ctx context.Context, botID, chatID
 
 	return out, nil
 }
+
+// UpdateChannelProfile changes the description and the public handle. Only the
+// owner and admins may edit it; the handle keeps the shared namespace with
+// user nicknames.
+func (s *Service) UpdateChannelProfile(
+	ctx context.Context,
+	actorID, chatID string,
+	description, username *string,
+) (ChatView, error) {
+
+	chat, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return ChatView{}, ErrChatNotFound
+	}
+	if chat.Type != chatTypeChannel {
+		return ChatView{}, ErrNotChannel
+	}
+	if !CanManage(chat, actorID) {
+		return ChatView{}, ErrChannelRoleForbidden
+	}
+
+	if description != nil {
+		trimmed := strings.TrimSpace(*description)
+		if utf8.RuneCountInString(trimmed) > channelDescriptionMaxLen {
+			return ChatView{}, ErrChannelDescriptionInvalid
+		}
+
+		description = &trimmed
+	}
+
+	if username != nil {
+		trimmed, err := s.validateChannelHandle(ctx, chatID, chat.Username, *username)
+		if err != nil {
+			return ChatView{}, err
+		}
+
+		username = &trimmed
+	}
+
+	if err := s.store.UpdateChannelProfile(ctx, chatID, description, username); err != nil {
+		if errors.Is(err, store.ErrHandleTaken) {
+			return ChatView{}, ErrHandleTaken
+		}
+		return ChatView{}, err
+	}
+
+	updated, ok := s.store.GetChat(ctx, chatID)
+	if !ok {
+		return ChatView{}, ErrChatNotFound
+	}
+
+	eventView := s.EnrichChat(ctx, updated)
+	for _, memberID := range updated.Members {
+		s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: eventView})
+	}
+
+	return s.ChatViewFor(ctx, updated, actorID), nil
+}
+
+// validateChannelHandle trims and checks a new handle against the shared
+// namespace. current is the handle the channel already carries: re-saving it
+// must not collide with itself.
+func (s *Service) validateChannelHandle(ctx context.Context, chatID, current, next string) (string, error) {
+	trimmed := strings.TrimSpace(next)
+	if trimmed == "" {
+		return "", nil
+	}
+	if !validHandle(trimmed) {
+		return "", ErrChannelHandleInvalid
+	}
+	if trimmed == current {
+		return trimmed, nil
+	}
+	if _, taken := s.store.GetUserByUsername(ctx, trimmed); taken {
+		return "", ErrHandleTaken
+	}
+	existing, err := s.store.GetChannelByUsername(ctx, trimmed)
+	if err == nil && existing != nil && existing.ID != chatID {
+		return "", ErrHandleTaken
+	}
+
+	return trimmed, nil
+}

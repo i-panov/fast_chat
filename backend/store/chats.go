@@ -594,3 +594,36 @@ func (s *Store) CreateRemoteChat(ctx context.Context, chat *model.Chat) error {
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&dedup).Error
 	})
 }
+
+// UpdateChannelProfile writes the channel description and handle. A nil field
+// is left untouched; an empty handle clears it. The partial unique index on
+// chats.username rejects a collision, which the caller maps to ErrHandleTaken.
+func (s *Store) UpdateChannelProfile(ctx context.Context, chatID string, description, username *string) error {
+	updates := map[string]any{}
+	if description != nil {
+		updates["description"] = *description
+	}
+	if username != nil {
+		updates["username"] = *username
+	}
+	if len(updates) == 0 {
+		return nil
+	}
+
+	result := s.db.WithContext(ctx).Model(&model.Chat{}).
+		Where("id = ? AND type = ?", chatID, chatTypeChannel).
+		Updates(updates)
+	if result.Error != nil {
+		msg := result.Error.Error()
+		if strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "username") {
+			return ErrHandleTaken
+		}
+
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrChatNotFound
+	}
+
+	return nil
+}

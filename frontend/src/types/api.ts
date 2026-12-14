@@ -100,6 +100,7 @@ export interface Chat {
 	// "e2ee" for a private one; myRole decides whether the composer shows.
 	description?: string;
 	encryptionMode?: "server" | "e2ee";
+	username?: string;
 	myRole?: ChatRole;
 	createdAt: string;
 	lastMessage?: ChatLastMessage;

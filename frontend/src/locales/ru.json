@@ -591,5 +591,16 @@
 	"channel.handleHint": "Публичная ссылка @ник, 3–32 символа: a-z, 0-9, подчёркивание",
 	"channel.handleInvalid": "3–32 строчные буквы, цифры или подчёркивание, начиная с буквы",
 	"channel.handleTaken": "Этот ник уже занят",
-	"channel.createHint": "Вы становитесь владельцем и первым админом. Подписчики только читают; админов можно добавить позже."
+	"channel.createHint": "Вы становитесь владельцем и первым админом. Подписчики только читают; админов можно добавить позже.",
+	"channel.settings": "Настройки канала",
+	"channel.admins": "Участники и админы",
+	"channel.admin": "админ",
+	"channel.promote": "Сделать админом",
+	"channel.demote": "Снять админа",
+	"channel.invites": "Инвайт-ссылки",
+	"channel.createInvite": "Создать ссылку",
+	"channel.noInvites": "Активных ссылок нет",
+	"channel.copyInvite": "Скопировать ссылку",
+	"channel.revokeInvite": "Отозвать",
+	"channel.deleteChannel": "Удалить канал"
 }

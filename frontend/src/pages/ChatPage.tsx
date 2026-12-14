@@ -19,6 +19,7 @@ import { ActiveChatView } from "../components/chat/ActiveChatView.tsx";
 import { AppHeader } from "../components/chat/AppHeader.tsx";
 import { AudioPlayerBar } from "../components/chat/AudioPlayerBar.tsx";
 import { BackupSetupGate } from "../components/chat/BackupSetupGate.tsx";
+import { ChannelSettingsModal } from "../components/chat/ChannelSettingsModal.tsx";
 import { ChatSidebar } from "../components/chat/ChatSidebar.tsx";
 import { CreateChannelModal } from "../components/chat/CreateChannelModal.tsx";
 import { CreateGroupModal } from "../components/chat/CreateGroupModal.tsx";
@@ -49,7 +50,7 @@ function scrollTargetNonce(
 	return target?.nonce;
 }
 
-// eslint-disable-next-line max-lines-per-function -- the page owns layout, routing, calls and security gates until it is decomposed.
+// eslint-disable-next-line max-lines-per-function, complexity -- the page owns layout, routing, calls and security gates until it is decomposed.
 export function ChatPage() {
 	const s = useChatPage();
 	const { t } = useTranslation();
@@ -286,7 +287,10 @@ export function ChatPage() {
 					onCreate={s.handleCreateGroup}
 				/>
 				<GroupSettingsModal
-					open={s.groupSettingsChatId !== null}
+					open={
+						s.groupSettingsChatId !== null &&
+						s.groupSettings?.type !== "channel"
+					}
 					chat={s.groupSettings}
 					onClose={s.closeGroupSettings}
 					onRename={s.handleRenameGroup}
@@ -294,6 +298,21 @@ export function ChatPage() {
 					onRemoveMember={s.handleRemoveGroupMember}
 					onDelete={s.handleDeleteGroup}
 					onUploadAvatar={s.handleUploadGroupAvatar}
+				/>
+				<ChannelSettingsModal
+					open={
+						s.groupSettingsChatId !== null &&
+						s.groupSettings?.type === "channel"
+					}
+					chat={s.groupSettings}
+					onClose={s.closeGroupSettings}
+					onRefresh={() => {
+						const chatId = s.groupSettingsChatId;
+						if (chatId !== null) void s.openGroupSettings(chatId);
+					}}
+					onUploadAvatar={s.handleUploadGroupAvatar}
+					onRemoveMember={s.handleRemoveGroupMember}
+					onDelete={s.handleDeleteGroup}
 				/>
 				<LocationPickerModal
 					open={s.locationPickerOpen}

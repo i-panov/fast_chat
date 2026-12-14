@@ -589,5 +589,16 @@
 	"channel.handleHint": "Public link @handle, 3-32 characters: a-z, 0-9, underscore",
 	"channel.handleInvalid": "Use 3-32 lowercase letters, digits or underscores, starting with a letter",
 	"channel.handleTaken": "This handle is already taken",
-	"channel.createHint": "You become the owner and the first admin. Subscribers only read; you can add more admins later."
+	"channel.createHint": "You become the owner and the first admin. Subscribers only read; you can add more admins later.",
+	"channel.settings": "Channel settings",
+	"channel.admins": "Members and admins",
+	"channel.admin": "admin",
+	"channel.promote": "Make admin",
+	"channel.demote": "Remove admin",
+	"channel.invites": "Invite links",
+	"channel.createInvite": "Create link",
+	"channel.noInvites": "No active links",
+	"channel.copyInvite": "Copy link",
+	"channel.revokeInvite": "Revoke",
+	"channel.deleteChannel": "Delete channel"
 }
