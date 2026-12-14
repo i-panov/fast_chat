@@ -215,6 +215,10 @@ type Message struct {
 	Text             string `gorm:"not null"               json:"text"`
 	Encrypted        bool   `gorm:"not null;default:false" json:"encrypted"`
 	EncryptedPayload string `gorm:"not null;default:''"    json:"encryptedPayload"`
+	// ViewCount is the number of channel readers who have seen this post. It
+	// replaces per-reader message_read_statuses rows and the readBy list for
+	// channels, where thousands of subscribers would make them unbounded.
+	ViewCount int `gorm:"not null;default:0" json:"viewCount,omitempty"`
 	// Kind separates user content from system cards. The column default is
 	// text, so writers leave the zero value empty and the database stores
 	// "text" even for rows that predate the column.

@@ -4,8 +4,43 @@ import (
 	"context"
 	"time"
 
+	"fast_chat/model"
 	"fast_chat/sse"
 )
+
+func (s *Service) markChannelMessagesRead(
+	ctx context.Context,
+	chatID, userID string,
+	messages []model.Message,
+	validIDs []string,
+	markAt time.Time,
+) error {
+
+	if len(validIDs) == 0 || markAt.IsZero() {
+		return nil
+	}
+	counts, err := s.store.MarkChannelMessagesRead(ctx, chatID, userID, markAt)
+	if err != nil {
+		return err
+	}
+	for idx := range messages {
+		count, changed := counts[messages[idx].ID]
+		authorID := messages[idx].FromID
+		if !changed || authorID == "" || authorID == userID || s.IsBlockedBetween(ctx, userID, authorID) {
+			continue
+		}
+		s.sendEvent(authorID, sse.Event{
+			Event: eventMessageViews,
+			Data: map[string]any{
+				keyMessageID: messages[idx].ID,
+				keyChatID:    chatID,
+				"viewCount":  count,
+			},
+		})
+	}
+
+	return nil
+}
 
 // MarkMessagesRead marks a batch of messages read by the user and notifies
 // every distinct author (excluding self) with a read receipt.
@@ -31,6 +66,11 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 		if messages[i].CreatedAt.After(markAt) {
 			markAt = messages[i].CreatedAt
 		}
+	}
+
+	chat, chatOK := s.store.GetChat(ctx, chatID)
+	if chatOK && chat.Type == chatTypeChannel {
+		return s.markChannelMessagesRead(ctx, chatID, userID, messages, validIDs, markAt)
 	}
 
 	// One instant for the stored row and the broadcast receipt: the client

@@ -56,6 +56,7 @@ function toClientMessage(sm: StoredMessage): MessageWithStatus {
 		status,
 		deliveryStatus: sm.deliveryStatus,
 		readBy: sm.readBy,
+		viewCount: sm.viewCount,
 	};
 }
 

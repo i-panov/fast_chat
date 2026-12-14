@@ -125,6 +125,18 @@ E2EE-канал новые `v = 3` и plaintext не принимаются; п�
   `RemoveChatMember`/`DELETE /api/federated/groups/{id}/members/{userId}`;
   управление ролями и админами удалённых подписчиков в v1 не поддержано.
 
+## Просмотры
+
+`message_read_statuses` не растёт с числом подписчиков: для каналов вместо
+per-reader строк и `readBy` используется счётчик `messages.view_count`
+(миграция `00021`). При `MarkMessagesRead` подписчика двигается watermark
+`chat_members.last_read_at`, а `view_count` увеличивается у постов в диапазоне
+`(предыдущий watermark, новый]` (кроме собственных постов и системных карточек);
+повтор того же watermark ничего не меняет.[^9] Автор получает SSE
+`message_views_updated` с новым `viewCount`; в синке счётчик приходит в самом
+сообщении по `updated_at` (строки `readUpdates` для каналов не создаются).
+Миграция переносит старые channel-статусы в счётчик и удаляет эти строки.[^10]
+
 ## Боты как админы
 
 Бот — обычный участник канала с ролью `admin`. Это главный сценарий
@@ -146,8 +158,6 @@ E2EE-канал новые `v = 3` и plaintext не принимаются; п�
 
 ## Что осталось за рамками v1
 
-- **Масштаб.** `readBy` хранит строку на каждого читателя; при 500 подписчиках
-  это терпимо, для тысяч нужен счётчик просмотров.
 - **Политика освобождения ника** при переименовании: старый ник освобождается
   сразу, резервирования нет.
 - **Тесты.** Покрыты роли, запрет записи подписчику, создание канала, UI
@@ -162,3 +172,5 @@ E2EE-канал новые `v = 3` и plaintext не принимаются; п�
 [^6]: raw/frontend-channel-settings-2026-12-14.tsx L300-400 — секция инвайтов: создание, копирование ссылки и отзыв.
 [^7]: raw/backend-service-channel-keys-2026-12-14.go §PutChannelKey L80-132, §validateChannelMessagePayload L244-280; raw/backend-service-channel-anonymity-2026-12-14.go L19-61; raw/frontend-e2ee-chat-encrypt-2026-12-14.ts §encryptChannelPost L124-205.
 [^8]: raw/backend-service-channel-federation-2026-12-14.go §FederatedChannelCard L109-120, §SubscribeFederatedChannel L123-153, §CreateFederatedChannel L156-248, §GetChannelByHandle L326-385, §SubscribeChannelByHandle L388-435; raw/backend-transport-federated-channels-2026-12-14.go §registerFederatedChannels L14-55.
+[^9]: raw/backend-store-read_statuses-2026-12-14.go §MarkChannelMessagesRead L64-135 — watermark `last_read_at` и инкремент `view_count` без per-reader строк; raw/backend-service-message_read-2026-12-14.go §markChannelMessagesRead L12-46 — SSE `message_views_updated` автору.
+[^10]: raw/backend-store-migrations-00021-2026-12-14.go §upMessageViewCount L18-55 — ADD COLUMN `view_count`, backfill и удаление channel-строк `message_read_statuses`.

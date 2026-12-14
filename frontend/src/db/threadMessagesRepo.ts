@@ -65,12 +65,14 @@ function buildUpsertedRow(
 			? "read"
 			: (message.deliveryStatus ?? existing?.deliveryStatus);
 	const readBy = unionReadBy(existing?.readBy, message.readBy);
+	const viewCount = Math.max(existing?.viewCount ?? 0, message.viewCount ?? 0);
 
 	return {
 		...stamp(message, resolvedStatus, threadId),
 		createdAt,
 		deliveryStatus,
 		readBy,
+		viewCount: viewCount > 0 ? viewCount : undefined,
 	};
 }
 
@@ -295,6 +297,19 @@ export const threadMessagesRepo = {
 			updated.readBy = readBy;
 		}
 		await db.put("threadMessages", updated);
+		notify();
+	},
+
+	async updateViewCount(messageId: string, viewCount: number): Promise<void> {
+		const db = await getDB();
+		const existing = await db.get("threadMessages", messageId);
+		if (existing === undefined) return;
+		if ((existing.viewCount ?? 0) >= viewCount) return;
+		await db.put("threadMessages", {
+			...existing,
+			viewCount,
+			_updatedAt: new Date().toISOString(),
+		});
 		notify();
 	},
 

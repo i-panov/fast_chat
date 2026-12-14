@@ -32,6 +32,7 @@ export interface StoredMessage {
 	files?: FileInfo[];
 	location?: Location;
 	reactions?: ReactionSummary[];
+	viewCount?: number;
 	status: MessageStatus | "deleted";
 	deliveryStatus?: MessageDeliveryStatus;
 	readBy?: string[];
@@ -60,6 +61,7 @@ export interface StoredThreadMessage {
 	files?: FileInfo[];
 	location?: Location;
 	reactions?: ReactionSummary[];
+	viewCount?: number;
 	status: MessageStatus | "deleted";
 	deliveryStatus?: MessageDeliveryStatus;
 	readBy?: string[];

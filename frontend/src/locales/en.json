@@ -115,6 +115,7 @@
 	"error.downloadFailed": "Could not download the file",
 	"message.thread": "Reply",
 	"message.edited": "edited",
+	"message.views": "Views",
 	"message.retry": "Retry",
 	"message.failed": "Failed to send",
 	"message.undecryptable": "Message cannot be decrypted",

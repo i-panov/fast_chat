@@ -6,7 +6,7 @@ import {
 	Tooltip,
 	UnstyledButton,
 } from "@mantine/core";
-import { Lock, LockOpen } from "lucide-react";
+import { Eye, Lock, LockOpen } from "lucide-react";
 import { isValidElement, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown from "react-markdown";
@@ -53,6 +53,7 @@ interface Props {
 	text: string;
 	status?: "sent" | "queued" | "failed";
 	deliveryStatus?: MessageDeliveryStatus;
+	viewCount?: number;
 	isOwn?: boolean;
 	time: string;
 	editedAt?: string;
@@ -101,6 +102,7 @@ export function MessageBody({
 	text,
 	status,
 	deliveryStatus,
+	viewCount,
 	isOwn,
 	time,
 	editedAt,
@@ -155,6 +157,15 @@ export function MessageBody({
 			{editedLabel ?? time}
 			{isOwn === true && deliveryStatus !== undefined && (
 				<MessageStatus status={deliveryStatus} />
+			)}
+			{viewCount !== undefined && viewCount > 0 && (
+				<span
+					style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
+					title={t("message.views")}
+				>
+					<Eye size={12} />
+					{viewCount}
+				</span>
 			)}
 		</>
 	);

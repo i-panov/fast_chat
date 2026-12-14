@@ -48,11 +48,14 @@ function buildUpsertedRow(
 			? existing.readBy
 			: message.readBy;
 
+	const viewCount = Math.max(existing?.viewCount ?? 0, message.viewCount ?? 0);
+
 	return {
 		...stamp(message, resolvedStatus),
 		createdAt,
 		deliveryStatus,
 		readBy,
+		viewCount: viewCount > 0 ? viewCount : undefined,
 	};
 }
 
@@ -311,6 +314,19 @@ export const messagesRepo = {
 			updated.readBy = readBy;
 		}
 		await db.put("messages", updated);
+		notify();
+	},
+
+	async updateViewCount(messageId: string, viewCount: number): Promise<void> {
+		const db = await getDB();
+		const existing = await db.get("messages", messageId);
+		if (existing === undefined) return;
+		if ((existing.viewCount ?? 0) >= viewCount) return;
+		await db.put("messages", {
+			...existing,
+			viewCount,
+			_updatedAt: new Date().toISOString(),
+		});
 		notify();
 	},
 

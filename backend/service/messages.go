@@ -96,6 +96,7 @@ const (
 	eventThreadMessageUpd = "thread_message_updated"
 	eventMessageDeleted   = "message_deleted"
 	eventMessageRead      = "message_read"
+	eventMessageViews     = "message_views_updated"
 	eventThreadCreated    = "thread_created"
 	eventMessageReactions = "message_reactions_updated"
 
@@ -505,6 +506,14 @@ func (s *Service) EnrichMessagesWithStatuses(
 	}
 
 	s.attachReactions(ctx, messages, userID)
+
+	if chat.Type == chatTypeChannel {
+		result := make([]MessageWithStatus, len(messages))
+		for idx := range messages {
+			result[idx] = MessageWithStatus{Message: messages[idx]}
+		}
+		return result
+	}
 
 	// Only fetch statuses for messages that are missing from client cache.
 	statusIDs := messageIDs

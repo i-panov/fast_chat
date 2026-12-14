@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the SSE contract dispatches every realtime event type in one handler. */
 import { notifications } from "@mantine/notifications";
 import { useCallback, useEffect, useRef } from "react";
 import type { CallManager } from "../calls/callManager.ts";
@@ -18,6 +19,7 @@ import i18n from "../i18n.ts";
 import {
 	applyReactionsState,
 	applyReadState,
+	applyViewCount,
 } from "../sync/messageStateMerges.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type {
@@ -445,7 +447,7 @@ export function useSseEvents({
 	}, [userId]);
 
 	const handler = useCallback(
-		// eslint-disable-next-line max-statements
+		// eslint-disable-next-line max-statements, complexity -- one dispatch chain covers every event type.
 		async (event: string, data: unknown) => {
 			if (event === "connected") {
 				if (connectedRef.current) {
@@ -536,6 +538,16 @@ export function useSseEvents({
 			}
 			if (event === "message_read") {
 				await applyReadEvent(data as { messageId: string; readerId: string });
+				return;
+			}
+			if (event === "message_views_updated") {
+				const { messageId, viewCount } = data as {
+					messageId: string;
+					viewCount: number;
+				};
+				if (typeof viewCount === "number") {
+					await applyViewCount(messageId, viewCount);
+				}
 				return;
 			}
 			if (

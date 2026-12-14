@@ -131,5 +131,8 @@
   "sdk-python-crypto-2026-12-14.py": "sdk/python/fastchat_bot/crypto.py",
   "backend-service-messages-2026-12-14.go": "backend/service/messages.go",
   "backend-service-channel-federation-2026-12-14.go": "backend/service/channel_federation.go",
-  "backend-transport-federated-channels-2026-12-14.go": "backend/transport/federated_channels.go"
+  "backend-transport-federated-channels-2026-12-14.go": "backend/transport/federated_channels.go",
+  "backend-store-read_statuses-2026-12-14.go": "backend/store/read_statuses.go",
+  "backend-service-message_read-2026-12-14.go": "backend/service/message_read.go",
+  "backend-store-migrations-00021-2026-12-14.go": "backend/store/migrations/00021_message_view_count.go"
 }

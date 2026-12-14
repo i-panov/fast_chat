@@ -116,6 +116,7 @@
 	"error.downloadFailed": "Не удалось скачать файл",
 	"message.thread": "Обсуждение",
 	"message.edited": "ред.",
+	"message.views": "Просмотры",
 	"message.retry": "Повторить",
 	"message.failed": "Не удалось отправить",
 	"message.undecryptable": "Не удалось расшифровать сообщение",

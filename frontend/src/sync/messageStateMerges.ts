@@ -56,6 +56,28 @@ export async function applyReadState(
 	notify();
 }
 
+// applyViewCount stores the monotonic channel view counter in both message
+// stores. Older rows without the counter are treated as zero.
+export async function applyViewCount(
+	messageId: string,
+	viewCount: number,
+): Promise<void> {
+	const db = await getDB();
+	const tx = db.transaction(["messages", "threadMessages"], "readwrite");
+	for (const storeName of ["messages", "threadMessages"] as const) {
+		const existing = await tx.objectStore(storeName).get(messageId);
+		if (existing === undefined) continue;
+		if ((existing.viewCount ?? 0) >= viewCount) continue;
+		await tx.objectStore(storeName).put({
+			...existing,
+			viewCount,
+			_updatedAt: new Date().toISOString(),
+		});
+	}
+	await tx.done;
+	notify();
+}
+
 // applyReactionsState replaces the reaction aggregate of messageId in both
 // stores. The caller passes the authoritative server aggregate (the delta
 // carries recomputed aggregates, not diffs), hence a plain replace rather

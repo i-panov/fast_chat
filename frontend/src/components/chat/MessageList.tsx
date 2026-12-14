@@ -392,6 +392,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 				isInThread={isInThread}
 				status={msg.status}
 				deliveryStatus={msg.deliveryStatus}
+				viewCount={msg.viewCount}
 				onRetry={onRetry}
 				onCancelSend={onCancelSend}
 				showAuthorNick={entry.showAuthor}

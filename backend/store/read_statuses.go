@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -61,6 +62,77 @@ func (s *Store) MarkMessagesReadAt(ctx context.Context, messageIDs []string, use
 	}
 
 	return nil
+}
+
+// MarkChannelMessagesRead advances a subscriber's read watermark in a channel
+// and increments view_count for each channel post that crossed the watermark.
+// It returns the new count of every post that changed. Unlike MarkMessagesRead
+// it writes no per-user read-status rows: the member's last_read_at watermark
+// is the only storage, so thousands of subscribers stay bounded by membership.
+func (s *Store) MarkChannelMessagesRead(
+	ctx context.Context,
+	chatID string,
+	userID string,
+	watermark time.Time,
+) (map[string]int, error) {
+
+	updated := map[string]int{}
+	if chatID == "" {
+		return updated, nil
+	}
+	watermark = watermark.UTC()
+	now := time.Now().UTC()
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var member ChatMember
+		if err := tx.First(&member, "chat_id = ? AND user_id = ?", chatID, userID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotMember
+			}
+			return err
+		}
+		prev := time.Unix(0, 0).UTC()
+		if member.LastReadAt != nil && member.LastReadAt.After(prev) {
+			prev = member.LastReadAt.UTC()
+		}
+		if !watermark.After(prev) {
+			return nil
+		}
+
+		scope := tx.Model(&model.Message{}).
+			Where("chat_id = ? AND from_id <> ? AND kind <> ?", chatID, userID, model.MessageKindGroupCall).
+			Where("created_at > ? AND created_at <= ?", prev, watermark)
+		if err := scope.Updates(map[string]any{
+			"view_count":   gorm.Expr("view_count + 1"),
+			fieldUpdatedAt: now,
+		}).Error; err != nil {
+			return err
+		}
+
+		var rows []struct {
+			ID        string
+			ViewCount int `gorm:"column:view_count"`
+		}
+		if err := tx.Model(&model.Message{}).
+			Select("id, view_count").
+			Where("chat_id = ? AND from_id <> ? AND kind <> ?", chatID, userID, model.MessageKindGroupCall).
+			Where("created_at > ? AND created_at <= ?", prev, watermark).
+			Scan(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			updated[row.ID] = row.ViewCount
+		}
+
+		return tx.Model(&ChatMember{}).
+			Where("chat_id = ? AND user_id = ? AND (last_read_at IS NULL OR last_read_at < ?)", chatID, userID, watermark).
+			UpdateColumn("last_read_at", watermark).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return updated, nil
 }
 
 // SetChatLastRead moves the member's read mark forward. It never moves it

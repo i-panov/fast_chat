@@ -299,7 +299,7 @@ func (s *Store) SetBotFatherState(ctx context.Context, state *model.BotFatherSta
 	state.ExpiresAt = state.UpdatedAt.Add(time.Hour)
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: colUserID}},
-		DoUpdates: clause.AssignmentColumns([]string{"step", "payload", "updated_at", "expires_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"step", "payload", fieldUpdatedAt, "expires_at"}),
 	}).Create(state).Error
 }
 

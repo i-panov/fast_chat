@@ -447,6 +447,7 @@ function toMessage(m: EncryptedMessageLike): Message {
 		location: m.location,
 		deliveryStatus: m.deliveryStatus,
 		readBy: m.readBy,
+		viewCount: m.viewCount,
 	};
 }
 

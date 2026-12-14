@@ -269,6 +269,8 @@ export interface Message {
 	// fileKeys maps file ID to its decryption key for encrypted files.
 	// Populated during decryption. Absent for plaintext messages.
 	fileKeys?: Record<string, FileKey>;
+	// viewCount is the channel post view counter; readBy is not used for channels.
+	viewCount?: number;
 	createdAt: string;
 	editedAt?: string;
 	replyTo?: ReplyToInfo;

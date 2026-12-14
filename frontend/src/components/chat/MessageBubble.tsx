@@ -70,6 +70,7 @@ export interface MessageBubbleProps {
 	isInThread?: boolean;
 	status?: "sent" | "queued" | "failed";
 	deliveryStatus?: MessageDeliveryStatus;
+	viewCount?: number;
 	onRetry?: (chatId: string, messageId: string) => void | Promise<void>;
 	onCancelSend?: (chatId: string, messageId: string) => void;
 	showAuthorNick?: boolean;
@@ -135,6 +136,7 @@ function primitivePropsEqual(
 		prev.isInThread === next.isInThread &&
 		prev.status === next.status &&
 		prev.deliveryStatus === next.deliveryStatus &&
+		prev.viewCount === next.viewCount &&
 		prev.showAuthorNick === next.showAuthorNick &&
 		prev.isPinned === next.isPinned &&
 		prev.encrypted === next.encrypted &&
@@ -344,6 +346,7 @@ export const MessageBubble = memo(function MessageBubble({
 	isInThread,
 	status,
 	deliveryStatus,
+	viewCount,
 	onRetry,
 	onCancelSend,
 	showAuthorNick,
@@ -598,6 +601,7 @@ export const MessageBubble = memo(function MessageBubble({
 						text={text}
 						status={status}
 						deliveryStatus={deliveryStatus}
+						viewCount={viewCount}
 						isOwn={isOwn}
 						time={time}
 						editedAt={editedAt}
