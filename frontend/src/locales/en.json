@@ -600,5 +600,6 @@
 	"channel.noInvites": "No active links",
 	"channel.copyInvite": "Copy link",
 	"channel.revokeInvite": "Revoke",
-	"channel.deleteChannel": "Delete channel"
+	"channel.deleteChannel": "Delete channel",
+	"channel.leave": "Unsubscribe"
 }

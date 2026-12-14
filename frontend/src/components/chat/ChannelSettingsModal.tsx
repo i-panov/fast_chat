@@ -466,8 +466,21 @@ export function ChannelSettingsModal({
 						}}
 					/>
 				)}
-				{isOwner && (
-					<Group justify="flex-end">
+				<Group justify="flex-end">
+					{!isOwner && (
+						<Button
+							color="orange"
+							variant="default"
+							loading={busy}
+							onClick={() => {
+								void run(() => onRemoveMember(myId));
+								onClose();
+							}}
+						>
+							{t("channel.leave")}
+						</Button>
+					)}
+					{isOwner && (
 						<Button
 							color="red"
 							variant="default"
@@ -478,8 +491,8 @@ export function ChannelSettingsModal({
 						>
 							{t("channel.deleteChannel")}
 						</Button>
-					</Group>
-				)}
+					)}
+				</Group>
 			</Stack>
 		</Modal>
 	);

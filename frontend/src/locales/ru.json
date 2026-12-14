@@ -602,5 +602,6 @@
 	"channel.noInvites": "Активных ссылок нет",
 	"channel.copyInvite": "Скопировать ссылку",
 	"channel.revokeInvite": "Отозвать",
-	"channel.deleteChannel": "Удалить канал"
+	"channel.deleteChannel": "Удалить канал",
+	"channel.leave": "Отписаться"
 }
