@@ -334,7 +334,12 @@ func (s *Service) applyFederatedReactionChange(
 	if at.IsZero() {
 		at = time.Now().UTC()
 	}
-	if _, err := s.ApplyFederatedReaction(ctx, chat, messageID, userID, emoji, add, at); err != nil {
+	// A reaction restored by catch-up is applied now, not at its source
+	// instant: otherwise a client syncing later (cursor > source time) would
+	// never see it, the same class of bug as the updated_at fix for messages.
+	// The source instant is still used for the live relay below.
+	appliedAt := time.Now().UTC()
+	if _, err := s.ApplyFederatedReaction(ctx, chat, messageID, userID, emoji, add, appliedAt); err != nil {
 		log().Info("federation reaction could not be applied", "peer", peer, "messageID", messageID, "err", err)
 		return false
 	}

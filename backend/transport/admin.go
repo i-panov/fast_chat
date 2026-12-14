@@ -81,6 +81,31 @@ type adminPeersOutput struct {
 	}
 }
 
+type adminFederationPolicyOutput struct {
+	Body struct {
+		Policy model.FederationPolicy `json:"policy"`
+	}
+}
+
+type adminFederationPolicyInput struct {
+	Body struct {
+		Policy model.FederationPolicy `json:"policy"`
+	}
+}
+
+type adminPeerKeysOutput struct {
+	Body struct {
+		Keys []model.PeerKey `json:"keys"`
+	}
+}
+
+type adminPeerKeyPathInput struct {
+	Domain string `path:"domain"`
+	Body   struct {
+		PublicKey string `json:"publicKey"`
+	}
+}
+
 type adminDeadLettersOutput struct {
 	Body service.AdminDeadLettersPage
 }
@@ -295,6 +320,102 @@ func RegisterAdmin(api huma.API, svc *service.Service) {
 		out.Body.Peers = peers
 
 		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-get-federation-policy",
+		Method:      http.MethodGet,
+		Path:        "/api/admin/federation/policy",
+		Summary:     "Get the federation peer policy",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, _ *struct{}) (*adminFederationPolicyOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		policy, err := svc.AdminGetFederationPolicy(ctx, user.ID)
+		if err != nil {
+			return nil, mapAdminError(err)
+		}
+		out := &adminFederationPolicyOutput{}
+		out.Body.Policy = policy
+
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-set-federation-policy",
+		Method:      http.MethodPut,
+		Path:        "/api/admin/federation/policy",
+		Summary:     "Set the federation peer policy",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *adminFederationPolicyInput) (*statusOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		if err := svc.AdminSetFederationPolicy(ctx, user.ID, input.Body.Policy); err != nil {
+			return nil, mapAdminError(err)
+		}
+
+		return adminStatusOK(), nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-list-peer-keys",
+		Method:      http.MethodGet,
+		Path:        "/api/admin/federation/peer-keys",
+		Summary:     "List TOFU-pinned peer keys",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, _ *struct{}) (*adminPeerKeysOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		keys, err := svc.AdminListPeerKeys(ctx, user.ID)
+		if err != nil {
+			return nil, mapAdminError(err)
+		}
+		out := &adminPeerKeysOutput{}
+		out.Body.Keys = keys
+
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-rotate-peer-key",
+		Method:      http.MethodPost,
+		Path:        "/api/admin/federation/peer-keys/{domain}",
+		Summary:     "Rotate (replace) a pinned peer key",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *adminPeerKeyPathInput) (*statusOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		if err := svc.AdminRotatePeerKey(ctx, user.ID, input.Domain, input.Body.PublicKey); err != nil {
+			return nil, mapAdminError(err)
+		}
+
+		return adminStatusOK(), nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-delete-peer-key",
+		Method:      http.MethodDelete,
+		Path:        "/api/admin/federation/peer-keys/{domain}",
+		Summary:     "Remove a pinned peer key (forces re-TOFU)",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *adminPeerKeyPathInput) (*statusOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		if err := svc.AdminDeletePeerKey(ctx, user.ID, input.Domain); err != nil {
+			return nil, mapAdminError(err)
+		}
+
+		return adminStatusOK(), nil
 	})
 
 	huma.Register(api, huma.Operation{

@@ -559,5 +559,20 @@
 	"channel.readOnly": "Read-only channel",
 	"channel.joinTitle": "Join channel",
 	"channel.subscribers": "{{count}} subscribers",
-	"channel.join": "Join"
+	"channel.join": "Join",
+	"admin.federationPolicy": "Federation policy",
+	"admin.federationMode": "Mode",
+	"admin.federationOpen": "Open (any server)",
+	"admin.federationAllowlist": "Allowlist only",
+	"admin.federationBlocklist": "Blocklist",
+	"admin.federationAllowlistHint": "Comma-separated domains allowed to federate",
+	"admin.federationBlocklistHint": "Comma-separated domains denied federation",
+	"admin.federationSave": "Save policy",
+	"admin.federationSaved": "Federation policy saved",
+	"admin.peerKeys": "Pinned peer keys",
+	"admin.peerKeyDomain": "Domain",
+	"admin.peerKeyFingerprint": "Key",
+	"admin.peerKeyRotate": "Rotate",
+	"admin.peerKeyDelete": "Forget",
+	"admin.peerKeyRotatePrompt": "Paste the new PEM public key for this peer"
 }

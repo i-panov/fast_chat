@@ -164,6 +164,66 @@ export function adminListFederationPeers(
 	return request<{ peers: string[] }>("/api/admin/federation/peers", token);
 }
 
+export interface FederationPolicy {
+	mode: "open" | "allowlist" | "blocklist";
+	allowlist: string;
+	blocklist: string;
+	updatedAt?: string;
+}
+
+export interface PeerKey {
+	domain: string;
+	publicKey: string;
+	pinnedAt: string;
+	rotatedAt?: string;
+}
+
+export function adminGetFederationPolicy(
+	token: string,
+): Promise<{ policy: FederationPolicy }> {
+	return request<{ policy: FederationPolicy }>(
+		"/api/admin/federation/policy",
+		token,
+	);
+}
+
+export function adminSetFederationPolicy(
+	token: string,
+	policy: FederationPolicy,
+): Promise<{ status: string }> {
+	return request<{ status: string }>("/api/admin/federation/policy", token, {
+		method: "PUT",
+		body: JSON.stringify({ policy }),
+	});
+}
+
+export function adminListPeerKeys(token: string): Promise<{ keys: PeerKey[] }> {
+	return request<{ keys: PeerKey[] }>("/api/admin/federation/peer-keys", token);
+}
+
+export function adminRotatePeerKey(
+	token: string,
+	domain: string,
+	publicKey: string,
+): Promise<{ status: string }> {
+	return request<{ status: string }>(
+		`/api/admin/federation/peer-keys/${encodeURIComponent(domain)}`,
+		token,
+		{ method: "POST", body: JSON.stringify({ publicKey }) },
+	);
+}
+
+export function adminDeletePeerKey(
+	token: string,
+	domain: string,
+): Promise<{ status: string }> {
+	return request<{ status: string }>(
+		`/api/admin/federation/peer-keys/${encodeURIComponent(domain)}`,
+		token,
+		{ method: "DELETE" },
+	);
+}
+
 export function adminListAudit(
 	token: string,
 ): Promise<{ entries: AdminAuditEntry[] }> {

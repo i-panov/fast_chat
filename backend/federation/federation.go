@@ -95,7 +95,13 @@ type nonceEntry struct {
 	expiresAt time.Time
 }
 
-// Manager handles federation key management, signing, and verification.
+// Store is the minimal persistence surface the manager needs for TOFU pins.
+// It is optional: a manager without a store keeps pins in memory only.
+type Store interface {
+	GetPeerKey(domain string) (string, bool)
+	SetPeerKey(domain, publicKey string) error
+}
+
 type Manager struct {
 	privateKey    *rsa.PrivateKey
 	publicKey     *rsa.PublicKey
@@ -114,6 +120,10 @@ type Manager struct {
 	// noncePerServer tracks live entries per peer under mu, so one peer
 	// cannot starve the rest of the global cap.
 	noncePerServer map[string]int64
+	// store persists pinned keys across restarts when set.
+	store Store
+	// policy decides whether a peer domain may federate. Nil means "open".
+	policy func(domain string) bool
 	// pinnedKeys remembers the first key seen for every peer (TOFU
 	// pinning). A later fetch that returns a different key is refused: a
 	// compromised DNS or a hostile well-known server must not be able to
@@ -143,6 +153,51 @@ func New(privateKey *rsa.PrivateKey, serverDomain, scheme string, timeoutSec int
 	go mgr.cleanupNonces()
 
 	return mgr
+}
+
+// SetStore attaches a persistence backend for TOFU pins. Loading existing
+// pins is the caller's responsibility via LoadPinnedKeys.
+const publicKeyPEMType = "PUBLIC KEY"
+
+func (m *Manager) SetStore(s Store) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.store = s
+}
+
+// SetPolicy installs the federation peer policy. A nil function means open.
+func (m *Manager) SetPolicy(p func(domain string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.policy = p
+}
+
+// peerAllowed reports whether domain may federate under the current policy.
+//
+//nolint:funcorder // helper used by getPublicKey, placement after SetPolicy is natural
+func (m *Manager) peerAllowed(domain string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	if m.policy == nil {
+		return true
+	}
+
+	return m.policy(domain)
+}
+
+// LoadPinnedKeys populates the in-memory TOFU map from persistence.
+func (m *Manager) LoadPinnedKeys(keys map[string]string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	for domain, pub := range keys {
+		if key, err := parsePublicKeyPEM(pub); err == nil {
+			m.pinnedKeys[domain] = key
+		}
+	}
 }
 
 // ServerDomain returns the local server's domain as configured at startup.
@@ -447,7 +502,7 @@ func (m *Manager) publicKeyPEM() (string, error) {
 	}
 
 	pemData := pem.EncodeToMemory(&pem.Block{
-		Type:  "PUBLIC KEY",
+		Type:  publicKeyPEMType,
 		Bytes: pubBytes,
 	})
 
@@ -455,6 +510,9 @@ func (m *Manager) publicKeyPEM() (string, error) {
 }
 
 func (m *Manager) getPublicKey(ctx context.Context, serverDomain string) *rsa.PublicKey {
+	if !m.peerAllowed(serverDomain) {
+		return nil
+	}
 	if serverDomain == m.serverDomain {
 		return m.publicKey
 	}
@@ -589,6 +647,12 @@ func (m *Manager) pinKeyLocked(serverDomain string, key *rsa.PublicKey) {
 	}
 
 	m.pinnedKeys[serverDomain] = key
+
+	if m.store != nil {
+		if pub, err := encodePublicKeyPEM(key); err == nil {
+			_ = m.store.SetPeerKey(serverDomain, pub) //nolint:errcheck // best-effort persistence
+		}
+	}
 }
 
 // rememberNegativeLocked records a failed lookup, sweeping expired entries
@@ -935,6 +999,20 @@ func isValidFederationLabel(label string) bool {
 	return label[0] != '-' && label[len(label)-1] != '-'
 }
 
+func encodePublicKeyPEM(key *rsa.PublicKey) (string, error) {
+	pubBytes, err := x509.MarshalPKIXPublicKey(key)
+	if err != nil {
+		return "", err
+	}
+
+	pemData := pem.EncodeToMemory(&pem.Block{
+		Type:  publicKeyPEMType,
+		Bytes: pubBytes,
+	})
+
+	return string(pemData), nil
+}
+
 func parsePublicKeyPEM(pemStr string) (*rsa.PublicKey, error) {
 	block, _ := pem.Decode([]byte(pemStr))
 	if block == nil {
@@ -999,7 +1077,7 @@ func savePublicKey(path string, key *rsa.PublicKey) error {
 	}
 
 	pemData := pem.EncodeToMemory(&pem.Block{
-		Type:  "PUBLIC KEY",
+		Type:  publicKeyPEMType,
 		Bytes: pubBytes,
 	})
 

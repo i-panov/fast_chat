@@ -319,6 +319,27 @@ type DeletedMessage struct {
 // unguessable; expiry and max-uses cap its lifetime, and revoked_at disables it
 // without deleting the row (so old links still report "revoked" rather than
 // "not found").
+// PeerKey is the TOFU-pinned public key of a federation peer. Persisting it
+// means a pin survives a restart and can be rotated through the admin API
+// without losing the trust anchor.
+
+// FederationPolicy is the single-row configuration of which peers may
+// federate with this server. Mode is "open" (default), "allowlist" (only
+// listed domains) or "blocklist" (all except listed domains).
+type FederationPolicy struct {
+	Mode      string    `gorm:"primaryKey" json:"mode"`
+	Allowlist string    `json:"allowlist"` // comma-separated domains
+	Blocklist string    `json:"blocklist"` // comma-separated domains
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+type PeerKey struct {
+	Domain    string    `gorm:"primaryKey"         json:"domain"`
+	PublicKey string    `gorm:"not null"           json:"publicKey"`
+	PinnedAt  time.Time `gorm:"not null"           json:"pinnedAt"`
+	RotatedAt time.Time `json:"rotatedAt,omitzero"`
+}
+
 type ChatInvite struct {
 	Token     string     `gorm:"primaryKey"          json:"token"`
 	ChatID    string     `gorm:"index;not null"      json:"chatId"`

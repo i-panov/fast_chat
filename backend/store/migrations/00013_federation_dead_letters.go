@@ -1,3 +1,4 @@
+//nolint:dupl // auto-migrate-only migration, structurally identical to siblings
 package migrations
 
 import (

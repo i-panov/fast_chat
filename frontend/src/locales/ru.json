@@ -561,5 +561,20 @@
 	"channel.readOnly": "Канал только для чтения",
 	"channel.joinTitle": "Присоединиться к каналу",
 	"channel.subscribers": "{{count}} подписчиков",
-	"channel.join": "Присоединиться"
+	"channel.join": "Присоединиться",
+	"admin.federationPolicy": "Политика федерации",
+	"admin.federationMode": "Режим",
+	"admin.federationOpen": "Открытая (любой сервер)",
+	"admin.federationAllowlist": "Только из списка",
+	"admin.federationBlocklist": "Чёрный список",
+	"admin.federationAllowlistHint": "Домены через запятую, которым разрешена федерация",
+	"admin.federationBlocklistHint": "Домены через запятую, которым федерация запрещена",
+	"admin.federationSave": "Сохранить политику",
+	"admin.federationSaved": "Политика федерации сохранена",
+	"admin.peerKeys": "Закреплённые ключи пиров",
+	"admin.peerKeyDomain": "Домен",
+	"admin.peerKeyFingerprint": "Ключ",
+	"admin.peerKeyRotate": "Ротировать",
+	"admin.peerKeyDelete": "Забыть",
+	"admin.peerKeyRotatePrompt": "Вставьте новый PEM-ключ пира"
 }

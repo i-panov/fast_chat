@@ -63,6 +63,8 @@ func upBaseline(_ context.Context, tx *sql.Tx) error {
 		&model.BotFatherState{},
 		&model.AdminAuditLog{},
 		&model.ChatInvite{},
+		&model.PeerKey{},
+		&model.FederationPolicy{},
 	); err != nil {
 		return err
 	}

@@ -8,18 +8,25 @@ export type {
 	AdminChatPage,
 	AdminUser,
 	AdminUserPage,
+	FederationPolicy,
+	PeerKey,
 } from "./api/admin.ts";
 export {
 	adminDeleteChat,
 	adminDeleteMessage,
+	adminDeletePeerKey,
+	adminGetFederationPolicy,
 	adminListAudit,
 	adminListBots,
 	adminListChats,
 	adminListFederationPeers,
 	adminListMessages,
+	adminListPeerKeys,
 	adminListUsers,
 	adminPatchBot,
 	adminPatchUser,
+	adminRotatePeerKey,
+	adminSetFederationPolicy,
 } from "./api/admin.ts";
 export type { DevicePayload } from "./api/auth.ts";
 export {

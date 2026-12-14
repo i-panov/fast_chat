@@ -50,6 +50,8 @@ const dbInMemoryPath = ":memory:"
 // Run wires every dependency and blocks until a shutdown signal.
 // It returns the terminal failure instead of exiting so the caller
 // decides the exit code.
+//
+//nolint:funlen // startup wiring
 func Run(cfg *config.Config, version, commit, buildNumber, webClientVersion string) error {
 	warnAboutICE(cfg)
 	if len(cfg.Server.TrustedProxies) == 0 && cfg.Server.PublicDomain != "" {
@@ -117,6 +119,17 @@ func Run(cfg *config.Config, version, commit, buildNumber, webClientVersion stri
 
 	st := store.New(db)
 
+	// Persist TOFU peer pins so they survive a restart and can be rotated
+	// through the admin API.
+	fedManager.SetStore(service.FederationStore(st))
+	if pins, err := st.ListPeerKeys(context.Background()); err == nil {
+		m := make(map[string]string, len(pins))
+		for _, pk := range pins {
+			m[pk.Domain] = pk.PublicKey
+		}
+		fedManager.LoadPinnedKeys(m)
+	}
+
 	onPushExpired := func(endpoint string) {
 		// The endpoint is a capability URL: log its hash, never the value.
 		slog.Info("removing expired push subscription", "endpoint", push.HashEndpoint(endpoint))
@@ -133,6 +146,7 @@ func Run(cfg *config.Config, version, commit, buildNumber, webClientVersion stri
 
 	hub := sse.NewHub(service.TypingThrottleInterval * 5)
 	svc := service.New(st, cfg, hub, pushService)
+	fedManager.SetPolicy(svc.FederationPolicyAllowed)
 	if err := svc.SyncConfiguredAdmins(context.Background()); err != nil {
 		return fmt.Errorf("apply the configured administrators: %w", err)
 	}
