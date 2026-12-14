@@ -7,7 +7,7 @@ import {
 	Text,
 	TextInput,
 } from "@mantine/core";
-import { Plus, X } from "lucide-react";
+import { Megaphone, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../../hooks/useAuth.tsx";
@@ -35,6 +35,7 @@ interface Props {
 	onQueryChange: (value: string) => void;
 	onSelectUser: (userId: string, nick: string, isBot?: boolean) => void;
 	onCreateGroup: () => void;
+	onCreateChannel: () => void;
 }
 
 export function SearchBox({
@@ -44,6 +45,7 @@ export function SearchBox({
 	onQueryChange,
 	onSelectUser,
 	onCreateGroup,
+	onCreateChannel,
 }: Props) {
 	const { t } = useTranslation();
 	const { activeAccount } = useAuth();
@@ -139,6 +141,15 @@ export function SearchBox({
 					title={t("chat.createGroup")}
 				>
 					<Plus size={16} />
+				</ActionIcon>
+				<ActionIcon
+					variant="default"
+					size="lg"
+					onClick={onCreateChannel}
+					aria-label={t("channel.create")}
+					title={t("channel.create")}
+				>
+					<Megaphone size={16} />
 				</ActionIcon>
 			</Group>
 			{open && (

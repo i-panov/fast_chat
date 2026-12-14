@@ -146,6 +146,14 @@ export interface ChatPageState {
 	createGroupOpen: boolean;
 	setCreateGroupOpen: (v: boolean) => void;
 	handleCreateGroup: (name: string, memberIds: string[]) => Promise<void>;
+	createChannelOpen: boolean;
+	setCreateChannelOpen: (v: boolean) => void;
+	handleCreateChannel: (input: {
+		name: string;
+		description: string;
+		encryptionMode: "server" | "e2ee";
+		username: string;
+	}) => Promise<void>;
 	groupSettingsChatId: string | null;
 	groupSettings: Chat | null;
 	openGroupSettings: (chatId: string) => Promise<void>;

@@ -576,5 +576,20 @@
 	"admin.peerKeyFingerprint": "Ключ",
 	"admin.peerKeyRotate": "Ротировать",
 	"admin.peerKeyDelete": "Забыть",
-	"admin.peerKeyRotatePrompt": "Вставьте новый PEM-ключ пира"
+	"admin.peerKeyRotatePrompt": "Вставьте новый PEM-ключ пира",
+	"channel.create": "Создать канал",
+	"channel.name": "Название канала",
+	"channel.nameTooLong": "Название не длиннее {{max}} символов",
+	"channel.description": "Описание",
+	"channel.descriptionTooLong": "Описание не длиннее {{max}} символов",
+	"channel.visibility": "Доступ",
+	"channel.public": "Публичный",
+	"channel.publicHint": "Любой может найти и подписаться; посты не шифруются",
+	"channel.private": "Приватный",
+	"channel.privateHint": "Только по инвайт-ссылке; посты под сквозным шифрованием",
+	"channel.handle": "Ник",
+	"channel.handleHint": "Публичная ссылка @ник, 3–32 символа: a-z, 0-9, подчёркивание",
+	"channel.handleInvalid": "3–32 строчные буквы, цифры или подчёркивание, начиная с буквы",
+	"channel.handleTaken": "Этот ник уже занят",
+	"channel.createHint": "Вы становитесь владельцем и первым админом. Подписчики только читают; админов можно добавить позже."
 }

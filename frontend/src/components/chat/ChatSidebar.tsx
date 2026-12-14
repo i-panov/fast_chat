@@ -41,6 +41,7 @@ export function ChatSidebar({
 					onQueryChange={s.handleSearchChange}
 					onSelectUser={s.selectPendingChat}
 					onCreateGroup={() => s.setCreateGroupOpen(true)}
+					onCreateChannel={() => s.setCreateChannelOpen(true)}
 				/>
 				<ChatList
 					chats={s.chats}

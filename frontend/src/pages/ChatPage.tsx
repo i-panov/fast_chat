@@ -20,6 +20,7 @@ import { AppHeader } from "../components/chat/AppHeader.tsx";
 import { AudioPlayerBar } from "../components/chat/AudioPlayerBar.tsx";
 import { BackupSetupGate } from "../components/chat/BackupSetupGate.tsx";
 import { ChatSidebar } from "../components/chat/ChatSidebar.tsx";
+import { CreateChannelModal } from "../components/chat/CreateChannelModal.tsx";
 import { CreateGroupModal } from "../components/chat/CreateGroupModal.tsx";
 import { GroupSettingsModal } from "../components/chat/GroupSettingsModal.tsx";
 import { LocationPickerModal } from "../components/chat/LocationPickerModal.tsx";
@@ -274,6 +275,11 @@ export function ChatPage() {
 						</Group>
 					</Stack>
 				</Modal>
+				<CreateChannelModal
+					open={s.createChannelOpen}
+					onClose={() => s.setCreateChannelOpen(false)}
+					onCreate={s.handleCreateChannel}
+				/>
 				<CreateGroupModal
 					open={s.createGroupOpen}
 					onClose={() => s.setCreateGroupOpen(false)}

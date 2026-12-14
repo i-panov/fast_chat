@@ -574,5 +574,20 @@
 	"admin.peerKeyFingerprint": "Key",
 	"admin.peerKeyRotate": "Rotate",
 	"admin.peerKeyDelete": "Forget",
-	"admin.peerKeyRotatePrompt": "Paste the new PEM public key for this peer"
+	"admin.peerKeyRotatePrompt": "Paste the new PEM public key for this peer",
+	"channel.create": "Create channel",
+	"channel.name": "Channel name",
+	"channel.nameTooLong": "Name must be at most {{max}} characters",
+	"channel.description": "Description",
+	"channel.descriptionTooLong": "Description must be at most {{max}} characters",
+	"channel.visibility": "Visibility",
+	"channel.public": "Public",
+	"channel.publicHint": "Anyone can find and join it; posts are not encrypted",
+	"channel.private": "Private",
+	"channel.privateHint": "Join by invite link only; posts stay end-to-end encrypted",
+	"channel.handle": "Handle",
+	"channel.handleHint": "Public link @handle, 3-32 characters: a-z, 0-9, underscore",
+	"channel.handleInvalid": "Use 3-32 lowercase letters, digits or underscores, starting with a letter",
+	"channel.handleTaken": "This handle is already taken",
+	"channel.createHint": "You become the owner and the first admin. Subscribers only read; you can add more admins later."
 }

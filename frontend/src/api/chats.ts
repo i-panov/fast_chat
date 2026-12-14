@@ -67,6 +67,19 @@ export function removeChatMember(
 	);
 }
 
+export function setMemberRole(
+	token: string,
+	chatId: string,
+	userId: string,
+	role: "admin" | "subscriber",
+) {
+	return request<{ chat: Chat }>(
+		`/api/chats/${chatId}/members/${userId}`,
+		token,
+		{ method: "PATCH", body: JSON.stringify({ role }) },
+	);
+}
+
 export function uploadChatAvatar(
 	token: string,
 	chatId: string,

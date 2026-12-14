@@ -21,6 +21,7 @@ import { purgeSupersededChatOps } from "../sync/outbox/outboxChatOps.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type { Chat, MemberInfo } from "../types/api.ts";
 import { emitNotification } from "../utils/notify.ts";
+import { useChannelCreate } from "./useChannelCreate.ts";
 
 export interface UseGroupSettingsParams {
 	token: string | undefined;
@@ -33,6 +34,15 @@ export interface UseGroupSettingsReturn {
 	createGroupOpen: boolean;
 	setCreateGroupOpen: (v: boolean) => void;
 	handleCreateGroup: (name: string, memberIds: string[]) => Promise<void>;
+
+	createChannelOpen: boolean;
+	setCreateChannelOpen: (v: boolean) => void;
+	handleCreateChannel: (input: {
+		name: string;
+		description: string;
+		encryptionMode: "server" | "e2ee";
+		username: string;
+	}) => Promise<void>;
 
 	groupSettingsChatId: string | null;
 	groupSettings: Chat | null;
@@ -216,6 +226,9 @@ export function useGroupSettings({
 }: UseGroupSettingsParams): UseGroupSettingsReturn {
 	const { t } = useTranslation();
 	const [createGroupOpen, setCreateGroupOpen] = useState(false);
+	const { createChannelOpen, setCreateChannelOpen, handleCreateChannel } =
+		useChannelCreate({ token, selectChat });
+
 	const [groupSettingsChatId, setGroupSettingsChatId] = useState<string | null>(
 		null,
 	);
@@ -411,6 +424,9 @@ export function useGroupSettings({
 		createGroupOpen,
 		setCreateGroupOpen,
 		handleCreateGroup,
+		createChannelOpen,
+		setCreateChannelOpen,
+		handleCreateChannel,
 		groupSettingsChatId,
 		groupSettings,
 		openGroupSettings,

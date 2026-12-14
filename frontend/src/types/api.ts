@@ -317,7 +317,14 @@ export type VerifyCodeResult = VerifyCodeExisting | VerifyCodeNew;
 
 export type CreateChatOptions =
 	| { type: "private"; withUserId: string; withUserIsBot?: boolean }
-	| { type: "group"; name: string; memberIds: string[] };
+	| { type: "group"; name: string; memberIds: string[] }
+	| {
+			type: "channel";
+			name: string;
+			description?: string;
+			encryptionMode: "server" | "e2ee";
+			username?: string;
+	  };
 
 export interface EditMessageOptions {
 	clearLocation?: boolean;
