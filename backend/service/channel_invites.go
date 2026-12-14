@@ -140,16 +140,6 @@ func (s *Service) JoinInvite(ctx context.Context, userID, token string) (ChatVie
 		return ChatView{}, store.ErrInviteNotFound
 	}
 
-	if invite.RevokedAt != nil {
-		return ChatView{}, store.ErrInviteRevoked
-	}
-	if invite.ExpiresAt != nil && time.Now().UTC().After(*invite.ExpiresAt) {
-		return ChatView{}, store.ErrInviteExpired
-	}
-	if invite.MaxUses != nil && invite.Uses >= *invite.MaxUses {
-		return ChatView{}, store.ErrInviteExhausted
-	}
-
 	chat, ok := s.store.GetChat(ctx, invite.ChatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
@@ -158,9 +148,21 @@ func (s *Service) JoinInvite(ctx context.Context, userID, token string) (ChatVie
 		return ChatView{}, ErrNotChannel
 	}
 
+	// Membership wins over the state of the link: someone who is already in
+	// the channel lands in it even when the invite is used up or revoked,
+	// and the dead link must not report an error for them.
 	if slices.Contains(chat.Members, userID) {
-		// Already a member: nothing to do, do not consume a use.
 		return s.ChatViewFor(ctx, chat, userID), nil
+	}
+
+	if invite.RevokedAt != nil {
+		return ChatView{}, store.ErrInviteRevoked
+	}
+	if invite.ExpiresAt != nil && time.Now().UTC().After(*invite.ExpiresAt) {
+		return ChatView{}, store.ErrInviteExpired
+	}
+	if invite.MaxUses != nil && invite.Uses >= *invite.MaxUses {
+		return ChatView{}, store.ErrInviteExhausted
 	}
 
 	if len(chat.Members) >= channelSubscriberLimit {
