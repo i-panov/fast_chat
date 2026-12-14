@@ -381,8 +381,16 @@ func (s *Service) EditBotMessage(
 ) (*model.Message, error) {
 
 	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	channelMode := false
 	if !ok || bc.BotID != botID {
-		return nil, ErrChatNotFound
+		chat, found := s.store.GetChat(ctx, chatID)
+		if !found || chat.Type != chatTypeChannel {
+			return nil, ErrChatNotFound
+		}
+		if chat.Roles[botID] != store.RoleAdmin && chat.Roles[botID] != store.RoleOwner {
+			return nil, ErrChatNotFound
+		}
+		channelMode = true
 	}
 	msg, err := s.store.GetMessage(ctx, chatID, messageID)
 	if err != nil || msg.FromID != botID {
@@ -435,7 +443,14 @@ func (s *Service) EditBotMessage(
 	if err != nil {
 		return nil, err
 	}
-	s.sendEvent(bc.UserID, sse.Event{Event: eventMessageUpdated, Data: updated})
+	if channelMode {
+		chat, _ := s.store.GetChat(ctx, chatID)
+		for _, memberID := range chat.Members {
+			s.sendEvent(memberID, sse.Event{Event: eventMessageUpdated, Data: updated})
+		}
+	} else {
+		s.sendEvent(bc.UserID, sse.Event{Event: eventMessageUpdated, Data: updated})
+	}
 	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
 		s.queueFederation(ctx, chat.RemoteServer, "PATCH", federation.MessagePath(chatID, "", messageID), map[string]any{
 			"text": text, keyEncrypted: encrypted, keyEncryptedPayload: payload,
@@ -446,8 +461,16 @@ func (s *Service) EditBotMessage(
 
 func (s *Service) DeleteBotMessage(ctx context.Context, botID, chatID, messageID string) error {
 	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	channelMode := false
 	if !ok || bc.BotID != botID {
-		return ErrChatNotFound
+		chat, found := s.store.GetChat(ctx, chatID)
+		if !found || chat.Type != chatTypeChannel {
+			return ErrChatNotFound
+		}
+		if chat.Roles[botID] != store.RoleAdmin && chat.Roles[botID] != store.RoleOwner {
+			return ErrChatNotFound
+		}
+		channelMode = true
 	}
 	msg, err := s.store.GetMessage(ctx, chatID, messageID)
 	if err != nil || msg.FromID != botID {
@@ -456,7 +479,14 @@ func (s *Service) DeleteBotMessage(ctx context.Context, botID, chatID, messageID
 	if err := s.store.DeleteRawMessage(ctx, chatID, messageID); err != nil {
 		return err
 	}
-	s.sendEvent(bc.UserID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{keyChatID: chatID, keyMessageID: messageID}})
+	if channelMode {
+		chat, _ := s.store.GetChat(ctx, chatID)
+		for _, memberID := range chat.Members {
+			s.sendEvent(memberID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{keyChatID: chatID, keyMessageID: messageID}})
+		}
+	} else {
+		s.sendEvent(bc.UserID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{keyChatID: chatID, keyMessageID: messageID}})
+	}
 	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
 		s.queueFederation(ctx, chat.RemoteServer, "DELETE", federation.MessagePath(chatID, "", messageID), nil)
 	}

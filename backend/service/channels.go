@@ -152,13 +152,20 @@ func validHandle(h string) bool {
 }
 
 // GetChannelByHandle resolves a public channel by its handle.
-func (s *Service) GetChannelByHandle(ctx context.Context, handle string) (ChatView, error) {
+func (s *Service) GetChannelByHandle(ctx context.Context, viewerID, handle string) (ChatView, error) {
 	chat, err := s.store.GetChannelByUsername(ctx, handle)
 	if err != nil {
 		return ChatView{}, ErrChatNotFound
 	}
 
-	return s.ChatViewFor(ctx, chat, ""), nil
+	view := s.ChatViewFor(ctx, chat, viewerID)
+	// A public handle is discoverable by anyone, but the member list is an
+	// admin fact: non-members get the channel card without its roster.
+	if view.MyRole == "" {
+		view.Members = nil
+	}
+
+	return view, nil
 }
 
 // ChannelSubscriberKeys is the device-key bundle of one subscriber.

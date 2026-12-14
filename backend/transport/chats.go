@@ -234,7 +234,7 @@ func registerChatUpdateDelete(api huma.API, svc *service.Service) {
 
 // registerChatMembership registers a subset of the operations.
 //
-//nolint:gocognit,gocyclo,funlen,maintidx // two handlers (add/remove) with independent validation
+//nolint:gocognit,gocyclo,cyclop,funlen,maintidx // two handlers (add/remove) with independent validation
 func registerChatMembership(api huma.API, svc *service.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "add-chat-member",
@@ -398,6 +398,14 @@ func registerChatMembership(api huma.API, svc *service.Service) {
 		user, ok := userFromContext(ctx)
 		if !ok {
 			return nil, errUnauthorized
+		}
+
+		// Validate that the token actually belongs to the path's chat, so
+		// the URL cannot be used to revoke an unrelated invite.
+		if invite, err := svc.PreviewInvite(ctx, input.Token); err == nil {
+			if invite.ChatID != input.ID {
+				return nil, &statusError{ErrorMessage: "invite does not belong to this chat", code: http.StatusBadRequest}
+			}
 		}
 
 		if err := svc.RevokeInvite(ctx, user.ID, input.Token); err != nil {
@@ -743,7 +751,7 @@ func registerChannelHandles(api huma.API, svc *service.Service) {
 		}
 		_ = user
 
-		view, err := svc.GetChannelByHandle(ctx, input.Handle)
+		view, err := svc.GetChannelByHandle(ctx, user.ID, input.Handle)
 		if err != nil {
 			return nil, chatOrInternalError(err)
 		}
