@@ -283,3 +283,16 @@ func writeMessageDeleteTombs(tx *gorm.DB, chatID string, at time.Time) error {
 
 	return tx.Where("chat_id = ?", chatID).Delete(&model.Message{}).Error
 }
+
+// PruneDeletedMessages removes tombstones older than cutoff. A client offline
+// longer than the retention window re-reads the history instead.
+func (s *Store) PruneDeletedMessages(ctx context.Context, cutoff time.Time) (int64, error) {
+	result := s.db.WithContext(ctx).
+		Where("deleted_at < ?", cutoff.UTC()).
+		Delete(&model.DeletedMessage{})
+	if result.Error != nil {
+		return 0, result.Error
+	}
+
+	return result.RowsAffected, nil
+}

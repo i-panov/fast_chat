@@ -141,6 +141,12 @@ func (s *Service) cleanupExpiredState(ctx context.Context) {
 		log().Info("removed old reaction tombstones", "count", removed)
 	}
 
+	if removed, err := s.store.PruneDeletedMessages(ctx, cutoff); err != nil {
+		log().Warn("deleted message tombstone cleanup failed", "err", err)
+	} else if removed > 0 {
+		log().Info("removed old deleted message tombstones", "count", removed)
+	}
+
 	// Call keys only serve the live call; a week of slack covers a late
 	// reconnect, and the envelopes are useless afterwards.
 	keysCutoff := time.Now().UTC().Add(-groupCallKeyRetention)
