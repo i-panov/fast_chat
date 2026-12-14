@@ -129,5 +129,7 @@
   "frontend-e2ee-chat-encrypt-2026-12-14.ts": "frontend/src/e2ee/chat-encrypt.ts",
   "frontend-e2ee-crypto-2026-12-14.ts": "frontend/src/e2ee/crypto.ts",
   "sdk-python-crypto-2026-12-14.py": "sdk/python/fastchat_bot/crypto.py",
-  "backend-service-messages-2026-12-14.go": "backend/service/messages.go"
+  "backend-service-messages-2026-12-14.go": "backend/service/messages.go",
+  "backend-service-channel-federation-2026-12-14.go": "backend/service/channel_federation.go",
+  "backend-transport-federated-channels-2026-12-14.go": "backend/transport/federated_channels.go"
 }

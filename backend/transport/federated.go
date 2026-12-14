@@ -83,11 +83,12 @@ func registerFederatedChats(api huma.API, st *store.Store, svc *service.Service,
 	registerFederatedThreadOps(api, st, svc)
 	registerFederatedGroupMemberOps(api, st, svc)
 	registerFederatedChatMutations(api, st, svc, cfg)
+	registerFederatedChannels(api, svc)
 }
 
 // registerFederatedChatMessages registers chat create/send operations.
 //
-//nolint:funlen // one function registers the closely coupled chat operations.
+//nolint:funlen,gocognit // one function registers the closely coupled chat operations.
 func registerFederatedChatMessages(api huma.API, st *store.Store, svc *service.Service, fm *federation.Manager, cfg *config.Config) {
 	huma.Register(api, huma.Operation{
 		OperationID: "federated-create-chat",
@@ -137,9 +138,8 @@ func registerFederatedChatMessages(api huma.API, st *store.Store, svc *service.S
 		if server == "" || input.Body.ChatID == "" || input.Body.OwnerID == "" {
 			return nil, &statusError{ErrorMessage: "invalid federated group", code: http.StatusBadRequest}
 		}
-		view, alreadyExists, err := svc.CreateFederatedGroup(
-			ctx, input.Body.ChatID, input.Body.Name, input.Body.OwnerID,
-			input.Body.Members, server, fm.ServerDomain(),
+		view, alreadyExists, err := createFederatedChatReplica(
+			ctx, svc, server, fm.ServerDomain(), &input.Body,
 		)
 		if err != nil {
 			return nil, federatedOrInternalError(err)
@@ -166,10 +166,18 @@ func registerFederatedChatMessages(api huma.API, st *store.Store, svc *service.S
 		if err != nil {
 			return nil, err
 		}
-		if chat.Type != chatTypeGroup {
+		if chat.Type != chatTypeGroup && chat.Type != chatTypeChannel {
 			return nil, &statusError{ErrorMessage: msgNotGroup, code: http.StatusBadRequest}
 		}
-		view, err := svc.RenameFederatedGroup(ctx, input.ID, input.Body.Name)
+		var view service.ChatView
+		if chat.Type == chatTypeChannel {
+			view, err = svc.UpdateFederatedChannel(
+				ctx, input.ID, input.Body.Name,
+				input.Body.Description, input.Body.Username, input.Body.EncryptionMode,
+			)
+		} else {
+			view, err = svc.RenameFederatedGroup(ctx, input.ID, input.Body.Name)
+		}
 		if err != nil {
 			return nil, federatedOrInternalError(err)
 		}
@@ -190,7 +198,7 @@ func registerFederatedChatMessages(api huma.API, st *store.Store, svc *service.S
 		if err != nil {
 			return nil, err
 		}
-		if chat.Type != chatTypeGroup {
+		if chat.Type != chatTypeGroup && chat.Type != chatTypeChannel {
 			return nil, &statusError{ErrorMessage: msgNotGroup, code: http.StatusBadRequest}
 		}
 		if err := svc.DeleteFederatedGroup(ctx, chat); err != nil {
@@ -535,7 +543,7 @@ func federatedGroupForMemberChange(ctx context.Context, st *store.Store, chatID,
 	if peer == "" {
 		return &statusError{ErrorMessage: msgNotMember, code: http.StatusForbidden}
 	}
-	if chat.Type != chatTypeGroup {
+	if chat.Type != chatTypeGroup && chat.Type != chatTypeChannel {
 		return &statusError{ErrorMessage: msgNotGroup, code: http.StatusBadRequest}
 	}
 
@@ -810,12 +818,45 @@ type federatedSyncOutput struct {
 }
 
 type federatedCreateGroupInput struct {
-	Body struct {
-		ChatID  string   `json:"chatId"`
-		Name    string   `json:"name"`
-		OwnerID string   `json:"ownerId"`
-		Members []string `json:"members"`
+	Body federatedCreateGroupBody
+}
+
+type federatedCreateGroupBody struct {
+	ChatID         string    `json:"chatId"`
+	Type           string    `json:"type,omitempty"`
+	Name           string    `json:"name"`
+	OwnerID        string    `json:"ownerId"`
+	Members        []string  `json:"members"`
+	Description    string    `json:"description,omitempty"`
+	EncryptionMode string    `json:"encryptionMode,omitempty"`
+	Username       string    `json:"username,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+}
+
+func createFederatedChatReplica(
+	ctx context.Context,
+	svc *service.Service,
+	server, localServer string,
+	body *federatedCreateGroupBody,
+) (service.ChatView, bool, error) {
+
+	if body.Type == chatTypeChannel {
+		return svc.CreateFederatedChannel(ctx, &service.FederatedChannelSnapshot{
+			ChatID:         body.ChatID,
+			Name:           body.Name,
+			OwnerID:        body.OwnerID,
+			Description:    body.Description,
+			EncryptionMode: body.EncryptionMode,
+			Username:       body.Username,
+			Members:        body.Members,
+			CreatedAt:      body.CreatedAt,
+		}, server, localServer)
 	}
+
+	return svc.CreateFederatedGroup(
+		ctx, body.ChatID, body.Name, body.OwnerID,
+		body.Members, server, localServer,
+	)
 }
 
 type federatedCreateGroupOutput struct {
@@ -886,6 +927,9 @@ type federatedGroupIDInput struct {
 type federatedRenameGroupInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Name string `json:"name"`
+		Name           string  `json:"name"`
+		Description    *string `json:"description,omitempty"`
+		Username       *string `json:"username,omitempty"`
+		EncryptionMode *string `json:"encryptionMode,omitempty"`
 	}
 }

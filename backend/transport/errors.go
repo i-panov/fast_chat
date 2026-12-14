@@ -346,6 +346,10 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: service.ErrChannelKeyNotFound.Error(), code: http.StatusConflict},
 	},
 	{
+		sentinel: service.ErrChannelRemoteUnavailable,
+		target:   &statusError{ErrorMessage: service.ErrChannelRemoteUnavailable.Error(), code: http.StatusServiceUnavailable},
+	},
+	{
 		sentinel: service.ErrTooManyMembers,
 		target:   &statusError{ErrorMessage: "too many members", code: http.StatusBadRequest},
 	},

@@ -136,7 +136,7 @@ func validFederatedChatReport(chat *FederatedChatDTO, peer, localDomain string, 
 	}
 
 	switch chat.Type {
-	case chatTypePrivate, chatTypeGroup:
+	case chatTypePrivate, chatTypeGroup, chatTypeChannel:
 	default:
 		return fmt.Errorf("%w: chat %q type %q", ErrFederatedChatInvalid, chat.ID, chat.Type)
 	}
@@ -168,9 +168,39 @@ func validFederatedChatReport(chat *FederatedChatDTO, peer, localDomain string, 
 		if !UserIDBelongsToServer(chat.OwnerID, peer) && !UserIDBelongsToServer(chat.OwnerID, localDomain) {
 			return fmt.Errorf("%w: group %q owner %q is on a third server", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
 		}
+	case chatTypeChannel:
+		if chat.OwnerID == "" || !containsMember(chat.Members, chat.OwnerID) {
+			return fmt.Errorf("%w: channel %q owner %q is not a member", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
+		}
+		if !UserIDBelongsToServer(chat.OwnerID, peer) && !UserIDBelongsToServer(chat.OwnerID, localDomain) {
+			return fmt.Errorf("%w: channel %q owner %q is on a third server", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
+		}
+		if chat.EncryptionMode != "" &&
+			chat.EncryptionMode != ChannelModeServer &&
+			chat.EncryptionMode != ChannelModeE2EE {
+
+			return fmt.Errorf("%w: channel %q encryption mode %q", ErrFederatedChatInvalid, chat.ID, chat.EncryptionMode)
+		}
+		if chat.Username != "" && !validFederatedChannelUsername(chat.Username) {
+			return fmt.Errorf("%w: channel %q handle %q", ErrFederatedChatInvalid, chat.ID, chat.Username)
+		}
 	}
 
 	return nil
+}
+
+// validFederatedChannelUsername accepts a local channel handle or a replica
+// handle with the owner domain suffix.
+func validFederatedChannelUsername(username string) bool {
+	name, domain, remote := strings.Cut(username, "@")
+	if !validHandle(name) {
+		return false
+	}
+	if !remote {
+		return true
+	}
+
+	return domain != "" && len(domain) <= 255 && !strings.ContainsAny(domain, "/\\ \t\r\n")
 }
 
 // validFileIDsForMembers filters fileIDs down to the files uploaded by one of
@@ -558,13 +588,17 @@ func (s *Service) SendFederatedMessage(
 	}
 
 	if msg.ThreadID != "" {
-		eventData := map[string]any{keyThreadID: msg.ThreadID, keyMessage: msg}
 		for _, memberID := range chat.Members {
+			masked := maskChannelMessageForViewer(chat, memberID, msg)
+			eventData := map[string]any{keyThreadID: msg.ThreadID, keyMessage: masked}
 			s.sendEvent(memberID, sse.Event{Event: eventThreadMessageNew, Data: eventData})
 		}
 	} else {
 		for _, memberID := range chat.Members {
-			s.sendEvent(memberID, sse.Event{Event: eventNewMessage, Data: msg})
+			s.sendEvent(memberID, sse.Event{
+				Event: eventNewMessage,
+				Data:  maskChannelMessageForViewer(chat, memberID, msg),
+			})
 		}
 	}
 	if msg.ThreadID == "" {
@@ -668,17 +702,20 @@ func (s *Service) applyFederatedEditAt(
 	updated.Files = files
 
 	if threadID != "" {
-		eventData := map[string]any{
-			keyThreadID: threadID,
-			keyMessage:  &updated,
-		}
-
 		for _, memberID := range chat.Members {
+			masked := maskChannelMessageForViewer(chat, memberID, &updated)
+			eventData := map[string]any{
+				keyThreadID: threadID,
+				keyMessage:  masked,
+			}
 			s.sendEvent(memberID, sse.Event{Event: eventThreadMessageUpd, Data: eventData})
 		}
 	} else {
 		for _, memberID := range chat.Members {
-			s.sendEvent(memberID, sse.Event{Event: eventMessageUpdated, Data: &updated})
+			s.sendEvent(memberID, sse.Event{
+				Event: eventMessageUpdated,
+				Data:  maskChannelMessageForViewer(chat, memberID, &updated),
+			})
 		}
 	}
 
@@ -817,6 +854,9 @@ type FederatedChatDTO struct {
 	Members           []string       `json:"members"`
 	BotID             string         `json:"botId,omitempty"`
 	BotEncryptionMode string         `json:"botEncryptionMode,omitempty"`
+	Description       string         `json:"description,omitempty"`
+	EncryptionMode    string         `json:"encryptionMode,omitempty"`
+	Username          string         `json:"username,omitempty"`
 	CreatedAt         time.Time      `json:"createdAt"`
 	ActiveGroupCall   *GroupCallView `json:"activeGroupCall,omitempty"`
 }
@@ -980,6 +1020,9 @@ func (s *Service) federatedChats(ctx context.Context, chatIDs []string) ([]Feder
 			Members:           chats[idx].Members,
 			BotID:             chats[idx].BotID,
 			BotEncryptionMode: chats[idx].BotEncryptionMode,
+			Description:       chats[idx].Description,
+			EncryptionMode:    chats[idx].EncryptionMode,
+			Username:          chats[idx].Username,
 			CreatedAt:         chats[idx].CreatedAt,
 		}
 		if chats[idx].RemoteServer == "" && chats[idx].Type == chatTypeGroup {

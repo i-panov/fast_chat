@@ -1,9 +1,9 @@
 ---
 title: Channels (broadcast chats)
 category: Modules
-summary: Канал — чат, где пишут только владелец и админы, остальные подписчики читают. Роли, публичный/приватный режим, ники, инвайты, боты-админы и что осталось за рамками v1.
-tags: [module, channels, e2ee, roles, invites]
-sources: [raw/backend-service-channels-2026-12-14.go, raw/backend-service-channel-invites-2026-12-14.go, raw/frontend-channel-settings-2026-12-14.tsx]
+summary: Канал — чат, где пишут только владелец и админы, остальные подписчики читают. Роли, публичный/приватный режим, ники, инвайты, боты-админы, федерация через @handle@domain и что осталось за рамками v1.
+tags: [module, channels, e2ee, roles, invites, federation]
+sources: [raw/backend-service-channels-2026-12-14.go, raw/backend-service-channel-invites-2026-12-14.go, raw/frontend-channel-settings-2026-12-14.tsx, raw/backend-service-channel-federation-2026-12-14.go]
 created: 2026-12-14
 updated: 2026-12-14
 ---
@@ -98,6 +98,33 @@ E2EE-канал новые `v = 3` и plaintext не принимаются; п�
 описанием и числом подписчиков, кнопка «Присоединиться». Админ видит ссылки в
 настройках канала и может скопировать или отозвать любую.[^6]
 
+## Федерация каналов
+
+Канал принадлежит серверу владельца; удалённые пользователи подписываются как
+подписчики, админы и постинг остаются на сервере владельца. Публичный канал
+адресуется как `handle@domain`: `GET /api/chats/by-username/{handle}` на сервере
+подписчика сначала ищет локальную реплику, иначе запрашивает карточку у
+владельца (`GET /api/federated/channels/by-handle/{handle}`).[^8]
+
+- `POST /api/chats/by-username/{handle}/subscribe` — локальная подписка на
+  локальный или удалённый канал. Для удалённого сервер подписчика вызывает
+  подписанный `POST /api/federated/channels/subscribe`; владелец проверяет
+  `userId` по домену пира, добавляет подписчика (роль `subscriber`, лимит 500)
+  и возвращает снимок канала.
+- Реплика создаётся/обновляется с `Type=channel`, `RemoteServer` владельца и
+  handle `name@owner`; локали пользователи получают роль `subscriber`.
+  Догоняющий `/api/federated/sync` и `POST /api/federated/groups` переносят
+  описание, `EncryptionMode` и handle; profile-обновления идут подписанным
+  `PATCH /api/federated/groups/{id}`, удаление — `DELETE`.
+- Посты, правки, реакции и удаления владелец рассылает через `RelayHolders`
+  (канал теперь ведёт себя как группа); реплика принимает их
+  `SendFederatedMessage` и маскирует автора подписчикам так же, как локальные
+  посты. E2EE-посты v4 несут `crypto_box_seal`-конверт и для удалённого
+  подписчика; его публичный ключ владелец получает через федеративный прокси.
+- Выход из удалённого канала идёт через существующий
+  `RemoveChatMember`/`DELETE /api/federated/groups/{id}/members/{userId}`;
+  управление ролями и админами удалённых подписчиков в v1 не поддержано.
+
 ## Боты как админы
 
 Бот — обычный участник канала с ролью `admin`. Это главный сценарий
@@ -119,8 +146,6 @@ E2EE-канал новые `v = 3` и plaintext не принимаются; п�
 
 ## Что осталось за рамками v1
 
-- **Федерация каналов.** `@handle@domain` и подписка на удалённый канал не
-  поддержаны.
 - **Масштаб.** `readBy` хранит строку на каждого читателя; при 500 подписчиках
   это терпимо, для тысяч нужен счётчик просмотров.
 - **Политика освобождения ника** при переименовании: старый ник освобождается
@@ -136,3 +161,4 @@ E2EE-канал новые `v = 3` и plaintext не принимаются; п�
 [^5]: raw/backend-service-channel-invites-2026-12-14.go L137-200 — `JoinInvite` проверяет состояние инвайта до инкремента, поэтому уже-участник и полный канал не тратят использование.
 [^6]: raw/frontend-channel-settings-2026-12-14.tsx L300-400 — секция инвайтов: создание, копирование ссылки и отзыв.
 [^7]: raw/backend-service-channel-keys-2026-12-14.go §PutChannelKey L80-132, §validateChannelMessagePayload L244-280; raw/backend-service-channel-anonymity-2026-12-14.go L19-61; raw/frontend-e2ee-chat-encrypt-2026-12-14.ts §encryptChannelPost L124-205.
+[^8]: raw/backend-service-channel-federation-2026-12-14.go §FederatedChannelCard L109-120, §SubscribeFederatedChannel L123-153, §CreateFederatedChannel L156-248, §GetChannelByHandle L326-385, §SubscribeChannelByHandle L388-435; raw/backend-transport-federated-channels-2026-12-14.go §registerFederatedChannels L14-55.

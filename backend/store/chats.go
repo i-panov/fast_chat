@@ -337,7 +337,7 @@ func (s *Store) findGroupChat(ctx context.Context, chatID string) (*model.Chat, 
 		return nil, ErrChatNotFound
 	}
 
-	if chat.Type != chatTypeGroup {
+	if chat.Type != chatTypeGroup && chat.Type != chatTypeChannel {
 		return nil, ErrNotGroupChat
 	}
 
@@ -577,7 +577,11 @@ func (s *Store) CreateRemoteChat(ctx context.Context, chat *model.Chat) error {
 		}
 		seen[memberID] = struct{}{}
 		readAt := now
-		dedup = append(dedup, ChatMember{ChatID: chat.ID, UserID: memberID, LastReadAt: &readAt})
+		role := ""
+		if chat.Type == chatTypeChannel {
+			role = RoleSubscriber
+		}
+		dedup = append(dedup, ChatMember{ChatID: chat.ID, UserID: memberID, Role: role, LastReadAt: &readAt})
 	}
 
 	// Idempotent: a concurrent federated receive of the same chat hits the
@@ -593,6 +597,32 @@ func (s *Store) CreateRemoteChat(ctx context.Context, chat *model.Chat) error {
 
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&dedup).Error
 	})
+}
+
+// UpdateChannelMetadata rewrites the full profile of a channel replica from
+// the authoritative owner report.
+func (s *Store) UpdateChannelMetadata(ctx context.Context, chatID, name, description, encryptionMode, username string) error {
+	result := s.db.WithContext(ctx).Model(&model.Chat{}).
+		Where("id = ? AND type = ?", chatID, chatTypeChannel).
+		Updates(map[string]any{
+			"name":            name,
+			"description":     description,
+			"encryption_mode": encryptionMode,
+			"username":        username,
+		})
+	if result.Error != nil {
+		msg := result.Error.Error()
+		if strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "username") {
+			return ErrHandleTaken
+		}
+
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrChatNotFound
+	}
+
+	return nil
 }
 
 // UpdateChannelProfile writes the channel description and handle. A nil field

@@ -547,6 +547,9 @@ func (s *Service) ensureRemoteChatAt(ctx context.Context, peer string, chat *Fed
 		RemoteServer:      peer,
 		BotID:             chat.BotID,
 		BotEncryptionMode: mode,
+		Description:       chat.Description,
+		EncryptionMode:    chat.EncryptionMode,
+		Username:          federatedChannelUsername(chat.Username, peer, chat.Type),
 		CreatedAt:         createdAt,
 	}
 
@@ -603,6 +606,30 @@ func (s *Service) updateRemoteChat(
 			view := s.EnrichChat(ctx, existing)
 			for _, memberID := range existing.Members {
 				s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: view})
+			}
+		}
+	}
+
+	if existing.Type == chatTypeChannel {
+		desiredUsername := federatedChannelUsername(chat.Username, peer, chat.Type)
+		desiredName := federatedChatName(chat.Name)
+		if existing.Name != desiredName ||
+			existing.Description != chat.Description ||
+			existing.EncryptionMode != chat.EncryptionMode ||
+			existing.Username != desiredUsername {
+
+			if err := s.store.UpdateChannelMetadata(ctx, existing.ID, desiredName, chat.Description, chat.EncryptionMode, desiredUsername); err != nil {
+				log().Warn("federated channel metadata could not be updated", "peer", peer, "chatID", chat.ID, "err", err)
+				applied = false
+			} else {
+				existing.Name = desiredName
+				existing.Description = chat.Description
+				existing.EncryptionMode = chat.EncryptionMode
+				existing.Username = desiredUsername
+				view := s.EnrichChat(ctx, existing)
+				for _, memberID := range existing.Members {
+					s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: view})
+				}
 			}
 		}
 	}
@@ -695,6 +722,17 @@ func (s *Service) syncRemoteChatMembers(ctx context.Context, peer string, existi
 	}
 
 	return true
+}
+
+// federatedChannelUsername stores a channel replica under the federated
+// handle name@owner so it cannot collide with local handles and can be
+// resolved by the same public lookup.
+func federatedChannelUsername(username, ownerServer, chatType string) string {
+	if chatType != chatTypeChannel || username == "" || strings.Contains(username, "@") {
+		return username
+	}
+
+	return username + "@" + ownerServer
 }
 
 // federatedChatName bounds a peer-chosen chat name the same way a local

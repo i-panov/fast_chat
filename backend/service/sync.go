@@ -32,6 +32,7 @@ type SyncChatDTO struct {
 	PinnedAt          *time.Time         `json:"pinnedAt,omitempty"`
 	ActiveGroupCall   *GroupCallView     `json:"activeGroupCall,omitempty"`
 	HostedRemotely    bool               `json:"hostedRemotely,omitempty"`
+	Username          string             `json:"username,omitempty"`
 }
 
 // SyncDeletedMessageDTO is a tombstone for a deleted message.
@@ -411,6 +412,7 @@ func (s *Service) enrichSyncChat(
 		MyRole:         RoleOf(chat, viewerID),
 		CreatedAt:      chat.CreatedAt,
 		HostedRemotely: chat.RemoteServer != "",
+		Username:       chat.Username,
 	}
 	if chat.AvatarFileID != "" {
 		if f, ok := files[chat.AvatarFileID]; ok {

@@ -173,7 +173,11 @@ func (s *Store) ReplaceChatMembers(ctx context.Context, chatID string, members [
 			added := make([]string, 0, len(wanted))
 			readAt := time.Now().UTC()
 			for memberID := range wanted {
-				rows = append(rows, ChatMember{ChatID: chatID, UserID: memberID, LastReadAt: &readAt})
+				role := ""
+				if chat.Type == chatTypeChannel {
+					role = RoleSubscriber
+				}
+				rows = append(rows, ChatMember{ChatID: chatID, UserID: memberID, Role: role, LastReadAt: &readAt})
 				added = append(added, memberID)
 			}
 

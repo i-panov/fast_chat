@@ -782,6 +782,28 @@ func registerChannelHandles(api huma.API, svc *service.Service) {
 
 		return &out, nil
 	})
+
+	//nolint:dupl // handler shape mirrors get-channel-by-handle
+	huma.Register(api, huma.Operation{
+		OperationID: "subscribe-channel-by-handle",
+		Method:      http.MethodPost,
+		Path:        "/api/chats/by-username/{handle}/subscribe",
+		Summary:     "Subscribe to a public channel by its local or federated handle",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *handlePathInput) (*chatOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+		view, err := svc.SubscribeChannelByHandle(ctx, user.ID, input.Handle)
+		if err != nil {
+			return nil, chatOrInternalError(err)
+		}
+		var out chatOutput
+		out.Body.Chat = view
+
+		return &out, nil
+	})
 }
 
 type handlePathInput struct {

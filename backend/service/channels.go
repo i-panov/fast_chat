@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"fast_chat/federation"
 	"fast_chat/sse"
 	"fast_chat/store"
 )
@@ -151,23 +152,6 @@ func validHandle(h string) bool {
 	return true
 }
 
-// GetChannelByHandle resolves a public channel by its handle.
-func (s *Service) GetChannelByHandle(ctx context.Context, viewerID, handle string) (ChatView, error) {
-	chat, err := s.store.GetChannelByUsername(ctx, handle)
-	if err != nil {
-		return ChatView{}, ErrChatNotFound
-	}
-
-	view := s.ChatViewFor(ctx, chat, viewerID)
-	// A public handle is discoverable by anyone, but the member list is an
-	// admin fact: non-members get the channel card without its roster.
-	if view.MyRole == "" {
-		view.Members = nil
-	}
-
-	return view, nil
-}
-
 // ChannelSubscriberKeys is the device-key bundle of one subscriber.
 type ChannelSubscriberKeys struct {
 	UserID string      `json:"userId"`
@@ -268,6 +252,17 @@ func (s *Service) UpdateChannelProfile(
 	eventView := s.EnrichChat(ctx, updated)
 	for _, memberID := range updated.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventChatUpdated, Data: eventView})
+	}
+	if updated.RemoteServer == "" && s.fed != nil {
+		path := federation.Path("groups", updated.ID)
+		body := map[string]any{
+			groupNameField: updated.Name,
+			keyDescription: updated.Description,
+			keyUsername:    updated.Username,
+		}
+		for _, domain := range s.RelayDomains(updated) {
+			s.queueFederation(ctx, domain, "PATCH", path, body)
+		}
 	}
 
 	return s.ChatViewFor(ctx, updated, actorID), nil

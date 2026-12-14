@@ -192,7 +192,14 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 		_ = target
 	}
 
-	if err := s.store.AddChatMember(ctx, chatID, userID, 0); err != nil {
+	maxMembers := 0
+	if chat.Type == chatTypeChannel {
+		maxMembers = channelSubscriberLimit
+	}
+	if err := s.store.AddChatMember(ctx, chatID, userID, maxMembers); err != nil {
+		if errors.Is(err, store.ErrTooManyMembers) && chat.Type == chatTypeChannel {
+			return ChatView{}, ErrChannelFull
+		}
 		return ChatView{}, err
 	}
 
@@ -307,10 +314,15 @@ func (s *Service) replicateGroupMembership(ctx context.Context, chat *model.Chat
 		return
 	}
 	body := map[string]any{
-		"chatId":       chat.ID,
-		groupNameField: chat.Name,
-		"ownerId":      chat.OwnerID,
-		"members":      chat.Members,
+		keyChatID:         chat.ID,
+		keyType:           chat.Type,
+		groupNameField:    chat.Name,
+		"ownerId":         chat.OwnerID,
+		"members":         chat.Members,
+		keyDescription:    chat.Description,
+		keyEncryptionMode: chat.EncryptionMode,
+		keyUsername:       chat.Username,
+		"createdAt":       chat.CreatedAt,
 	}
 	s.queueFederation(ctx, domain, "POST", federation.Path("groups"), body)
 }

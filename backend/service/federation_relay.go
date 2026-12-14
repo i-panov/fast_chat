@@ -29,7 +29,7 @@ func (s *Service) RelayHolders(chat *model.Chat, except ...string) []string {
 	switch {
 	case chat.RemoteServer != "":
 		return s.dedupeRelayTargets([]string{chat.RemoteServer}, except...)
-	case chat.Type == chatTypeGroup:
+	case chat.Type == chatTypeGroup || chat.Type == chatTypeChannel:
 		return s.RelayDomains(chat, except...)
 	default:
 		return nil

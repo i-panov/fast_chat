@@ -59,6 +59,9 @@ type ChatView struct {
 	// HostedRemotely marks a replica chat. The client uses it instead of
 	// guessing from member domains.
 	HostedRemotely bool `json:"hostedRemotely,omitempty"`
+	// Username is the channel handle (local handle or name@owner on a
+	// replica).
+	Username string `json:"username,omitempty"`
 }
 
 // EnrichChatFromNicks builds a ChatView, resolving avatar URL, member nicks
@@ -95,6 +98,7 @@ func (s *Service) enrichChatFromNicks(
 		BotEncryptionMode: chat.BotEncryptionMode,
 		CreatedAt:         chat.CreatedAt,
 		HostedRemotely:    chat.RemoteServer != "",
+		Username:          chat.Username,
 	}
 
 	if chat.AvatarFileID != "" {

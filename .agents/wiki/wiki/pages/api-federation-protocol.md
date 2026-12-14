@@ -3,9 +3,9 @@ title: Federation protocol (server-to-server)
 category: APIs
 summary: Контракт между серверами: идентичность nick:domain, подписанные запросы с nonce, durable outbox, catch-up sync, репликация групп и федеративные 1-1 и групповые звонки на protocol v3.
 tags: [api, federation, server-to-server, rsa, group-calls]
-sources: [raw/readme-2026-11-30.md, backend/service/group_calls_federated.go, backend/transport/federated_group_calls.go]
+sources: [raw/readme-2026-11-30.md, backend/service/group_calls_federated.go, backend/transport/federated_group_calls.go, raw/backend-service-channel-federation-2026-12-14.go]
 created: 2026-11-30
-updated: 2026-12-12
+updated: 2026-12-14
 ---
 
 # Federation protocol (server-to-server)
@@ -141,6 +141,19 @@ SFU, сохранённый владельцем, поэтому чтение и
 `updated` (смена состава) — эфемерно с коротким таймаутом: потеря обновления
 исправляется следующим webhook или catch-up, а очередь не забивается.[^21]
 
+## Channels federation
+
+Каналы федеративны по модели групп: владелец канала — его сервер, остальные
+серверы держат реплики только для своих подписчиков. Публичный handle
+резолвится как `name@domain`: сервер подписчика запрашивает
+`GET /api/federated/channels/by-handle/{handle}` у владельца, подписка идёт через
+`POST /api/federated/channels/subscribe` (владелец добавляет `userId`, проверив
+его домен, и возвращает снимок канала). Реплика создаётся/обновляется через
+`POST /api/federated/groups` с `type=channel` и метаданными
+(`description`/`encryptionMode`/`username`); посты, правки, реакции и удаления
+идут существующими маршрутами чатов, а профиль — `PATCH /api/federated/groups/{id}`.
+Подписчикам реплики автор по-прежнему не раскрывается.[^27]
+
 ## Endpoint surface
 
 Полный список сервер-серверных маршрутов — поиск/ключи, чаты и сообщения (включая
@@ -195,3 +208,4 @@ get/put key), синхронизация и `/.well-known/fast-chat` — чит�
 [^24]: backend/internal/ids/validate.go §ValidOpaqueID L10-28; backend/federation/path.go §Path; backend/federation/path_test.go §TestNoHandBuiltPaths.
 [^25]: backend/service/federation.go §validFederatedChatReport — "The shape rules apply when the replica is created".
 [^26]: backend/service/federation.go §FederatedEditDTO/SyncFederated; backend/service/federation_catchup.go §applyFederatedEdit; backend/store/sync.go §EditedMessagesSince; migration 00012.
+[^27]: raw/backend-service-channel-federation-2026-12-14.go §FederatedChannelCard L109-120, §SubscribeFederatedChannel L123-153, §CreateFederatedChannel L156-248, §GetChannelByHandle L326-385, §SubscribeChannelByHandle L388-435; raw/backend-transport-federated-channels-2026-12-14.go §registerFederatedChannels L14-55.

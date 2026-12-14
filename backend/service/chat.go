@@ -46,12 +46,16 @@ const (
 	eventChatPinned        = "chat_pinned"
 	eventBotCallbackAnswer = "bot_callback_answer"
 
-	keyUserID     = "userId"
-	keyChatID     = "chatId"
-	keyOnline     = "online"
-	keyLastSeenAt = "lastSeenAt"
-	keyChat       = "chat"
-	keyPinned     = "pinned"
+	keyUserID         = "userId"
+	keyType           = "type"
+	keyUsername       = "username"
+	keyDescription    = "description"
+	keyEncryptionMode = "encryptionMode"
+	keyChatID         = "chatId"
+	keyOnline         = "online"
+	keyLastSeenAt     = "lastSeenAt"
+	keyChat           = "chat"
+	keyPinned         = "pinned"
 )
 
 // Chat domain errors. Handlers map a specific error to an HTTP status and a
