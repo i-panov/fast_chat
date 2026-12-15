@@ -1,6 +1,7 @@
 import type {
 	ChannelKeyEnvelope,
 	ChannelKeyInfo,
+	ChannelSearchResult,
 	Chat,
 	ChatInvite,
 	CreateChatOptions,
@@ -159,5 +160,20 @@ export function revokeInvite(authToken: string, chatId: string, token: string) {
 		`/api/chats/${chatId}/invites/${token}`,
 		authToken,
 		{ method: "DELETE" },
+	);
+}
+
+export function searchChannels(authToken: string, q: string) {
+	return request<{ channels: ChannelSearchResult[] }>(
+		`/api/channels/search?q=${encodeURIComponent(q)}`,
+		authToken,
+	);
+}
+
+export function subscribeChannelByHandle(authToken: string, handle: string) {
+	return request<{ chat: Chat }>(
+		`/api/chats/by-username/${encodeURIComponent(handle)}/subscribe`,
+		authToken,
+		{ method: "POST" },
 	);
 }

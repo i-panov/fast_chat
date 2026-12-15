@@ -64,6 +64,7 @@ function state(overrides: Partial<ChatPageState> = {}): ChatPageState {
 		config: null,
 		searchQuery: "",
 		searchResults: [],
+		channelResults: [],
 		showSearchResults: false,
 		handleSearchChange: () => {},
 		pendingChatWith: null,

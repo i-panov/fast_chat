@@ -30,6 +30,19 @@ func registerFederatedChannels(api huma.API, svc *service.Service) {
 	})
 
 	huma.Register(api, huma.Operation{
+		OperationID: "federated-channel-search",
+		Method:      http.MethodGet,
+		Path:        "/api/federated/channels/search",
+		Summary:     "Search public local channels on behalf of a peer server",
+		Security:    fedSecurity,
+	}, func(ctx context.Context, input *federatedChannelSearchInput) (*federatedChannelSearchOutput, error) {
+		var out federatedChannelSearchOutput
+		out.Body.Channels = svc.SearchFederatedChannels(ctx, input.Q)
+
+		return &out, nil
+	})
+
+	huma.Register(api, huma.Operation{
 		OperationID: "federated-channel-subscribe",
 		Method:      http.MethodPost,
 		Path:        "/api/federated/channels/subscribe",
@@ -54,6 +67,16 @@ func registerFederatedChannels(api huma.API, svc *service.Service) {
 
 type federatedChannelHandleInput struct {
 	Handle string `path:"handle"`
+}
+
+type federatedChannelSearchInput struct {
+	Q string `doc:"Search query" query:"q"`
+}
+
+type federatedChannelSearchOutput struct {
+	Body struct {
+		Channels []service.FederatedChannelCard `json:"channels"`
+	}
 }
 
 type federatedChannelCardOutput struct {

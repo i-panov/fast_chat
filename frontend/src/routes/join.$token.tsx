@@ -2,7 +2,8 @@ import { Button, Center, Loader, Paper, Stack, Text } from "@mantine/core";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { joinInvite, previewInvite } from "../api/chats.ts";
+import { joinInvite, previewInvite } from "../api.ts";
+import { chatsRepo } from "../db/chatsRepo.ts";
 import type { InvitePreview } from "../types/api.ts";
 import { readActiveToken } from "../utils/activeToken.ts";
 
@@ -45,7 +46,6 @@ function JoinPage() {
 		return () => {
 			cancelled = true;
 		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [token]);
 
 	if (loading) {
@@ -86,11 +86,11 @@ function JoinPage() {
 								setJoining(true);
 								try {
 									const { chat } = await joinInvite(token, authToken);
+									await chatsRepo.upsert(chat);
 									await navigate({
-										to: "/chat/$chatRef",
-										params: { chatRef: chat.id },
-										search: {},
-									} as never);
+										to: "/channel/$channelId",
+										params: { channelId: chat.id },
+									});
 								} catch (e: unknown) {
 									setError(e instanceof Error ? e.message : String(e));
 								} finally {

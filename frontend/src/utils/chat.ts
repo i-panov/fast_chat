@@ -31,6 +31,9 @@ export function chatTitle(chat: Chat, myId: string): string {
 	if (chat.type === "self") {
 		return i18n.t("chat.favorites");
 	}
+	if (chat.type === "channel") {
+		return chat.name || i18n.t("chat.channelFallback");
+	}
 	if (chat.type === "group") {
 		return chat.name || i18n.t("chat.groupFallback");
 	}
@@ -49,16 +52,22 @@ export function privateChatRef(chat: Chat, myId: string): string {
 }
 
 // chatPath is the canonical address of a chat: /favorite for the self chat,
-// /group/<id> for a group and /chat/<user> for a direct one.
+// /group/<id> for a group, /channel/<id> for a channel and /chat/<user> for a
+// direct one. Channels must never go through privateChatRef: that would turn
+// them into a direct chat with one of their members.
 export function chatPath(chat: Chat, myId: string): string {
 	if (chat.type === "self") return "/favorite";
 	if (chat.type === "group") {
 		return `/group/${encodeURIComponent(chat.id)}`;
 	}
+	if (chat.type === "channel") {
+		return `/channel/${encodeURIComponent(chat.id)}`;
+	}
 	return `/chat/${encodeURIComponent(privateChatRef(chat, myId))}`;
 }
 
 const GROUP_PATH_RE = /^\/group\/([^/]+)\/?$/;
+const CHANNEL_PATH_RE = /^\/channel\/([^/]+)\/?$/;
 const DIRECT_PATH_RE = /^\/chat\/([^/]+)\/?$/;
 const LEADING_AT_RE = /^@/;
 
@@ -86,6 +95,12 @@ export function chatFromPath(
 	if (group) {
 		const id = decodeSegment(group[1]);
 		return chats.find((chat) => chat.type === "group" && chat.id === id);
+	}
+
+	const channel = CHANNEL_PATH_RE.exec(pathname);
+	if (channel) {
+		const id = decodeSegment(channel[1]);
+		return chats.find((chat) => chat.type === "channel" && chat.id === id);
 	}
 
 	const direct = DIRECT_PATH_RE.exec(pathname);

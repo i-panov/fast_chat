@@ -156,36 +156,35 @@ export function ChatHeaderSlot({
 
 	const isGroup = s.activeChat.type === "group";
 	const isChannel = s.activeChat.type === "channel";
+	const isBroadcast = isGroup || isChannel;
 	const isSelf = s.activeChat.type === "self";
 	const isBotChat = s.activeChat.isBotChat === true;
 	// A direct chat already names the peer in the title, so the typing line
-	// is just "typing…"; a group needs the author's name.
+	// is just "typing…"; a group or channel needs the author's name.
 	const typingLabel =
 		typingUser === undefined
 			? undefined
-			: isGroup
+			: isBroadcast
 				? t("chat.typing", { nick: typingUser.nick })
 				: t("chat.typingPrivate");
 	const otherMember =
-		isGroup || isSelf
+		isBroadcast || isSelf
 			? undefined
 			: s.activeChat.members.find((m) => m.id !== userId);
-	const title = isGroup
-		? s.activeChat.name || t("chat.groupFallback")
-		: chatTitle(s.activeChat, userId);
-	const subtitle = isGroup
+	const title = chatTitle(s.activeChat, userId);
+	const subtitle = isBroadcast
 		? t("chat.membersCount", { count: s.activeChat.members.length })
 		: undefined;
-	// The header renders and ages the human status itself; groups keep the
-	// member count. A bot already has the BOT badge and the lock, so it gets
-	// no second "bot" line.
-	const peer = isGroup || isSelf || isBotChat ? undefined : otherMember;
+	// The header renders and ages the human status itself; groups and
+	// channels keep the member count. A bot already has the BOT badge and the
+	// lock, so it gets no second "bot" line.
+	const peer = isBroadcast || isSelf || isBotChat ? undefined : otherMember;
 	// The identity popover carries the handle and the bot warning. It is
-	// useless for a group (the members list has the names) and for a peer
-	// without either a username or a bot flag.
+	// useless for a group or channel (the members list has the names) and
+	// for a peer without either a username or a bot flag.
 	const identity = chatHeaderIdentity(
 		s,
-		isGroup,
+		isBroadcast,
 		isSelf,
 		isBotChat,
 		otherMember,
@@ -218,7 +217,7 @@ export function ChatHeaderSlot({
 				<HeaderCallButton
 					s={s}
 					userId={userId}
-					isGroup={isGroup}
+					isGroup={isBroadcast}
 					isBotChat={isBotChat}
 					peer={otherMember}
 					directBusy={directBusy}

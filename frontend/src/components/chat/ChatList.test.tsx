@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { MantineProvider } from "@mantine/core";
 import {
 	act,
@@ -27,6 +28,7 @@ vi.mock("../../api.ts", async (importOriginal) => {
 
 const STRINGS: Record<string, string> = {
 	"chat.favorites": "Избранное",
+	"chat.channelFallback": "Канал",
 	"chat.noChats": "Нет чатов",
 	"chat.you": "Вы",
 	"chat.pin": "Закрепить",
@@ -230,6 +232,50 @@ describe("ChatList: identity and state", () => {
 
 		const row = screen.getByText("bob").closest("button");
 		expect(row?.getAttribute("aria-current")).toBe("true");
+	});
+
+	it("titles channels by their own name, not by the owner", () => {
+		const onSelectChat = vi.fn();
+		const alice = { id: "alice:test", nick: "alice" };
+		const bob = { id: "bob:test", nick: "bob" };
+		const direct = privateChat("alice-bob", alice, bob);
+		const publicChannel: Chat = {
+			id: "channel-public",
+			type: "channel",
+			name: "Public News",
+			ownerId: "alice:test",
+			members: [alice, bob],
+			encryptionMode: "server",
+			username: "news",
+			createdAt: NOW,
+		};
+		const privateChannel: Chat = {
+			id: "channel-private",
+			type: "channel",
+			name: "Private News",
+			ownerId: "alice:test",
+			members: [alice, bob],
+			encryptionMode: "e2ee",
+			createdAt: NOW,
+		};
+		renderChatList(
+			<ChatList
+				chats={[direct, publicChannel, privateChannel]}
+				activeChatId={null}
+				userId="bob:test"
+				onSelectChat={onSelectChat}
+			/>,
+		);
+
+		expect(screen.getByText("Public News")).toBeInTheDocument();
+		expect(screen.getByText("Private News")).toBeInTheDocument();
+		// The direct chat is still titled with the owner's name; channels are
+		// not.
+		expect(screen.getAllByText("alice")).toHaveLength(1);
+		expect(screen.getAllByTestId("chat-channel-icon")).toHaveLength(2);
+
+		fireEvent.click(screen.getByText("Public News"));
+		expect(onSelectChat).toHaveBeenCalledWith("channel-public");
 	});
 
 	it("disambiguates the same nick on different servers", () => {

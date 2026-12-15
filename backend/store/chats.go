@@ -294,6 +294,90 @@ func (s *Store) GetChannelByUsername(ctx context.Context, username string) (*mod
 	return &chat, nil
 }
 
+// ChannelSearchHit is a public channel matched by the discovery search. The
+// viewer-specific fields are computed in the same pass so the caller does
+// not need a query per result.
+type ChannelSearchHit struct {
+	Chat        *model.Chat
+	MemberCount int
+	Subscribed  bool
+}
+
+// maxChannelSearchResults bounds one channel discovery query. The search box
+// has no pagination, and a wildcard match must not load every channel.
+const maxChannelSearchResults = 50
+
+// SearchChannels finds public channels by name or handle. Only channels with
+// a public handle are discoverable: private channels have none and remain
+// reachable only by invite. The query is case-insensitive, with LIKE
+// wildcards escaped.
+func (s *Store) SearchChannels(ctx context.Context, query, viewerID string) []ChannelSearchHit {
+	pattern := escapeLike(strings.ToLower(query))
+
+	var chats []*model.Chat
+	if err := s.db.WithContext(ctx).
+		Where(`type = ? AND username <> '' AND (LOWER(name) LIKE ? ESCAPE '\' OR LOWER(username) LIKE ? ESCAPE '\')`,
+			chatTypeChannel, "%"+pattern+"%", "%"+pattern+"%").
+		Order("name COLLATE NOCASE, id").
+		Limit(maxChannelSearchResults).
+		Find(&chats).Error; err != nil {
+		slog.Warn("SearchChannels failed", "err", err)
+		return []ChannelSearchHit{}
+	}
+	if len(chats) == 0 {
+		return []ChannelSearchHit{}
+	}
+
+	chatIDs := make([]string, 0, len(chats))
+	for _, chat := range chats {
+		chatIDs = append(chatIDs, chat.ID)
+	}
+
+	type countRow struct {
+		ChatID string
+		Count  int
+	}
+	var rows []countRow
+	if err := s.db.WithContext(ctx).Model(&ChatMember{}).
+		Select("chat_id, COUNT(*) AS count").
+		Where("chat_id IN ?", chatIDs).
+		Group("chat_id").
+		Scan(&rows).Error; err != nil {
+		slog.Warn("SearchChannels member counts failed", "err", err)
+		return []ChannelSearchHit{}
+	}
+	counts := make(map[string]int, len(rows))
+	for _, row := range rows {
+		counts[row.ChatID] = row.Count
+	}
+
+	subscribed := make(map[string]struct{})
+	if viewerID != "" {
+		var subscribedIDs []string
+		if err := s.db.WithContext(ctx).Model(&ChatMember{}).
+			Where("user_id = ? AND chat_id IN ?", viewerID, chatIDs).
+			Pluck("chat_id", &subscribedIDs).Error; err != nil {
+			slog.Warn("SearchChannels memberships failed", "err", err)
+			return []ChannelSearchHit{}
+		}
+		for _, id := range subscribedIDs {
+			subscribed[id] = struct{}{}
+		}
+	}
+
+	hits := make([]ChannelSearchHit, 0, len(chats))
+	for _, chat := range chats {
+		_, isSubscribed := subscribed[chat.ID]
+		hits = append(hits, ChannelSearchHit{
+			Chat:        chat,
+			MemberCount: counts[chat.ID],
+			Subscribed:  isSubscribed,
+		})
+	}
+
+	return hits
+}
+
 func selfChatID(userID string) string {
 	h := sha256.Sum256([]byte("self-chat:" + userID))
 	return hex.EncodeToString(h[:16])

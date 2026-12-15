@@ -28,6 +28,7 @@ import {
 	refreshToken,
 	rejectCall,
 	removeChatMember,
+	searchChannels,
 	searchUsers,
 	sendCallIce,
 	sendCode,
@@ -36,6 +37,7 @@ import {
 	setKeyBackup,
 	sseAuth,
 	startCall,
+	subscribeChannelByHandle,
 	subscribePush,
 	updateChat,
 	uploadChatAvatar,
@@ -203,6 +205,26 @@ describe("endpoint helpers", () => {
 		const [path] = fetchMock.mock.calls[0] as [string, RequestInit];
 		// biome-ignore lint/security/noSecrets: URL fixture asserting percent-encoding, not a secret
 		expect(path).toBe("/api/users/search?q=a%20b%26c");
+	});
+
+	it("searchChannels hits the channel search endpoint", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { channels: [] }));
+
+		await searchChannels("tok", "news@remote.test");
+
+		const [path] = fetchMock.mock.calls[0] as [string, RequestInit];
+		// biome-ignore lint/security/noSecrets: URL fixture asserting percent-encoding, not a secret
+		expect(path).toBe("/api/channels/search?q=news%40remote.test");
+	});
+
+	it("subscribeChannelByHandle encodes the handle in the path", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { chat: { id: "ch1" } }));
+
+		await subscribeChannelByHandle("tok", "news@remote.test");
+
+		const [path, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+		expect(path).toBe("/api/chats/by-username/news%40remote.test/subscribe");
+		expect(init.method).toBe("POST");
 	});
 
 	it("sendMessage posts to the chat endpoint with the payload", async () => {

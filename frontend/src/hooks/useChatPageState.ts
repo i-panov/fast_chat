@@ -2,9 +2,11 @@ import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+	ApiError,
 	deleteChat,
 	getPinnedMessages,
 	pinMessage,
+	subscribeChannelByHandle,
 	unpinMessage,
 } from "../api.ts";
 import { callAvailability } from "../calls/callAvailability.ts";
@@ -15,7 +17,7 @@ import { outboxRepo } from "../db/outboxRepo.ts";
 import { dropIntentsForChat } from "../sync/outbox/chatIntents.ts";
 import { purgeSupersededChatOps } from "../sync/outbox/outboxChatOps.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
-import type { Chat, Message } from "../types/api.ts";
+import type { ChannelSearchResult, Chat, Message } from "../types/api.ts";
 import type { ChatPageState } from "../types/chat.ts";
 import { chatFromPath, privateChatRef } from "../utils/chat.ts";
 import { emitNotification } from "../utils/notify.ts";
@@ -334,6 +336,12 @@ export function useChatPageState(s: ChatPageState) {
 					params: { groupId: chat.id },
 					replace,
 				});
+			} else if (chat.type === "channel") {
+				void navigate({
+					to: "/channel/$channelId",
+					params: { channelId: chat.id },
+					replace,
+				});
 			} else {
 				void navigate({
 					to: "/chat/$chatRef",
@@ -358,6 +366,37 @@ export function useChatPageState(s: ChatPageState) {
 			}
 		},
 		[selectChat, s.chats, navigateToChat],
+	);
+
+	const selectChannelResult = useCallback(
+		(result: ChannelSearchResult) => {
+			const token = s.activeAccount?.token;
+			if (token === undefined) return;
+			const existing = s.chats.find((chat) => chat.id === result.chatId);
+			if (existing !== undefined) {
+				openChat(existing.id);
+				return;
+			}
+			void (async () => {
+				try {
+					const { chat } = await subscribeChannelByHandle(
+						token,
+						result.username,
+					);
+					await chatsRepo.upsert(chat);
+					openChat(chat.id);
+				} catch (err) {
+					emitNotification(
+						t(
+							err instanceof ApiError && err.status === 409
+								? "error.channelFull"
+								: "error.requestFailed",
+						),
+					);
+				}
+			})();
+		},
+		[s.activeAccount?.token, s.chats, openChat, t],
 	);
 
 	useEffect(() => {
@@ -494,6 +533,7 @@ export function useChatPageState(s: ChatPageState) {
 		confirmSwitch,
 		confirmDeleteChat,
 		openChat,
+		selectChannelResult,
 		closeMobileChat,
 	};
 }

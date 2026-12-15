@@ -352,7 +352,13 @@ export function ChannelSettingsModal({
 		let cancelled = false;
 		listInvites(token, chat.id)
 			.then((result) => {
-				if (!cancelled) setInvites(result.invites);
+				if (!cancelled) {
+					// The server keeps revoked invites for old-link diagnostics,
+					// but the settings list only shows usable links.
+					setInvites(
+						result.invites.filter((invite) => invite.revokedAt == null),
+					);
+				}
 			})
 			.catch(() => {
 				if (!cancelled) setInvites([]);

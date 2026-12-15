@@ -14,6 +14,7 @@ import {
 	Image as ImageIcon,
 	type LucideIcon,
 	MapPin,
+	Megaphone,
 	Mic,
 	Pin,
 	Star,
@@ -59,7 +60,7 @@ interface ChatPreview {
 
 function authorName(chat: Chat, fromId: string, userId: string): string {
 	if (fromId === userId) return "";
-	if (chat.type !== "group") return "";
+	if (chat.type !== "group" && chat.type !== "channel") return "";
 	const member = chat.members.find((m) => m.id === fromId);
 	return member?.displayName ?? member?.nick ?? "";
 }
@@ -246,6 +247,19 @@ function ChatCallBadge({ call }: { call: Chat["activeGroupCall"] }) {
 	);
 }
 
+function canDeleteChat(
+	chat: Chat,
+	userId: string,
+	onDeleteChat: ((chat: Chat) => void) | undefined,
+): boolean {
+	if (onDeleteChat === undefined || chat.type === "self") return false;
+	if (chat.type === "group" || chat.type === "channel") {
+		return chat.ownerId === userId;
+	}
+
+	return true;
+}
+
 const ChatRow = memo(function ChatRow({
 	chat,
 	activeChatId,
@@ -262,24 +276,25 @@ const ChatRow = memo(function ChatRow({
 }: ChatRowProps) {
 	const { t } = useTranslation();
 	const isGroup = chat.type === "group";
+	const isChannel = chat.type === "channel";
+	const isBroadcast = isGroup || isChannel;
 	const isSelf = chat.type === "self";
 	const title = chatTitle(chat, userId);
 	const otherMember =
-		isGroup || isSelf ? undefined : chat.members.find((m) => m.id !== userId);
+		isBroadcast || isSelf
+			? undefined
+			: chat.members.find((m) => m.id !== userId);
 	const isOnline = otherMember?.online ?? false;
 	const pinned = chat.pinnedAt != null;
 	const unread = chat.unreadCount ?? 0;
 	const active = chat.id === activeChatId;
 	const domain =
-		!isGroup && !isSelf && (titleCounts.get(title) ?? 0) > 1
+		!isBroadcast && !isSelf && (titleCounts.get(title) ?? 0) > 1
 			? otherMember?.id.split(":").slice(1).join(":")
 			: undefined;
 	const displayTitle =
 		domain !== undefined && domain !== "" ? `${title} · ${domain}` : title;
-	const canDelete =
-		onDeleteChat !== undefined &&
-		!isSelf &&
-		(!isGroup || chat.ownerId === userId);
+	const canDelete = canDeleteChat(chat, userId, onDeleteChat);
 	const time = formatChatTime(
 		chat.lastMessage?.createdAt ?? chat.createdAt,
 		locale,
@@ -317,12 +332,12 @@ const ChatRow = memo(function ChatRow({
 				>
 					<Group gap={10} wrap="nowrap" style={{ width: "100%", minWidth: 0 }}>
 						<ChatAvatar
-							avatarUrl={isGroup ? chat.avatarUrl : otherMember?.avatarUrl}
+							avatarUrl={isBroadcast ? chat.avatarUrl : otherMember?.avatarUrl}
 							title={title}
-							isGroup={isGroup}
+							isGroup={isBroadcast}
 							isSelf={isSelf}
 							size={avatarSize}
-							online={!isGroup && !isSelf && isOnline}
+							online={!isBroadcast && !isSelf && isOnline}
 						/>
 						<div
 							style={{
@@ -348,6 +363,14 @@ const ChatRow = memo(function ChatRow({
 									>
 										{displayTitle}
 									</Text>
+									{isChannel && (
+										<Megaphone
+											size={12}
+											aria-label={t("chat.channelFallback")}
+											data-testid="chat-channel-icon"
+											style={{ flexShrink: 0, opacity: 0.75 }}
+										/>
+									)}
 									{pinned && (
 										<Pin
 											size={12}
@@ -397,7 +420,7 @@ const ChatRow = memo(function ChatRow({
 				>
 					{pinned ? t("chat.unpin") : t("chat.pin")}
 				</Menu.Item>
-				{canDelete && (
+				{canDelete && onDeleteChat !== undefined && (
 					<Menu.Item
 						color="red"
 						leftSection={<Trash2 size={14} />}

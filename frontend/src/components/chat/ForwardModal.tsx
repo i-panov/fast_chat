@@ -53,11 +53,7 @@ export function ForwardModal({
 								onClick={() => onForward(chat.id)}
 							>
 								<Group gap="xs" wrap="nowrap">
-									<Text size="sm">
-										{chat.type === "group"
-											? chat.name || t("chat.groupFallback")
-											: chatTitle(chat, userId)}
-									</Text>
+									<Text size="sm">{chatTitle(chat, userId)}</Text>
 								</Group>
 							</Button>
 						))}

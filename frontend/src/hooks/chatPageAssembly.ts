@@ -128,6 +128,7 @@ export function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 		handleRemoveFile: parts.actions.handleRemoveFile,
 		searchQuery: parts.search.searchQuery,
 		searchResults: parts.search.searchResults,
+		channelResults: parts.search.channelResults,
 		showSearchResults: parts.search.showSearchResults,
 		handleSearchChange: parts.search.handleSearchChange,
 		pendingChatWith: parts.search.pendingChatWith,

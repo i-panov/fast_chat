@@ -30,6 +30,30 @@ vi.mock("../api.ts", async (importOriginal) => {
 		getThreadMessages: vi.fn(() => Promise.resolve({ messages: [] })),
 		getMessages: vi.fn(() => Promise.resolve({ messages: [] })),
 		searchUsers: vi.fn(() => Promise.resolve({ users: [] })),
+		searchChannels: vi.fn(() => Promise.resolve({ channels: [] })),
+		subscribeChannelByHandle: vi.fn(),
+		previewInvite: vi.fn(() =>
+			Promise.resolve({
+				preview: {
+					token: "invite-token",
+					chatId: "ch1",
+					name: "News",
+					memberCount: 1,
+				},
+			}),
+		),
+		joinInvite: vi.fn(() =>
+			Promise.resolve({
+				chat: {
+					id: "ch1",
+					type: "channel",
+					name: "News",
+					ownerId: "owner:test",
+					members: [{ id: "alice:test", nick: "alice" }],
+					createdAt: "2026-01-01T00:00:00Z",
+				},
+			}),
+		),
 		createChat: vi.fn(),
 		uploadPublicKey: vi.fn(),
 		getPublicKey: vi.fn(),
@@ -76,6 +100,7 @@ vi.mock("../components/chat/AudioPlayerBar.tsx", () => ({
 }));
 
 const SELECT_PROMPT = /selectPrompt|Select/;
+const JOIN_BUTTON_RE = /Join|Присоединиться/;
 
 vi.setConfig({ testTimeout: 60000 });
 
@@ -171,6 +196,33 @@ describe("routes", () => {
 
 		await screen.findByText(SELECT_PROMPT, undefined, FIND_OPTIONS);
 		expect(router.state.location.pathname).toBe("/favorite");
+	});
+
+	it("serves a channel path", async () => {
+		seedAccount();
+		const router = renderAt("/channel/ch1");
+
+		await screen.findByText(SELECT_PROMPT, undefined, FIND_OPTIONS);
+		expect(router.state.location.pathname).toBe("/channel/ch1");
+	});
+
+	it("joins an invite and opens the channel route", async () => {
+		seedAccount();
+		const router = renderAt("/join/invite-token");
+
+		const join = await screen.findByRole(
+			"button",
+			{ name: JOIN_BUTTON_RE },
+			FIND_OPTIONS,
+		);
+		fireEvent.click(join);
+
+		await waitFor(
+			() => {
+				expect(router.state.location.pathname).toBe("/channel/ch1");
+			},
+			{ timeout: 15000 },
+		);
 	});
 
 	it("logs in and lands on chat", async () => {

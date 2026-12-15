@@ -9,6 +9,7 @@ vi.mock("../i18n.ts", () => ({
 				"date.yesterday": "Yesterday",
 				"chat.unknownUser": "Unknown",
 				"chat.groupFallback": "Group",
+				"chat.channelFallback": "Channel",
 				"chat.yesterday": "Yesterday",
 				"chat.status.online": "online",
 				"chat.status.offline": "offline",
@@ -205,6 +206,37 @@ describe("chatTitle", () => {
 		};
 		expect(chatTitle(chat, "alice")).toBe("Group");
 	});
+
+	it("uses the channel name for public and private channels", () => {
+		for (const mode of ["server", "e2ee"] as const) {
+			const chat = {
+				id: "ch1",
+				type: "channel" as const,
+				name: "News",
+				ownerId: "alice",
+				encryptionMode: mode,
+				username: mode === "server" ? "news" : undefined,
+				members: [
+					{ id: "alice", nick: "alice" },
+					{ id: "bob", nick: "bob" },
+				],
+				createdAt: "",
+			};
+			expect(chatTitle(chat, "bob")).toBe("News");
+		}
+	});
+
+	it("falls back to 'Channel' when a channel name is empty", () => {
+		const chat = {
+			id: "ch1",
+			type: "channel" as const,
+			name: "",
+			ownerId: "alice",
+			members: [{ id: "alice", nick: "alice" }],
+			createdAt: "",
+		};
+		expect(chatTitle(chat, "alice")).toBe("Channel");
+	});
 });
 
 const privateChat: Chat = {
@@ -257,6 +289,25 @@ describe("chat paths", () => {
 		const self: Chat = { ...privateChat, id: "s:1", type: "self" };
 		expect(chatFromPath("/group/g%3A1", [group], "alice")).toBe(group);
 		expect(chatFromPath("/favorite", [self], "alice")).toBe(self);
+	});
+
+	it("gives channels their own path and never a direct-chat path", () => {
+		const channel: Chat = {
+			...privateChat,
+			id: "ch:1",
+			type: "channel",
+			name: "News",
+		};
+		expect(chatPath(channel, "alice")).toBe("/channel/ch%3A1");
+		expect(chatPath(channel, "alice")).not.toContain("/chat/");
+		expect(
+			chatFromPath("/channel/ch%3A1", [channel, privateChat], "alice"),
+		).toBe(channel);
+		// The old direct-chat address still resolves the private dialog, not
+		// the channel that also contains the same peer.
+		expect(
+			chatFromPath("/chat/root_bot", [channel, privateChat], "alice"),
+		).toBe(privateChat);
 	});
 });
 

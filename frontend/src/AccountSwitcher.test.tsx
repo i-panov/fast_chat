@@ -73,6 +73,8 @@ function renderSwitcher(
 const LOGOUT_BUTTON = /Sign out|Logout|accounts\.logout/;
 const CANCEL_BUTTON = /^Cancel$|accounts\.cancel/;
 const CLEAR_DATA_BUTTON = /Clear app data|Clear cache|accounts\.clearData/;
+const REFRESH_CACHE_BUTTON =
+	/Refresh cache|Обновить кэш|accounts\.refreshCache/;
 const BACKUP_BUTTON = /Key backup|backup\.open/;
 const ADD_ACCOUNT_BUTTON = /Add Account|accounts\.add/;
 // Version numbers are bumped by the pre-commit hook, so the assertion
@@ -126,6 +128,16 @@ describe("account switcher", () => {
 		fireEvent.click(screen.getByText("@alice"));
 
 		expect(onClose).not.toHaveBeenCalled();
+	});
+
+	it("keeps the refresh cache button spaced from the logout button", () => {
+		renderSwitcher({});
+
+		const refresh = buttonByText(REFRESH_CACHE_BUTTON);
+		const logout = buttonByText(LOGOUT_BUTTON);
+		expect(refresh.parentElement).toBe(logout.parentElement);
+		expect(refresh.style.marginBottom).toBe("");
+		expect(logout.style.marginTop).toBe("");
 	});
 
 	it("offers the interface language selector", async () => {

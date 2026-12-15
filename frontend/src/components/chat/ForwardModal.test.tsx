@@ -52,6 +52,33 @@ describe("ForwardModal", () => {
 		expect(onForward).toHaveBeenCalledWith("c2");
 	});
 
+	it("labels a channel with its own name", () => {
+		const channel: Chat = {
+			...chat,
+			id: "channel-1",
+			type: "channel",
+			name: "News",
+			members: [
+				{ id: "alice:test", nick: "alice" },
+				{ id: "bob:test", nick: "bob", username: "bob" },
+			],
+		};
+		render(
+			<MantineProvider>
+				<ForwardModal
+					open
+					onClose={() => {}}
+					chats={[channel]}
+					userId="bob:test"
+					message={message}
+					onForward={() => {}}
+				/>
+			</MantineProvider>,
+		);
+
+		expect(screen.getByRole("button", { name: "News" })).toBeTruthy();
+	});
+
 	it("labels a direct chat with the display name, not the handle", () => {
 		render(
 			<MantineProvider>

@@ -1,11 +1,11 @@
 ---
 title: Frontend (React SPA)
 category: Modules
-summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очередью, IndexedDB на аккаунт, локализация ru/en, клиентская расшифровка и поиск.
+summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очередью, IndexedDB на аккаунт, локализация ru/en, клиентская расшифровка, поиск пользователей и каналов.
 tags: [module, frontend, react, pwa, indexeddb]
 sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx, raw/frontend-identity-change-banner-2026-12-06.tsx, raw/frontend-thread-view-2026-12-06.tsx, raw/frontend-identity-fingerprint-2026-12-06.tsx]
 created: 2026-11-30
-updated: 2026-12-10
+updated: 2026-12-15
 ---
 
 # Frontend (React SPA)
@@ -59,7 +59,9 @@ updated: 2026-12-10
   чата, «N участников» для группы; у бота вторая строка — бейдж `BOT` и замок.
   «Печатает…» заменяет статус: в личном чате без имени, в группе — с именем.
   `chatTitle` с display name работает и в списке, пересылке и поиске, а ссылки
-  по-прежнему строятся из username.[^23]
+  по-прежнему строятся из username. Для канала заголовок — его собственное
+  `name` (fallback «Канал»), маршрут — `/channel/<id>`; канал больше не
+  трактуется как личный чат с его владельцем.[^23][^31]
 - **Приватность:** блокировка пользователя скрывает его из поиска и запрещает
   новые личные чаты, сообщения и звонки; список блокировок — в меню аккаунта.[^9]
 - **Список чатов:** две строки — имя и превью последнего сообщения (`Вы:`/автор,
@@ -68,7 +70,14 @@ updated: 2026-12-10
   последнего сообщения. На телефоне строка 80 px, аватар 44, точка presence —
   на аватаре; на десктопе компактнее. Время локализовано (Intl): сегодня, вчера,
   день недели, дата. После прочтения badge сбрасывается локально и синком, а SSE
-  `chat_*` не затирает `unreadCount`/`pinnedAt`.[^20]
+  `chat_*` не затирает `unreadCount`/`pinnedAt`. Каналы показываются под своим
+  именем с иконкой и аватаром канала, без online-точки и доменного суффикса;
+  удалить канал в меню может только владелец.[^20][^31]
+- **Поиск пользователей и каналов:** `SearchBox` показывает рядом с найденными
+  пользователями секцию публичных каналов (локальных, подписанных и с известных
+  федеративных пиров), с `@handle` и бейджами федеративности/подписки. Клик по
+  каналу подписывает (если ещё не подписан), кладёт чат в кэш и открывает
+  `/channel/<id>`; `↑/↓` + `Enter` работают по объединённому списку.[^32]
 - **Пересылка:** текст и вложения расшифровываются на клиенте и заново шифруются
   для целевого чата.[^10]
 - **Восстановление ключей:** окно `RecoveryModal` на мобильном открывается
@@ -109,7 +118,9 @@ updated: 2026-12-10
   изменчивые кэши (`file-cache`/`api-cache`), просит воркер проверить
   обновление и перезагружает страницу; precache офлайн-шелла и языковые
   prefs не трогаются, сессия и ключи сохраняются — в отличие от полного
-  вайпа.[^29][^30]
+  вайпа. Нижние кнопки меню аккаунта, включая «Обновить кэш» и «Выйти»,
+  лежат в одном `Stack gap="sm"`, поэтому отступы не зависят от условных
+  кнопок вроде админской.[^29][^30][^33]
 
 ## Build & tooling
 
@@ -202,3 +213,6 @@ updated: 2026-12-10
 [^28]: raw/frontend-identity-fingerprint-2026-12-06.tsx §IdentityFingerprint L12-76 — отпечаток собственной identity с копированием в настройках бэкапа; raw/frontend-e2ee-crypto-2026-12-06.ts §identityFingerprint L114-128 — 128-битный BLAKE2b-отпечаток.
 [^29]: frontend/src/hooks/useAppUpdate.ts, frontend/src/components/ServiceWorkerUpdateBanner.tsx — сравнение запечённого `__APP_VERSION__` с `webClientVersion` из `/api/config` + `updatefound` service worker; отказ запоминается в localStorage до следующего билда.
 [^30]: frontend/src/refreshAppShell.ts, frontend/src/components/VersionFooter.tsx — мягкая очистка кэшей без разлогина и всегда видимая версия в подвале сайдбара.
+[^31]: frontend/src/utils/chat.ts §chatTitle, §chatPath, §chatFromPath; frontend/src/routes/channel.$channelId.tsx; frontend/src/hooks/useChatPageState.ts §navigateToChat; frontend/src/components/chat/ChatList.tsx; frontend/src/components/chat/ChatHeaderSlot.tsx; frontend/src/components/chat/ForwardModal.tsx; frontend/src/routes/join.$token.tsx — имя, маршрут и отображение канала.
+[^32]: frontend/src/hooks/useMessageSearch.ts; frontend/src/hooks/useChatPageState.ts §selectChannelResult; frontend/src/components/chat/SearchBox.tsx; backend/service/channel_search.go; frontend/src/api/chats.ts §searchChannels, §subscribeChannelByHandle — поиск и подписка на каналы.
+[^33]: frontend/src/AccountSwitcher.tsx §Stack — единый `gap="sm"` для нижних действий меню аккаунта.

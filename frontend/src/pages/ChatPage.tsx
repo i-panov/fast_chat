@@ -85,6 +85,7 @@ export function ChatPage() {
 		confirmSwitch,
 		confirmDeleteChat,
 		openChat,
+		selectChannelResult,
 		closeMobileChat,
 	} = useChatPageState(s);
 	if (s.activeAccount === null || s.user === null) {
@@ -145,6 +146,7 @@ export function ChatPage() {
 								fullWidth={isMobile}
 								onDeleteChat={setChatToDelete}
 								onSelectChat={openChat}
+								onSelectChannel={selectChannelResult}
 							/>
 						</ErrorBoundary>
 					)}

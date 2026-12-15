@@ -3,18 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api.ts", () => ({
 	searchUsers: vi.fn(),
+	searchChannels: vi.fn(),
 }));
 
-const { searchUsers } = await import("../api.ts");
+const { searchChannels, searchUsers } = await import("../api.ts");
 const { useMessageSearch } = await import("./useMessageSearch.ts");
 
 function mockSearchUsers() {
 	return vi.mocked(searchUsers);
 }
 
+function mockSearchChannels() {
+	return vi.mocked(searchChannels);
+}
+
 beforeEach(() => {
 	vi.useFakeTimers();
 	vi.clearAllMocks();
+	mockSearchChannels().mockResolvedValue({ channels: [] });
 });
 
 afterEach(() => {
@@ -73,6 +79,61 @@ describe("useMessageSearch", () => {
 		expect(result.current.showSearchResults).toBe(true);
 	});
 
+	it("shows found channels next to users", async () => {
+		const channels = [
+			{
+				chatId: "ch1",
+				name: "News",
+				username: "news",
+				memberCount: 2,
+				federated: false,
+				subscribed: false,
+			},
+		];
+		mockSearchUsers().mockResolvedValue({ users: [] });
+		mockSearchChannels().mockResolvedValue({ channels });
+		const { result } = renderHook(() => useMessageSearch("tok"));
+
+		act(() => {
+			result.current.handleSearchChange("news");
+		});
+		act(() => {
+			vi.advanceTimersByTime(300);
+		});
+		await act(async () => {});
+
+		expect(result.current.channelResults).toEqual(channels);
+		expect(result.current.showSearchResults).toBe(true);
+	});
+
+	it("keeps channel results when user search fails", async () => {
+		const channels = [
+			{
+				chatId: "ch1",
+				name: "News",
+				username: "news",
+				memberCount: 2,
+				federated: false,
+				subscribed: false,
+			},
+		];
+		mockSearchUsers().mockRejectedValueOnce(new Error("down"));
+		mockSearchChannels().mockResolvedValue({ channels });
+		const { result } = renderHook(() => useMessageSearch("tok"));
+
+		act(() => {
+			result.current.handleSearchChange("news");
+		});
+		act(() => {
+			vi.advanceTimersByTime(300);
+		});
+		await act(async () => {});
+
+		expect(result.current.searchResults).toEqual([]);
+		expect(result.current.channelResults).toEqual(channels);
+		expect(result.current.showSearchResults).toBe(true);
+	});
+
 	it("does not reopen stale results after the field is cleared", async () => {
 		// A request that was already in flight passed the sequence check after
 		// clearing and opened the dropdown with the old list.
@@ -126,8 +187,9 @@ describe("useMessageSearch", () => {
 		expect(result.current.searchQuery).toBe("");
 	});
 
-	it("hides results on lookup failure", async () => {
+	it("hides results only when both lookups fail", async () => {
 		mockSearchUsers().mockRejectedValueOnce(new Error("down"));
+		mockSearchChannels().mockRejectedValueOnce(new Error("down"));
 		const { result } = renderHook(() => useMessageSearch("tok"));
 
 		act(() => {

@@ -5,7 +5,7 @@ summary: Канал — чат, где пишут только владелец 
 tags: [module, channels, e2ee, roles, invites, federation]
 sources: [raw/backend-service-channels-2026-12-14.go, raw/backend-service-channel-invites-2026-12-14.go, raw/frontend-channel-settings-2026-12-14.tsx, raw/backend-service-channel-federation-2026-12-14.go]
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Channels (broadcast chats)
@@ -22,7 +22,7 @@ updated: 2026-12-14
 
 | `EncryptionMode` | Кто может найти | Шифрование |
 |---|---|---|
-| `server` (публичный) | по нику `@handle` | нет, обычный текст |
+| `server` (публичный) | по нику `@handle` и через поиск каналов | нет, обычный текст |
 | `e2ee` (приватный) | только по инвайт-ссылке | гибридное, как в группах |
 
 Публичный канал сознательно не шифруется: его содержимое по определению
@@ -95,8 +95,50 @@ E2EE-канал новые `v = 3` и plaintext не принимаются; п�
 превышают лимит.[^5]
 
 На клиенте ссылка открывается как `/join/<token>`: карточка с названием,
-описанием и числом подписчиков, кнопка «Присоединиться». Админ видит ссылки в
-настройках канала и может скопировать или отозвать любую.[^6]
+описанием и числом подписчиков, кнопка «Присоединиться». После вступления
+клиент кладёт полученный `ChatView` в локальный кэш и открывает маршрут
+`/channel/<id>` (не личный `/chat/<user>`), поэтому канал не путается со старым
+личным диалогом с его владельцем.[^6][^13]
+
+`GET /api/chats/{id}/invites` намеренно возвращает и отозванные ссылки (для
+диагностики старых URL), но UI настроек фильтрует `revokedAt == null`.
+`DELETE /api/chats/{id}/invites/{token}` отвечает `{"status":"ok"}`; после
+отзыва превью и вступление отдают `410 invite revoked`.[^14]
+
+## Поиск каналов
+
+`GET /api/channels/search?q=...` ищет публичные каналы (только с непустым
+`username`): локальные, уже подписанные реплики и каналы на известных пирах
+федерации. Ответ — карточки с `chatId`, `name`, `username`, `domain`,
+`encryptionMode`, `memberCount`, `federated`, `subscribed`; приватные каналы
+без ника в поиск не попадают.[^13]
+
+- Обычный запрос (`news`) идёт по локальной БД `Store.SearchChannels` (имя или
+  handle, `LIKE` с экранированием) и параллельно рассылается подписанным
+  `GET /api/federated/channels/search?q=...` по известным пирам (общие чаты и
+  pinned peer keys, не более 16 пиров, общий таймаут 2 с, до 10 карточек с
+  пира). Ошибка или недоступность одного пира не ломает выдачу; результаты
+  дедуплицируются по `(domain, chatId)`.
+- Явный запрос `@handle@domain` (или `handle@domain`) — точечный резолв через
+  `GET /api/federated/channels/by-handle/{handle}` без опроса остальных пиров.
+- `GET /api/federated/channels/search` на сервере-владельце отдаёт только
+  собственные публичные каналы (`RemoteServer == ""`, режим `server`), без
+  реплик чужих серверов.
+- В `SearchBox` каналы показываются отдельной секцией рядом с пользователями:
+  имя, `@handle`, бейджи «федеративный»/«вы подписаны»; клик по неподписанному
+  каналу вызывает `POST /api/chats/by-username/{handle}/subscribe`, кладёт
+  результат в локальный кэш и открывает маршрут канала. Клавиатура (`↑/↓` +
+  `Enter`) работает по объединённому списку пользователей и каналов.[^15]
+
+## Маршрут и отображение канала
+
+`chatTitle()` для любого канала возвращает `chat.name` (fallback «Канал») — и
+для публичного, и для приватного, то есть и в списке чатов, и в шапке, и в
+пересылке.[^13] Канал получает собственный маршрут `/channel/<id>`:
+`chatPath`/`chatFromPath`/`navigateToChat` больше не пропускают `channel`
+через `privateChatRef`, иначе канал превращался в личный чат с его владельцем.
+В списке канал использует аватар канала (без online-точки и доменного
+суффикса) и помечен иконкой; удаление канала доступно только владельцу.[^13]
 
 ## Федерация каналов
 
@@ -185,3 +227,6 @@ per-reader строк и `readBy` используется счётчик `messa
 [^10]: raw/backend-store-migrations-00021-2026-12-14.go §upMessageViewCount L18-55 — ADD COLUMN `view_count`, backfill и удаление channel-строк `message_read_statuses`.
 [^11]: raw/backend-model-channel-handles-2026-12-14.go §ChannelHandleReservationTTL и §ChannelHandleReservation L6-17 — 30-дневная политика и поле `reserved_at`; raw/backend-store-migrations-00022-2026-12-14.go §upChannelHandleReservations L18-27 — таблица резерваций.
 [^12]: raw/backend-service-channel-handle-reservations-2026-12-14.go §channelHandleReserved L15-37 — проверка срока, разрешение своему каналу и ленивое удаление; raw/backend-service-channels-2026-12-14b.go §UpdateChannelProfile L240-275 — резервация старого ника и снятие резервации нового.
+[^13]: backend/store/chats.go §SearchChannels; backend/service/channel_search.go §SearchChannels, §SearchFederatedChannels; frontend/src/utils/chat.ts §chatTitle, §chatPath, §chatFromPath; frontend/src/routes/join.$token.tsx; frontend/src/routes/channel.$channelId.tsx; frontend/src/components/chat/ChatList.tsx — имя канала, маршрут `/channel/<id>`, кэш после инвайта и иконка канала.
+[^14]: backend/transport/chats.go §revoke-chat-invite; frontend/src/components/chat/ChannelSettingsModal.tsx §listInvites — ответ `okStatus()` и фильтрация отозванных ссылок по `revokedAt`.
+[^15]: backend/service/channel_search.go §SearchChannels, §searchPeerChannels; backend/transport/chats.go §registerChannelSearch; backend/transport/federated_channels.go §federated-channel-search; frontend/src/hooks/useMessageSearch.ts; frontend/src/components/chat/SearchBox.tsx; frontend/src/hooks/useChatPageState.ts §selectChannelResult — поиск, подписка и клавиатурная навигация.

@@ -3,6 +3,7 @@ import {
 	Drawer,
 	Modal,
 	ScrollArea,
+	Stack,
 	Text,
 	Title,
 	UnstyledButton,
@@ -310,91 +311,92 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 					padding: "16px",
 				}}
 			>
-				<Button
-					variant="outline"
-					style={{ width: "100%", marginBottom: "8px" }}
-					onClick={() => setBackupOpen(true)}
-					disabled={activeAccount === null}
-				>
-					{backupExists ? t("backup.manage") : t("backup.open")}
-				</Button>
-				<Button
-					variant="outline"
-					style={{ width: "100%", marginBottom: "8px" }}
-					onClick={() => setSessionsOpen(true)}
-					disabled={activeAccount === null}
-				>
-					{t("sessions.open")}
-				</Button>
-				{activeAccount?.user.isAdmin === true && (
+				<Stack gap="sm">
 					<Button
-						variant="filled"
-						color="blue"
-						style={{ width: "100%", marginBottom: "8px" }}
+						variant="outline"
+						style={{ width: "100%" }}
+						onClick={() => setBackupOpen(true)}
+						disabled={activeAccount === null}
+					>
+						{backupExists ? t("backup.manage") : t("backup.open")}
+					</Button>
+					<Button
+						variant="outline"
+						style={{ width: "100%" }}
+						onClick={() => setSessionsOpen(true)}
+						disabled={activeAccount === null}
+					>
+						{t("sessions.open")}
+					</Button>
+					{activeAccount?.user.isAdmin === true && (
+						<Button
+							variant="filled"
+							color="blue"
+							style={{ width: "100%" }}
+							onClick={() => {
+								onClose();
+								void navigate({ to: "/admin" });
+							}}
+						>
+							{t("admin.open")}
+						</Button>
+					)}
+					<Button
+						variant="outline"
+						style={{ width: "100%" }}
+						onClick={() => setProfileOpen(true)}
+						disabled={activeAccount === null}
+					>
+						{t("profile.open")}
+					</Button>
+					<Button
+						variant="outline"
+						style={{ width: "100%" }}
+						onClick={() => setBlocksOpen(true)}
+						disabled={activeAccount === null}
+					>
+						{t("blocks.open")}
+					</Button>
+					<Button
+						variant="outline"
+						style={{
+							width: "100%",
+							borderStyle: "dashed",
+						}}
 						onClick={() => {
 							onClose();
-							void navigate({ to: "/admin" });
+							void navigate({ to: "/login", search: { add: "1" } });
 						}}
 					>
-						{t("admin.open")}
+						{t("accounts.add")}
 					</Button>
-				)}
-				<Button
-					variant="outline"
-					style={{ width: "100%", marginBottom: "8px" }}
-					onClick={() => setProfileOpen(true)}
-					disabled={activeAccount === null}
-				>
-					{t("profile.open")}
-				</Button>
-				<Button
-					variant="outline"
-					style={{ width: "100%", marginBottom: "8px" }}
-					onClick={() => setBlocksOpen(true)}
-					disabled={activeAccount === null}
-				>
-					{t("blocks.open")}
-				</Button>
-				<Button
-					variant="outline"
-					style={{
-						width: "100%",
-						borderStyle: "dashed",
-						marginBottom: "8px",
-					}}
-					onClick={() => {
-						onClose();
-						void navigate({ to: "/login", search: { add: "1" } });
-					}}
-				>
-					{t("accounts.add")}
-				</Button>
-				<Button
-					variant="default"
-					style={{ width: "100%" }}
-					onClick={() => {
-						void refreshAppShell();
-					}}
-					title={t("accounts.refreshCacheHint")}
-				>
-					{t("accounts.refreshCache")}
-				</Button>
-				<Button
-					variant="outline"
-					color="red"
-					style={{ width: "100%" }}
-					onClick={() => setConfirmLogout(true)}
-				>
-					{t("accounts.logout")}
-				</Button>
-				<Button
-					variant="outline"
-					color="red"
-					style={{ width: "100%", marginTop: "8px" }}
-					onClick={() => setConfirmClearData(true)}
-				>
-					{t("accounts.clearData")}
-				</Button>
+					<Button
+						variant="default"
+						style={{ width: "100%" }}
+						onClick={() => {
+							void refreshAppShell();
+						}}
+						title={t("accounts.refreshCacheHint")}
+					>
+						{t("accounts.refreshCache")}
+					</Button>
+					<Button
+						variant="outline"
+						color="red"
+						style={{ width: "100%" }}
+						onClick={() => setConfirmLogout(true)}
+					>
+						{t("accounts.logout")}
+					</Button>
+					<Button
+						variant="outline"
+						color="red"
+						style={{ width: "100%" }}
+						onClick={() => setConfirmClearData(true)}
+					>
+						{t("accounts.clearData")}
+					</Button>
+				</Stack>
 				<div
 					style={{
 						borderTop: dividerBorder,

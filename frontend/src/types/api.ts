@@ -48,6 +48,18 @@ export interface InvitePreview {
 	expiresAt?: string | null;
 }
 
+export interface ChannelSearchResult {
+	chatId: string;
+	name: string;
+	description?: string;
+	username: string;
+	domain?: string;
+	encryptionMode?: "server" | "e2ee";
+	memberCount: number;
+	federated: boolean;
+	subscribed: boolean;
+}
+
 export interface MemberInfo {
 	id: string;
 	username?: string;

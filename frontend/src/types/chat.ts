@@ -1,4 +1,5 @@
 import type {
+	ChannelSearchResult,
 	Chat,
 	FileInfo,
 	Location,
@@ -82,6 +83,7 @@ export interface ChatPageState {
 
 	searchQuery: string;
 	searchResults: User[];
+	channelResults: ChannelSearchResult[];
 	showSearchResults: boolean;
 	handleSearchChange: (value: string) => void;
 

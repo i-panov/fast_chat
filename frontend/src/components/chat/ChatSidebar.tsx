@@ -1,5 +1,5 @@
 import { Paper, Stack } from "@mantine/core";
-import type { Chat } from "../../types/api.ts";
+import type { ChannelSearchResult, Chat } from "../../types/api.ts";
 import type { ChatPageState } from "../../types/chat.ts";
 import { PANEL_BACKGROUND, PANEL_BORDER } from "../call/callPanelStyles.ts";
 import { VersionFooter } from "../VersionFooter.tsx";
@@ -12,12 +12,14 @@ export function ChatSidebar({
 	fullWidth = false,
 	onDeleteChat,
 	onSelectChat,
+	onSelectChannel,
 }: {
 	s: ChatPageState;
 	userId: string;
 	fullWidth?: boolean;
 	onDeleteChat?: (chat: Chat) => void;
 	onSelectChat: (chatId: string) => void;
+	onSelectChannel: (result: ChannelSearchResult) => void;
 }) {
 	return (
 		<Paper
@@ -37,9 +39,11 @@ export function ChatSidebar({
 				<SearchBox
 					query={s.searchQuery}
 					results={s.searchResults}
+					channels={s.channelResults}
 					showResults={s.showSearchResults}
 					onQueryChange={s.handleSearchChange}
 					onSelectUser={s.selectPendingChat}
+					onSelectChannel={onSelectChannel}
 					onCreateGroup={() => s.setCreateGroupOpen(true)}
 					onCreateChannel={() => s.setCreateChannelOpen(true)}
 				/>

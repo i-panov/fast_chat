@@ -8,10 +8,10 @@ import {
 	TextInput,
 } from "@mantine/core";
 import { Megaphone, Plus, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../../hooks/useAuth.tsx";
-import type { User } from "../../types/api.ts";
+import type { ChannelSearchResult, User } from "../../types/api.ts";
 import { memberDisplayName } from "../../utils/chat.ts";
 import { UserAvatar } from "../shared/UserAvatar.tsx";
 
@@ -28,12 +28,118 @@ function userName(user: User): string {
 	return user.nick;
 }
 
+type SearchOption =
+	| { kind: "channel"; channel: ChannelSearchResult }
+	| { kind: "user"; user: User };
+
+function ChannelOptionButton({
+	channel,
+	index,
+	activeIndex,
+	onSelect,
+}: {
+	channel: ChannelSearchResult;
+	index: number;
+	activeIndex: number;
+	onSelect: (channel: ChannelSearchResult) => void;
+}) {
+	const { t } = useTranslation();
+
+	return (
+		<Button
+			id={`user-search-option-${index}`}
+			variant="subtle"
+			color="gray"
+			fullWidth
+			justify="flex-start"
+			style={{ borderRadius: 0 }}
+			onClick={() => onSelect(channel)}
+			role="option"
+			aria-selected={index === activeIndex}
+		>
+			<Group gap="xs" wrap="nowrap" style={{ flex: 1 }}>
+				<Megaphone size={16} />
+				<Text size="sm" truncate>
+					{channel.name || channel.username}
+				</Text>
+				<Text size="xs" c="dimmed" truncate>
+					@{channel.username}
+				</Text>
+				{channel.federated && (
+					<Badge size="xs" variant="light" color="blue">
+						{t("search.federated")}
+					</Badge>
+				)}
+				{channel.subscribed && (
+					<Badge size="xs" variant="light" color="teal">
+						{t("search.subscribed")}
+					</Badge>
+				)}
+			</Group>
+		</Button>
+	);
+}
+
+function UserOptionButton({
+	user,
+	index,
+	activeIndex,
+	onSelect,
+	token,
+}: {
+	user: User;
+	index: number;
+	activeIndex: number;
+	onSelect: (userId: string, nick: string, isBot?: boolean) => void;
+	token: string | undefined;
+}) {
+	const { t } = useTranslation();
+
+	return (
+		<Button
+			id={`user-search-option-${index}`}
+			variant="subtle"
+			color="gray"
+			fullWidth
+			justify="flex-start"
+			style={{ borderRadius: 0 }}
+			onClick={() =>
+				onSelect(user.id, memberDisplayName(user), user.isBot === true)
+			}
+			role="option"
+			aria-selected={index === activeIndex}
+		>
+			<Group gap="xs" wrap="nowrap" style={{ flex: 1 }}>
+				<UserAvatar
+					nick={user.nick}
+					avatarUrl={user.avatarUrl}
+					token={token}
+					size={24}
+				/>
+				<Text size="sm">{userName(user)}</Text>
+				{user.isBot === true && (
+					<Badge size="xs" variant="light" color="grape">
+						{t("search.bot")}
+					</Badge>
+				)}
+				{user.online && (
+					<Text size="xs" c="dimmed" ml={4}>
+						{t("search.online")}
+					</Text>
+				)}
+			</Group>
+		</Button>
+	);
+}
+
 interface Props {
 	query: string;
 	results: User[];
+	channels: ChannelSearchResult[];
 	showResults: boolean;
 	onQueryChange: (value: string) => void;
 	onSelectUser: (userId: string, nick: string, isBot?: boolean) => void;
+	onSelectChannel: (channel: ChannelSearchResult) => void;
 	onCreateGroup: () => void;
 	onCreateChannel: () => void;
 }
@@ -41,9 +147,11 @@ interface Props {
 export function SearchBox({
 	query,
 	results,
+	channels,
 	showResults,
 	onQueryChange,
 	onSelectUser,
+	onSelectChannel,
 	onCreateGroup,
 	onCreateChannel,
 }: Props) {
@@ -52,6 +160,16 @@ export function SearchBox({
 	const boxRef = useRef<HTMLDivElement>(null);
 	const [dismissed, setDismissed] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(-1);
+
+	const options = useMemo<SearchOption[]>(
+		() => [
+			...channels.map(
+				(channel): SearchOption => ({ kind: "channel", channel }),
+			),
+			...results.map((user): SearchOption => ({ kind: "user", user })),
+		],
+		[channels, results],
+	);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset effect intentionally re-runs when the query changes.
 	useEffect(() => {
@@ -65,17 +183,25 @@ export function SearchBox({
 			if (e.key === "Escape") {
 				e.preventDefault();
 				setDismissed(true);
-			} else if (e.key === "ArrowDown" && results.length > 0) {
+			} else if (e.key === "ArrowDown" && options.length > 0) {
 				e.preventDefault();
-				setActiveIndex((i) => Math.min(i + 1, results.length - 1));
-			} else if (e.key === "ArrowUp" && results.length > 0) {
+				setActiveIndex((i) => Math.min(i + 1, options.length - 1));
+			} else if (e.key === "ArrowUp" && options.length > 0) {
 				e.preventDefault();
 				setActiveIndex((i) => Math.max(i - 1, 0));
 			} else if (e.key === "Enter" && activeIndex >= 0) {
-				const user = results[activeIndex];
-				if (user !== undefined) {
+				const option = options[activeIndex];
+				if (option !== undefined) {
 					e.preventDefault();
-					onSelectUser(user.id, memberDisplayName(user), user.isBot === true);
+					if (option.kind === "channel") {
+						onSelectChannel(option.channel);
+					} else {
+						onSelectUser(
+							option.user.id,
+							memberDisplayName(option.user),
+							option.user.isBot === true,
+						);
+					}
 				}
 			}
 		}
@@ -90,10 +216,17 @@ export function SearchBox({
 			window.removeEventListener("keydown", onKey);
 			window.removeEventListener("pointerdown", onPointer);
 		};
-	}, [showResults, dismissed, results, activeIndex, onSelectUser]);
+	}, [
+		showResults,
+		dismissed,
+		options,
+		activeIndex,
+		onSelectUser,
+		onSelectChannel,
+	]);
 
 	const open = showResults && !dismissed;
-	const hasList = open && results.length > 0;
+	const hasList = open && options.length > 0;
 
 	return (
 		<div
@@ -166,47 +299,35 @@ export function SearchBox({
 					}}
 					withBorder
 				>
-					{results.length === 0 ? (
+					{options.length === 0 ? (
 						<Text size="sm" c="dimmed" p="sm" role="status">
 							{t("search.noResults")}
 						</Text>
 					) : (
 						<div role="listbox" id="user-search-listbox">
-							{results.map((u, i) => (
-								<Button
-									key={u.id}
-									id={`user-search-option-${i}`}
-									variant="subtle"
-									color="gray"
-									fullWidth
-									justify="flex-start"
-									style={{ borderRadius: 0 }}
-									onClick={() =>
-										onSelectUser(u.id, memberDisplayName(u), u.isBot === true)
-									}
-									role="option"
-									aria-selected={i === activeIndex}
-								>
-									<Group gap="xs" wrap="nowrap" style={{ flex: 1 }}>
-										<UserAvatar
-											nick={u.nick}
-											avatarUrl={u.avatarUrl}
-											token={activeAccount?.token}
-											size={24}
-										/>
-										<Text size="sm">{userName(u)}</Text>
-										{u.isBot === true && (
-											<Badge size="xs" variant="light" color="grape">
-												{t("search.bot")}
-											</Badge>
-										)}
-										{u.online && (
-											<Text size="xs" c="dimmed" ml={4}>
-												{t("search.online")}
-											</Text>
-										)}
-									</Group>
-								</Button>
+							{channels.length > 0 && (
+								<Text size="xs" c="dimmed" px="sm" pt="xs" fw={600}>
+									{t("search.channels")}
+								</Text>
+							)}
+							{channels.map((channel, i) => (
+								<ChannelOptionButton
+									key={`${channel.domain ?? ""}:${channel.chatId}`}
+									channel={channel}
+									index={i}
+									activeIndex={activeIndex}
+									onSelect={onSelectChannel}
+								/>
+							))}
+							{results.map((user, index) => (
+								<UserOptionButton
+									key={user.id}
+									user={user}
+									index={channels.length + index}
+									activeIndex={activeIndex}
+									onSelect={onSelectUser}
+									token={activeAccount?.token}
+								/>
 							))}
 						</div>
 					)}

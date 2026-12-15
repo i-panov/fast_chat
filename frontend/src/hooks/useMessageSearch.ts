@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { searchUsers } from "../api.ts";
-import type { User } from "../types/api.ts";
+import { searchChannels, searchUsers } from "../api.ts";
+import type { ChannelSearchResult, User } from "../types/api.ts";
 
 export interface UseMessageSearchReturn {
 	searchQuery: string;
 	searchResults: User[];
+	channelResults: ChannelSearchResult[];
 	showSearchResults: boolean;
 	handleSearchChange: (value: string) => void;
 
@@ -24,6 +25,9 @@ export function useMessageSearch(
 ): UseMessageSearchReturn {
 	const [searchQuery, setSearchQuery] = useState("");
 	const [searchResults, setSearchResults] = useState<User[]>([]);
+	const [channelResults, setChannelResults] = useState<ChannelSearchResult[]>(
+		[],
+	);
 	const [showSearchResults, setShowSearchResults] = useState(false);
 	const [pendingChatWith, setPendingChatWith] = useState<string | null>(null);
 	const [pendingChatNick, setPendingChatNick] = useState<string | null>(null);
@@ -44,6 +48,7 @@ export function useMessageSearch(
 					searchTimerRef.current = null;
 				}
 				setSearchResults([]);
+				setChannelResults([]);
 				setShowSearchResults(false);
 				return;
 			}
@@ -55,16 +60,29 @@ export function useMessageSearch(
 			const seq = ++searchSeqRef.current;
 			const debouncedSearch = async () => {
 				if (!token) return;
-				try {
-					const { users } = await searchUsers(token, value);
-					// Drop stale responses: a slow "a" must not overwrite "ab".
-					if (searchSeqRef.current !== seq) return;
-					setSearchResults(users);
+				const [usersResult, channelsResult] = await Promise.allSettled([
+					searchUsers(token, value),
+					searchChannels(token, value),
+				]);
+				// Drop stale responses: a slow "a" must not overwrite "ab".
+				if (searchSeqRef.current !== seq) return;
+				if (usersResult.status === "rejected") {
+					if (channelsResult.status === "rejected") {
+						setShowSearchResults(false);
+						return;
+					}
+					setSearchResults([]);
+					setChannelResults(channelsResult.value.channels);
 					setShowSearchResults(true);
-				} catch {
-					if (searchSeqRef.current !== seq) return;
-					setShowSearchResults(false);
+					return;
 				}
+				setSearchResults(usersResult.value.users);
+				setChannelResults(
+					channelsResult.status === "fulfilled"
+						? channelsResult.value.channels
+						: [],
+				);
+				setShowSearchResults(true);
 			};
 
 			searchTimerRef.current = setTimeout(() => {
@@ -89,6 +107,7 @@ export function useMessageSearch(
 		searchSeqRef.current += 1;
 		setSearchQuery("");
 		setSearchResults([]);
+		setChannelResults([]);
 		setShowSearchResults(false);
 		setPendingChatWith(null);
 		setPendingChatNick(null);
@@ -112,6 +131,7 @@ export function useMessageSearch(
 	return {
 		searchQuery,
 		searchResults,
+		channelResults,
 		showSearchResults,
 		handleSearchChange,
 		pendingChatWith,

@@ -73,6 +73,12 @@ func TestInviteJoinAddsASubscriber(t *testing.T) {
 	if chat.Roles[sub] != store.RoleSubscriber {
 		t.Fatalf("stored role = %q, want subscriber", chat.Roles[sub])
 	}
+	// Joining is a membership change, not a chat creation: the subscriber's
+	// list must contain the channel only, with no new private dialog.
+	chats := svc.store.GetUserChats(ctx, sub)
+	if len(chats) != 1 || chats[0].ID != chatID || chats[0].Type != chatTypeChannel {
+		t.Fatalf("subscriber chats after join = %+v, want only the channel", chats)
+	}
 }
 
 func TestJoinAsExistingMemberDoesNotConsumeTheInvite(t *testing.T) {
@@ -137,6 +143,17 @@ func TestRevokedAndExpiredInvitesAreRefused(t *testing.T) {
 	}
 	if err := svc.RevokeInvite(ctx, ownerID, revoked.Token); err != nil {
 		t.Fatalf("revoke: %v", err)
+	}
+
+	if _, err := svc.PreviewInvite(ctx, revoked.Token); !errors.Is(err, store.ErrInviteRevoked) {
+		t.Fatalf("revoked preview error = %v, want ErrInviteRevoked", err)
+	}
+	invites, err := svc.ListInvites(ctx, ownerID, chatID)
+	if err != nil {
+		t.Fatalf("list invites: %v", err)
+	}
+	if len(invites) != 1 || invites[0].Token != revoked.Token || invites[0].RevokedAt == nil {
+		t.Fatalf("listed invites after revoke = %+v", invites)
 	}
 
 	sub := newSubscriber(t, svc, "sub")

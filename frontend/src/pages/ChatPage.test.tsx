@@ -65,6 +65,8 @@ vi.mock("../api.ts", async (importOriginal) => {
 		getThreadMessages: vi.fn(() => Promise.resolve({ messages: [] })),
 		getMessages: vi.fn(() => Promise.resolve({ messages: [] })),
 		searchUsers: vi.fn(() => Promise.resolve({ users: [] })),
+		searchChannels: vi.fn(() => Promise.resolve({ channels: [] })),
+		subscribeChannelByHandle: vi.fn(),
 		createChat: vi.fn(),
 		deleteChat: vi.fn(() => Promise.resolve({ status: "ok" })),
 		refreshToken: vi.fn(),
@@ -761,6 +763,54 @@ describe("chat page", () => {
 			if (header === null) throw new Error("pending header missing");
 			expect(header.textContent).toContain("carol");
 			expect(header.textContent).not.toContain("@carol");
+		});
+	});
+
+	it("subscribes to a channel from search and opens its route", async () => {
+		seedAccount();
+		const { searchChannels, subscribeChannelByHandle } = await import(
+			"../api.ts"
+		);
+		vi.mocked(searchChannels).mockResolvedValue({
+			channels: [
+				{
+					chatId: "ch1",
+					name: "News",
+					username: "news",
+					memberCount: 2,
+					federated: false,
+					subscribed: false,
+				},
+			],
+		});
+		const channelChat: Chat = {
+			id: "ch1",
+			type: "channel",
+			name: "News",
+			ownerId: "owner:test",
+			members: [{ id: "alice:test", nick: "alice" }],
+			createdAt: "2026-01-01T00:00:00Z",
+		};
+		vi.mocked(subscribeChannelByHandle).mockResolvedValue({
+			chat: channelChat,
+		});
+		renderPage();
+
+		const search = [...document.querySelectorAll("input")].find((el) =>
+			el.getAttribute("placeholder")?.includes("earch"),
+		);
+		if (!(search instanceof HTMLInputElement)) throw new Error("no search box");
+		fireEvent.change(search, { target: { value: "news" } });
+
+		fireEvent.click(await screen.findByText("News"));
+		await waitFor(() => {
+			expect(subscribeChannelByHandle).toHaveBeenCalledWith("tok", "news");
+			expect(navigate).toHaveBeenCalledWith(
+				expect.objectContaining({
+					to: "/channel/$channelId",
+					params: { channelId: "ch1" },
+				}),
+			);
 		});
 	});
 

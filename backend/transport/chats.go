@@ -23,6 +23,7 @@ func RegisterChats(api huma.API, svc *service.Service, fed *federation.Client, c
 	registerChatPinList(api, svc)
 	registerChatInvites(api, svc)
 	registerChannelHandles(api, svc)
+	registerChannelSearch(api, svc)
 	registerChannelKeys(api, svc)
 }
 
@@ -431,7 +432,7 @@ func registerChatMembership(api huma.API, svc *service.Service) {
 			return nil, chatOrInternalError(err)
 		}
 
-		return &statusOutput{}, nil
+		return okStatus(), nil
 	})
 
 	huma.Register(api, huma.Operation{
@@ -808,4 +809,35 @@ func registerChannelHandles(api huma.API, svc *service.Service) {
 
 type handlePathInput struct {
 	Handle string `path:"handle"`
+}
+
+// registerChannelSearch registers the client-facing channel discovery route.
+func registerChannelSearch(api huma.API, svc *service.Service) {
+	huma.Register(api, huma.Operation{
+		OperationID: "search-channels",
+		Method:      http.MethodGet,
+		Path:        "/api/channels/search",
+		Summary:     "Search public channels (local, subscribed and known federated peers)",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *channelSearchInput) (*channelSearchOutput, error) {
+		user, ok := userFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+
+		var out channelSearchOutput
+		out.Body.Channels = svc.SearchChannels(ctx, user.ID, input.Q)
+
+		return &out, nil
+	})
+}
+
+type channelSearchInput struct {
+	Q string `doc:"Search query" query:"q"`
+}
+
+type channelSearchOutput struct {
+	Body struct {
+		Channels []service.ChannelSearchResult `json:"channels"`
+	}
 }
