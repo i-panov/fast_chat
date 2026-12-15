@@ -1,0 +1,37 @@
+{
+	"name": "@fastchat/shared",
+	"version": "0.1.0",
+	"private": true,
+	"license": "MIT",
+	"type": "module",
+	"main": "./src/index.ts",
+	"types": "./src/index.ts",
+	"exports": {
+		".": "./src/index.ts",
+		"./api": "./src/api/index.ts",
+		"./api/*": "./src/api/*.ts",
+		"./types/api": "./src/types/api.ts",
+		"./utils/*": "./src/utils/*.ts",
+		"./testing": "./src/testing/index.ts",
+		"./runtime": "./src/runtime.ts",
+		"./ports/*": "./src/ports/*.ts",
+		"./e2ee/*": "./src/e2ee/*.ts",
+		"./sync/*": "./src/sync/*.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run",
+		"lint": "biome check && eslint ."
+	},
+	"devDependencies": {
+		"@biomejs/biome": "2.6.10",
+		"@eslint/js": "^9.39.5",
+		"@types/node": "^26.6.11",
+		"eslint": "^9.39.4",
+		"eslint-plugin-sonarjs": "^4.0.0",
+		"globals": "^17.11.0",
+		"typescript": "^6.0.2",
+		"typescript-eslint": "^8.74.0",
+		"vitest": "^4.1.12"
+	}
+}

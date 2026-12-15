@@ -117,6 +117,15 @@ frontend\:e2e\:federated:
 e2e\:maestro:
 	scripts/maestro-e2e.sh
 
+shared\:lint:
+	cd packages/shared && npx biome check && npx eslint .
+
+shared\:test:
+	cd packages/shared && npx vitest run
+
+shared\:typecheck:
+	cd packages/shared && npx tsc --noEmit
+
 frontend\:run:
 	cd frontend && VITE_API_PROXY=$(API_PROXY) npx vite --host --port $(FRONTEND_PORT)
 
@@ -185,6 +194,8 @@ codeql\:python:
 
 lint:
 	make backend:lint
+	make shared:lint
+	make shared:typecheck
 	make frontend:lint
 	make sdk:lint
 	make python:lint
@@ -203,6 +214,7 @@ dead-code:
 
 test:
 	make backend:test
+	make shared:test
 	make frontend:test
 	make sdk:test
 	make hermes:test
@@ -219,8 +231,9 @@ coverage\:frontend:
 	cd frontend && npx vitest run --coverage
 
 build\:frontend:
+	npm ci
 	cd sdk/typescript && npm ci
-	cd frontend && npm ci && npm run build
+	cd frontend && npm run build
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)

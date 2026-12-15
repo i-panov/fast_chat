@@ -1,0 +1,76 @@
+import type { CryptoPort } from "./ports/crypto.ts";
+import type { EventsPort } from "./ports/events.ts";
+import type { LocksPort } from "./ports/locks.ts";
+import type { FileCachePort, PasskeyPort } from "./ports/platform.ts";
+import type { ChangesPort, SessionPort, StoragePort } from "./ports/storage.ts";
+
+// Hosts configure the platform adapters once at startup (web: IndexedDB +
+// libsodium; native: SQLite + JSI libsodium). Shared modules never import a
+// platform implementation directly. Tests configure in-memory or real web
+// adapters as needed.
+export interface SharedRuntimeConfig {
+	crypto: CryptoPort;
+	events: EventsPort;
+	locks: LocksPort;
+	storage: StoragePort;
+	changes: ChangesPort;
+	session: SessionPort;
+	fileCache: FileCachePort;
+	passkey: PasskeyPort;
+}
+
+export type PortName = keyof SharedRuntimeConfig;
+
+let current: Partial<SharedRuntimeConfig> = {};
+
+export function configureShared(partial: Partial<SharedRuntimeConfig>): void {
+	current = { ...current, ...partial };
+}
+
+export function resetShared(): void {
+	current = {};
+}
+
+function requirePort<K extends PortName>(key: K): SharedRuntimeConfig[K] {
+	const value = current[key];
+	if (value === undefined) {
+		throw new Error(`@fastchat/shared: ${String(key)} port is not configured`);
+	}
+	return value;
+}
+
+export function getCrypto(): CryptoPort {
+	return requirePort("crypto");
+}
+
+export function getEvents(): EventsPort {
+	return requirePort("events");
+}
+
+export function getLocks(): LocksPort {
+	return requirePort("locks");
+}
+
+export function getStorage(): StoragePort {
+	return requirePort("storage");
+}
+
+export function getChanges(): ChangesPort {
+	return requirePort("changes");
+}
+
+export function getSession(): SessionPort {
+	return requirePort("session");
+}
+
+export function getFileCache(): FileCachePort {
+	return requirePort("fileCache");
+}
+
+export function getPasskey(): PasskeyPort {
+	return requirePort("passkey");
+}
+
+export function hasPort<K extends PortName>(key: K): boolean {
+	return current[key] !== undefined;
+}

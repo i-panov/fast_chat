@@ -8,6 +8,7 @@ import { afterAll, beforeEach } from "vitest";
 const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
 
 import { resetAllDBs, setActiveAccountKey } from "./src/db/init.ts";
+import "./src/platform/runtime.ts";
 
 // jsdom's/node:util's TextEncoder produce Uint8Arrays from a different
 // realm, breaking `instanceof Uint8Array` checks inside

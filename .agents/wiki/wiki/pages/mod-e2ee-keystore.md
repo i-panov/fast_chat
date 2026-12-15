@@ -12,7 +12,7 @@ updated: 2026-12-06
 
 ## Description
 
-`frontend/src/e2ee/keys.ts` управляет жизненным циклом ключей аккаунта:
+`packages/shared/src/e2ee/keys.ts` управляет жизненным циклом ключей аккаунта (`frontend/src/e2ee/keys.ts` — реэкспорт); браузерные адаптеры портов лежат в `frontend/src/platform/` (см. [[mod-shared](pages/mod-shared.md)]):
 хранением в мета-записях IndexedDB, кэшами в памяти, сериализацией операций
 между вкладками и состоянием серверного бэкапа.[^1] `localLock.ts` добавляет
 локальный PIN, троттлинг неверных попыток и стирание plaintext-ключей при

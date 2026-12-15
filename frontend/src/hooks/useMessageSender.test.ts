@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- shared api mock mirrors the web api mock for E2EE key calls. */
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
@@ -26,6 +27,32 @@ const keyStore = vi.hoisted(() => ({
 }));
 
 vi.mock("../api.ts", () => ({
+	fileExistsByHash: vi.fn(() => Promise.resolve(false)),
+	getChatInfo: vi.fn(() => Promise.reject(new Error("offline"))),
+	uploadPublicKey: vi.fn(),
+	getPublicKey: vi.fn((_token: string, userId: string) => {
+		if (userId === "alice:test" && keyStore.alice !== null) {
+			return { publicKey: keyStore.alice.publicKey, keyVersion: "v" };
+		}
+		if (userId === "bob:test" && keyStore.bob !== null) {
+			return { publicKey: keyStore.bob.publicKey, keyVersion: "v" };
+		}
+		return { publicKey: "", keyVersion: "" };
+	}),
+	getKeyBackup: vi.fn(() => {
+		throw new Error("http 404: no key backup");
+	}),
+	getSessions: vi.fn(() =>
+		Promise.resolve({
+			currentSessionId: "s1",
+			sessions: [{ id: "s1", current: true }],
+		}),
+	),
+	setKeyBackup: vi.fn(),
+	deleteKeyBackup: vi.fn(),
+}));
+
+vi.mock("../../../packages/shared/src/api/index.ts", () => ({
 	fileExistsByHash: vi.fn(() => Promise.resolve(false)),
 	getChatInfo: vi.fn(() => Promise.reject(new Error("offline"))),
 	uploadPublicKey: vi.fn(),

@@ -37,7 +37,7 @@ let serverPublicKey = "";
 let serverVersion = 1;
 let otherDevice = false;
 
-vi.mock("../api.ts", () => ({
+vi.mock("../../../packages/shared/src/api/index.ts", () => ({
 	uploadPublicKey: vi.fn(
 		(_token: string, _key: string, _identity: string, version: number) => {
 			uploadCount += 1;

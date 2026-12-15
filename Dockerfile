@@ -4,13 +4,15 @@
 # SDK sources, so the SDK's own node_modules must exist in the builder too.
 FROM node:24-bookworm-slim AS web
 WORKDIR /src
-COPY frontend/package.json frontend/package-lock.json ./frontend/
+COPY package.json package-lock.json ./
+COPY frontend/package.json ./frontend/
+COPY packages/shared/package.json ./packages/shared/
 COPY sdk/typescript/package.json sdk/typescript/package-lock.json ./sdk/typescript/
-WORKDIR /src/frontend
 RUN npm ci
 WORKDIR /src/sdk/typescript
 RUN npm ci
 WORKDIR /src
+COPY packages/shared ./packages/shared
 COPY frontend ./frontend
 COPY sdk/typescript ./sdk/typescript
 # Baked client identity for the "new version" banner and the version footer:

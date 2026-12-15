@@ -44,11 +44,27 @@ shallow-module fast_chat/store
 # that contract from a module that leaks internals.
 shallow-module fast_chat_frontend/src/api
 shallow-module fast_chat_frontend/src/utils
-wide-directory src/
-wide-directory src/calls/
-wide-directory src/components/call/
-wide-directory src/components/chat/
-wide-directory src/db/
-wide-directory src/e2ee/
-wide-directory src/hooks/
-wide-directory src/utils/
+wide-directory frontend/src/
+wide-directory frontend/src/calls/
+wide-directory frontend/src/components/call/
+wide-directory frontend/src/components/chat/
+wide-directory frontend/src/db/
+wide-directory frontend/src/e2ee/
+wide-directory frontend/src/hooks/
+wide-directory frontend/src/utils/
+
+# @fastchat/shared is split into public barrels by domain, mirroring the web
+# api/utils entry above. `src/index.ts` is the package entry for hosts, and
+# api/e2ee/sync/utils barrels expose whole domain surfaces on purpose.
+shallow-module @fastchat/shared
+shallow-module @fastchat/shared/src
+shallow-module @fastchat/shared/src/api
+shallow-module @fastchat/shared/src/e2ee
+shallow-module @fastchat/shared/src/sync
+shallow-module @fastchat/shared/src/sync/outbox
+shallow-module @fastchat/shared/src/utils
+# Shared package directories are split by the same domain boundaries as the
+# web client; the split into finer subdirectories is part of the mobile port
+# plan, not a correctness issue today.
+wide-directory packages/shared/src/e2ee/
+wide-directory packages/shared/src/utils/

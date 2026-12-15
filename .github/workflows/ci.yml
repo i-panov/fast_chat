@@ -104,12 +104,12 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: |
-            frontend/package-lock.json
+            package-lock.json
             sdk/typescript/package-lock.json
 
       - name: Install dependencies
         run: npm ci
-        working-directory: frontend
+        working-directory: .
 
       # e2e/bots.e2e.ts imports sdk/typescript/src directly and tsconfig
       # includes it, so the SDK's own node_modules (libsodium-wrappers) must
@@ -124,16 +124,20 @@ jobs:
         run: make frontend:audit
         working-directory: .
 
-      - name: Type check
+      - name: Type check shared
+        run: npm run typecheck -w @fastchat/shared
+        working-directory: .
+
+      - name: Type check frontend
         run: npx tsc --noEmit
         working-directory: frontend
 
       - name: Lint
-        run: make frontend:lint
+        run: make shared:lint && make frontend:lint
         working-directory: .
 
       - name: Test
-        run: make frontend:test
+        run: make shared:test && make frontend:test
         working-directory: .
 
       - name: Dead code check
@@ -162,12 +166,12 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: |
-            frontend/package-lock.json
+            package-lock.json
             sdk/typescript/package-lock.json
 
       - name: Install dependencies
         run: npm ci
-        working-directory: frontend
+        working-directory: .
 
       # The Playwright specs import sdk/typescript/src, so the SDK's own
       # dependencies must be installed before the dev server starts.
@@ -340,7 +344,7 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: |
-            frontend/package-lock.json
+            package-lock.json
             sdk/typescript/package-lock.json
 
       # The frontend build type-checks e2e/bots.e2e.ts, which imports the SDK

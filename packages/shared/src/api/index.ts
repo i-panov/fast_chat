@@ -1,0 +1,128 @@
+// The API client lives in ./ (domain modules); this module only
+// re-exports the public surface so existing importers keep working.
+
+export type {
+	AdminAuditEntry,
+	AdminBot,
+	AdminChat,
+	AdminChatPage,
+	AdminUser,
+	AdminUserPage,
+	FederationPolicy,
+	PeerKey,
+} from "./admin.ts";
+export {
+	adminDeleteChat,
+	adminDeleteMessage,
+	adminDeletePeerKey,
+	adminGetFederationPolicy,
+	adminListAudit,
+	adminListBots,
+	adminListChats,
+	adminListFederationPeers,
+	adminListMessages,
+	adminListPeerKeys,
+	adminListUsers,
+	adminPatchBot,
+	adminPatchUser,
+	adminRotatePeerKey,
+	adminSetFederationPolicy,
+} from "./admin.ts";
+export type { DevicePayload } from "./auth.ts";
+export {
+	completeRegistration,
+	getSessions,
+	logoutAllSessions,
+	refreshToken,
+	revokeDeviceSession,
+	revokeSession,
+	sendCode,
+	sseAuth,
+	verifyCode,
+} from "./auth.ts";
+export {
+	acceptCall,
+	getChatGroupCall,
+	getCurrentCall,
+	getGroupCall,
+	getGroupCallKey,
+	getIceServers,
+	hangupCall,
+	hangupCallOnLeave,
+	joinGroupCall,
+	putGroupCallKey,
+	rejectCall,
+	sendCallIce,
+	startCall,
+} from "./calls.ts";
+export {
+	addChatMember,
+	createChat,
+	createInvite,
+	deleteChat,
+	getChannelKeys,
+	getChatInfo,
+	joinInvite,
+	listInvites,
+	pinChat,
+	previewInvite,
+	putChannelKey,
+	removeChatMember,
+	revokeInvite,
+	searchChannels,
+	setMemberRole,
+	subscribeChannelByHandle,
+	unpinChat,
+	updateChat,
+	uploadChatAvatar,
+} from "./chats.ts";
+export { ApiError } from "./client.ts";
+export { fileExistsByHash, uploadFile } from "./files.ts";
+export type {
+	EditMessageParams,
+	GetMessagesQuery,
+	SendMessageParams,
+} from "./messages.ts";
+export {
+	addMessageReaction,
+	createThread,
+	deleteMessage,
+	editMessage,
+	getMessages,
+	getPinnedMessages,
+	getThreadMessages,
+	getThreads,
+	markMessagesRead,
+	pinMessage,
+	removeMessageReaction,
+	sendMessage,
+	sendTyping,
+	unpinMessage,
+} from "./messages.ts";
+export {
+	blockUser,
+	deleteKeyBackup,
+	getBlockedUsers,
+	getConfig,
+	getKeyBackup,
+	getMyProfile,
+	getPublicKey,
+	getSync,
+	getVapidPublicKey,
+	pressBotCallback,
+	searchUsers,
+	setKeyBackup,
+	subscribePush,
+	unblockUser,
+	updateProfile,
+	uploadPublicKey,
+	uploadUserAvatar,
+} from "./misc.ts";
+export {
+	type ApiFetch,
+	type ApiRuntimeConfig,
+	apiUrl,
+	configureApi,
+	getApiConfig,
+	resetApiConfig,
+} from "./runtime.ts";

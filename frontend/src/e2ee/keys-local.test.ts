@@ -12,7 +12,7 @@ import {
 	onNewKeyConfirmationNeeded,
 } from "./keys.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("../../../packages/shared/src/api/index.ts", () => ({
 	uploadPublicKey: vi.fn(),
 	getPublicKey: vi.fn(),
 	getKeyBackup: vi.fn(() => {
@@ -28,7 +28,9 @@ vi.mock("../api.ts", () => ({
 	deleteKeyBackup: vi.fn(),
 }));
 
-const { getPublicKey, uploadPublicKey } = await import("../api.ts");
+const { getPublicKey, uploadPublicKey } = await import(
+	"../../../packages/shared/src/api/index.ts"
+);
 
 let scopeCounter = 0;
 

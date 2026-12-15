@@ -12,10 +12,12 @@ updated: 2026-12-15
 
 ## Description
 
-`frontend/src/e2ee/crypto.ts` — тонкая обёртка над libsodium: генерация пар,
+`packages/shared/src/e2ee/crypto.ts` — реализация протокола поверх порта
+`CryptoPort`; `frontend/src/e2ee/crypto.ts` — её реэкспорт. Веб-адаптер в
+`frontend/src/platform/crypto.ts` оборачивает libsodium/WebCrypto: генерация пар,
 конверты для ключа сообщения, шифрование содержимого и подпись привязки
-отправителя.[^1] Всё остальное (ключевая модель, бэкап, лок) строится на этих
-примитивах.
+отправителя.[^1] См. [[mod-shared](pages/mod-shared.md)]. Всё остальное
+(ключевая модель, бэкап, лок) строится на этих примитивах.
 
 ## Message payload v3
 
@@ -63,9 +65,10 @@ markup, координаты, превью ответа, `fileKeys` и `fileMeta
 Сервер хранит ключи в padded StdEncoding, а libsodium выдаёт URL-safe unpadded
 текст, поэтому `decodeBase64` принимает оба варианта, а `samePublicKey` сравнивает
 декодированные байты и при ошибке декодирования откатывается к строковому
-сравнению.[^11] Сами функции вынесены в `frontend/src/utils/base64.ts`, а
-`e2ee/crypto.ts` импортирует и реэкспортирует их — так `utils` не зависит от
-`e2ee` и не образует цикл модулей.[^13]
+сравнению.[^11] Сами функции живут в `packages/shared/src/utils/base64.ts`;
+`e2ee/crypto.ts` импортирует и реэкспортирует их, а `frontend/src/utils/base64.ts`
+остаётся совместимым реэкспортом — так `utils` не зависит от `e2ee` и не образует
+цикл модулей.[^13]
 
 ## Appearances in Sources
 
@@ -92,4 +95,4 @@ markup, координаты, превью ответа, `fileKeys` и `fileMeta
 [^9]: raw/frontend-e2ee-crypto-2026-11-30.ts §MessageContent L187-202 — "MessageContent holds every sensitive field of a message." ... "fileMeta?: Record<string, FileMeta>;"
 [^10]: raw/frontend-e2ee-crypto-2026-11-30.ts §MessageContent L198-200 — "fileMeta maps the plaintext hash of a file to its metadata." и "content for every account."
 [^11]: raw/frontend-e2ee-crypto-2026-11-30.ts §decodeBase64 L117-127 — "Server-stored keys use padded standard base64" ... "Uint8Array.from(binary"
-[^13]: frontend/src/utils/base64.ts L1-30; frontend/src/e2ee/crypto.ts L1-6 — вынос `decodeBase64`/`samePublicKey` в общий leaf-модуль и реэкспорт из крипто-модуля.
+[^13]: packages/shared/src/utils/base64.ts; packages/shared/src/e2ee/crypto.ts; frontend/src/utils/base64.ts — общий leaf-модуль base64 и реэкспорты для веба.

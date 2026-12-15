@@ -32,6 +32,29 @@ vi.mock("../../api.ts", () => ({
 	),
 }));
 
+vi.mock("../../../../packages/shared/src/api/index.ts", () => ({
+	uploadPublicKey: vi.fn(),
+	getPublicKey: vi.fn(() => ({
+		publicKey: "",
+		identityPublicKey: "",
+		masterKeyVersion: 1,
+	})),
+	getKeyBackup: vi.fn(() => {
+		if (serverBackup === null) throw new Error("http 404: no key backup");
+		return { backup: serverBackup };
+	}),
+	setKeyBackup: vi.fn((_token: string, backup: string) => {
+		if (failSave) throw new Error("network down");
+		serverBackup = backup;
+	}),
+	deleteKeyBackup: vi.fn(() => {
+		serverBackup = null;
+	}),
+	getSessions: vi.fn(() =>
+		Promise.resolve({ currentSessionId: "s1", sessions: [] }),
+	),
+}));
+
 const SAVE = /backup\.(save|change)/;
 const CONTINUE = "backup.continueWithout";
 

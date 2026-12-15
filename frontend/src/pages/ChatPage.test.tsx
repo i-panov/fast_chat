@@ -91,6 +91,49 @@ vi.mock("../api.ts", async (importOriginal) => {
 	};
 });
 
+vi.mock("../../../packages/shared/src/api/index.ts", async (importOriginal) => {
+	const { ApiError } = await importOriginal<typeof import("../api.ts")>();
+
+	return {
+		ApiError,
+		getMyProfile: vi.fn(() =>
+			Promise.resolve({
+				user: { id: "me:test", nick: "me", online: true },
+			}),
+		),
+		getConfig: vi.fn(() =>
+			Promise.resolve({ messageEditTTL: 60, messageDeleteTTL: 120 }),
+		),
+		getThreads: vi.fn(() => Promise.resolve({ threads: [] })),
+		getThreadMessages: vi.fn(() => Promise.resolve({ messages: [] })),
+		getMessages: vi.fn(() => Promise.resolve({ messages: [] })),
+		searchUsers: vi.fn(() => Promise.resolve({ users: [] })),
+		searchChannels: vi.fn(() => Promise.resolve({ channels: [] })),
+		subscribeChannelByHandle: vi.fn(),
+		createChat: vi.fn(),
+		deleteChat: vi.fn(() => Promise.resolve({ status: "ok" })),
+		refreshToken: vi.fn(),
+		uploadPublicKey: vi.fn(),
+		getPublicKey: vi.fn(),
+		getKeyBackup: vi.fn(() => {
+			throw new Error("http 404: no key backup");
+		}),
+		setKeyBackup: vi.fn(),
+		deleteKeyBackup: vi.fn(),
+		revokeSession: vi.fn(() => Promise.resolve()),
+		getIceServers: vi.fn(() => Promise.resolve({ stun: [], turn: [] })),
+		startCall,
+		acceptCall: vi.fn(() =>
+			Promise.resolve({ callId: "c-1", state: "active" }),
+		),
+		rejectCall: vi.fn(() => Promise.resolve({ status: "ok" })),
+		hangupCall: vi.fn(() => Promise.resolve({ status: "ok" })),
+		hangupCallOnLeave: vi.fn(() => Promise.resolve({ status: "ok" })),
+		sendCallIce: vi.fn(() => Promise.resolve({ status: "ok" })),
+		getCurrentCall: vi.fn(() => Promise.reject(new Error("http 404"))),
+	};
+});
+
 vi.mock("../hooks/useSse.ts", () => ({
 	useSse: vi.fn(),
 }));

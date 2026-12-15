@@ -19,8 +19,11 @@ const channelState = vi.hoisted(() => ({
 	currentUser: "alice:test",
 }));
 
-vi.mock("../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../api.ts")>();
+vi.mock("../../../packages/shared/src/api/index.ts", async (importOriginal) => {
+	const actual =
+		await importOriginal<
+			typeof import("../../../packages/shared/src/api/index.ts")
+		>();
 	return {
 		...actual,
 		fileExistsByHash: vi.fn(() => Promise.resolve(false)),

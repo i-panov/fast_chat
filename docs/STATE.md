@@ -13,7 +13,7 @@
 
 ```sh
 make setup   # core.hooksPath -> .agents/wiki/bin/hooks (гейты вики + бамп версий)
-make lint    # golangci-lint + biome + eslint + ruff + mypy
+make lint    # golangci-lint + shared biome/eslint/tsc + frontend biome/eslint + ruff + mypy
 make test    # go test -race + vitest
 ```
 
@@ -42,10 +42,16 @@ make test    # go test -race + vitest
 | Багфиксы каналов: имя/маршрут `/channel/<id>`, отзыв инвайтов, поиск каналов (локальный и федеративный), отступы кнопок меню аккаунта; запрет звонков в каналах и plaintext для публичных каналов; UI добавления бота-админа и правка E2EE-постов канала в обоих BotSDK | готово | `mod-channels`, `mod-frontend`, `mod-group-calls`, `mod-sdk` |
 | Стабильность e2e: общий layout чат-маршрутов (без ремаунта `ChatPage`) и создание первого ключа без reload | готово | `mod-frontend` |
 | UI аккаунтов: полноэкранный Drawer с тематическими подменю без `@` и без дубля версии; постоянный маркер смены ключа подписи в хронологии | готово | `mod-frontend`, `mod-e2ee` |
+| Общая библиотека `@fastchat/shared` (npm workspaces): типы, утилиты, API, крипто-протокол и жизненный цикл ключей за портами; веб-адаптеры в `frontend/src/platform` | готово | `mod-shared`, `mod-frontend` |
 
 ## Что осталось сделать
 
-Плановых пунктов нет. Дальше — по новым задачам и результатам ревью.
+- Вынести в `@fastchat/shared` оставшуюся доменную логику: IndexedDB-репозитории
+  за порты Storage (репозитории + `OptimisticTx`), `e2ee/message.ts` и
+  `e2ee/chat-encrypt.ts` (файловый/переводной порты), sync/outbox-раннеры,
+  сессию/refresh и доменные операции чатов; затем скелет React Native и
+  нативные адаптеры (SQLite, JSI libsodium, Unified Push через ntfy, CallKeep/WebRTC).
+- Остальное — по новым задачам и результатам ревью.
 
 ## Правила работы
 
@@ -65,8 +71,8 @@ make test    # go test -race + vitest
 - Go локально может быть старше/младше `go.mod` — команды запускать с
   `GOTOOLCHAIN=auto`, иначе сборка падает на версии.
 - `make lint` иногда падает на устаревших `node_modules` (biome в `package-lock`
-  новее установленного) → `npm install --no-audit --no-fund` в `frontend/` и
-  `sdk/typescript/`.
+  новее установленного) → `npm install --no-audit --no-fund` в корне (npm
+  workspaces) и в `sdk/typescript/`.
 - Frontend-тесты на некоторых версиях Node падают в jsdom без `localStorage`;
   CI гоняет на Node 24.
 - Допустимое предупреждение линтера: `react-hooks/set-state-in-effect` —

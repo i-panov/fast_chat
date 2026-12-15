@@ -28,6 +28,25 @@ vi.mock("../../api.ts", () => ({
 	}),
 }));
 
+vi.mock("../../../../packages/shared/src/api/index.ts", () => ({
+	uploadPublicKey: vi.fn(),
+	getPublicKey: vi.fn(() => ({
+		publicKey: "",
+		identityPublicKey: "",
+		masterKeyVersion: 1,
+	})),
+	getKeyBackup: vi.fn(() => {
+		if (backupOnServer === null) throw new Error("http 404: no key backup");
+		return { backup: backupOnServer };
+	}),
+	setKeyBackup: vi.fn((_token: string, backup: string) => {
+		backupOnServer = backup;
+	}),
+	deleteKeyBackup: vi.fn(() => {
+		backupOnServer = null;
+	}),
+}));
+
 const SAVE_BUTTON_RE =
 	/backup\.(save|change)|Save|Enable backup|Change password/;
 const DELETE_BUTTON = /backup\.delete|Delete/;
@@ -155,7 +174,9 @@ describe("backup settings modal", () => {
 	});
 
 	it("shows an error when saving fails", async () => {
-		const { setKeyBackup } = await import("../../api.ts");
+		const { setKeyBackup } = await import(
+			"../../../../packages/shared/src/api/index.ts"
+		);
 		vi.mocked(setKeyBackup).mockRejectedValueOnce(new Error("denied"));
 		render(
 			<MantineProvider>

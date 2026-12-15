@@ -1,4 +1,5 @@
 /// <reference lib="webworker" />
+import "./platform/swRuntime.ts";
 
 import type { RouteMatchCallbackOptions } from "workbox-core";
 import { cacheNames, setCacheNameDetails } from "workbox-core";

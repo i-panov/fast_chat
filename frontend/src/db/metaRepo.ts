@@ -42,6 +42,16 @@ export const metaRepo = {
 		await db.put("meta", { key, value });
 	},
 
+	// deleteManyFor wipes key material from the captured account's database
+	// after a logout or destructive reset, without waking other live queries.
+	async deleteManyFor(accountKey: string, keys: string[]): Promise<void> {
+		if (keys.length === 0) return;
+		const db = await getDBFor(accountKey);
+		const tx = db.transaction("meta", "readwrite");
+		await Promise.all(keys.map((key) => tx.store.delete(key)));
+		await tx.done;
+	},
+
 	async getLastSyncedAt(): Promise<string | null> {
 		const value = await this.get(KEY_LAST_SYNCED_AT);
 		return typeof value === "string" ? value : null;

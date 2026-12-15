@@ -38,6 +38,25 @@ vi.mock("../../api.ts", () => ({
 	}),
 }));
 
+vi.mock("../../../../packages/shared/src/api/index.ts", () => ({
+	uploadPublicKey: vi.fn(),
+	getPublicKey: vi.fn(() => ({
+		publicKey: "",
+		identityPublicKey: "",
+		masterKeyVersion: 1,
+	})),
+	getKeyBackup: vi.fn(() => {
+		if (backupOnServer === null) throw new Error("http 404: no key backup");
+		return { backup: backupOnServer };
+	}),
+	setKeyBackup: vi.fn((_token: string, backup: string) => {
+		backupOnServer = backup;
+	}),
+	deleteKeyBackup: vi.fn(() => {
+		backupOnServer = null;
+	}),
+}));
+
 const { uploadKeyBackup } = await import("../../e2ee/keys.ts");
 
 let keys: KeyPair;

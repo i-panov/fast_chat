@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- shared api mock mirrors the web api mock for E2EE key calls. */
 import sodium from "libsodium-wrappers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
@@ -37,7 +38,7 @@ const UPLOAD_LIMIT_PATTERN = /upload limit/;
 // The api module is mocked so encryption runs without a network: recipient
 // public keys resolve to the per-test key pairs, and the key-backup lookup
 // reports "no backup" so ensureAccountKeys generates fresh local keys.
-vi.mock("../api.ts", () => ({
+vi.mock("../../../packages/shared/src/api/index.ts", () => ({
 	uploadPublicKey: vi.fn(),
 	getChatInfo: vi.fn(() => Promise.reject(new Error("offline"))),
 	getPublicKey: vi.fn((_token: string, userId: string) => {
@@ -112,7 +113,9 @@ describe("encryptForChat → decryptMessage roundtrip (v2 content format)", () =
 		// added by another device): sealing only to the cached list makes the
 		// message unreadable for them.
 		keyStore.carol = await generateKeyPair();
-		const { getChatInfo } = await import("../api.ts");
+		const { getChatInfo } = await import(
+			"../../../packages/shared/src/api/index.ts"
+		);
 		vi.mocked(getChatInfo).mockResolvedValue({
 			chat: {
 				id: "chat-v2",
@@ -491,7 +494,9 @@ describe("encryptForChat → decryptMessage roundtrip (v2 content format)", () =
 	});
 
 	it("returns null when key lookup fails", async () => {
-		const { getPublicKey } = await import("../api.ts");
+		const { getPublicKey } = await import(
+			"../../../packages/shared/src/api/index.ts"
+		);
 		keyStore.alice = null;
 		keyStore.bob = null;
 		vi.mocked(getPublicKey)
@@ -506,7 +511,9 @@ describe("encryptForChat → decryptMessage roundtrip (v2 content format)", () =
 	it("surfaces recovery when the device has no key but a backup exists", async () => {
 		// Fresh scope: no local keys, so the server backup is consulted.
 		setActiveAccountKey("scope-recovery:test");
-		const { getKeyBackup } = await import("../api.ts");
+		const { getKeyBackup } = await import(
+			"../../../packages/shared/src/api/index.ts"
+		);
 		const kp = await generateKeyPair();
 		const identity = await generateIdentityKeyPair();
 		vi.mocked(getKeyBackup).mockResolvedValueOnce({

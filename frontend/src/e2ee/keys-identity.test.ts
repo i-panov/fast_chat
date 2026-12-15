@@ -22,7 +22,7 @@ let backupOnServer: string | null = null;
 let deleteCalls: number[] = [];
 let uploadFails = false;
 
-vi.mock("../api.ts", () => ({
+vi.mock("../../../packages/shared/src/api/index.ts", () => ({
 	uploadPublicKey: vi.fn(() => {
 		if (uploadFails) throw new Error("network down");
 	}),

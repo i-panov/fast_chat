@@ -151,7 +151,9 @@ updated: 2026-12-15
 
 Сборка, линт и тесты идут через `make`: `make build`, `make lint`, `make test`,
 `make frontend:e2e` (Playwright, два настоящих браузера), `make frontend:size`
-(size-limit по бандлу).[^13]
+(size-limit по бандлу), плюс `shared:lint`/`shared:typecheck`/`shared:test` для
+`@fastchat/shared`. Зависимости ставятся из корня репозитория (npm workspaces);
+браузерные адаптеры shared-крипты и портов лежат в `frontend/src/platform/`.[^13][^39]
 
 ## Decisions
 
@@ -206,6 +208,7 @@ updated: 2026-12-15
 - [[mod-admin](pages/mod-admin.md)] — `/admin` UI и распространение `is_admin`.
 - [[mod-sse-hub](pages/mod-sse-hub.md)] — контракт SSE-событий, из которых собирается шапка чата.
 - [[mod-build-deploy](pages/mod-build-deploy.md)] — сборка, линт и e2e этого клиента.
+- [[mod-shared](pages/mod-shared.md)] — платформенно-нейтральная библиотека `@fastchat/shared` и порты для мобильного клиента.
 
 [^1]: raw/readme-2026-11-30.md §Стек L18 — "**Фронтенд:** React 19 + Mantine v9 + TanStack Router (file-based) + Tailwind v4 + react-i18next."
 [^2]: raw/readme-2026-11-30.md §Стек L20 — "Новый язык добавляется JSON-файлом в `frontend/src/locales` и записью в `RESOURCES` в `frontend/src/i18n.ts`."
@@ -246,3 +249,4 @@ updated: 2026-12-15
 [^36]: frontend/src/routes/_chat.tsx; frontend/src/routes/_chat/chat.tsx; frontend/src/routes/_chat/chat.$chatRef.tsx; frontend/src/routes/_chat/group.$groupId.tsx; frontend/src/routes/_chat/channel.$channelId.tsx; frontend/src/routes/_chat/favorite.tsx; frontend/src/components/chat/MultiDeviceKeyModal.tsx; frontend/src/components/chat/BackupSetupGate.tsx — общий layout чат-маршрутов и закрытие key modal без reload.
 [^37]: frontend/src/e2ee/message.ts §senderIdentityKey; frontend/src/utils/identityTimeline.ts §collectIdentityChangeEvents; frontend/src/components/chat/MessageList.tsx; frontend/src/components/chat/IdentityChangeNotice.tsx — маркер смены ключа подписи в хронологии.
 [^38]: frontend/src/AccountSwitcher.tsx §Drawer, §AccountList, §AccountRow, §MenuRow — полноэкранный Drawer, внутренний скролл списка, подменю разделов, одиночные разделители и ник без `@`; frontend/src/components/VersionFooter.tsx — единственное место показа версии.
+[^39]: package.json §workspaces; packages/shared/package.json; frontend/src/platform/runtime.ts; Makefile §shared:lint, §shared:test, §shared:typecheck — корневой workspace и адаптеры `@fastchat/shared`.
