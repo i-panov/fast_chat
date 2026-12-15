@@ -132,12 +132,14 @@ describe("account switcher", () => {
 		expect(onClose).not.toHaveBeenCalled();
 	});
 
-	it("keeps the drawer height compact around its content", () => {
+	it("keeps the account list scrollable inside the full-height drawer", () => {
 		renderSwitcher({});
 
 		const dialog = screen.getByRole("dialog");
-		expect(dialog).toHaveStyle({ height: "auto" });
-		expect(dialog.style.maxHeight).toBe("calc(100dvh - 16px)");
+		expect(dialog.style.display).toBe("flex");
+		const list = screen.getByTestId("account-list");
+		expect(list.style.flex).toBe("1 1 auto");
+		expect(list.style.overflowY).toBe("auto");
 	});
 
 	it("keeps the refresh cache button spaced from the logout button", () => {

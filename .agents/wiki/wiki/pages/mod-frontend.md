@@ -104,11 +104,12 @@ updated: 2026-12-15
   настройках резервной копии.[^28] После подтверждения (и при подписанной
   ротации) в хронологии чата/треда остаётся системная плашка «Ключ подписи
   {{nick}} изменён» со временем первого сообщения с новым ключом.[^37]
-- **Меню аккаунтов:** `AccountSwitcher` — компактный Drawer по высоте
-  содержимого (`height: auto` с ограничением по `100dvh`): список аккаунтов
-  растягивает панель, при большом списке скроллится только он, а шапка и нижние
-  действия остаются видимыми. Ники в списке показываются без `@`, домен
-  сервера — отдельной строкой.[^38]
+- **Меню аккаунтов:** `AccountSwitcher` — Drawer во всю высоту экрана: шапка и
+  нижние действия зафиксированы, список аккаунтов занимает остаток высоты и при
+  большом количестве скроллится только он (вся страница не прокручивается).
+  Ники в списке показываются без `@`, домен сервера — отдельной строкой;
+  разделители идут только между соседними строками и перед футером, без
+  двойной линии под последним аккаунтом.[^38]
 - **Inline-кнопки ботов:** `url` и `callback_data` рисуются одинаковыми кнопками,
   а не ссылкой и кнопкой. Пока callback не завершился, вся клавиатура disabled;
   технического toast «Callback sent» нет — ответ бота приходит отдельным
@@ -234,9 +235,9 @@ updated: 2026-12-15
 [^30]: frontend/src/refreshAppShell.ts, frontend/src/components/VersionFooter.tsx — мягкая очистка кэшей без разлогина и всегда видимая версия в подвале сайдбара.
 [^31]: frontend/src/utils/chat.ts §chatTitle, §chatPath, §chatFromPath; frontend/src/routes/_chat/channel.$channelId.tsx; frontend/src/hooks/useChatPageState.ts §navigateToChat; frontend/src/components/chat/ChatList.tsx; frontend/src/components/chat/ChatHeaderSlot.tsx; frontend/src/components/chat/ForwardModal.tsx; frontend/src/routes/join.$token.tsx — имя, маршрут и отображение канала.
 [^32]: frontend/src/hooks/useMessageSearch.ts; frontend/src/hooks/useChatPageState.ts §selectChannelResult; frontend/src/components/chat/SearchBox.tsx; backend/service/channel_search.go; frontend/src/api/chats.ts §searchChannels, §subscribeChannelByHandle — поиск и подписка на каналы.
-[^33]: frontend/src/AccountSwitcher.tsx §Stack — единый `gap="xs"` для нижних действий меню аккаунта.
+[^33]: frontend/src/AccountSwitcher.tsx §Stack — единый `gap="sm"` для нижних действий меню аккаунта.
 [^34]: frontend/src/components/chat/ChatHeaderSlot.tsx §callButton; frontend/src/calls/groupCallAvailability.ts — для канала кнопка звонка не рендерится, групповые звонки недоступны.
 [^35]: frontend/src/components/chat/ChannelBotAdminsSection.tsx; frontend/src/components/chat/ChannelSettingsModal.tsx; frontend/src/hooks/useGroupSettings.ts §handleAddGroupMember — поиск и добавление бота-админа в канале.
 [^36]: frontend/src/routes/_chat.tsx; frontend/src/routes/_chat/chat.tsx; frontend/src/routes/_chat/chat.$chatRef.tsx; frontend/src/routes/_chat/group.$groupId.tsx; frontend/src/routes/_chat/channel.$channelId.tsx; frontend/src/routes/_chat/favorite.tsx; frontend/src/components/chat/MultiDeviceKeyModal.tsx; frontend/src/components/chat/BackupSetupGate.tsx — общий layout чат-маршрутов и закрытие key modal без reload.
 [^37]: frontend/src/e2ee/message.ts §senderIdentityKey; frontend/src/utils/identityTimeline.ts §collectIdentityChangeEvents; frontend/src/components/chat/MessageList.tsx; frontend/src/components/chat/IdentityChangeNotice.tsx — маркер смены ключа подписи в хронологии.
-[^38]: frontend/src/AccountSwitcher.tsx §Drawer, §AccountList, §AccountRow — компактная высота, внутренний скролл списка и ник без `@`.
+[^38]: frontend/src/AccountSwitcher.tsx §Drawer, §AccountList, §AccountRow — полноэкранный Drawer, внутренний скролл списка, одиночные разделители и ник без `@`.

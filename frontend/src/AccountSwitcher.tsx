@@ -82,6 +82,7 @@ function AccountRow({
 	account,
 	isActive,
 	onClick,
+	showTopDivider,
 }: {
 	account: {
 		token: string;
@@ -89,6 +90,7 @@ function AccountRow({
 	};
 	isActive: boolean;
 	onClick: () => void;
+	showTopDivider: boolean;
 }) {
 	const domain = domainOf(account.user.id);
 	return (
@@ -99,8 +101,8 @@ function AccountRow({
 				alignItems: "center",
 				gap: "12px",
 				width: "100%",
-				padding: "10px 16px",
-				borderBottom: dividerBorder,
+				padding: "12px 16px",
+				borderTop: showTopDivider ? dividerBorder : undefined,
 				background: isActive ? "var(--mantine-color-dark-6)" : undefined,
 			}}
 			onMouseEnter={(e) => {
@@ -162,17 +164,18 @@ function AccountList({
 		<div
 			data-testid="account-list"
 			style={{
-				flex: "0 1 auto",
+				flex: "1 1 auto",
 				minHeight: 0,
 				overflowY: "auto",
 				overscrollBehavior: "contain",
 			}}
 		>
-			{accounts.map((acc) => (
+			{accounts.map((acc, index) => (
 				<AccountRow
 					key={acc.user.id}
 					account={acc}
 					isActive={acc.token === activeAccount?.token}
+					showTopDivider={index > 0}
 					onClick={() => {
 						if (acc.token !== activeAccount?.token) {
 							onSwitchAccount(acc.token);
@@ -284,12 +287,8 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 			opened={open}
 			onClose={onClose}
 			size="280px"
-			offset={8}
-			radius="md"
 			styles={{
 				content: {
-					height: "auto",
-					maxHeight: "calc(100dvh - 16px)",
 					display: "flex",
 					flexDirection: "column",
 					overflow: "hidden",
@@ -305,7 +304,7 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 		>
 			<div
 				style={{
-					padding: "12px 16px",
+					padding: "16px",
 					flexShrink: 0,
 					borderBottom: dividerBorder,
 				}}
@@ -326,11 +325,11 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 			<div
 				style={{
 					borderTop: dividerBorder,
-					padding: "12px 16px",
+					padding: "16px",
 					flexShrink: 0,
 				}}
 			>
-				<Stack gap="xs">
+				<Stack gap="sm">
 					<Button
 						variant="outline"
 						style={{ width: "100%" }}
