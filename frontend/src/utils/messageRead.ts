@@ -1,8 +1,8 @@
 import type { Message } from "../types/api.ts";
 
 export interface MessageListEntry {
-	type: "separator" | "message";
-	msg: Message;
+	type: "separator" | "message" | "identity_change";
+	msg?: Message;
 }
 
 // Collects the ids of other users' messages in the visible range that
@@ -19,7 +19,7 @@ export function collectVisibleUnreadIds(
 
 	for (let i = startIndex; i <= endIndex; i++) {
 		const entry = entries[i];
-		if (entry?.type !== "message") continue;
+		if (entry?.type !== "message" || entry.msg === undefined) continue;
 		if (entry.msg.fromId === userId) continue;
 		if (entry.msg.deliveryStatus === "read") continue;
 		out.push(entry.msg.id);

@@ -2,7 +2,6 @@ import {
 	Button,
 	Drawer,
 	Modal,
-	ScrollArea,
 	Stack,
 	Text,
 	Title,
@@ -100,7 +99,7 @@ function AccountRow({
 				alignItems: "center",
 				gap: "12px",
 				width: "100%",
-				padding: "12px 16px",
+				padding: "10px 16px",
 				borderBottom: dividerBorder,
 				background: isActive ? "var(--mantine-color-dark-6)" : undefined,
 			}}
@@ -122,7 +121,7 @@ function AccountRow({
 			/>
 			<div style={{ flex: 1, minWidth: 0 }}>
 				<Text span style={{ fontSize: "14px", color: "white" }}>
-					@{account.user.nick}
+					{account.user.nick}
 				</Text>
 				{domain !== "" && (
 					<Text size="xs" c="dimmed" truncate>
@@ -160,7 +159,15 @@ function AccountList({
 	onClose: () => void;
 }) {
 	return (
-		<ScrollArea style={{ flex: 1 }}>
+		<div
+			data-testid="account-list"
+			style={{
+				flex: "0 1 auto",
+				minHeight: 0,
+				overflowY: "auto",
+				overscrollBehavior: "contain",
+			}}
+		>
 			{accounts.map((acc) => (
 				<AccountRow
 					key={acc.user.id}
@@ -174,7 +181,7 @@ function AccountList({
 					}}
 				/>
 			))}
-		</ScrollArea>
+		</div>
 	);
 }
 
@@ -277,9 +284,19 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 			opened={open}
 			onClose={onClose}
 			size="280px"
+			offset={8}
+			radius="md"
 			styles={{
+				content: {
+					height: "auto",
+					maxHeight: "calc(100dvh - 16px)",
+					display: "flex",
+					flexDirection: "column",
+					overflow: "hidden",
+				},
 				body: {
-					height: "100%",
+					flex: 1,
+					minHeight: 0,
 					display: "flex",
 					flexDirection: "column",
 					padding: 0,
@@ -288,7 +305,8 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 		>
 			<div
 				style={{
-					padding: "16px",
+					padding: "12px 16px",
+					flexShrink: 0,
 					borderBottom: dividerBorder,
 				}}
 			>
@@ -308,10 +326,11 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 			<div
 				style={{
 					borderTop: dividerBorder,
-					padding: "16px",
+					padding: "12px 16px",
+					flexShrink: 0,
 				}}
 			>
-				<Stack gap="sm">
+				<Stack gap="xs">
 					<Button
 						variant="outline"
 						style={{ width: "100%" }}

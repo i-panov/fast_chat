@@ -278,6 +278,10 @@ export interface Message {
 	// identityChange carries the pinned and received identities for the
 	// confirmation banner. Only set together with "identity-changed".
 	identityChange?: IdentityChangeInfo;
+	// senderIdentityKey is the verified signing identity from a decrypted v3
+	// payload. It is client-only and used to render a persistent key-change
+	// notice in the timeline after the new identity is trusted.
+	senderIdentityKey?: string;
 	// fileKeys maps file ID to its decryption key for encrypted files.
 	// Populated during decryption. Absent for plaintext messages.
 	fileKeys?: Record<string, FileKey>;

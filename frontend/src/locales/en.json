@@ -122,6 +122,7 @@
 	"message.undecryptable": "Message cannot be decrypted",
 	"message.identityPending": "Waiting for key confirmation",
 	"message.ownIdentityChanged": "The account signing key changed on another device. Restore the key from its backup.",
+	"message.signingKeyChanged": "Signing key changed for {{nick}}",
 	"identityChange.title": "Signing keys need confirmation",
 	"identityChange.row": "Signing key for {{nick}} changed",
 	"identityChange.confirm": "Confirm",

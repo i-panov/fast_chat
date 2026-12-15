@@ -16,9 +16,14 @@ import { useMessageReadStatuses } from "../../hooks/useMessageReadStatuses.ts";
 import { getCurrentLocale } from "../../i18n.ts";
 import type { FileInfo, Message, Thread } from "../../types/api.ts";
 import { formatDateLabel, formatTime } from "../../utils/chat.ts";
+import {
+	collectIdentityChangeEvents,
+	type IdentityChangeEvent,
+} from "../../utils/identityTimeline.ts";
 import { collectVisibleUnreadIds } from "../../utils/messageRead.ts";
 import { resolveReplyTo } from "./bubble/MessageReplyPreview.tsx";
 import { GroupCallCard } from "./GroupCallCard.tsx";
+import { IdentityChangeNotice } from "./IdentityChangeNotice.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 
 function DateSeparator({ dateStr }: { dateStr: string }) {
@@ -123,12 +128,25 @@ interface Props {
 	isOffline?: boolean;
 }
 
-type DatedEntry = {
-	type: "separator" | "message";
-	key: string;
-	showAuthor: boolean;
-	msg: Message;
-};
+type DatedEntry =
+	| {
+			type: "separator";
+			key: string;
+			showAuthor: boolean;
+			msg: Message;
+	  }
+	| {
+			type: "identity_change";
+			key: string;
+			showAuthor: false;
+			event: IdentityChangeEvent;
+	  }
+	| {
+			type: "message";
+			key: string;
+			showAuthor: boolean;
+			msg: Message;
+	  };
 
 function buildDatedMessages(
 	messages: Message[],
@@ -140,6 +158,7 @@ function buildDatedMessages(
 		month: "2-digit",
 		year: "numeric",
 	};
+	const identityChanges = collectIdentityChangeEvents(messages);
 	let lastDateKey = "";
 	const result: DatedEntry[] = [];
 	for (let i = 0; i < messages.length; i++) {
@@ -153,6 +172,15 @@ function buildDatedMessages(
 				key: `sep-${dateKey}`,
 				showAuthor: false,
 				msg,
+			});
+		}
+		const identityChange = identityChanges.get(msg.id);
+		if (identityChange !== undefined) {
+			result.push({
+				type: "identity_change",
+				key: `identity-change-${msg.id}`,
+				showAuthor: false,
+				event: identityChange,
 			});
 		}
 		const prev = i > 0 ? messages[i - 1] : undefined;
@@ -329,6 +357,15 @@ const MessageEntry = memo(function MessageEntry(props: {
 			<div style={{ textAlign: "center", padding: "6px 0 8px" }}>
 				<DateSeparator dateStr={entry.msg.createdAt} />
 			</div>
+		);
+	}
+	if (entry.type === "identity_change") {
+		const event = entry.event;
+		return (
+			<IdentityChangeNotice
+				nick={authorNames?.[event.fromId] ?? event.nick}
+				time={formatTime(event.createdAt, locale)}
+			/>
 		);
 	}
 	const msg = entry.msg;

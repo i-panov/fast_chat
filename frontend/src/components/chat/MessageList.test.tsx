@@ -196,6 +196,49 @@ describe("MessageList encryption indicator", () => {
 	});
 });
 
+describe("MessageList identity change notice", () => {
+	it("renders a notice before the first message with a changed signing key", () => {
+		renderMessageList(
+			<MessageList
+				messages={[
+					{
+						...msg("m1", "2026-08-26T14:45:09.000Z", "before"),
+						senderIdentityKey: "first-key",
+					},
+					{
+						...msg("m2", "2026-08-26T14:46:09.000Z", "after"),
+						senderIdentityKey: "second-key",
+					},
+				]}
+				userId="alice:test"
+				chatId="chat-1"
+				token="test-token"
+				onDelete={() => {}}
+				onStartEdit={() => {}}
+				editTTL={300}
+				deleteTTL={300}
+			/>,
+		);
+
+		const notice = screen.getByTestId("identity-change-notice");
+		expect(notice.textContent).toContain("message.signingKeyChanged");
+		expect(notice.textContent).toMatch(TIME_REGEX);
+		const rows = [...document.querySelectorAll(".message-row")];
+		const beforeRow = rows.find((row) => row.textContent?.includes("before"));
+		const afterRow = rows.find((row) => row.textContent?.includes("after"));
+		expect(beforeRow).toBeTruthy();
+		expect(afterRow).toBeTruthy();
+		expect(
+			(afterRow as Element).compareDocumentPosition(notice) &
+				Node.DOCUMENT_POSITION_PRECEDING,
+		).toBeTruthy();
+		expect(
+			(beforeRow as Element).compareDocumentPosition(notice) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+});
+
 describe("MessageList group author labels", () => {
 	function renderGroup(
 		messages: Message[],

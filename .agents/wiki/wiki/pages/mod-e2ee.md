@@ -45,6 +45,12 @@ Identity-подпись покрывает AAD и публичный ключ ш
 новых ключей одного отправителя, диалог перечисляет их все и принимает одним
 действием, а пин не откатывается на уже доверенный старый ключ.[^25]
 
+После подтверждения след смены ключа остаётся в хронологии: клиент сохраняет
+`identityKey` расшифрованного v3-payload в `Message.senderIdentityKey`, а
+`MessageList` перед первым сообщением с новым ключом рисует системную плашку
+«Ключ подписи {{nick}} изменён» с временем. Маркер выводится из истории и
+переживает перезагрузку; отдельной серверной записи не требуется.[^26]
+
 Исторические identity остаются доверенными и для новых сообщений: v3 не несёт
 подписанной версии identity, поэтому ограничить старый ключ только старыми
 сообщениями протокол пока не позволяет. Это осознанный компромисс, а не
@@ -153,3 +159,4 @@ v3-клиент их не использует.[^22]
 [^23]: raw/frontend-identity-trust-2026-12-06.ts §SenderIdentityChangedError L24-36, §pinSenderIdentity L98-202, §trustSenderIdentity L204-291 — «The content decrypts either way; only the TOFU pin decides whether the account may act on it»; `trustSenderIdentity` оставляет старую identity в `e2ee.identityTrust.<id>`, пишет новый пин и рассылает `e2ee:identity-trusted`; raw/frontend-e2ee-message-2026-12-06.ts §decryptMessageContentDetailed L198-262 — неподтверждённая identity возвращается отдельно от `null`-расшифровки.
 [^24]: raw/frontend-e2ee-crypto-2026-12-06.ts §identityFingerprint L114-128 — BLAKE2b-128, 16 байт, группы по 4 hex; raw/frontend-identity-fingerprint-2026-12-06.tsx §IdentityFingerprint L12-76 — отпечаток собственной identity с копированием в настройках бэкапа.
 [^25]: raw/frontend-identity-trust-2026-12-06.ts §trustSenderIdentity L204-291 — один вызов принимает массив ключей, пин не откатывается на уже доверенный ключ, запись под `withAccountKeyLock`; §evaluatePeerIdentity L74-110 — подписанная цепочка по-прежнему принимается автоматически.
+[^26]: frontend/src/e2ee/message.ts §senderIdentityKey; frontend/src/utils/identityTimeline.ts §collectIdentityChangeEvents; frontend/src/components/chat/MessageList.tsx; frontend/src/components/chat/IdentityChangeNotice.tsx — постоянный маркер смены ключа подписи в хронологии.

@@ -238,6 +238,7 @@ describe("v3 message encryption", () => {
 		);
 		expect(accepted.undecryptable).toBeUndefined();
 		expect(accepted.text).toBe("changed");
+		expect(accepted.senderIdentityKey).toBe(secondIdentity.publicKey);
 
 		const next = await encryptV3(
 			"next",
@@ -260,6 +261,7 @@ describe("v3 message encryption", () => {
 			alice,
 		);
 		expect(oldAgain.text).toBe("first");
+		expect(oldAgain.senderIdentityKey).toBe(firstIdentity.publicKey);
 	});
 
 	it("marks a replaced identity of this account as own-identity-changed", async () => {

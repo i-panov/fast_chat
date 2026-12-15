@@ -110,10 +110,12 @@ describe("account switcher", () => {
 		const onClose = vi.fn();
 		renderSwitcher({ onClose });
 
-		expect(screen.getByText("@alice")).toBeTruthy();
-		expect(screen.getByText("@bob")).toBeTruthy();
+		expect(screen.getByText("alice")).toBeTruthy();
+		expect(screen.getByText("bob")).toBeTruthy();
+		expect(screen.queryByText("@alice")).toBeNull();
+		expect(screen.queryByText("@bob")).toBeNull();
 
-		fireEvent.click(screen.getByText("@bob"));
+		fireEvent.click(screen.getByText("bob"));
 
 		await waitFor(() => {
 			expect(onClose).toHaveBeenCalledTimes(1);
@@ -125,9 +127,17 @@ describe("account switcher", () => {
 		const onClose = vi.fn();
 		renderSwitcher({ onClose });
 
-		fireEvent.click(screen.getByText("@alice"));
+		fireEvent.click(screen.getByText("alice"));
 
 		expect(onClose).not.toHaveBeenCalled();
+	});
+
+	it("keeps the drawer height compact around its content", () => {
+		renderSwitcher({});
+
+		const dialog = screen.getByRole("dialog");
+		expect(dialog).toHaveStyle({ height: "auto" });
+		expect(dialog.style.maxHeight).toBe("calc(100dvh - 16px)");
 	});
 
 	it("keeps the refresh cache button spaced from the logout button", () => {

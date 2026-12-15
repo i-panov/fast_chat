@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- v3/v4 content decryption and reply handling share one parser. */
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import i18n from "../i18n.ts";
@@ -194,9 +195,10 @@ export interface DecryptedContent {
 	fileKeys: Record<string, FileKey>;
 	fileMeta: Record<string, FileMeta>;
 	replyMarkup?: InlineKeyboardMarkup;
-	// authorId is set only for channel posts whose author envelope this account
-	// could open (admins). Subscribers never receive it.
+	// authorId is set only for channel posts the admin envelopes opened.
 	authorId?: string;
+	// Verified Ed25519 signing identity from the decrypted payload.
+	identityKey?: string;
 }
 
 type DecryptContentResult =
@@ -260,6 +262,7 @@ async function decryptMessageContentDetailed(
 			fileKeys: content.fileKeys ?? {},
 			fileMeta: content.fileMeta ?? {},
 			replyMarkup: sanitizeMarkup(content.replyMarkup),
+			identityKey: payload.identityKey,
 		},
 	};
 }
@@ -340,6 +343,7 @@ async function decryptChannelV4(
 			fileMeta: content.fileMeta ?? {},
 			replyMarkup: sanitizeMarkup(content.replyMarkup),
 			authorId: author?.authorId,
+			identityKey: author?.identityKey,
 		},
 	};
 }
@@ -512,6 +516,8 @@ export async function decryptMessage(
 			out.location = content.location;
 			out.replyMarkup = content.replyMarkup;
 			out.fileKeys = content.fileKeys;
+			if (content.identityKey !== undefined)
+				out.senderIdentityKey = content.identityKey;
 			if (content.authorId !== undefined) {
 				out.channelAuthorId = content.authorId;
 			}

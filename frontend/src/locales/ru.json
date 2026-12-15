@@ -123,6 +123,7 @@
 	"message.undecryptable": "Не удалось расшифровать сообщение",
 	"message.identityPending": "Ожидает подтверждения ключа",
 	"message.ownIdentityChanged": "Ключ подписи аккаунта изменился на другом устройстве. Восстановите ключ из бэкапа.",
+	"message.signingKeyChanged": "Ключ подписи {{nick}} изменён",
 	"identityChange.title": "Ключи подписи требуют подтверждения",
 	"identityChange.row": "Ключ подписи {{nick}} изменился",
 	"identityChange.confirm": "Подтвердить",
