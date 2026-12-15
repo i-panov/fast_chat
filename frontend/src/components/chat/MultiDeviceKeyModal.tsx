@@ -128,7 +128,13 @@ export function MultiDeviceKeyModal({ activeToken, activeScope }: Props) {
 							setBusy(true);
 							if (replacing) confirmIdentityReplacement();
 							void createNewKey(activeToken)
-								.then(() => window.location.reload())
+								.then(() => {
+									// Key material changes notify every hook via
+									// useLocalLockRevision, so the backup gate opens on
+									// its own. Reloading here would race it and wipe
+									// whatever the user already typed there.
+									setModalToken(null);
+								})
 								.catch(() => {
 									notifications.show({
 										message: t("error.newKeyFailed"),

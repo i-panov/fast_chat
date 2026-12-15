@@ -9,7 +9,7 @@
       "limit": "500 kB"
     },
     {
-      "path": "dist/assets/chat-*.js",
+      "path": "dist/assets/_chat-*.js",
       "limit": "350 kB"
     },
     {

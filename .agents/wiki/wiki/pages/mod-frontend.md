@@ -78,6 +78,13 @@ updated: 2026-12-15
   нику и добавить его как админа канала (`ChannelBotAdminsSection`); поиск
   фильтрует только `isBot` и уже добавленных участников. После добавления
   ключ E2EE-канала ротируется через общий `handleAddGroupMember`.[^35]
+- **Маршруты чата и создание ключа:** все чат-страницы (`/chat`,
+  `/chat/<ref>`, `/group/<id>`, `/channel/<id>`, `/favorite`) рендерятся через
+  общий pathless layout `routes/_chat.tsx` с `ChatPage`, поэтому переключение
+  чата не размонтирует страницу, не перезапускает SSE/E2EE-bootstrap и не
+  теряет локальное состояние. После подтверждения создания первого ключа
+  `MultiDeviceKeyModal` закрывается без перезагрузки страницы; `BackupSetupGate`
+  открывается по событию изменения ключевого материала, не соревнуясь с reload.[^36]
 - **Поиск пользователей и каналов:** `SearchBox` показывает рядом с найденными
   пользователями секцию публичных каналов (локальных, подписанных и с известных
   федеративных пиров), с `@handle` и бейджами федеративности/подписки. Клик по
@@ -218,8 +225,9 @@ updated: 2026-12-15
 [^28]: raw/frontend-identity-fingerprint-2026-12-06.tsx §IdentityFingerprint L12-76 — отпечаток собственной identity с копированием в настройках бэкапа; raw/frontend-e2ee-crypto-2026-12-06.ts §identityFingerprint L114-128 — 128-битный BLAKE2b-отпечаток.
 [^29]: frontend/src/hooks/useAppUpdate.ts, frontend/src/components/ServiceWorkerUpdateBanner.tsx — сравнение запечённого `__APP_VERSION__` с `webClientVersion` из `/api/config` + `updatefound` service worker; отказ запоминается в localStorage до следующего билда.
 [^30]: frontend/src/refreshAppShell.ts, frontend/src/components/VersionFooter.tsx — мягкая очистка кэшей без разлогина и всегда видимая версия в подвале сайдбара.
-[^31]: frontend/src/utils/chat.ts §chatTitle, §chatPath, §chatFromPath; frontend/src/routes/channel.$channelId.tsx; frontend/src/hooks/useChatPageState.ts §navigateToChat; frontend/src/components/chat/ChatList.tsx; frontend/src/components/chat/ChatHeaderSlot.tsx; frontend/src/components/chat/ForwardModal.tsx; frontend/src/routes/join.$token.tsx — имя, маршрут и отображение канала.
+[^31]: frontend/src/utils/chat.ts §chatTitle, §chatPath, §chatFromPath; frontend/src/routes/_chat/channel.$channelId.tsx; frontend/src/hooks/useChatPageState.ts §navigateToChat; frontend/src/components/chat/ChatList.tsx; frontend/src/components/chat/ChatHeaderSlot.tsx; frontend/src/components/chat/ForwardModal.tsx; frontend/src/routes/join.$token.tsx — имя, маршрут и отображение канала.
 [^32]: frontend/src/hooks/useMessageSearch.ts; frontend/src/hooks/useChatPageState.ts §selectChannelResult; frontend/src/components/chat/SearchBox.tsx; backend/service/channel_search.go; frontend/src/api/chats.ts §searchChannels, §subscribeChannelByHandle — поиск и подписка на каналы.
 [^33]: frontend/src/AccountSwitcher.tsx §Stack — единый `gap="sm"` для нижних действий меню аккаунта.
 [^34]: frontend/src/components/chat/ChatHeaderSlot.tsx §callButton; frontend/src/calls/groupCallAvailability.ts — для канала кнопка звонка не рендерится, групповые звонки недоступны.
 [^35]: frontend/src/components/chat/ChannelBotAdminsSection.tsx; frontend/src/components/chat/ChannelSettingsModal.tsx; frontend/src/hooks/useGroupSettings.ts §handleAddGroupMember — поиск и добавление бота-админа в канале.
+[^36]: frontend/src/routes/_chat.tsx; frontend/src/routes/_chat/chat.tsx; frontend/src/routes/_chat/chat.$chatRef.tsx; frontend/src/routes/_chat/group.$groupId.tsx; frontend/src/routes/_chat/channel.$channelId.tsx; frontend/src/routes/_chat/favorite.tsx; frontend/src/components/chat/MultiDeviceKeyModal.tsx; frontend/src/components/chat/BackupSetupGate.tsx — общий layout чат-маршрутов и закрытие key modal без reload.

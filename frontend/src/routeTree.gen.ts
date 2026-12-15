@@ -10,18 +10,23 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ChatRouteImport } from './routes/_chat'
 import { Route as AdminRouteImport } from './routes/admin'
-import { Route as ChatRouteImport } from './routes/chat'
-import { Route as FavoriteRouteImport } from './routes/favorite'
 import { Route as LoginRouteImport } from './routes/login'
-import { Route as ChannelChannelIdRouteImport } from './routes/channel.$channelId'
-import { Route as ChatChatRefRouteImport } from './routes/chat.$chatRef'
-import { Route as GroupGroupIdRouteImport } from './routes/group.$groupId'
+import { Route as ChatChatRouteImport } from './routes/_chat/chat'
+import { Route as ChatFavoriteRouteImport } from './routes/_chat/favorite'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
+import { Route as ChatChannelChannelIdRouteImport } from './routes/_chat/channel.$channelId'
+import { Route as ChatChatChatRefRouteImport } from './routes/_chat/chat.$chatRef'
+import { Route as ChatGroupGroupIdRouteImport } from './routes/_chat/group.$groupId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChatRoute = ChatRouteImport.update({
+  id: '/_chat',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminRoute = AdminRouteImport.update({
@@ -29,120 +34,119 @@ const AdminRoute = AdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ChatRoute = ChatRouteImport.update({
-  id: '/chat',
-  path: '/chat',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const FavoriteRoute = FavoriteRouteImport.update({
-  id: '/favorite',
-  path: '/favorite',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ChannelChannelIdRoute = ChannelChannelIdRouteImport.update({
-  id: '/channel/$channelId',
-  path: '/channel/$channelId',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ChatChatRefRoute = ChatChatRefRouteImport.update({
-  id: '/$chatRef',
-  path: '/$chatRef',
+const ChatChatRoute = ChatChatRouteImport.update({
+  id: '/chat',
+  path: '/chat',
   getParentRoute: () => ChatRoute,
 } as any)
-const GroupGroupIdRoute = GroupGroupIdRouteImport.update({
-  id: '/group/$groupId',
-  path: '/group/$groupId',
-  getParentRoute: () => rootRouteImport,
+const ChatFavoriteRoute = ChatFavoriteRouteImport.update({
+  id: '/favorite',
+  path: '/favorite',
+  getParentRoute: () => ChatRoute,
 } as any)
 const JoinTokenRoute = JoinTokenRouteImport.update({
   id: '/join/$token',
   path: '/join/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ChatChannelChannelIdRoute = ChatChannelChannelIdRouteImport.update({
+  id: '/channel/$channelId',
+  path: '/channel/$channelId',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatChatChatRefRoute = ChatChatChatRefRouteImport.update({
+  id: '/$chatRef',
+  path: '/$chatRef',
+  getParentRoute: () => ChatChatRoute,
+} as any)
+const ChatGroupGroupIdRoute = ChatGroupGroupIdRouteImport.update({
+  id: '/group/$groupId',
+  path: '/group/$groupId',
+  getParentRoute: () => ChatRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
-  '/chat': typeof ChatRouteWithChildren
-  '/favorite': typeof FavoriteRoute
   '/login': typeof LoginRoute
-  '/channel/$channelId': typeof ChannelChannelIdRoute
-  '/chat/$chatRef': typeof ChatChatRefRoute
-  '/group/$groupId': typeof GroupGroupIdRoute
+  '/chat': typeof ChatChatRouteWithChildren
+  '/favorite': typeof ChatFavoriteRoute
   '/join/$token': typeof JoinTokenRoute
+  '/channel/$channelId': typeof ChatChannelChannelIdRoute
+  '/chat/$chatRef': typeof ChatChatChatRefRoute
+  '/group/$groupId': typeof ChatGroupGroupIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
-  '/chat': typeof ChatRouteWithChildren
-  '/favorite': typeof FavoriteRoute
   '/login': typeof LoginRoute
-  '/channel/$channelId': typeof ChannelChannelIdRoute
-  '/chat/$chatRef': typeof ChatChatRefRoute
-  '/group/$groupId': typeof GroupGroupIdRoute
+  '/chat': typeof ChatChatRouteWithChildren
+  '/favorite': typeof ChatFavoriteRoute
   '/join/$token': typeof JoinTokenRoute
+  '/channel/$channelId': typeof ChatChannelChannelIdRoute
+  '/chat/$chatRef': typeof ChatChatChatRefRoute
+  '/group/$groupId': typeof ChatGroupGroupIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/_chat': typeof ChatRouteWithChildren
   '/admin': typeof AdminRoute
-  '/chat': typeof ChatRouteWithChildren
-  '/favorite': typeof FavoriteRoute
   '/login': typeof LoginRoute
-  '/channel/$channelId': typeof ChannelChannelIdRoute
-  '/chat/$chatRef': typeof ChatChatRefRoute
-  '/group/$groupId': typeof GroupGroupIdRoute
+  '/_chat/chat': typeof ChatChatRouteWithChildren
+  '/_chat/favorite': typeof ChatFavoriteRoute
   '/join/$token': typeof JoinTokenRoute
+  '/_chat/channel/$channelId': typeof ChatChannelChannelIdRoute
+  '/_chat/chat/$chatRef': typeof ChatChatChatRefRoute
+  '/_chat/group/$groupId': typeof ChatGroupGroupIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/admin'
+    | '/login'
     | '/chat'
     | '/favorite'
-    | '/login'
+    | '/join/$token'
     | '/channel/$channelId'
     | '/chat/$chatRef'
     | '/group/$groupId'
-    | '/join/$token'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/admin'
+    | '/login'
     | '/chat'
     | '/favorite'
-    | '/login'
+    | '/join/$token'
     | '/channel/$channelId'
     | '/chat/$chatRef'
     | '/group/$groupId'
-    | '/join/$token'
   id:
     | '__root__'
     | '/'
+    | '/_chat'
     | '/admin'
-    | '/chat'
-    | '/favorite'
     | '/login'
-    | '/channel/$channelId'
-    | '/chat/$chatRef'
-    | '/group/$groupId'
+    | '/_chat/chat'
+    | '/_chat/favorite'
     | '/join/$token'
+    | '/_chat/channel/$channelId'
+    | '/_chat/chat/$chatRef'
+    | '/_chat/group/$groupId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  AdminRoute: typeof AdminRoute
   ChatRoute: typeof ChatRouteWithChildren
-  FavoriteRoute: typeof FavoriteRoute
+  AdminRoute: typeof AdminRoute
   LoginRoute: typeof LoginRoute
-  ChannelChannelIdRoute: typeof ChannelChannelIdRoute
-  GroupGroupIdRoute: typeof GroupGroupIdRoute
   JoinTokenRoute: typeof JoinTokenRoute
 }
 
@@ -155,25 +159,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_chat': {
+      id: '/_chat'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof ChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin': {
       id: '/admin'
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AdminRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/chat': {
-      id: '/chat'
-      path: '/chat'
-      fullPath: '/chat'
-      preLoaderRoute: typeof ChatRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/favorite': {
-      id: '/favorite'
-      path: '/favorite'
-      fullPath: '/favorite'
-      preLoaderRoute: typeof FavoriteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -183,26 +180,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/channel/$channelId': {
-      id: '/channel/$channelId'
-      path: '/channel/$channelId'
-      fullPath: '/channel/$channelId'
-      preLoaderRoute: typeof ChannelChannelIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/chat/$chatRef': {
-      id: '/chat/$chatRef'
-      path: '/$chatRef'
-      fullPath: '/chat/$chatRef'
-      preLoaderRoute: typeof ChatChatRefRouteImport
+    '/_chat/chat': {
+      id: '/_chat/chat'
+      path: '/chat'
+      fullPath: '/chat'
+      preLoaderRoute: typeof ChatChatRouteImport
       parentRoute: typeof ChatRoute
     }
-    '/group/$groupId': {
-      id: '/group/$groupId'
-      path: '/group/$groupId'
-      fullPath: '/group/$groupId'
-      preLoaderRoute: typeof GroupGroupIdRouteImport
-      parentRoute: typeof rootRouteImport
+    '/_chat/favorite': {
+      id: '/_chat/favorite'
+      path: '/favorite'
+      fullPath: '/favorite'
+      preLoaderRoute: typeof ChatFavoriteRouteImport
+      parentRoute: typeof ChatRoute
     }
     '/join/$token': {
       id: '/join/$token'
@@ -211,27 +201,63 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof JoinTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_chat/channel/$channelId': {
+      id: '/_chat/channel/$channelId'
+      path: '/channel/$channelId'
+      fullPath: '/channel/$channelId'
+      preLoaderRoute: typeof ChatChannelChannelIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/chat/$chatRef': {
+      id: '/_chat/chat/$chatRef'
+      path: '/$chatRef'
+      fullPath: '/chat/$chatRef'
+      preLoaderRoute: typeof ChatChatChatRefRouteImport
+      parentRoute: typeof ChatChatRoute
+    }
+    '/_chat/group/$groupId': {
+      id: '/_chat/group/$groupId'
+      path: '/group/$groupId'
+      fullPath: '/group/$groupId'
+      preLoaderRoute: typeof ChatGroupGroupIdRouteImport
+      parentRoute: typeof ChatRoute
+    }
   }
 }
 
+interface ChatChatRouteChildren {
+  ChatChatChatRefRoute: typeof ChatChatChatRefRoute
+}
+
+const ChatChatRouteChildren: ChatChatRouteChildren = {
+  ChatChatChatRefRoute: ChatChatChatRefRoute,
+}
+
+const ChatChatRouteWithChildren = ChatChatRoute._addFileChildren(
+  ChatChatRouteChildren,
+)
+
 interface ChatRouteChildren {
-  ChatChatRefRoute: typeof ChatChatRefRoute
+  ChatChatRoute: typeof ChatChatRouteWithChildren
+  ChatFavoriteRoute: typeof ChatFavoriteRoute
+  ChatChannelChannelIdRoute: typeof ChatChannelChannelIdRoute
+  ChatGroupGroupIdRoute: typeof ChatGroupGroupIdRoute
 }
 
 const ChatRouteChildren: ChatRouteChildren = {
-  ChatChatRefRoute: ChatChatRefRoute,
+  ChatChatRoute: ChatChatRouteWithChildren,
+  ChatFavoriteRoute: ChatFavoriteRoute,
+  ChatChannelChannelIdRoute: ChatChannelChannelIdRoute,
+  ChatGroupGroupIdRoute: ChatGroupGroupIdRoute,
 }
 
 const ChatRouteWithChildren = ChatRoute._addFileChildren(ChatRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  AdminRoute: AdminRoute,
   ChatRoute: ChatRouteWithChildren,
-  FavoriteRoute: FavoriteRoute,
+  AdminRoute: AdminRoute,
   LoginRoute: LoginRoute,
-  ChannelChannelIdRoute: ChannelChannelIdRoute,
-  GroupGroupIdRoute: GroupGroupIdRoute,
   JoinTokenRoute: JoinTokenRoute,
 }
 export const routeTree = rootRouteImport

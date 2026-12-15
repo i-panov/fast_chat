@@ -101,6 +101,7 @@ vi.mock("../components/chat/AudioPlayerBar.tsx", () => ({
 
 const SELECT_PROMPT = /selectPrompt|Select/;
 const JOIN_BUTTON_RE = /Join|Присоединиться/;
+const CREATE_GROUP_RE = /Create group/;
 
 vi.setConfig({ testTimeout: 60000 });
 
@@ -196,6 +197,28 @@ describe("routes", () => {
 
 		await screen.findByText(SELECT_PROMPT, undefined, FIND_OPTIONS);
 		expect(router.state.location.pathname).toBe("/favorite");
+	});
+
+	it("keeps the chat page mounted when switching chat routes", async () => {
+		seedAccount();
+		const router = renderAt("/chat");
+
+		const createGroup = await screen.findByRole(
+			"button",
+			{ name: CREATE_GROUP_RE },
+			FIND_OPTIONS,
+		);
+		fireEvent.click(createGroup);
+		expect(
+			await screen.findByRole("dialog", { name: CREATE_GROUP_RE }),
+		).toBeTruthy();
+
+		await router.navigate({ to: "/favorite" });
+		await waitFor(() => {
+			expect(router.state.location.pathname).toBe("/favorite");
+		});
+		// A route-level ChatPage would have unmounted and lost the open modal.
+		expect(screen.getByRole("dialog", { name: CREATE_GROUP_RE })).toBeTruthy();
 	});
 
 	it("serves a channel path", async () => {

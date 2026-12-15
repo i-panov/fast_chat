@@ -52,19 +52,34 @@ describe("MultiDeviceKeyModal", () => {
 		identityHandler = null;
 	});
 
-	it("calls createNewKey once for the active token", async () => {
+	it("calls createNewKey once for the active token and closes", async () => {
 		createNewKey.mockResolvedValue({ publicKey: "p", privateKey: "s" });
-		render(
-			<MantineProvider>
-				<MultiDeviceKeyModal activeToken="token-a" />
-			</MantineProvider>,
-		);
-		act(() => newKeyHandler?.("token-a"));
-		await screen.findByRole("dialog");
-		const buttons = await screen.findAllByRole("button");
-		fireEvent.click(buttons[buttons.length - 1]);
-		await waitFor(() => expect(createNewKey).toHaveBeenCalledTimes(1));
-		expect(createNewKey).toHaveBeenCalledWith("token-a");
+		const reload = vi.fn();
+		const originalLocation = window.location;
+		Object.defineProperty(window, "location", {
+			configurable: true,
+			value: { ...originalLocation, reload },
+		});
+		try {
+			render(
+				<MantineProvider>
+					<MultiDeviceKeyModal activeToken="token-a" />
+				</MantineProvider>,
+			);
+			act(() => newKeyHandler?.("token-a"));
+			await screen.findByRole("dialog");
+			const buttons = await screen.findAllByRole("button");
+			fireEvent.click(buttons[buttons.length - 1]);
+			await waitFor(() => expect(createNewKey).toHaveBeenCalledTimes(1));
+			expect(createNewKey).toHaveBeenCalledWith("token-a");
+			await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+			expect(reload).not.toHaveBeenCalled();
+		} finally {
+			Object.defineProperty(window, "location", {
+				configurable: true,
+				value: originalLocation,
+			});
+		}
 	});
 
 	it("ignores a confirmation event for another account", () => {

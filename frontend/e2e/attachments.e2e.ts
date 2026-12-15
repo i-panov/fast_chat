@@ -160,7 +160,7 @@ test("a sent photo survives the sync back from the server", async ({
 	browser,
 	request,
 }) => {
-	// Registration, key generation, an upload and a reload: the individual
+	// Registration, key generation and an upload: the individual
 	// waits add up past the project-wide 60s budget on a loaded machine.
 	test.setTimeout(180_000);
 
