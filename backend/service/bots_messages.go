@@ -273,10 +273,10 @@ func (s *Service) sendBotMessage(
 	if created {
 		// A bot message is still a new message: it must bring a hidden chat
 		// back, otherwise the push arrives while the chat stays invisible.
-		recipients := []string{bc.UserID}
-		if channelMode {
-			// A channel post goes to every subscriber, not to one chat peer.
-			recipients = chat.Members
+		// Channel posts have no bot_chats row, so use the channel members.
+		recipients := chat.Members
+		if !channelMode {
+			recipients = []string{bc.UserID}
 		}
 		for _, recipient := range recipients {
 			if err := s.store.ClearChatDeletes(ctx, chat.ID, recipient); err != nil {

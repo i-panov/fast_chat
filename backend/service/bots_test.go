@@ -76,6 +76,27 @@ func TestBotChatRoundTrip(t *testing.T) {
 	}
 }
 
+func TestBotMessageIntoChannel(t *testing.T) {
+	svc, ownerID, chatID := channelFixture(t, ChannelModeServer)
+	ctx := context.Background()
+
+	created, err := svc.CreateBot(ctx, ownerID, "channel_bot", "Channel Bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AddChatMember(ctx, chatID, created.User.ID); err != nil {
+		t.Fatalf("add bot to channel: %v", err)
+	}
+
+	msg, err := svc.SendBotMessage(ctx, created.User.ID, chatID, "hello channel", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg.Text != "hello channel" || msg.FromID != created.User.ID {
+		t.Fatalf("channel bot message = %+v", msg)
+	}
+}
+
 func TestRootBotCreatesBot(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
