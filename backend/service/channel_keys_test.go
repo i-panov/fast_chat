@@ -174,6 +174,39 @@ func TestChannelKeyPublishValidation(t *testing.T) {
 	}
 }
 
+func channelTestV3Payload(senderID string) string {
+	return `{"v":3,"nonce":"` + channelTestKeyBytes(1, xchachaNonceLen) + `","senderKey":"` + channelTestKeyBytes(3, x25519KeyLen) +
+		`","identityKey":"` + channelTestKeyBytes(4, ed25519KeyLen) + `","identitySig":"` + channelTestKeyBytes(5, ed25519SigLen) +
+		`","envelopes":[{"keyId":"` + senderID + `","keyVersion":1,"box":"` + channelTestKeyBytes(2, easyBoxLen) + `","nonce":"` + channelTestKeyBytes(1, xchachaNonceLen) + `"}]}`
+}
+
+func TestChannelServerModeRequiresPlaintext(t *testing.T) {
+	env := setupChannelKeyTest(t)
+	svc, ctx, ownerID := env.svc, env.ctx, env.ownerID
+	chat, err := svc.store.CreateChannel(ctx, "Public", ownerID, "", ChannelModeServer, "public_news")
+	if err != nil {
+		t.Fatalf("create public channel: %v", err)
+	}
+	full, ok := svc.store.GetChat(ctx, chat.ID)
+	if !ok {
+		t.Fatal("public channel not found")
+	}
+
+	if _, _, err := svc.SendMessageWithResult(ctx, full, "", ownerID, "Owner", &SendMessageInput{
+		Text: "plaintext post",
+	}); err != nil {
+		t.Fatalf("plaintext public channel post rejected: %v", err)
+	}
+
+	if _, _, err := svc.SendMessageWithResult(ctx, full, "", ownerID, "Owner", &SendMessageInput{
+		Text:             "ciphertext",
+		Encrypted:        true,
+		EncryptedPayload: channelTestV3Payload(ownerID),
+	}); !errors.Is(err, ErrChannelPlaintextRequired) {
+		t.Fatalf("encrypted public channel post error = %v, want ErrChannelPlaintextRequired", err)
+	}
+}
+
 func channelTestV4Payload(t *testing.T, senderID string, version int, contentKey *ChannelKeyInput) string {
 	t.Helper()
 	nonce := channelTestKeyBytes(0x77, xchachaNonceLen)

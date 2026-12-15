@@ -60,6 +60,31 @@ describe("groupCallAvailability", () => {
 		});
 	});
 
+	it("forbids group calls in channels", () => {
+		const activeCall = {
+			id: "gc1",
+			chatId: "c1",
+			room: "chat:c1",
+			status: "active" as const,
+			startedBy: "alice:local",
+			startedAt: "2026-01-01T00:00:00Z",
+			participantCount: 2,
+			peakParticipants: 2,
+		};
+		for (const encryptionMode of ["server", "e2ee"] as const) {
+			const chat = makeChat({
+				type: "channel",
+				encryptionMode,
+				activeGroupCall: activeCall,
+			});
+			expect(groupCallAvailability(chat, true)).toEqual({
+				available: false,
+				active: false,
+				reason: null,
+			});
+		}
+	});
+
 	it("rejects a bot in a local group even when LiveKit is enabled", () => {
 		const chat = makeChat({
 			members: [

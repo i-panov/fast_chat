@@ -231,6 +231,22 @@ function privateChat(): Chat {
 	};
 }
 
+function channelChat(): Chat {
+	return {
+		id: "ch-public",
+		type: "channel",
+		name: "News",
+		ownerId: "alice:test",
+		members: [
+			{ id: "alice:test", nick: "alice", online: true },
+			{ id: "bob:test", nick: "bob" },
+		],
+		encryptionMode: "server",
+		username: "news",
+		createdAt: "2026-01-01T00:00:00Z",
+	};
+}
+
 function botChat(): Chat {
 	return {
 		id: "cb1",
@@ -409,6 +425,21 @@ describe("chat page", () => {
 		expect(
 			within(header as HTMLElement).getByTestId("chat-lock-open"),
 		).toBeTruthy();
+		expect(screen.queryByRole("button", { name: CALL_BUTTON_RE })).toBeNull();
+	});
+
+	it("hides the call button in a channel", async () => {
+		seedAccount();
+		await chatsRepo.upsert(channelChat());
+		renderPage();
+
+		fireEvent.click(await screen.findByText("News"));
+
+		const header = document.querySelector("main header");
+		if (header === null) throw new Error("chat header missing");
+		await waitFor(() => {
+			expect(header.textContent).toContain("News");
+		});
 		expect(screen.queryByRole("button", { name: CALL_BUTTON_RE })).toBeNull();
 	});
 

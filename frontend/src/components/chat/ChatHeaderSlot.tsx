@@ -214,17 +214,19 @@ export function ChatHeaderSlot({
 				)
 			}
 			callButton={
-				<HeaderCallButton
-					s={s}
-					userId={userId}
-					isGroup={isBroadcast}
-					isBotChat={isBotChat}
-					peer={otherMember}
-					directBusy={directBusy}
-					supported={groupCallsSupported}
-					onRequestDirectCall={onRequestDirectCall}
-					onRequestGroupJoin={onRequestGroupJoin}
-				/>
+				isChannel ? undefined : (
+					<HeaderCallButton
+						s={s}
+						userId={userId}
+						isGroup={isBroadcast}
+						isBotChat={isBotChat}
+						peer={otherMember}
+						directBusy={directBusy}
+						supported={groupCallsSupported}
+						onRequestDirectCall={onRequestDirectCall}
+						onRequestGroupJoin={onRequestGroupJoin}
+					/>
+				)
 			}
 			onOpenSettings={
 				isGroup || isChannel

@@ -108,6 +108,31 @@ func TestStartCallRejectsGroupChat(t *testing.T) {
 	}
 }
 
+func TestStartCallRejectsChannel(t *testing.T) {
+	s, _ := newCallService(t)
+	ctx := context.Background()
+
+	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := s.store.CreateChannel(ctx, "News", alice.ID, "", ChannelModeServer, "news")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.AddChatMember(ctx, channel.ID, bob.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.StartCall(ctx, alice.ID, channel.ID, "offer"); !errors.Is(err, ErrNotPrivateChat) {
+		t.Fatalf("expected ErrNotPrivateChat, got %v", err)
+	}
+}
+
 // The Favorites chat holds the user alone: a call there is a call to oneself.
 func TestStartCallRejectsFavoritesChat(t *testing.T) {
 	s, _ := newCallService(t)

@@ -33,6 +33,7 @@ import { recoverKeptFileKeys } from "../e2ee/message.ts";
 import { outbox } from "../sync/outbox/outbox.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type {
+	Chat,
 	FileInfo,
 	Location,
 	Message,
@@ -94,6 +95,18 @@ function genId(): string {
 
 function statusForEdit(current: MessageStatus): MessageStatus {
 	return current === "failed" ? "queued" : current;
+}
+
+// Plaintext chats skip the E2EE pipeline: a server-mode bot has no key path,
+// and a public channel is plaintext by design so late subscribers can read
+// the whole history.
+function isPlaintextChat(chat: Chat | undefined): boolean {
+	if (chat === undefined) return false;
+	if (chat.isBotChat === true && chat.botEncryptionMode === "server") {
+		return true;
+	}
+
+	return chat.type === "channel" && chat.encryptionMode === "server";
 }
 
 function buildStoredFile(pf: PendingFile): FileInfo {
@@ -187,9 +200,9 @@ async function doSendMessage(
 		// downgrade to plaintext.
 		return false;
 	}
-	if (chat?.isBotChat === true && chat.botEncryptionMode === "server") {
-		// Plaintext bot chats: files stay plaintext too, because the bot
-		// protocol has no encrypted file transport.
+	if (isPlaintextChat(chat)) {
+		// Plaintext chats: files stay plaintext too, because neither the bot
+		// protocol nor a public channel has an encrypted file transport.
 		const forcedFiles = (pendingFiles ?? []).map((file) => ({
 			...file,
 			encrypted: false,
@@ -198,18 +211,21 @@ async function doSendMessage(
 			forcedFiles,
 			token,
 		);
-		const fileInfos = forcedFiles.map(buildStoredFile);
+		const fileInfos: FileInfo[] = forcedFiles.map((file, index) => ({
+			...buildStoredFile(file),
+			hash: prepared[index]?.plaintextHash,
+		}));
 		const { fileHashes, uploadClientIds } = buildFileMaps(prepared);
-		const botMsgId = genId();
-		const botNow = new Date().toISOString();
+		const plainMsgId = genId();
+		const plainNow = new Date().toISOString();
 		const stored: Message = {
-			id: botMsgId,
+			id: plainMsgId,
 			chatId,
 			fromId: user.id,
 			fromNick: user.nick,
 			text,
 			encrypted: false,
-			createdAt: botNow,
+			createdAt: plainNow,
 			files: fileInfos.length > 0 ? fileInfos : undefined,
 			location,
 		};
@@ -225,14 +241,14 @@ async function doSendMessage(
 				kind: "send",
 				opId: genId(),
 				chatId,
-				msgId: botMsgId,
+				msgId: plainMsgId,
 				text,
 				encrypted: false,
 				replyToId,
 				pendingFileClientIds: uploadClientIds,
 				fileHashes,
 				location,
-				createdAt: botNow,
+				createdAt: plainNow,
 				attempts: 0,
 				threadId: inThreadId,
 			},
@@ -378,10 +394,9 @@ async function doEditMessage(
 	if (target === null) return false;
 	const { current, storageThreadId } = target;
 
-	const filesForEdit =
-		chat?.isBotChat === true && chat.botEncryptionMode === "server"
-			? (pendingFiles ?? []).map((file) => ({ ...file, encrypted: false }))
-			: (pendingFiles ?? []);
+	const filesForEdit = isPlaintextChat(chat)
+		? (pendingFiles ?? []).map((file) => ({ ...file, encrypted: false }))
+		: (pendingFiles ?? []);
 	const blobPayloads = await deps.prepareFilePayloads(filesForEdit, token);
 	const prepared = blobPayloads.prepared;
 	const stagedBlobs = blobPayloads.blobs;
@@ -440,7 +455,7 @@ async function doEditMessage(
 	void _ignored;
 	void _u;
 
-	if (chat?.isBotChat === true && chat.botEncryptionMode === "server") {
+	if (isPlaintextChat(chat)) {
 		const updated: Message = {
 			...base,
 			text,

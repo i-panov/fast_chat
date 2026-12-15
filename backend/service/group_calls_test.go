@@ -503,6 +503,65 @@ func TestJoinGroupCallRejectsNonGroupAndNonMember(t *testing.T) {
 	}
 }
 
+func TestChannelCallsAreForbidden(t *testing.T) {
+	s, _, alice, bob, _ := newGroupCallService(t)
+	ctx := context.Background()
+
+	channel, err := s.store.CreateChannel(ctx, "News", alice.ID, "", ChannelModeServer, "channel_calls_forbidden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.AddChatMember(ctx, channel.ID, bob.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.JoinGroupCall(ctx, alice.ID, channel.ID); !errors.Is(err, ErrGroupCallNotGroup) {
+		t.Fatalf("join group call error = %v, want ErrGroupCallNotGroup", err)
+	}
+	if _, _, err := s.GroupCallForChat(ctx, alice.ID, channel.ID); !errors.Is(err, ErrGroupCallNotGroup) {
+		t.Fatalf("group call for chat error = %v, want ErrGroupCallNotGroup", err)
+	}
+	if _, err := s.JoinFederatedGroupCall(ctx, "remote.test", "bob:remote.test", channel.ID, ""); !errors.Is(err, ErrGroupCallNotGroup) {
+		t.Fatalf("federated join error = %v, want ErrGroupCallNotGroup", err)
+	}
+
+	if _, _, err := s.store.CreateGroupCall(ctx, channel.ID, alice.ID, "call-channel", "card-channel"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GroupCallByID(ctx, alice.ID, "call-channel"); !errors.Is(err, ErrGroupCallNotGroup) {
+		t.Fatalf("group call by id error = %v, want ErrGroupCallNotGroup", err)
+	}
+	if err := s.PutGroupCallKey(ctx, alice.ID, "call-channel", 1, "[]"); !errors.Is(err, ErrGroupCallNotGroup) {
+		t.Fatalf("put key error = %v, want ErrGroupCallNotGroup", err)
+	}
+	if _, err := s.LatestGroupCallKey(ctx, alice.ID, "call-channel"); !errors.Is(err, ErrGroupCallNotGroup) {
+		t.Fatalf("latest key error = %v, want ErrGroupCallNotGroup", err)
+	}
+
+	replica := &model.Chat{
+		ID:           "remote-channel-call",
+		Type:         chatTypeChannel,
+		Name:         "Remote News",
+		OwnerID:      "owner:remote.test",
+		Members:      []string{alice.ID, "owner:remote.test"},
+		RemoteServer: "remote.test",
+		CreatedAt:    time.Now().UTC(),
+	}
+	if err := s.store.CreateRemoteChat(ctx, replica); err != nil {
+		t.Fatal(err)
+	}
+	event := &FederatedGroupCallEvent{
+		Type: federatedGroupCallStarted,
+		Call: GroupCallView{
+			ID: "remote-call", ChatID: replica.ID, StartedBy: "owner:remote.test",
+			StartedAt: time.Now().UTC(), Status: model.GroupCallStatusActive,
+		},
+	}
+	if err := s.ApplyFederatedGroupCallEvent(ctx, "remote.test", event); !errors.Is(err, ErrGroupCallNotGroup) {
+		t.Fatalf("federated event error = %v, want ErrGroupCallNotGroup", err)
+	}
+}
+
 func TestJoinGroupCallEnforcesCapAndAllowsSameIdentity(t *testing.T) {
 	s, admin, alice, bob, chatID := newGroupCallService(t)
 	ctx := context.Background()

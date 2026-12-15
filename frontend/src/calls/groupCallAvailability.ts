@@ -19,6 +19,10 @@ export function groupCallAvailability(
 
 	const active = chat.activeGroupCall?.status === "active";
 
+	if (chat.type === "channel") {
+		return { available: false, active: false, reason: null };
+	}
+
 	if (chat.members.some((member) => member.isBot === true)) {
 		return { available: false, active, reason: "bot" };
 	}

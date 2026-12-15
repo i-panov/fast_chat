@@ -274,6 +274,10 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: "channel encryption mode must be server or e2ee", code: http.StatusBadRequest},
 	},
 	{
+		sentinel: service.ErrChannelPlaintextRequired,
+		target:   &statusError{ErrorMessage: service.ErrChannelPlaintextRequired.Error(), code: http.StatusBadRequest},
+	},
+	{
 		sentinel: service.ErrChannelRoleInvalid,
 		target:   &statusError{ErrorMessage: "role must be admin or subscriber", code: http.StatusBadRequest},
 	},

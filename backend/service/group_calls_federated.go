@@ -166,7 +166,7 @@ func (s *Service) JoinFederatedGroupCall(ctx context.Context, peer, userID, chat
 	if err != nil {
 		return GroupCallJoin{}, err
 	}
-	if chat.RemoteServer != "" {
+	if chat.Type != chatTypeGroup || chat.RemoteServer != "" {
 		return GroupCallJoin{}, ErrGroupCallNotGroup
 	}
 	if !UserIDBelongsToServer(userID, peer) {
@@ -490,6 +490,9 @@ func (s *Service) ApplyFederatedGroupCallEvent(ctx context.Context, peer string,
 	chat, ok := s.store.GetChat(ctx, event.Call.ChatID)
 	if !ok {
 		return ErrChatNotFound
+	}
+	if chat.Type != chatTypeGroup {
+		return ErrGroupCallNotGroup
 	}
 	if chat.RemoteServer != peer {
 		return ErrNotParticipant

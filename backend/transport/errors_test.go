@@ -66,6 +66,7 @@ func TestMapError_KnownSentinels(t *testing.T) {
 		{service.ErrWithUserRequired, http.StatusBadRequest, "withUserId required for private chat"},
 		{service.ErrChatWithSelf, http.StatusBadRequest, "cannot chat with yourself"},
 		{service.ErrGroupNameInvalid, http.StatusBadRequest, "group name must be 1-60 characters"},
+		{service.ErrChannelPlaintextRequired, http.StatusBadRequest, "public channel posts must be plaintext"},
 		{service.ErrTooManyMembers, http.StatusBadRequest, "too many members"},
 		{service.ErrGroupRemoteMemb, http.StatusBadRequest, "group chat members must be on the same server"},
 		{service.ErrUserIDRequired, http.StatusBadRequest, "userId required"},

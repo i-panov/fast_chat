@@ -61,7 +61,8 @@ updated: 2026-12-15
   `chatTitle` с display name работает и в списке, пересылке и поиске, а ссылки
   по-прежнему строятся из username. Для канала заголовок — его собственное
   `name` (fallback «Канал»), маршрут — `/channel/<id>`; канал больше не
-  трактуется как личный чат с его владельцем.[^23][^31]
+  трактуется как личный чат с его владельцем, а кнопки звонка в его шапке
+  нет.[^23][^31][^34]
 - **Приватность:** блокировка пользователя скрывает его из поиска и запрещает
   новые личные чаты, сообщения и звонки; список блокировок — в меню аккаунта.[^9]
 - **Список чатов:** две строки — имя и превью последнего сообщения (`Вы:`/автор,
@@ -216,3 +217,4 @@ updated: 2026-12-15
 [^31]: frontend/src/utils/chat.ts §chatTitle, §chatPath, §chatFromPath; frontend/src/routes/channel.$channelId.tsx; frontend/src/hooks/useChatPageState.ts §navigateToChat; frontend/src/components/chat/ChatList.tsx; frontend/src/components/chat/ChatHeaderSlot.tsx; frontend/src/components/chat/ForwardModal.tsx; frontend/src/routes/join.$token.tsx — имя, маршрут и отображение канала.
 [^32]: frontend/src/hooks/useMessageSearch.ts; frontend/src/hooks/useChatPageState.ts §selectChannelResult; frontend/src/components/chat/SearchBox.tsx; backend/service/channel_search.go; frontend/src/api/chats.ts §searchChannels, §subscribeChannelByHandle — поиск и подписка на каналы.
 [^33]: frontend/src/AccountSwitcher.tsx §Stack — единый `gap="sm"` для нижних действий меню аккаунта.
+[^34]: frontend/src/components/chat/ChatHeaderSlot.tsx §callButton; frontend/src/calls/groupCallAvailability.ts — для канала кнопка звонка не рендерится, групповые звонки недоступны.

@@ -30,6 +30,7 @@ var (
 	ErrChannelNameInvalid        = errors.New("channel name must be 1-60 characters")
 	ErrChannelDescriptionInvalid = errors.New("channel description must be at most 255 characters")
 	ErrChannelModeInvalid        = errors.New("channel encryption mode must be server or e2ee")
+	ErrChannelPlaintextRequired  = errors.New("public channel posts must be plaintext")
 	ErrChannelRoleInvalid        = errors.New("role must be admin or subscriber")
 	ErrChannelRoleForbidden      = errors.New("only the channel owner can change roles")
 	ErrChannelFull               = errors.New("channel has reached its subscriber limit")

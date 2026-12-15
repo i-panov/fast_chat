@@ -183,6 +183,78 @@ describe("useMessageSender", () => {
 		expect(text).toBe("file content");
 	});
 
+	it("sends a public channel post as plaintext with unencrypted attachments", async () => {
+		await chatsRepo.upsert({
+			id: "pub-chan",
+			type: "channel",
+			name: "Public channel",
+			ownerId: "alice:test",
+			encryptionMode: "server",
+			username: "public_channel",
+			members: [
+				{ id: "alice:test", nick: "alice", role: "owner" },
+				{ id: "bob:test", nick: "bob", role: "subscriber" },
+			],
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({
+			chatId: "pub-chan",
+			text: "public hello",
+			pendingFiles: [pendingFile()],
+		});
+
+		const stored = await messagesRepo.getByChat("pub-chan");
+		expect(stored).toHaveLength(1);
+		expect(stored[0].encrypted).toBe(false);
+		expect(stored[0].text).toBe("public hello");
+		expect(stored[0].encryptedPayload).toBeUndefined();
+		expect(stored[0].files).toHaveLength(1);
+
+		const [sendOp] = await outboxRepo.list();
+		if (sendOp.kind !== "send") throw new Error("expected a send op");
+		expect(sendOp.encrypted).toBe(false);
+		expect(sendOp.encryptedPayload).toBeUndefined();
+		const staged = await pendingBlobsRepo.get(sendOp.pendingFileClientIds[0]);
+		expect(staged?.encrypted).toBe(false);
+	});
+
+	it("edits a public channel post as plaintext", async () => {
+		await chatsRepo.upsert({
+			id: "pub-chan-edit",
+			type: "channel",
+			name: "Public channel",
+			ownerId: "alice:test",
+			encryptionMode: "server",
+			members: [
+				{ id: "alice:test", nick: "alice", role: "owner" },
+				{ id: "bob:test", nick: "bob", role: "subscriber" },
+			],
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
+
+		await result.current.sendMessage({
+			chatId: "pub-chan-edit",
+			text: "first",
+		});
+		const [first] = await messagesRepo.getByChat("pub-chan-edit");
+		await result.current.editMessage({
+			chatId: "pub-chan-edit",
+			messageId: first.id,
+			text: "edited public",
+		});
+
+		const [stored] = await messagesRepo.getByChat("pub-chan-edit");
+		expect(stored.encrypted).toBe(false);
+		expect(stored.text).toBe("edited public");
+		const ops = await outboxRepo.list();
+		const edit = ops.find((op) => op.kind === "edit");
+		if (edit?.kind !== "edit") throw new Error("expected an edit op");
+		expect(edit.encrypted).toBe(false);
+	});
+
 	it("edits a sent message", async () => {
 		const { result } = renderHook(() => useMessageSender({ token: "tok" }));
 

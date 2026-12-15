@@ -242,7 +242,16 @@ func validSealedBoxField(value string, minLen int) bool {
 // channel key, and that content envelopes go to members while author envelopes
 // go only to admins. It does not verify cryptography (clients do).
 func (s *Service) validateChannelMessagePayload(ctx context.Context, chat *model.Chat, encrypted bool, payload string) error {
-	if chat == nil || chat.Type != chatTypeChannel || chat.EncryptionMode != ChannelModeE2EE {
+	if chat == nil || chat.Type != chatTypeChannel {
+		return nil
+	}
+	if chat.EncryptionMode == ChannelModeServer {
+		if encrypted {
+			return ErrChannelPlaintextRequired
+		}
+		return nil
+	}
+	if chat.EncryptionMode != ChannelModeE2EE {
 		return nil
 	}
 	if !encrypted || payload == "" {

@@ -27,7 +27,12 @@ updated: 2026-12-15
 
 Публичный канал сознательно не шифруется: его содержимое по определению
 публично, а E2EE лишь спрятало бы его от сервера, оставив читаемым для любого
-подписчика. Приватный использует существующую pairwise-схему: ключ сообщения
+подписчика. Клиент отправляет и редактирует посты `server`-канала как обычный
+текст (вложения тоже без шифрования), а сервер отклоняет зашифрованный пост в
+таком канале (`ErrChannelPlaintextRequired` → 400), чтобы поздний подписчик
+мог прочитать всю историю.[^16]
+
+Приватный использует существующую pairwise-схему: ключ сообщения
 запечатывается под каждого подписчика, поэтому:
 
 - исключение подписчика **бесплатно** — следующий пост просто не шифруется
@@ -41,8 +46,20 @@ updated: 2026-12-15
 подписано ключом канала, ключ сообщения запечатан `crypto_box_seal`, а автор
 едет отдельным конвертом только админам. Старые `v = 3` посты читаются, но в
 E2EE-канал новые `v = 3` и plaintext не принимаются; подписчику сервер также не
-отдаёт `fromId`/`fromNick`. Подробности — в
+отдаёт `fromId`/`fromNick`. Посты, отправленные до вступления подписчика, ему
+недоступны by design: ключ такого поста запечатан только тогдашним участникам.
+Подробности — в
 [[mod-channels-deferred-anonymity](pages/mod-channels-deferred-anonymity.md)].[^7]
+
+## Звонки
+
+В канале звонить нельзя. Сервис отклоняет прямой звонок в канале
+(`StartCall`/федеративный invite требуют `type == "private"` →
+`ErrNotPrivateChat`) и все операции групповых звонков для не-группы
+(`JoinGroupCall`, `JoinFederatedGroupCall`, `GroupCallForChat`,
+`GroupCallByID`, ключи и федеративные события → `ErrGroupCallNotGroup`).
+Клиент прячет кнопку звонка в шапке канала, а `groupCallAvailability` для
+канала всегда возвращает `available: false`.[^17]
 
 ## Роли
 
@@ -230,3 +247,5 @@ per-reader строк и `readBy` используется счётчик `messa
 [^13]: backend/store/chats.go §SearchChannels; backend/service/channel_search.go §SearchChannels, §SearchFederatedChannels; frontend/src/utils/chat.ts §chatTitle, §chatPath, §chatFromPath; frontend/src/routes/join.$token.tsx; frontend/src/routes/channel.$channelId.tsx; frontend/src/components/chat/ChatList.tsx — имя канала, маршрут `/channel/<id>`, кэш после инвайта и иконка канала.
 [^14]: backend/transport/chats.go §revoke-chat-invite; frontend/src/components/chat/ChannelSettingsModal.tsx §listInvites — ответ `okStatus()` и фильтрация отозванных ссылок по `revokedAt`.
 [^15]: backend/service/channel_search.go §SearchChannels, §searchPeerChannels; backend/transport/chats.go §registerChannelSearch; backend/transport/federated_channels.go §federated-channel-search; frontend/src/hooks/useMessageSearch.ts; frontend/src/components/chat/SearchBox.tsx; frontend/src/hooks/useChatPageState.ts §selectChannelResult — поиск, подписка и клавиатурная навигация.
+[^16]: backend/service/channel_keys.go §validateChannelMessagePayload; backend/service/channels.go §ErrChannelPlaintextRequired; backend/transport/errors.go §sentinelErrors; frontend/src/hooks/useMessageSender.ts §isPlaintextChat — публичный канал plaintext, зашифрованные посты отклоняются, приватный E2EE остаётся v4.
+[^17]: backend/service/calls.go §StartCall; backend/service/calls_federated.go §HandleFederatedInvite; backend/service/group_calls.go §JoinGroupCall, §GroupCallForChat, §GroupCallByID, §PutGroupCallKey, §LatestGroupCallKey; backend/service/group_calls_federated.go §JoinFederatedGroupCall, §ApplyFederatedGroupCallEvent — звонки в каналах запрещены; frontend/src/components/chat/ChatHeaderSlot.tsx; frontend/src/calls/groupCallAvailability.ts — кнопка звонка скрыта.

@@ -499,6 +499,9 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 	if !ok {
 		return ErrChatNotFound
 	}
+	if chat.Type != chatTypeGroup {
+		return ErrGroupCallNotGroup
+	}
 	if !IsMember(chat, userID) {
 		return ErrNotParticipant
 	}
@@ -549,6 +552,9 @@ func (s *Service) LatestGroupCallKey(ctx context.Context, userID, callID string)
 	if !ok {
 		return nil, ErrChatNotFound
 	}
+	if chat.Type != chatTypeGroup {
+		return nil, ErrGroupCallNotGroup
+	}
 	if !IsMember(chat, userID) {
 		return nil, ErrNotParticipant
 	}
@@ -591,6 +597,9 @@ func (s *Service) GroupCallForChat(ctx context.Context, userID, chatID string) (
 	if !ok {
 		return nil, false, ErrChatNotFound
 	}
+	if chat.Type != chatTypeGroup {
+		return nil, false, ErrGroupCallNotGroup
+	}
 	if !IsMember(chat, userID) {
 		return nil, false, ErrNotParticipant
 	}
@@ -627,6 +636,9 @@ func (s *Service) GroupCallByID(ctx context.Context, userID, callID string) (*Gr
 	chat, ok := s.store.GetChat(ctx, call.ChatID)
 	if !ok {
 		return nil, ErrChatNotFound
+	}
+	if chat.Type != chatTypeGroup {
+		return nil, ErrGroupCallNotGroup
 	}
 	if !IsMember(chat, userID) {
 		return nil, ErrNotParticipant
