@@ -27,6 +27,7 @@ import { rotateChannelKeyForChat } from "../../e2ee/channelKeys.ts";
 import { useAuth } from "../../hooks/useAuth.tsx";
 import type { Chat, ChatInvite } from "../../types/api.ts";
 import { OnlineDot } from "../shared/OnlineDot.tsx";
+import { ChannelBotAdminsSection } from "./ChannelBotAdminsSection.tsx";
 import { GroupAvatarSection } from "./GroupAvatarSection.tsx";
 
 const MAX_NAME_RUNES = 60;
@@ -51,6 +52,7 @@ interface Props {
 	chat: Chat | null;
 	onClose: () => void;
 	onRefresh: () => void;
+	onAddMember: (userId: string) => void | Promise<void>;
 	onUploadAvatar: (file: File) => void | Promise<void>;
 	onRemoveMember: (userId: string) => void | Promise<void>;
 	onDelete: () => void | Promise<void>;
@@ -309,6 +311,7 @@ export function ChannelSettingsModal({
 	chat,
 	onClose,
 	onRefresh,
+	onAddMember,
 	onUploadAvatar,
 	onRemoveMember,
 	onDelete,
@@ -452,6 +455,16 @@ export function ChannelSettingsModal({
 						void run(() => onRemoveMember(userId));
 					}}
 				/>
+				{canManage && (
+					<ChannelBotAdminsSection
+						chat={chat}
+						token={token}
+						busy={busy}
+						onAddBot={(botId) => {
+							void run(() => onAddMember(botId));
+						}}
+					/>
+				)}
 				{canManage && (
 					<ChannelInvitesSection
 						invites={invites}

@@ -34,6 +34,11 @@ await bot.start();
 - `answerCallbackQuery(id, text?, showAlert?)`
 - `enableE2EE()` — returns `{ encryptionKey, identityKey }`
 - `getUserDeviceKeys(userId)`
+- `getMyChannels()` — channels where the bot is an admin
+- `getChannelKeys(chatId)` — published E2EE channel key versions
+- `getChannelDeviceKeys(chatId)` — subscriber/admin device keys of a channel
+- `sendChannelMessage(chatId, text, { replyMarkup })` — plaintext or anonymous v4 post
+- `editChannelMessage(chatId, messageId, text, { replyMarkup })` — edit a channel post
 - `onMessage(handler)`
 - `onCallbackQuery(handler)`
 - `start(signal?)`

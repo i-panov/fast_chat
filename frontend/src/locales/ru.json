@@ -600,6 +600,8 @@
 	"channel.createHint": "Вы становитесь владельцем и первым админом. Подписчики только читают; админов можно добавить позже.",
 	"channel.settings": "Настройки канала",
 	"channel.admins": "Участники и админы",
+	"channel.addBot": "Добавить бота-админа",
+	"channel.botSearchPlaceholder": "Поиск бота по нику...",
 	"channel.admin": "админ",
 	"channel.promote": "Сделать админом",
 	"channel.demote": "Снять админа",

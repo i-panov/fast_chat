@@ -313,6 +313,7 @@ export function ChatPage() {
 						if (chatId !== null) void s.openGroupSettings(chatId);
 					}}
 					onUploadAvatar={s.handleUploadGroupAvatar}
+					onAddMember={s.handleAddGroupMember}
 					onRemoveMember={s.handleRemoveGroupMember}
 					onDelete={s.handleDeleteGroup}
 				/>

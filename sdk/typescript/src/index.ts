@@ -137,6 +137,11 @@ export interface UserDeviceKey {
 	keyVersion?: number;
 }
 
+export interface ChannelUserDeviceKeys {
+	userId: string;
+	keys: UserDeviceKey[];
+}
+
 export interface BotE2EEKeys {
 	encryptionKey: EncryptionKeyPair;
 	identityKey: EncryptionKeyPair;
@@ -461,14 +466,21 @@ export class BotClient {
 			}
 			const userID = this.chatUsers.get(chatId);
 			if (userID === undefined) {
-				// Proactive messages carry no user context, so the device keys
-				// to encrypt for are unknown. Keep the same error type as the
-				// rest of the Bot API instead of a bare Error.
-				throw new BotApiError(
-					"cannot send an E2EE message before receiving a message from this chat",
-					0,
-					0,
-				);
+				try {
+					return await this.editChannelMessage(chatId, messageId, text, options);
+				} catch (err) {
+					if (err instanceof BotApiError && err.message === "channel not found") {
+						// Proactive messages carry no user context, so the device keys
+						// to encrypt for are unknown. Keep the same error type as the
+						// rest of the Bot API instead of a bare Error.
+						throw new BotApiError(
+							"cannot send an E2EE message before receiving a message from this chat",
+							0,
+							0,
+						);
+					}
+					throw err;
+				}
 			}
 			const devices = await this.getUserDeviceKeys(userID);
 			const encrypted = await encryptBotReply(
@@ -641,9 +653,9 @@ export class BotClient {
 		return Array.isArray(raw) ? raw : [];
 	}
 
-	private async getChannelDeviceKeys(
+	async getChannelDeviceKeys(
 		chatId: string,
-	): Promise<Array<{ userId: string; keys: UserDeviceKey[] }>> {
+	): Promise<ChannelUserDeviceKeys[]> {
 		type RawChannelKeys = {
 			userId: string;
 			keys: Array<{ id: string; publicKey: string; keyVersion?: number }>;
@@ -747,15 +759,12 @@ export class BotClient {
 		throw new BotApiError("could not publish a channel key version", 0, 0);
 	}
 
-	async sendChannelMessage(
+	private async encryptChannelPostMessage(
 		chatId: string,
+		messageId: string,
 		text: string,
-		options?: { replyMarkup?: InlineKeyboardMarkup },
-	): Promise<BotMessage> {
-		const mode = await this.requireMode();
-		if (mode === "server") {
-			return this.sendMessage(chatId, text, options);
-		}
+		replyMarkup: InlineKeyboardMarkup | undefined,
+	): Promise<{ text: string; payload: string }> {
 		if (this.encryptionKey === undefined || this.identityKey === undefined) {
 			throw new BotApiError(
 				"bot is in e2ee mode; encryption and identity keys are required",
@@ -767,6 +776,8 @@ export class BotClient {
 		if (this.botID === undefined) {
 			throw new BotApiError("bot identity is not loaded; call getMe() first", 0, 0);
 		}
+		const botID = this.botID;
+		const identityKey = this.identityKey;
 		const channels = await this.getMyChannels();
 		const chat = channels.find((item) => item.id === chatId);
 		if (chat === undefined) throw new BotApiError("channel not found", 0, 0);
@@ -786,9 +797,9 @@ export class BotClient {
 				}
 			}
 		}
-		if (adminIds.has(this.botID)) {
-			adminDevices.set(this.botID, {
-				id: this.botID,
+		if (adminIds.has(botID)) {
+			adminDevices.set(botID, {
+				id: botID,
 				publicKey: this.encryptionKey.publicKey,
 				keyVersion: 1,
 			});
@@ -806,13 +817,12 @@ export class BotClient {
 			chat,
 			adminDevices,
 		);
-		const messageId = randomMessageID();
 		const content: {
 			text: string;
 			replyMarkup?: { inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> };
 		} = { text };
-		if (options?.replyMarkup !== undefined) {
-			const markup = await this.encryptedMarkup(options.replyMarkup);
+		if (replyMarkup !== undefined) {
+			const markup = await this.encryptedMarkup(replyMarkup);
 			if (markup !== undefined) {
 				content.replyMarkup = {
 					inline_keyboard: markup.map((row) =>
@@ -825,17 +835,35 @@ export class BotClient {
 				};
 			}
 		}
-		const encrypted = await encryptChannelContent(
+		return encryptChannelContent(
 			content,
 			allDevices,
 			{
 				channelKey,
 				channelKeyVersion: version,
-				authorId: this.botID,
-				identityKey: this.identityKey,
+				authorId: botID,
+				identityKey,
 				authorDevices: [...adminDevices.values()],
-				binding: { chatId, messageId, fromId: this.botID },
+				binding: { chatId, messageId, fromId: botID },
 			},
+		);
+	}
+
+	async sendChannelMessage(
+		chatId: string,
+		text: string,
+		options?: { replyMarkup?: InlineKeyboardMarkup },
+	): Promise<BotMessage> {
+		const mode = await this.requireMode();
+		if (mode === "server") {
+			return this.sendMessage(chatId, text, options);
+		}
+		const messageId = randomMessageID();
+		const encrypted = await this.encryptChannelPostMessage(
+			chatId,
+			messageId,
+			text,
+			options?.replyMarkup,
 		);
 		const raw = await this.request<RawMessage>(
 			"POST",
@@ -843,6 +871,36 @@ export class BotClient {
 			{
 				id: messageId,
 				chat_id: chatId,
+				text: encrypted.text,
+				encrypted: true,
+				encrypted_payload: encrypted.payload,
+			},
+		);
+		return { ...(await this.toMessage(raw, false)), text };
+	}
+
+	async editChannelMessage(
+		chatId: string,
+		messageId: string,
+		text: string,
+		options?: { replyMarkup?: InlineKeyboardMarkup },
+	): Promise<BotMessage> {
+		const mode = await this.requireMode();
+		if (mode === "server") {
+			return this.editMessageText(chatId, messageId, text, options);
+		}
+		const encrypted = await this.encryptChannelPostMessage(
+			chatId,
+			messageId,
+			text,
+			options?.replyMarkup,
+		);
+		const raw = await this.request<RawMessage>(
+			"POST",
+			"/api/bot-api/editMessageText",
+			{
+				chat_id: chatId,
+				message_id: messageId,
 				text: encrypted.text,
 				encrypted: true,
 				encrypted_payload: encrypted.payload,

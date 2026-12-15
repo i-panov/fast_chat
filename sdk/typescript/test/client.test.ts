@@ -209,6 +209,130 @@ test("getUserDeviceKeys accepts the server array shape", async () => {
 	assert.deepEqual(keys, [{ id: "u1", publicKey: "cHVibGlj", keyVersion: 1 }]);
 });
 
+test("editChannelMessage encrypts v4 channel edits and exposes channel keys", async () => {
+	const {
+		channelKeyBinding,
+		channelKeyBindingSignature,
+		decryptChannelContent,
+		generateChannelKey,
+		generateEncryptionKeyPair,
+		generateSigningKeyPair,
+		sealChannelKey,
+	} = await import("../src/crypto.js");
+	const botKey = await generateEncryptionKeyPair();
+	const botIdentity = await generateSigningKeyPair();
+	const ownerKey = await generateEncryptionKeyPair();
+	const subKey = await generateEncryptionKeyPair();
+	const channelKey = await generateChannelKey();
+	const binding = channelKeyBinding(
+		"chan-1",
+		1,
+		channelKey.signPublicKey,
+		channelKey.boxPublicKey,
+	);
+	const record = {
+		chatId: "chan-1",
+		version: 1,
+		signPublicKey: channelKey.signPublicKey,
+		boxPublicKey: channelKey.boxPublicKey,
+		envelopes: await sealChannelKey(channelKey, [
+			{ id: "owner:test", publicKey: ownerKey.publicKey, keyVersion: 1 },
+			{ id: "bot:test", publicKey: botKey.publicKey, keyVersion: 1 },
+		]),
+		publisherKey: botKey.publicKey,
+		publisherIdentityKey: botIdentity.publicKey,
+		publisherIdentitySig: await channelKeyBindingSignature(
+			botIdentity,
+			binding,
+			botKey.publicKey,
+		),
+	};
+	let edited: Record<string, unknown> | undefined;
+	const client = new BotClient({
+		token: "t",
+		mode: "e2ee",
+		encryptionKey: botKey,
+		identityKey: botIdentity,
+		fetch: async (url, init) => {
+			const path = new URL(String(url)).pathname;
+			if (path === "/api/bot-api/getMe") {
+				return jsonResponse({ ok: true, result: { id: "bot:test", username: "b", display_name: "B", is_bot: true, encryption_mode: "e2ee" } });
+			}
+			if (path === "/api/bot-api/getMyChannels") {
+				return jsonResponse({
+					ok: true,
+					result: [
+						{
+							id: "chan-1",
+							type: "channel",
+							username: "news",
+							displayName: "News",
+							ownerId: "owner:test",
+							encryptionMode: "e2ee",
+							members: [
+								{ id: "owner:test", role: "owner" },
+								{ id: "bot:test", role: "admin" },
+								{ id: "sub:test", role: "subscriber" },
+							],
+						},
+					],
+				});
+			}
+			if (path === "/api/bot-api/getChannelKeys") {
+				return jsonResponse({ ok: true, result: [record] });
+			}
+			if (path === "/api/bot-api/getChannelDeviceKeys") {
+				return jsonResponse({
+					ok: true,
+					result: [
+						{ userId: "owner:test", keys: [{ id: "owner:test", publicKey: ownerKey.publicKey, keyVersion: 1 }] },
+						{ userId: "bot:test", keys: [{ id: "bot:test", publicKey: botKey.publicKey, keyVersion: 1 }] },
+						{ userId: "sub:test", keys: [{ id: "sub:test", publicKey: subKey.publicKey, keyVersion: 1 }] },
+					],
+				});
+			}
+			if (path === "/api/bot-api/editMessageText") {
+				edited = JSON.parse(String(init?.body)) as Record<string, unknown>;
+				return jsonResponse({
+					ok: true,
+					result: {
+						message_id: "m-old",
+						chat_id: "chan-1",
+						from: { id: "bot:test", username: "b", display_name: "B", is_bot: true },
+						text: edited.text,
+						date: "2026-01-01T00:00:00Z",
+					},
+				});
+			}
+			throw new Error(path);
+		},
+	});
+
+	const keys = await client.getChannelDeviceKeys("chan-1");
+	assert.deepEqual(keys.map((item) => item.userId), [
+		"owner:test",
+		"bot:test",
+		"sub:test",
+	]);
+	const message = await client.editChannelMessage(
+		"chan-1",
+		"m-old",
+		"edited via sdk",
+	);
+	assert.equal(message.text, "edited via sdk");
+	assert.ok(edited);
+	assert.equal(edited.message_id, "m-old");
+	assert.equal(edited.encrypted, true);
+	const opened = await decryptChannelContent(
+		String(edited.text),
+		String(edited.encrypted_payload),
+		"sub:test",
+		subKey,
+		{ chatId: "chan-1", messageId: "m-old", fromId: "bot:test" },
+	);
+	assert.equal(opened.text, "edited via sdk");
+});
+
 test("sendEncryptedFile attaches the uploaded file", async () => {
 	const { generateEncryptionKeyPair, generateSigningKeyPair } = await import(
 		"../src/crypto.js"

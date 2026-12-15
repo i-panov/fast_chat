@@ -598,6 +598,8 @@
 	"channel.createHint": "You become the owner and the first admin. Subscribers only read; you can add more admins later.",
 	"channel.settings": "Channel settings",
 	"channel.admins": "Members and admins",
+	"channel.addBot": "Add bot admin",
+	"channel.botSearchPlaceholder": "Search bots by username...",
 	"channel.admin": "admin",
 	"channel.promote": "Make admin",
 	"channel.demote": "Remove admin",

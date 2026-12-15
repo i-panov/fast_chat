@@ -458,7 +458,10 @@ func (s *Service) EditBotMessage(
 	if channelMode {
 		chat, _ := s.store.GetChat(ctx, chatID)
 		for _, memberID := range chat.Members {
-			s.sendEvent(memberID, sse.Event{Event: eventMessageUpdated, Data: updated})
+			s.sendEvent(memberID, sse.Event{
+				Event: eventMessageUpdated,
+				Data:  maskChannelMessageForViewer(chat, memberID, &updated),
+			})
 		}
 	} else {
 		s.sendEvent(bc.UserID, sse.Event{Event: eventMessageUpdated, Data: updated})

@@ -438,6 +438,45 @@ class BotClient:
             out.append((user_id, keys))
         return out
 
+    def _encrypt_channel_post(
+        self,
+        chat_id: str,
+        message_id: str,
+        text: str,
+        reply_markup: dict[str, Any] | None,
+    ) -> tuple[str, str]:
+        if self.encryption_key is None or self.identity_key is None:
+            raise BotAPIError("bot is in e2ee mode; encryption and identity keys are required")
+        if self._bot_id is None:
+            self.get_me()
+        if self._bot_id is None:
+            raise BotAPIError("bot identity is not loaded; call get_me() first")
+
+        admin_ids, all_devices, admin_devices = self._channel_context(chat_id)
+        if not all_devices:
+            raise BotAPIError("channel has no subscriber keys")
+        channel_key, channel_key_version = self._ensure_channel_key(
+            chat_id, admin_ids, admin_devices
+        )
+        content: dict[str, Any] = {"text": text}
+        markup = encrypt_reply_markup(reply_markup, self.encryption_key.public_key)
+        if markup is not None:
+            content["replyMarkup"] = markup
+        return encrypt_channel_content(
+            content,
+            all_devices,
+            channel_key=channel_key,
+            channel_key_version=channel_key_version,
+            author_id=self._bot_id,
+            identity_key=self.identity_key,
+            author_devices=list(admin_devices.values()),
+            binding={
+                "chatId": chat_id,
+                "messageId": message_id,
+                "fromId": self._bot_id,
+            },
+        )
+
     def send_channel_message(
         self,
         chat_id: str,
@@ -457,38 +496,9 @@ class BotClient:
                 body["reply_markup"] = reply_markup
             return _message(self._request("POST", "/api/bot-api/sendMessage", body))
 
-        if self.encryption_key is None or self.identity_key is None:
-            raise BotAPIError("bot is in e2ee mode; encryption and identity keys are required")
-        if self._bot_id is None:
-            self.get_me()
-        if self._bot_id is None:
-            raise BotAPIError("bot identity is not loaded; call get_me() first")
-
-        admin_ids, all_devices, admin_devices = self._channel_context(chat_id)
-        if not all_devices:
-            raise BotAPIError("channel has no subscriber keys")
-        channel_key, channel_key_version = self._ensure_channel_key(
-            chat_id, admin_ids, admin_devices
-        )
-
         message_id = uuid.uuid4().hex
-        content: dict[str, Any] = {"text": text}
-        markup = encrypt_reply_markup(reply_markup, self.encryption_key.public_key)
-        if markup is not None:
-            content["replyMarkup"] = markup
-        ciphertext, payload = encrypt_channel_content(
-            content,
-            all_devices,
-            channel_key=channel_key,
-            channel_key_version=channel_key_version,
-            author_id=self._bot_id,
-            identity_key=self.identity_key,
-            author_devices=list(admin_devices.values()),
-            binding={
-                "chatId": chat_id,
-                "messageId": message_id,
-                "fromId": self._bot_id,
-            },
+        ciphertext, payload = self._encrypt_channel_post(
+            chat_id, message_id, text, reply_markup
         )
         raw = self._request(
             "POST",
@@ -496,6 +506,45 @@ class BotClient:
             {
                 "id": message_id,
                 "chat_id": chat_id,
+                "text": ciphertext,
+                "encrypted": True,
+                "encrypted_payload": payload,
+            },
+        )
+        message = _message(raw)
+        message.text = text
+        message.reply_markup = reply_markup
+        return message
+
+    def edit_channel_message(
+        self,
+        chat_id: str,
+        message_id: str,
+        text: str,
+        *,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> BotMessage:
+        """Edit a channel post the bot admins, keeping the v4 binding."""
+        mode = self._require_mode()
+        if mode == "server":
+            body: dict[str, Any] = {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": text,
+            }
+            if reply_markup is not None:
+                body["reply_markup"] = reply_markup
+            return _message(self._request("POST", "/api/bot-api/editMessageText", body))
+
+        ciphertext, payload = self._encrypt_channel_post(
+            chat_id, message_id, text, reply_markup
+        )
+        raw = self._request(
+            "POST",
+            "/api/bot-api/editMessageText",
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
                 "text": ciphertext,
                 "encrypted": True,
                 "encrypted_payload": payload,
@@ -609,7 +658,14 @@ class BotClient:
                 raise BotAPIError("bot is in e2ee mode; an encryption key is required")
             user_id = self._chat_users.get(chat_id)
             if user_id is None:
-                raise BotAPIError("unknown chat user for e2ee edit")
+                try:
+                    return self.edit_channel_message(
+                        chat_id, message_id, text, reply_markup=reply_markup
+                    )
+                except BotAPIError as exc:
+                    if str(exc) != "channel not found":
+                        raise
+                    raise BotAPIError("unknown chat user for e2ee edit") from exc
             devices = self.get_user_device_keys(user_id)
             markup = encrypt_reply_markup(
                 reply_markup, self.encryption_key.public_key

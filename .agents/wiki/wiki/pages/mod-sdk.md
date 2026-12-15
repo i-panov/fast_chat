@@ -1,11 +1,11 @@
 ---
 title: Bot SDKs (TypeScript, Python)
 category: Modules
-summary: Официальные SDK для Bot API — одинаковый метод-сет, long polling, v3-ключи и ограничение «сначала входящее сообщение» для E2EE.
-tags: [module, sdk, typescript, python, bots]
+summary: Официальные SDK для Bot API — одинаковый метод-сет, long polling, v3-ключи, каналы v4 (отправка и правка постов) и ограничение «сначала входящее сообщение» для E2EE.
+tags: [module, sdk, typescript, python, bots, channels]
 sources: [raw/sdk-typescript-readme-2026-11-30.md, raw/sdk-python-readme-2026-11-30.md, raw/sdk-python-client-2026-12-01.py, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/ci-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/Makefile-2026-12-01.mk]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-15
 ---
 
 # Bot SDKs (TypeScript, Python)
@@ -16,8 +16,9 @@ updated: 2026-12-06
 на Python (stdlib HTTP + PyNaCl для E2EE).[^1] Метод-сет совпадает: `getMe`,
 `getUpdates`, `sendMessage`, `editMessageText`, `deleteMessage`, `getChat`,
 `sendChatAction`, `uploadFile`, `sendFile`, `downloadFile`, `sendLocation`,
-`answerCallbackQuery`, `enableE2EE`, `getUserDeviceKeys` плюс обработчики
-сообщений и callbacks.[^2]
+`answerCallbackQuery`, `enableE2EE`, `getUserDeviceKeys`, `getMyChannels`,
+`getChannelKeys`, `getChannelDeviceKeys`, `sendChannelMessage`,
+`editChannelMessage` плюс обработчики сообщений и callbacks.[^2][^13]
 
 ## Transport model
 
@@ -55,6 +56,24 @@ Python-клиент принимает только абсолютный `http(s
 Единый `send()` выбирает plaintext или E2EE по режиму бота и сам загружает/шифрует
 файлы; `sendEncryptedFile` остался совместимой обёрткой, а `sendFile`/
 `sendLocation` идут тем же mode-aware путём.[^9]
+
+## Каналы
+
+Бот-админ канала может работать с ним через оба SDK: `getMyChannels()` /
+`get_my_channels()` перечисляет каналы бота, `getChannelKeys` /
+`get_channel_keys` отдаёт версии канала, `getChannelDeviceKeys` /
+`get_channel_device_keys` — ключи подписчиков и админов. `sendChannelMessage` /
+`send_channel_message` и `editChannelMessage` / `edit_channel_message`:
+- для публичного `server`-канала идут обычным plaintext-путём send/edit;
+- для приватного `e2ee`-канала строят анонимный `v4`: SDK собирает админов из
+  `getMyChannels`, при необходимости публикует/открывает канальный ключ,
+  запечатывает ключ поста всем подписчикам и автор-конверт только админам;
+  правка использует тот же `messageId` в binding, что и исходный пост.[^13]
+
+Generic `editMessageText` / `edit_message_text` в E2EE-режиме тоже умеет
+править пост канала: если `chat_id` не найден среди личных чатов
+(`chat_users`), клиент пробует канальный контекст; для неизвестного личного
+чата ошибка остаётся прежней.
 
 ## Static checks
 
@@ -97,3 +116,4 @@ Hermes, но ruff его разбирает и проверяет на security-
 [^10]: raw/sdk-python-client-2026-12-01.py L91-97 — "parsed_base.scheme not in {"http", "https"} or not parsed_base.netloc" ... "base_url must be an absolute http(s) URL".
 [^11]: raw/sdk-typescript-package-2026-12-01.json L21-31 — `"lint": "biome lint"` и devDependency `@biomejs/biome`; raw/ci-2026-12-01.yml L182-193 — lint/audit/test.
 [^12]: raw/ruff-2026-12-01.toml L17-33 — `select` включает `B`, `BLE`, `S`, `SIM`, `RUF`; raw/Makefile-2026-12-01.mk L233-239 — `ruff` и `mypy`.
+[^13]: sdk/typescript/src/index.ts §getMyChannels, §getChannelKeys, §getChannelDeviceKeys, §sendChannelMessage, §editChannelMessage; sdk/python/fastchat_bot/client.py §get_my_channels, §get_channel_keys, §get_channel_device_keys, §send_channel_message, §edit_channel_message; docs/sdk-conformance.md — канальные методы в обоих SDK.

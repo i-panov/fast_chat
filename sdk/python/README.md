@@ -31,6 +31,11 @@ for update in bot.get_updates():
 - `download_file(file_id)`
 - `enable_e2ee(*, encryption_key=None, identity_key=None)`
 - `get_user_device_keys(user_id)`
+- `get_my_channels()` — channels where the bot is an admin
+- `get_channel_keys(chat_id)` — published E2EE channel key versions
+- `get_channel_device_keys(chat_id)` — subscriber/admin device keys of a channel
+- `send_channel_message(chat_id, text, reply_markup=None)` — plaintext or anonymous v4 post
+- `edit_channel_message(chat_id, message_id, text, reply_markup=None)` — edit a channel post
 - `run(on_message=..., on_callback=..., stop=..., initial_offset=0)`
 
 ## E2EE

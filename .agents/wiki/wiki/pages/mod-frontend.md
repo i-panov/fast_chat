@@ -74,6 +74,10 @@ updated: 2026-12-15
   `chat_*` не затирает `unreadCount`/`pinnedAt`. Каналы показываются под своим
   именем с иконкой и аватаром канала, без online-точки и доменного суффикса;
   удалить канал в меню может только владелец.[^20][^31]
+- **Боты в каналах:** в настройках канала администратор может найти бота по
+  нику и добавить его как админа канала (`ChannelBotAdminsSection`); поиск
+  фильтрует только `isBot` и уже добавленных участников. После добавления
+  ключ E2EE-канала ротируется через общий `handleAddGroupMember`.[^35]
 - **Поиск пользователей и каналов:** `SearchBox` показывает рядом с найденными
   пользователями секцию публичных каналов (локальных, подписанных и с известных
   федеративных пиров), с `@handle` и бейджами федеративности/подписки. Клик по
@@ -218,3 +222,4 @@ updated: 2026-12-15
 [^32]: frontend/src/hooks/useMessageSearch.ts; frontend/src/hooks/useChatPageState.ts §selectChannelResult; frontend/src/components/chat/SearchBox.tsx; backend/service/channel_search.go; frontend/src/api/chats.ts §searchChannels, §subscribeChannelByHandle — поиск и подписка на каналы.
 [^33]: frontend/src/AccountSwitcher.tsx §Stack — единый `gap="sm"` для нижних действий меню аккаунта.
 [^34]: frontend/src/components/chat/ChatHeaderSlot.tsx §callButton; frontend/src/calls/groupCallAvailability.ts — для канала кнопка звонка не рендерится, групповые звонки недоступны.
+[^35]: frontend/src/components/chat/ChannelBotAdminsSection.tsx; frontend/src/components/chat/ChannelSettingsModal.tsx; frontend/src/hooks/useGroupSettings.ts §handleAddGroupMember — поиск и добавление бота-админа в канале.

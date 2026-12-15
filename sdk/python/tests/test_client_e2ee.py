@@ -273,6 +273,86 @@ class EncryptedClientTests(unittest.TestCase):
         )
         self.assertEqual(opened["text"], "hello channel")
 
+    def test_edit_channel_message_encrypts_v4_with_same_message_id(self) -> None:
+        bot_key = generate_key_pair()
+        owner_key = generate_key_pair()
+        sub_key = generate_key_pair()
+        client = BotClient("token", encryption_key=bot_key)
+        client.identity_key = generate_signing_key_pair()
+        client._mode = "e2ee"
+        client._bot_id = "bot:test"
+        published: list[dict] = []
+        edited: list[dict] = []
+
+        def fake_request(method, path, body=None, **kwargs):
+            if path == "/api/bot-api/getMyChannels":
+                return [
+                    {
+                        "id": "chan-1",
+                        "type": "channel",
+                        "ownerId": "owner:test",
+                        "encryptionMode": "e2ee",
+                        "members": [
+                            {"id": "owner:test", "role": "owner"},
+                            {"id": "bot:test", "role": "admin"},
+                            {"id": "sub:test", "role": "subscriber"},
+                        ],
+                    }
+                ]
+            if path == "/api/bot-api/getChannelKeys":
+                return []
+            if path == "/api/bot-api/getChannelDeviceKeys":
+                return [
+                    {"userId": "owner:test", "keys": [{"id": "owner:test", "publicKey": owner_key.public_key, "keyVersion": 1}]},
+                    {"userId": "bot:test", "keys": [{"id": "bot:test", "publicKey": bot_key.public_key, "keyVersion": 1}]},
+                    {"userId": "sub:test", "keys": [{"id": "sub:test", "publicKey": sub_key.public_key, "keyVersion": 1}]},
+                ]
+            if path == "/api/bot-api/channel-key":
+                published.append(body or {})
+                return {}
+            if path == "/api/bot-api/editMessageText":
+                edited.append(body or {})
+                return {
+                    "message_id": "m-old",
+                    "chat_id": "chan-1",
+                    "from": {
+                        "id": "bot:test",
+                        "username": "bot",
+                        "display_name": "Bot",
+                        "is_bot": True,
+                    },
+                    "text": (body or {}).get("text", ""),
+                    "date": "2026-01-01T00:00:00Z",
+                }
+            raise AssertionError(path)
+
+        with patch.object(client, "_request", side_effect=fake_request):
+            reply = client.edit_channel_message("chan-1", "m-old", "edited channel")
+
+        self.assertEqual(reply.text, "edited channel")
+        self.assertEqual(published[0]["version"], 1)
+        self.assertEqual(edited[0]["message_id"], "m-old")
+        self.assertTrue(edited[0]["encrypted"])
+        payload = edited[0]["encrypted_payload"]
+        self.assertIn('"v":4', payload)
+        opened = decrypt_channel_content(
+            edited[0]["text"],
+            payload,
+            "sub:test",
+            sub_key,
+            {"chatId": "chan-1", "messageId": "m-old", "fromId": "bot:test"},
+        )
+        self.assertEqual(opened["text"], "edited channel")
+
+    def test_edit_message_text_falls_back_to_channel_without_chat_user(self) -> None:
+        client = BotClient("token", encryption_key=generate_key_pair())
+        client._mode = "e2ee"
+        with patch.object(client, "edit_channel_message", return_value=object()) as edit:
+            client.edit_message_text("chan-1", "m-old", "edited")
+        edit.assert_called_once_with(
+            "chan-1", "m-old", "edited", reply_markup=None
+        )
+
     def test_edit_rejects_attachments(self) -> None:
         client = BotClient("token", encryption_key=generate_key_pair())
         with self.assertRaises(BotAPIError):

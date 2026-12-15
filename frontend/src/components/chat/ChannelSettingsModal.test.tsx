@@ -1,7 +1,7 @@
 import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { listInvites, revokeInvite } from "../../api.ts";
+import { listInvites, revokeInvite, searchUsers } from "../../api.ts";
 import type { Chat, ChatInvite } from "../../types/api.ts";
 import { ChannelSettingsModal } from "./ChannelSettingsModal.tsx";
 
@@ -18,6 +18,7 @@ vi.mock("../../api.ts", async (importOriginal) => {
 		createInvite: vi.fn(),
 		listInvites: vi.fn(),
 		revokeInvite: vi.fn(),
+		searchUsers: vi.fn(),
 		setMemberRole: vi.fn(),
 		updateChat: vi.fn(),
 	};
@@ -62,7 +63,11 @@ const revokedInvite: ChatInvite = {
 	revokedAt: "2026-01-02T00:00:00Z",
 };
 
-function renderModal(open: boolean, onRefresh = vi.fn()) {
+function renderModal(
+	open: boolean,
+	onRefresh = vi.fn(),
+	onAddMember = vi.fn(),
+) {
 	const result = render(
 		<MantineProvider>
 			<ChannelSettingsModal
@@ -70,13 +75,14 @@ function renderModal(open: boolean, onRefresh = vi.fn()) {
 				chat={chat}
 				onClose={() => {}}
 				onRefresh={onRefresh}
+				onAddMember={onAddMember}
 				onUploadAvatar={() => {}}
 				onRemoveMember={() => {}}
 				onDelete={() => {}}
 			/>
 		</MantineProvider>,
 	);
-	return { ...result, onRefresh };
+	return { ...result, onRefresh, onAddMember };
 }
 
 beforeEach(() => {
@@ -100,7 +106,7 @@ describe("ChannelSettingsModal invites", () => {
 	});
 
 	it("keeps a revoked link hidden after a settings reload", async () => {
-		const { rerender, onRefresh } = renderModal(true);
+		const { rerender, onRefresh, onAddMember } = renderModal(true);
 		await screen.findByText(`${window.location.origin}/join/active`);
 
 		fireEvent.click(
@@ -128,6 +134,7 @@ describe("ChannelSettingsModal invites", () => {
 					chat={chat}
 					onClose={() => {}}
 					onRefresh={onRefresh}
+					onAddMember={onAddMember}
 					onUploadAvatar={() => {}}
 					onRemoveMember={() => {}}
 					onDelete={() => {}}
@@ -141,6 +148,7 @@ describe("ChannelSettingsModal invites", () => {
 					chat={chat}
 					onClose={() => {}}
 					onRefresh={onRefresh}
+					onAddMember={onAddMember}
 					onUploadAvatar={() => {}}
 					onRemoveMember={() => {}}
 					onDelete={() => {}}
@@ -157,5 +165,56 @@ describe("ChannelSettingsModal invites", () => {
 		expect(
 			screen.queryByText(`${window.location.origin}/join/revoked`),
 		).toBeNull();
+	});
+});
+
+describe("ChannelSettingsModal bots", () => {
+	it("searches only bots and adds the selected bot admin", async () => {
+		vi.mocked(searchUsers).mockResolvedValue({
+			users: [
+				{
+					id: "alert_bot:test",
+					username: "alert_bot",
+					nick: "alert_bot",
+					displayName: "Alert Bot",
+					isBot: true,
+					online: false,
+				},
+				{
+					id: "bob:test",
+					username: "bob",
+					nick: "bob",
+					isBot: false,
+					online: false,
+				},
+				{
+					id: "owner:test",
+					username: "owner",
+					nick: "owner",
+					isBot: true,
+					online: false,
+				},
+			],
+		});
+		const onRefresh = vi.fn();
+		const onAddMember = vi.fn(() => Promise.resolve());
+		renderModal(true, onRefresh, onAddMember);
+
+		fireEvent.change(
+			screen.getByPlaceholderText("channel.botSearchPlaceholder"),
+			{ target: { value: "bot" } },
+		);
+		expect(await screen.findByText("@alert_bot")).toBeInTheDocument();
+		expect(screen.queryByText("@bob")).toBeNull();
+		// The owner is already in the members list, not in the bot results.
+		expect(screen.getAllByText("@owner")).toHaveLength(1);
+
+		fireEvent.click(screen.getByText("@alert_bot"));
+		await waitFor(() => {
+			expect(onAddMember).toHaveBeenCalledWith("alert_bot:test");
+		});
+		await waitFor(() => {
+			expect(onRefresh).toHaveBeenCalled();
+		});
 	});
 });

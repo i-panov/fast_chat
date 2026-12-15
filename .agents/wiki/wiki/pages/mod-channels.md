@@ -220,8 +220,12 @@ per-reader строк и `readBy` используется счётчик `messa
 - `EditBotMessage` / `DeleteBotMessage` имеют такую же канальную ветку;
 - Bot API: `getMyChannels`, `getChannelDeviceKeys` (ключи подписчиков, чтобы
   бот мог зашифровать пост);
-- SDK: `get_my_channels`, `get_channel_device_keys`, `send_channel_message`
-  (Python) и `getMyChannels` (TypeScript).
+- SDK: `get_my_channels`, `get_channel_keys`, `get_channel_device_keys`,
+  `send_channel_message`, `edit_channel_message` (Python) и `getMyChannels`,
+  `getChannelKeys`, `getChannelDeviceKeys`, `sendChannelMessage`,
+  `editChannelMessage` (TypeScript). В веб-интерфейсе владелец/админ канала
+  может найти и добавить бота-админа в настройках канала (`ChannelBotAdminsSection`),
+  бэкенд сразу выдаёт ему роль `admin`.[^18]
 
 Добавлять бота может только владелец канала. Бот постит, но не меняет роли и
 не удаляет канал.
@@ -249,3 +253,4 @@ per-reader строк и `readBy` используется счётчик `messa
 [^15]: backend/service/channel_search.go §SearchChannels, §searchPeerChannels; backend/transport/chats.go §registerChannelSearch; backend/transport/federated_channels.go §federated-channel-search; frontend/src/hooks/useMessageSearch.ts; frontend/src/components/chat/SearchBox.tsx; frontend/src/hooks/useChatPageState.ts §selectChannelResult — поиск, подписка и клавиатурная навигация.
 [^16]: backend/service/channel_keys.go §validateChannelMessagePayload; backend/service/channels.go §ErrChannelPlaintextRequired; backend/transport/errors.go §sentinelErrors; frontend/src/hooks/useMessageSender.ts §isPlaintextChat — публичный канал plaintext, зашифрованные посты отклоняются, приватный E2EE остаётся v4.
 [^17]: backend/service/calls.go §StartCall; backend/service/calls_federated.go §HandleFederatedInvite; backend/service/group_calls.go §JoinGroupCall, §GroupCallForChat, §GroupCallByID, §PutGroupCallKey, §LatestGroupCallKey; backend/service/group_calls_federated.go §JoinFederatedGroupCall, §ApplyFederatedGroupCallEvent — звонки в каналах запрещены; frontend/src/components/chat/ChatHeaderSlot.tsx; frontend/src/calls/groupCallAvailability.ts — кнопка звонка скрыта.
+[^18]: frontend/src/components/chat/ChannelBotAdminsSection.tsx; frontend/src/components/chat/ChannelSettingsModal.tsx §onAddMember; backend/service/chat_members.go §AddChatMember; sdk/python/fastchat_bot/client.py §edit_channel_message; sdk/typescript/src/index.ts §getChannelDeviceKeys, §editChannelMessage — добавление бота-админа в UI и правка постов канала в SDK.

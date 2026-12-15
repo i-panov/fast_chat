@@ -61,6 +61,11 @@ const METHOD_MAP: Array<[string, string]> = [
 	["answerCallbackQuery", "answer_callback_query"],
 	["enableE2EE", "enable_e2ee"],
 	["getUserDeviceKeys", "get_user_device_keys"],
+	["getMyChannels", "get_my_channels"],
+	["getChannelKeys", "get_channel_keys"],
+	["getChannelDeviceKeys", "get_channel_device_keys"],
+	["sendChannelMessage", "send_channel_message"],
+	["editChannelMessage", "edit_channel_message"],
 ];
 
 // [TypeScript crypto export, Python `def` name].

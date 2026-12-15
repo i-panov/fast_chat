@@ -40,8 +40,11 @@ blocking-цикл, инжекция fetch vs timeout) и три мелкие ф�
 | `answerCallbackQuery(id, text?, showAlert?)` | `answer_callback_query(callback_query_id, text, show_alert)` | ✅ |
 | `enableE2EE()` | `enable_e2ee(encryption_key?, identity_key?)` | ✅ (Python принимает готовые ключи — идемпотентный ретрай; TS генерирует внутри) |
 | `getUserDeviceKeys(userID)` | `get_user_device_keys(user_id)` | ⚠️ форма ответа (гэп 1) |
+| `getMyChannels()` | `get_my_channels()` | ✅ (каналы, где бот — админ) |
 | `getChannelKeys(chatId)` | `get_channel_keys(chat_id)` | ✅ (ключи канала v4) |
-| `sendChannelMessage(chatId, text, options?)` | `send_channel_message(chat_id, text, reply_markup=None)` | ✅ (анонимный v4-пост) |
+| `getChannelDeviceKeys(chatId)` | `get_channel_device_keys(chat_id)` | ✅ (ключи подписчиков канала) |
+| `sendChannelMessage(chatId, text, options?)` | `send_channel_message(chat_id, text, reply_markup=None)` | ✅ (анонимный v4-пост / plaintext) |
+| `editChannelMessage(chatId, messageId, text, options?)` | `edit_channel_message(chat_id, message_id, text, reply_markup=None)` | ✅ (правка v4-поста канала с тем же binding) |
 | `BotApiError(message, status, code)` | `BotAPIError(message, status)` | ⚠️ поле `code` только в TS (гэп 2) |
 
 ## Таблица соответствия: crypto
