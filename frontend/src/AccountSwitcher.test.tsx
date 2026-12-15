@@ -31,15 +31,13 @@ vi.mock("./api.ts", () => ({
 	revokeSession: vi.fn(() => Promise.resolve()),
 }));
 
-const { getConfig } = await import("./api.ts");
-
-function seedAccounts() {
+function seedAccounts(admin = false) {
 	localStorage.setItem(
 		"accounts",
 		JSON.stringify([
 			{
 				token: "t1",
-				user: { id: "alice:test", nick: "alice" },
+				user: { id: "alice:test", nick: "alice", isAdmin: admin },
 				email: "a@example.com",
 				expiresAt: "2027-01-01T00:00:00Z",
 			},
@@ -75,17 +73,18 @@ const CANCEL_BUTTON = /^Cancel$|accounts\.cancel/;
 const CLEAR_DATA_BUTTON = /Clear app data|Clear cache|accounts\.clearData/;
 const REFRESH_CACHE_BUTTON =
 	/Refresh cache|Обновить кэш|accounts\.refreshCache/;
-const BACKUP_BUTTON = /Key backup|backup\.open/;
+const BACKUP_BUTTON = /Key backup|backup\.open|backup\.manage/;
 const ADD_ACCOUNT_BUTTON = /Add Account|accounts\.add/;
-// Version numbers are bumped by the pre-commit hook, so the assertion
-// matches the shape rather than a literal counter.
-const CLIENT_VERSION_RE = /клиент v\d+|client v\d+/;
-const SERVER_VERSION_RE = /сервер v9|server v9/;
 const BOTS_BUTTON = /^(Bots|Боты|bots\.open)$/;
+const SECURITY_SECTION = /^(Security|Безопасность)$/;
+const SETTINGS_SECTION = /^(Settings|Настройки)$/;
+const ACCOUNT_SECTION = /^(Account|Аккаунт)$/;
+const BACK_BUTTON = /^(Back|Назад)$/;
+const ADMIN_BUTTON = /^(Administration|Администрирование)$/;
 
 function buttonByText(pattern: RegExp): HTMLButtonElement {
 	const btn = [...document.querySelectorAll("button")].find((b) =>
-		pattern.test(b.textContent ?? ""),
+		pattern.test((b.textContent ?? "").trim()),
 	);
 	if (!(btn instanceof HTMLButtonElement)) {
 		throw new Error(`no button matching ${pattern}`);
@@ -94,15 +93,15 @@ function buttonByText(pattern: RegExp): HTMLButtonElement {
 	return btn;
 }
 
+function openSection(section: RegExp) {
+	fireEvent.click(buttonByText(section));
+}
+
 beforeEach(() => {
 	localStorage.clear();
 	sessionStorage.clear();
 	seedAccounts();
 	vi.clearAllMocks();
-	vi.mocked(getConfig).mockResolvedValue({
-		messageEditTTL: 60,
-		messageDeleteTTL: 120,
-	});
 });
 
 describe("account switcher", () => {
@@ -142,20 +141,42 @@ describe("account switcher", () => {
 		expect(list.style.overflowY).toBe("auto");
 	});
 
-	it("keeps the refresh cache button spaced from the logout button", () => {
+	it("keeps root actions compact and opens submenus with a way back", () => {
 		renderSwitcher({});
 
-		const refresh = buttonByText(REFRESH_CACHE_BUTTON);
-		const logout = buttonByText(LOGOUT_BUTTON);
-		expect(refresh.parentElement).toBe(logout.parentElement);
-		expect(refresh.style.marginBottom).toBe("");
-		expect(logout.style.marginTop).toBe("");
+		expect(buttonByText(SECURITY_SECTION)).toBeTruthy();
+		expect(buttonByText(SETTINGS_SECTION)).toBeTruthy();
+		expect(buttonByText(ACCOUNT_SECTION)).toBeTruthy();
+		expect(() => buttonByText(ADD_ACCOUNT_BUTTON)).toThrow();
+
+		openSection(SECURITY_SECTION);
+		expect(screen.getByTestId("account-menu-security")).toBeTruthy();
+		expect(buttonByText(BACKUP_BUTTON)).toBeTruthy();
+		expect(screen.queryByTestId("account-list")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: BACK_BUTTON }));
+		expect(screen.getByTestId("account-list")).toBeTruthy();
+		expect(buttonByText(SECURITY_SECTION)).toBeTruthy();
 	});
 
-	it("offers the interface language selector", async () => {
+	it("offers the interface language selector in settings", async () => {
 		renderSwitcher({});
 
+		expect(screen.queryByRole("combobox")).toBeNull();
+		openSection(SETTINGS_SECTION);
 		expect(await screen.findByRole("combobox")).toBeTruthy();
+		expect(buttonByText(REFRESH_CACHE_BUTTON)).toBeTruthy();
+	});
+
+	it("shows administration only in settings for admins", () => {
+		localStorage.clear();
+		sessionStorage.clear();
+		seedAccounts(true);
+		renderSwitcher({});
+
+		expect(() => buttonByText(ADMIN_BUTTON)).toThrow();
+		openSection(SETTINGS_SECTION);
+		expect(buttonByText(ADMIN_BUTTON)).toBeTruthy();
 	});
 
 	it("no longer offers the bots section", () => {
@@ -167,11 +188,12 @@ describe("account switcher", () => {
 		expect(labels.some((label) => BOTS_BUTTON.test(label))).toBe(false);
 	});
 
-	it("confirms logout", async () => {
+	it("confirms logout from the account submenu", async () => {
 		const onLogout = vi.fn();
 		const onClose = vi.fn();
 		renderSwitcher({ onLogout, onClose });
 
+		openSection(ACCOUNT_SECTION);
 		fireEvent.click(buttonByText(LOGOUT_BUTTON));
 		// Cancel first: nothing happens.
 		await screen.findByText(CANCEL_BUTTON);
@@ -186,11 +208,12 @@ describe("account switcher", () => {
 		expect(onClose).toHaveBeenCalledTimes(1);
 	});
 
-	it("clears all data with confirmation", async () => {
+	it("clears all data with confirmation from the account submenu", async () => {
 		const onClose = vi.fn();
 		localStorage.setItem("other", "x");
 		renderSwitcher({ onClose });
 
+		openSection(ACCOUNT_SECTION);
 		fireEvent.click(buttonByText(CLEAR_DATA_BUTTON));
 		await screen.findByText(CANCEL_BUTTON);
 		const buttons = [...document.querySelectorAll("button")];
@@ -202,9 +225,10 @@ describe("account switcher", () => {
 		expect(localStorage.getItem("other")).toBeNull();
 	});
 
-	it("opens the backup settings", async () => {
+	it("opens the backup settings from the security submenu", async () => {
 		renderSwitcher({});
 
+		openSection(SECURITY_SECTION);
 		fireEvent.click(buttonByText(BACKUP_BUTTON));
 
 		await waitFor(() => {
@@ -216,10 +240,11 @@ describe("account switcher", () => {
 		});
 	});
 
-	it("navigates to login for a new account", () => {
+	it("navigates to login for a new account from the account submenu", () => {
 		const onClose = vi.fn();
 		renderSwitcher({ onClose });
 
+		openSection(ACCOUNT_SECTION);
 		fireEvent.click(buttonByText(ADD_ACCOUNT_BUTTON));
 
 		expect(onClose).toHaveBeenCalledTimes(1);
@@ -227,20 +252,5 @@ describe("account switcher", () => {
 			to: "/login",
 			search: { add: "1" },
 		});
-	});
-
-	it("shows the server version", async () => {
-		vi.mocked(getConfig).mockResolvedValue({
-			messageEditTTL: 60,
-			messageDeleteTTL: 120,
-			version: "1.2.3",
-			commit: "abc",
-			buildNumber: "9",
-			webClientVersion: "12",
-		});
-		renderSwitcher({});
-
-		await screen.findByText(CLIENT_VERSION_RE);
-		await screen.findByText(SERVER_VERSION_RE);
 	});
 });

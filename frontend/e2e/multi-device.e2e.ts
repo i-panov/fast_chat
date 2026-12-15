@@ -217,11 +217,17 @@ test("two devices keep independent sessions", async ({ browser, request }) => {
 	const phone = await openChat(browser, second);
 
 	await desktop.page.getByRole("button", { name: "Accounts" }).click();
+	await desktop.page
+		.getByRole("button", { name: "Security", exact: true })
+		.click();
 	await desktop.page.getByRole("button", { name: "Devices" }).click();
 	await expect(desktop.page.getByText("Desktop A")).toBeVisible();
 	await expect(desktop.page.getByText("Phone B")).toBeVisible();
 
 	await phone.page.getByRole("button", { name: "Accounts" }).click();
+	await phone.page
+		.getByRole("button", { name: "Security", exact: true })
+		.click();
 	await phone.page.getByRole("button", { name: "Devices" }).click();
 	await expect(phone.page.getByText("Desktop A")).toBeVisible();
 	await expect(phone.page.getByText("Phone B")).toBeVisible();

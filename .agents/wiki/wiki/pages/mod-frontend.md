@@ -107,9 +107,14 @@ updated: 2026-12-15
 - **Меню аккаунтов:** `AccountSwitcher` — Drawer во всю высоту экрана: шапка и
   нижние действия зафиксированы, список аккаунтов занимает остаток высоты и при
   большом количестве скроллится только он (вся страница не прокручивается).
-  Ники в списке показываются без `@`, домен сервера — отдельной строкой;
-  разделители идут только между соседними строками и перед футером, без
-  двойной линии под последним аккаунтом.[^38]
+  В основном виде снизу остаются компактные разделы «Профиль», «Безопасность»,
+  «Настройки» и «Аккаунт»; действия сгруппированы в подменю внутри того же
+  Drawer с кнопкой «Назад» (безопасность — резервная копия, устройства,
+  блокировки; настройки — язык, кэш, админка; аккаунт — добавить, выйти,
+  очистить данные). Ники в списке показываются без `@`, домен сервера —
+  отдельной строкой; разделители идут только между соседними строками и перед
+  футером, без двойной линии под последним аккаунтом. Версия клиента/сервера
+  показывается только в `VersionFooter` внизу списка чатов.[^38]
 - **Inline-кнопки ботов:** `url` и `callback_data` рисуются одинаковыми кнопками,
   а не ссылкой и кнопкой. Пока callback не завершился, вся клавиатура disabled;
   технического toast «Callback sent» нет — ответ бота приходит отдельным
@@ -240,4 +245,4 @@ updated: 2026-12-15
 [^35]: frontend/src/components/chat/ChannelBotAdminsSection.tsx; frontend/src/components/chat/ChannelSettingsModal.tsx; frontend/src/hooks/useGroupSettings.ts §handleAddGroupMember — поиск и добавление бота-админа в канале.
 [^36]: frontend/src/routes/_chat.tsx; frontend/src/routes/_chat/chat.tsx; frontend/src/routes/_chat/chat.$chatRef.tsx; frontend/src/routes/_chat/group.$groupId.tsx; frontend/src/routes/_chat/channel.$channelId.tsx; frontend/src/routes/_chat/favorite.tsx; frontend/src/components/chat/MultiDeviceKeyModal.tsx; frontend/src/components/chat/BackupSetupGate.tsx — общий layout чат-маршрутов и закрытие key modal без reload.
 [^37]: frontend/src/e2ee/message.ts §senderIdentityKey; frontend/src/utils/identityTimeline.ts §collectIdentityChangeEvents; frontend/src/components/chat/MessageList.tsx; frontend/src/components/chat/IdentityChangeNotice.tsx — маркер смены ключа подписи в хронологии.
-[^38]: frontend/src/AccountSwitcher.tsx §Drawer, §AccountList, §AccountRow — полноэкранный Drawer, внутренний скролл списка, одиночные разделители и ник без `@`.
+[^38]: frontend/src/AccountSwitcher.tsx §Drawer, §AccountList, §AccountRow, §MenuRow — полноэкранный Drawer, внутренний скролл списка, подменю разделов, одиночные разделители и ник без `@`; frontend/src/components/VersionFooter.tsx — единственное место показа версии.

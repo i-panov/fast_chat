@@ -1,17 +1,17 @@
+/* eslint-disable max-lines -- the drawer, its submenu views and dialogs share one account surface. */
 import {
+	ActionIcon,
 	Button,
 	Drawer,
 	Modal,
-	Stack,
 	Text,
 	Title,
 	UnstyledButton,
 } from "@mantine/core";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ChevronRight } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { getConfig } from "./api.ts";
-import { APP_COMMIT, APP_VERSION } from "./appVersion.ts";
 import { clearAllData } from "./clearAllData.ts";
 import { BackupSettingsModal } from "./components/chat/BackupSettingsModal.tsx";
 import { BlockedUsersModal } from "./components/chat/BlockedUsersModal.tsx";
@@ -23,10 +23,10 @@ import type { KeyPair } from "./e2ee/crypto.ts";
 import { getMyKeyPair, hasServerKeyBackup } from "./e2ee/keys.ts";
 import { useAuth } from "./hooks/useAuth.tsx";
 import { refreshAppShell } from "./refreshAppShell.ts";
-import type { AppConfig } from "./types/api.ts";
 import { emitNotification } from "./utils/notify.ts";
 
 const dividerBorder = "1px solid var(--mantine-color-dark-4)";
+const hoverBackground = "var(--mantine-color-dark-6)";
 
 // domainOf returns the server part of a user identifier ("nick:domain").
 // Two accounts with the same nick on different servers must be tellable
@@ -103,10 +103,10 @@ function AccountRow({
 				width: "100%",
 				padding: "12px 16px",
 				borderTop: showTopDivider ? dividerBorder : undefined,
-				background: isActive ? "var(--mantine-color-dark-6)" : undefined,
+				background: isActive ? hoverBackground : undefined,
 			}}
 			onMouseEnter={(e) => {
-				e.currentTarget.style.background = "var(--mantine-color-dark-6)";
+				e.currentTarget.style.background = hoverBackground;
 			}}
 			onMouseLeave={(e) => {
 				if (!isActive) {
@@ -188,8 +188,63 @@ function AccountList({
 	);
 }
 
-// The drawer grew with the profile and devices entries; extracting the
-// bottom action list is a separate cleanup.
+type AccountView = "root" | "security" | "settings" | "account";
+
+function MenuRow({
+	label,
+	onClick,
+	disabled = false,
+	destructive = false,
+	submenu = false,
+	showTopDivider = false,
+	title,
+}: {
+	label: string;
+	onClick: () => void;
+	disabled?: boolean;
+	destructive?: boolean;
+	submenu?: boolean;
+	showTopDivider?: boolean;
+	title?: string;
+}) {
+	return (
+		<UnstyledButton
+			disabled={disabled}
+			title={title}
+			onClick={onClick}
+			style={{
+				display: "flex",
+				alignItems: "center",
+				justifyContent: "space-between",
+				gap: "8px",
+				width: "100%",
+				padding: "12px 16px",
+				borderTop: showTopDivider ? dividerBorder : undefined,
+				color: destructive
+					? "var(--mantine-color-red-4)"
+					: "var(--mantine-color-white)",
+				opacity: disabled ? 0.5 : 1,
+				cursor: disabled ? "not-allowed" : "pointer",
+			}}
+			onMouseEnter={(e) => {
+				if (!disabled) {
+					e.currentTarget.style.background = hoverBackground;
+				}
+			}}
+			onMouseLeave={(e) => {
+				e.currentTarget.style.background = "";
+			}}
+		>
+			<Text size="sm" style={{ color: "inherit" }}>
+				{label}
+			</Text>
+			{submenu && <ChevronRight size={16} aria-hidden />}
+		</UnstyledButton>
+	);
+}
+
+// The drawer has grouped submenus to keep the main account view short on
+// mobile; each section opens inside the same drawer with a back button.
 // eslint-disable-next-line max-lines-per-function
 export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 	const { t } = useTranslation();
@@ -204,24 +259,12 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 	const [profileOpen, setProfileOpen] = useState(false);
 	const [blocksOpen, setBlocksOpen] = useState(false);
 	const [keyPair, setKeyPair] = useState<KeyPair | null>(null);
-	const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
-	const abortRef = useRef<AbortController | null>(null);
+	const [view, setView] = useState<AccountView>("root");
 
-	useEffect(() => {
-		if (!open) return;
-
-		abortRef.current?.abort();
-		const ctrl = new AbortController();
-		abortRef.current = ctrl;
-
-		getConfig(ctrl.signal)
-			.then((cfg) => {
-				if (!ctrl.signal.aborted) setAppConfig(cfg);
-			})
-			.catch(() => {});
-
-		return () => ctrl.abort();
-	}, [open]);
+	function closeDrawer() {
+		setView("root");
+		onClose();
+	}
 
 	useEffect(() => {
 		if (!open || activeAccount === null) {
@@ -278,14 +321,20 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 			emitNotification(t("error.boundaryMessage"));
 			return;
 		}
-		onClose();
+		closeDrawer();
 		window.location.replace("/login");
 	}
+
+	const sectionTitle: Record<Exclude<AccountView, "root">, string> = {
+		security: t("accounts.sectionSecurity"),
+		settings: t("accounts.sectionSettings"),
+		account: t("accounts.sectionAccount"),
+	};
 
 	return (
 		<Drawer
 			opened={open}
-			onClose={onClose}
+			onClose={closeDrawer}
 			size="280px"
 			styles={{
 				content: {
@@ -307,143 +356,147 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 					padding: "16px",
 					flexShrink: 0,
 					borderBottom: dividerBorder,
+					display: "flex",
+					alignItems: "center",
+					gap: "8px",
 				}}
 			>
+				{view !== "root" && (
+					<ActionIcon
+						variant="subtle"
+						color="gray"
+						size="sm"
+						aria-label={t("accounts.back")}
+						onClick={() => setView("root")}
+					>
+						<ArrowLeft size={16} />
+					</ActionIcon>
+				)}
 				<Title
 					order={2}
 					style={{ margin: 0, fontSize: "16px", color: "white" }}
 				>
-					{t("accounts.title")}
+					{view === "root" ? t("accounts.title") : sectionTitle[view]}
 				</Title>
 			</div>
-			<AccountList
-				accounts={accounts}
-				activeAccount={activeAccount}
-				onSwitchAccount={switchAccount}
-				onClose={onClose}
-			/>
-			<div
-				style={{
-					borderTop: dividerBorder,
-					padding: "16px",
-					flexShrink: 0,
-				}}
-			>
-				<Stack gap="sm">
-					<Button
-						variant="outline"
-						style={{ width: "100%" }}
-						onClick={() => setBackupOpen(true)}
-						disabled={activeAccount === null}
+			{view === "root" ? (
+				<>
+					<AccountList
+						accounts={accounts}
+						activeAccount={activeAccount}
+						onSwitchAccount={switchAccount}
+						onClose={closeDrawer}
+					/>
+					<div
+						data-testid="account-menu-root"
+						style={{ borderTop: dividerBorder, flexShrink: 0 }}
 					>
-						{backupExists ? t("backup.manage") : t("backup.open")}
-					</Button>
-					<Button
-						variant="outline"
-						style={{ width: "100%" }}
-						onClick={() => setSessionsOpen(true)}
-						disabled={activeAccount === null}
-					>
-						{t("sessions.open")}
-					</Button>
-					{activeAccount?.user.isAdmin === true && (
-						<Button
-							variant="filled"
-							color="blue"
-							style={{ width: "100%" }}
-							onClick={() => {
-								onClose();
-								void navigate({ to: "/admin" });
-							}}
-						>
-							{t("admin.open")}
-						</Button>
-					)}
-					<Button
-						variant="outline"
-						style={{ width: "100%" }}
-						onClick={() => setProfileOpen(true)}
-						disabled={activeAccount === null}
-					>
-						{t("profile.open")}
-					</Button>
-					<Button
-						variant="outline"
-						style={{ width: "100%" }}
-						onClick={() => setBlocksOpen(true)}
-						disabled={activeAccount === null}
-					>
-						{t("blocks.open")}
-					</Button>
-					<Button
-						variant="outline"
-						style={{
-							width: "100%",
-							borderStyle: "dashed",
-						}}
-						onClick={() => {
-							onClose();
-							void navigate({ to: "/login", search: { add: "1" } });
-						}}
-					>
-						{t("accounts.add")}
-					</Button>
-					<Button
-						variant="default"
-						style={{ width: "100%" }}
-						onClick={() => {
-							void refreshAppShell();
-						}}
-						title={t("accounts.refreshCacheHint")}
-					>
-						{t("accounts.refreshCache")}
-					</Button>
-					<Button
-						variant="outline"
-						color="red"
-						style={{ width: "100%" }}
-						onClick={() => setConfirmLogout(true)}
-					>
-						{t("accounts.logout")}
-					</Button>
-					<Button
-						variant="outline"
-						color="red"
-						style={{ width: "100%" }}
-						onClick={() => setConfirmClearData(true)}
-					>
-						{t("accounts.clearData")}
-					</Button>
-				</Stack>
+						<MenuRow
+							label={t("profile.open")}
+							onClick={() => setProfileOpen(true)}
+							disabled={activeAccount === null}
+						/>
+						<MenuRow
+							label={t("accounts.sectionSecurity")}
+							onClick={() => setView("security")}
+							submenu
+							showTopDivider
+						/>
+						<MenuRow
+							label={t("accounts.sectionSettings")}
+							onClick={() => setView("settings")}
+							submenu
+							showTopDivider
+						/>
+						<MenuRow
+							label={t("accounts.sectionAccount")}
+							onClick={() => setView("account")}
+							submenu
+							showTopDivider
+						/>
+					</div>
+				</>
+			) : (
 				<div
+					data-testid={`account-menu-${view}`}
 					style={{
-						borderTop: dividerBorder,
-						padding: "12px 0 0",
-						marginTop: "12px",
+						flex: "1 1 auto",
+						minHeight: 0,
+						overflowY: "auto",
+						overscrollBehavior: "contain",
 					}}
 				>
-					<LanguageSelect />
-					{appConfig?.version && appConfig.version !== "dev" && (
-						<Text size="xs" c="dimmed" ta="center" style={{ marginTop: "8px" }}>
-							{t("accounts.versionLine", {
-								client: APP_VERSION,
-								commit: APP_COMMIT === "dev" ? "dev" : APP_COMMIT.slice(0, 7),
-								// buildNumber is "" on images built before the counter
-								// existed; fall back to the ref name instead of "v ".
-								server:
-									appConfig.buildNumber !== undefined &&
-									appConfig.buildNumber !== ""
-										? appConfig.buildNumber
-										: appConfig.version,
-								serverCommit:
-									appConfig.commit === undefined || appConfig.commit === ""
-										? "?"
-										: appConfig.commit.slice(0, 7),
-							})}
-						</Text>
+					{view === "security" && (
+						<>
+							<MenuRow
+								label={backupExists ? t("backup.manage") : t("backup.open")}
+								onClick={() => setBackupOpen(true)}
+								disabled={activeAccount === null}
+							/>
+							<MenuRow
+								label={t("sessions.open")}
+								onClick={() => setSessionsOpen(true)}
+								disabled={activeAccount === null}
+								showTopDivider
+							/>
+							<MenuRow
+								label={t("blocks.open")}
+								onClick={() => setBlocksOpen(true)}
+								disabled={activeAccount === null}
+								showTopDivider
+							/>
+						</>
+					)}
+					{view === "settings" && (
+						<>
+							<div style={{ padding: "16px" }}>
+								<LanguageSelect />
+							</div>
+							<MenuRow
+								label={t("accounts.refreshCache")}
+								title={t("accounts.refreshCacheHint")}
+								onClick={() => {
+									void refreshAppShell();
+								}}
+								showTopDivider
+							/>
+							{activeAccount?.user.isAdmin === true && (
+								<MenuRow
+									label={t("admin.open")}
+									onClick={() => {
+										closeDrawer();
+										void navigate({ to: "/admin" });
+									}}
+									showTopDivider
+								/>
+							)}
+						</>
+					)}
+					{view === "account" && (
+						<>
+							<MenuRow
+								label={t("accounts.add")}
+								onClick={() => {
+									closeDrawer();
+									void navigate({ to: "/login", search: { add: "1" } });
+								}}
+							/>
+							<MenuRow
+								label={t("accounts.logout")}
+								destructive
+								onClick={() => setConfirmLogout(true)}
+								showTopDivider
+							/>
+							<MenuRow
+								label={t("accounts.clearData")}
+								destructive
+								onClick={() => setConfirmClearData(true)}
+								showTopDivider
+							/>
+						</>
 					)}
 				</div>
-			</div>
+			)}
 			<ConfirmModal
 				open={confirmLogout}
 				title={t("accounts.logoutTitle")}
@@ -453,7 +506,7 @@ export function AccountSwitcher({ open, onClose, onLogout }: Props) {
 				onConfirm={() => {
 					setConfirmLogout(false);
 					onLogout();
-					onClose();
+					closeDrawer();
 				}}
 			/>
 			<ConfirmModal
