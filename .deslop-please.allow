@@ -19,6 +19,12 @@ wide-directory service/
 wide-directory store/
 wide-directory transport/
 #
+# `store/migrations` is an append-only, monotonically numbered log: goose picks
+# the files up by registry order, so grouping them into subdirectories would
+# break the `LatestVersion` contract and the frozen one-step-per-file layout.
+# The directory grows with every migration; the file count is the version.
+wide-directory store/migrations/
+#
 # Shallow modules that are deliberate surfaces, not accidents.
 #
 # `internal` is the umbrella of private helpers (ids, httputil, textutil,
