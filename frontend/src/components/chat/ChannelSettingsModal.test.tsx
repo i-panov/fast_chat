@@ -1,6 +1,12 @@
 import { MantineProvider } from "@mantine/core";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listInvites, revokeInvite, searchUsers } from "../../api.ts";
 import type { Chat, ChatInvite } from "../../types/api.ts";
 import { ChannelSettingsModal } from "./ChannelSettingsModal.tsx";
@@ -67,12 +73,13 @@ function renderModal(
 	open: boolean,
 	onRefresh = vi.fn(),
 	onAddMember = vi.fn(),
+	chatOverride: Chat = chat,
 ) {
 	const result = render(
 		<MantineProvider>
 			<ChannelSettingsModal
 				open={open}
-				chat={chat}
+				chat={chatOverride}
 				onClose={() => {}}
 				onRefresh={onRefresh}
 				onAddMember={onAddMember}
@@ -84,6 +91,8 @@ function renderModal(
 	);
 	return { ...result, onRefresh, onAddMember };
 }
+
+afterEach(cleanup);
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -165,6 +174,29 @@ describe("ChannelSettingsModal invites", () => {
 		expect(
 			screen.queryByText(`${window.location.origin}/join/revoked`),
 		).toBeNull();
+	});
+});
+
+describe("ChannelSettingsModal channel ID", () => {
+	it("shows the channel ID with a copy button to admins", () => {
+		renderModal(true, vi.fn(), vi.fn(), { ...chat, myRole: "admin" });
+
+		expect(screen.getByText("channel.id")).toBeInTheDocument();
+		expect(screen.getByText("ch1")).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "channel.copyId" }),
+		).toBeInTheDocument();
+	});
+
+	it("hides the channel ID from subscribers", () => {
+		renderModal(true, vi.fn(), vi.fn(), {
+			...chat,
+			ownerId: "owner:other",
+			myRole: "subscriber",
+		});
+
+		expect(screen.queryByText("channel.id")).toBeNull();
+		expect(screen.queryByText("ch1")).toBeNull();
 	});
 });
 

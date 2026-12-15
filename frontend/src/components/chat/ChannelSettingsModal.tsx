@@ -28,6 +28,7 @@ import { useAuth } from "../../hooks/useAuth.tsx";
 import type { Chat, ChatInvite } from "../../types/api.ts";
 import { OnlineDot } from "../shared/OnlineDot.tsx";
 import { ChannelBotAdminsSection } from "./ChannelBotAdminsSection.tsx";
+import { ChannelIdSection } from "./ChannelIdSection.tsx";
 import { GroupAvatarSection } from "./GroupAvatarSection.tsx";
 
 const MAX_NAME_RUNES = 60;
@@ -433,6 +434,7 @@ export function ChannelSettingsModal({
 						void saveProfile();
 					}}
 				/>
+				{canManage && <ChannelIdSection chat={chat} />}
 				<ChannelMembersSection
 					chat={chat}
 					myId={myId}

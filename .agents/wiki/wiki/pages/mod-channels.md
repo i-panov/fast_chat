@@ -230,6 +230,10 @@ per-reader строк и `readBy` используется счётчик `messa
 Добавлять бота может только владелец канала. Бот постит, но не меняет роли и
 не удаляет канал.
 
+Владелец и админы видят в настройках канала его внутренний `ID` с кнопкой
+копирования — он нужен для настройки ботов и интеграций. Подписчикам блок не
+показывается.[^19]
+
 ## Что осталось за рамками v1
 
 - **Тесты.** Покрыты роли, запрет записи подписчику, создание канала, UI
@@ -254,3 +258,4 @@ per-reader строк и `readBy` используется счётчик `messa
 [^16]: backend/service/channel_keys.go §validateChannelMessagePayload; backend/service/channels.go §ErrChannelPlaintextRequired; backend/transport/errors.go §sentinelErrors; frontend/src/hooks/useMessageSender.ts §isPlaintextChat — публичный канал plaintext, зашифрованные посты отклоняются, приватный E2EE остаётся v4.
 [^17]: backend/service/calls.go §StartCall; backend/service/calls_federated.go §HandleFederatedInvite; backend/service/group_calls.go §JoinGroupCall, §GroupCallForChat, §GroupCallByID, §PutGroupCallKey, §LatestGroupCallKey; backend/service/group_calls_federated.go §JoinFederatedGroupCall, §ApplyFederatedGroupCallEvent — звонки в каналах запрещены; frontend/src/components/chat/ChatHeaderSlot.tsx; frontend/src/calls/groupCallAvailability.ts — кнопка звонка скрыта.
 [^18]: frontend/src/components/chat/ChannelBotAdminsSection.tsx; frontend/src/components/chat/ChannelSettingsModal.tsx §onAddMember; backend/service/chat_members.go §AddChatMember; sdk/python/fastchat_bot/client.py §edit_channel_message; sdk/typescript/src/index.ts §getChannelDeviceKeys, §editChannelMessage — добавление бота-админа в UI и правка постов канала в SDK.
+[^19]: frontend/src/components/chat/ChannelIdSection.tsx; frontend/src/components/chat/ChannelSettingsModal.tsx §canManage — блок ID канала виден только владельцу и админам.
