@@ -1,5 +1,5 @@
-import { samePublicKey } from "../e2ee/crypto.ts";
 import type { Message } from "../types/api.ts";
+import { samePublicKey } from "./base64.ts";
 
 // IdentityChangeEvent marks the first message a sender wrote under a new
 // signing identity. It is derived from the decrypted payload, so the notice

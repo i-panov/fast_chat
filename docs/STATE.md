@@ -71,8 +71,6 @@ make test    # go test -race + vitest
   CI гоняет на Node 24.
 - Допустимое предупреждение линтера: `react-hooks/set-state-in-effect` —
   осознанно оставлено, задокументировано в `frontend/eslint.config.mjs`.
-- Известный предсуществующий долг: `errcheck` в `backend/transport/files.go`
-  (`errors.AsType`), файл не трогали.
 
 ## Где что лежит
 

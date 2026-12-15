@@ -5,7 +5,7 @@ summary: Криптографические примитивы клиента �
 tags: [module, e2ee, crypto, libsodium, envelopes, channels]
 sources: [raw/frontend-e2ee-crypto-2026-11-30.ts, raw/frontend-e2ee-crypto-2026-12-14.ts]
 created: 2026-11-30
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # E2EE primitives (client)
@@ -63,7 +63,9 @@ markup, координаты, превью ответа, `fileKeys` и `fileMeta
 Сервер хранит ключи в padded StdEncoding, а libsodium выдаёт URL-safe unpadded
 текст, поэтому `decodeBase64` принимает оба варианта, а `samePublicKey` сравнивает
 декодированные байты и при ошибке декодирования откатывается к строковому
-сравнению.[^11]
+сравнению.[^11] Сами функции вынесены в `frontend/src/utils/base64.ts`, а
+`e2ee/crypto.ts` импортирует и реэкспортирует их — так `utils` не зависит от
+`e2ee` и не образует цикл модулей.[^13]
 
 ## Appearances in Sources
 
@@ -90,3 +92,4 @@ markup, координаты, превью ответа, `fileKeys` и `fileMeta
 [^9]: raw/frontend-e2ee-crypto-2026-11-30.ts §MessageContent L187-202 — "MessageContent holds every sensitive field of a message." ... "fileMeta?: Record<string, FileMeta>;"
 [^10]: raw/frontend-e2ee-crypto-2026-11-30.ts §MessageContent L198-200 — "fileMeta maps the plaintext hash of a file to its metadata." и "content for every account."
 [^11]: raw/frontend-e2ee-crypto-2026-11-30.ts §decodeBase64 L117-127 — "Server-stored keys use padded standard base64" ... "Uint8Array.from(binary"
+[^13]: frontend/src/utils/base64.ts L1-30; frontend/src/e2ee/crypto.ts L1-6 — вынос `decodeBase64`/`samePublicKey` в общий leaf-модуль и реэкспорт из крипто-модуля.
