@@ -3,9 +3,9 @@ title: Frontend (React SPA)
 category: Modules
 summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очередью, IndexedDB на аккаунт, локализация ru/en, клиентская расшифровка, поиск пользователей и каналов.
 tags: [module, frontend, react, pwa, indexeddb]
-sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx, raw/frontend-identity-change-banner-2026-12-06.tsx, raw/frontend-thread-view-2026-12-06.tsx, raw/frontend-identity-fingerprint-2026-12-06.tsx]
+sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx, raw/frontend-identity-change-banner-2026-12-06.tsx, raw/frontend-thread-view-2026-12-06.tsx, raw/frontend-identity-fingerprint-2026-12-06.tsx, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts, frontend/src/hooks/chatPageAssembly.ts, packages/shared/src/chat/forward.ts]
 created: 2026-11-30
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Frontend (React SPA)
@@ -92,6 +92,13 @@ updated: 2026-12-15
   `/channel/<id>`; `↑/↓` + `Enter` работают по объединённому списку.[^32]
 - **Пересылка:** текст и вложения расшифровываются на клиенте и заново шифруются
   для целевого чата.[^10]
+- **Большие файлы и крипто-воркер:** хеширование/шифрование/расшифровка вложений
+  вынесены в module Worker `platform/cryptoWorker.ts` через
+  `platform/cryptoOffload.ts`; если `Worker` недоступен (CSP, старый браузер,
+  тесты), операции откатываются на тот же локальный streaming-код. Лимит
+  `maxFileBytes` из `/api/config` (default 2 GiB) проверяется при выборе файлов и
+  в `forward.ts` до fetch/decrypt и после расшифровки; слишком большие вложения
+  не пересылаются и показывают `error.fileTooLarge`.[^40]
 - **Восстановление ключей:** окно `RecoveryModal` на мобильном открывается
   `fullScreen` с кнопками в колонке, на десктопе — компактной модалкой, где
   кнопки переносятся на новую строку вместо обрезки подписей.[^26]
@@ -250,3 +257,5 @@ updated: 2026-12-15
 [^37]: packages/shared/src/e2ee/message.ts §senderIdentityKey; frontend/src/utils/identityTimeline.ts §collectIdentityChangeEvents; frontend/src/components/chat/MessageList.tsx; frontend/src/components/chat/IdentityChangeNotice.tsx — маркер смены ключа подписи в хронологии.
 [^38]: frontend/src/AccountSwitcher.tsx §Drawer, §AccountList, §AccountRow, §MenuRow — полноэкранный Drawer, внутренний скролл списка, подменю разделов, одиночные разделители и ник без `@`; frontend/src/components/VersionFooter.tsx — единственное место показа версии.
 [^39]: package.json §workspaces; packages/shared/package.json; frontend/src/platform/runtime.ts; Makefile §shared:lint, §shared:test, §shared:typecheck — корневой workspace и адаптеры `@fastchat/shared`.
+
+[^40]: frontend/src/platform/cryptoOffload.ts; frontend/src/platform/cryptoWorker.ts; frontend/src/platform/cryptoOffload.test.ts; frontend/src/platform/cryptoOffload.worker.test.ts; frontend/src/hooks/chatPageAssembly.ts; frontend/src/hooks/useChatInteraction.ts; packages/shared/src/chat/forward.ts — worker-offload файловой криптографии с fallback и проверка maxFileBytes при выборе/пересылке вложений.

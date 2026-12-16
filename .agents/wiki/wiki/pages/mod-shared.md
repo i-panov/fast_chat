@@ -3,7 +3,7 @@ title: Shared core (@fastchat/shared)
 category: Modules
 summary: Платформенно-нейтральная библиотека для веба и будущего React Native клиента — API-клиент, типы, утилиты, крипто-протокол, ключи, message/file pipeline, storage/repositories, optimisticWrites, delta/sync/outbox, session-контроллер, чат-контроллеры, SSE-транспорт, логика звонков и мелкие контроллеры.
 tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox, session, realtime, chat, calls, push]
-sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, packages/shared/src/realtime/sseEvents.ts, packages/shared/src/session/activeToken.ts, packages/shared/src/session/controller.ts, packages/shared/src/chat/, packages/shared/src/search/messageSearch.ts, packages/shared/src/utils/chat.ts, packages/shared/src/calls/callAvailability.ts, packages/shared/src/calls/callSwitch.ts, packages/shared/src/calls/callSignaling.ts, packages/shared/src/calls/groupCallKeyExchange.ts, packages/shared/src/realtime/sseTransport.ts, packages/shared/src/notifications/pushSetup.ts, frontend/src/platform/runtime.ts]
+sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, packages/shared/src/realtime/sseEvents.ts, packages/shared/src/session/activeToken.ts, packages/shared/src/session/controller.ts, packages/shared/src/chat/, packages/shared/src/search/messageSearch.ts, packages/shared/src/utils/chat.ts, packages/shared/src/calls/callAvailability.ts, packages/shared/src/calls/callSwitch.ts, packages/shared/src/calls/callSignaling.ts, packages/shared/src/calls/groupCallKeyExchange.ts, packages/shared/src/realtime/sseTransport.ts, packages/shared/src/notifications/pushSetup.ts, packages/shared/src/e2ee/file-crypto.ts, packages/shared/src/e2ee/fileMaps.ts, packages/shared/src/chat/forward.ts, packages/shared/src/ports/crypto.ts, frontend/src/platform/runtime.ts, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts]
 created: 2026-12-15
 updated: 2026-12-16
 ---
@@ -39,6 +39,11 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
   randombytes).[^3] Веб-адаптер `frontend/src/platform/crypto.ts` оборачивает
   текущие `libsodium-wrappers` и WebCrypto; base64/UTF-8 реализованы в shared
   чисто, без `atob`/`TextEncoder`, чтобы формат байтов не зависел от runtime.
+  Файловый AEAD — потоковый `FCFILE01` (4 МиБ чанки, legacy whole-file fallback):
+  хеширование, шифрование и расшифровка идут чанками, а необязательные методы
+  `CryptoPort` (`hashBlob`, `hashAndEncryptFileBlob`, `encryptFileBlob`,
+  `decryptFileBlob`) позволяют хосту вынести их в worker; без порта работает
+  локальный streaming-код.[^10]
 - **Жизненный цикл ключей.** `identity`, `identityTrust`, `keyLocks`,
   `keyBackup`, `keyRotation*`, `keys`, `localLock`, `localLockSettings`,
   `channelKeys`, `channelDecrypt` перенесены в `packages/shared/src/e2ee`;
@@ -54,7 +59,14 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
   `translator`, `crypto`, а `PendingFileInput` принимает Blob-подобный файл;
   веб-специфичные `fileCache` и `passkeyLock` остаются в `frontend`; тип
   `PendingFile` живёт в `packages/shared/src/types/chat.ts`, а браузерное
-  превью вложений (`File`/ObjectURL) — в UI-слое.[^7]
+  превью вложений (`File`/ObjectURL) — в UI-слое.[^7] Подготовка вложений в
+  `chat-encrypt.ts`/`fileMaps.ts`: одинаковые plaintext- и encrypted-байты в
+  одном сообщении отклоняются (формат ключует `fileKeys`/`fileMeta` только по
+  plaintext-хешу), encrypted-дубликаты переиспользуют ключ первого вхождения, а
+  уникальный файл с новым размером хешируется и шифруется за один проход.
+  `forward.ts` проверяет `maxFileBytes` по метаданным до fetch/decrypt и
+  фактический размер после расшифровки, очищает ObjectURL при частичной ошибке
+  и показывает `error.fileTooLarge`.[^10]
 - **Сессия и realtime.** `session/activeToken`, `session/accounts`,
   `session/refresh`, `session/mutations`, `session/actions` работают через порт
   `authStorage` (веб-адаптер `frontend/src/platform/authStorage.ts`);
@@ -167,3 +179,5 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 [^7]: packages/shared/src/e2ee/message.ts; packages/shared/src/e2ee/chat-encrypt.ts; packages/shared/src/types/chat.ts; frontend/src/e2ee/message.ts; frontend/src/e2ee/chat-encrypt.ts; frontend/src/types/pendingFile.ts; frontend/src/i18nBridge.ts; frontend/src/platform/notifications.ts — message/file pipeline, тип вложения и порты translator/notifications/network/crypto.
 [^8]: packages/shared/src/session/activeToken.ts; packages/shared/src/session/accounts.ts; packages/shared/src/session/refresh.ts; packages/shared/src/session/mutations.ts; packages/shared/src/session/controller.ts; packages/shared/src/realtime/sseEvents.ts; frontend/src/platform/authStorage.ts; frontend/src/hooks/useSseEvents.ts; frontend/src/hooks/auth/session.ts; frontend/src/hooks/auth/refresh.ts — сессионные утилиты/контроллер, SSE-процессор и веб-адаптер authStorage.
 [^9]: packages/shared/src/chat/messageSender.ts; packages/shared/src/chat/groupSettingsActions.ts; packages/shared/src/chat/threadActions.ts; packages/shared/src/chat/threads.ts; packages/shared/src/chat/messages.ts; packages/shared/src/chat/readStatuses.ts; packages/shared/src/chat/pin.ts; packages/shared/src/chat/pins.ts; packages/shared/src/chat/list.ts; packages/shared/src/chat/editor.ts; packages/shared/src/chat/submit.ts; packages/shared/src/chat/composerState.ts; packages/shared/src/chat/forward.ts; packages/shared/src/chat/chatPageActions.ts; packages/shared/src/chat/lifecycle.ts; packages/shared/src/search/messageSearch.ts; packages/shared/src/utils/chat.ts; packages/shared/src/calls/callAvailability.ts; packages/shared/src/calls/callSwitch.ts; packages/shared/src/ports/platform.ts; frontend/src/platform/runtime.ts; frontend/src/platform/files.ts; frontend/src/platform/notifications.ts; frontend/src/i18nBridge.ts; frontend/src/hooks/useMessages.ts; frontend/src/hooks/useThreads.ts; frontend/src/hooks/useChatPageState.ts; frontend/src/hooks/useChatLifecycle.ts; frontend/src/hooks/useChatInteraction.ts — доменные контроллеры чатов, расширенные порты и тонкие веб-обёртки.
+
+[^10]: packages/shared/src/e2ee/file-crypto.ts §FILE_MAGIC/FILE_CHUNK_SIZE, §hashAndEncryptFileBlob, §encryptFileBlob, §decryptFileBlob; packages/shared/src/e2ee/chat-encrypt.ts §prepareFilePayloads; packages/shared/src/e2ee/fileMaps.ts §buildFileMaps, §dropPreparedBlobs; packages/shared/src/ports/crypto.ts §CryptoPort; packages/shared/src/chat/forward.ts; packages/shared/src/chat/forward.test.ts; frontend/src/platform/cryptoOffload.ts; frontend/src/platform/cryptoWorker.ts — потоковый файловый AEAD, worker-offload порт, дедупликация по режиму и лимит пересылки.

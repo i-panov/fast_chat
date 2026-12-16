@@ -3,9 +3,9 @@ title: Backend (Go service)
 category: Modules
 summary: Монолитный Go-сервер fast_chat — слои transport/service/store, федерация, SSE-хаб, push, rate limit, отдача статики фронтенда.
 tags: [module, backend, go, huma, sqlite, sse]
-sources: [raw/readme-2026-11-30.md]
+sources: [raw/readme-2026-11-30.md, backend/transport/files.go, backend/transport/bots_files.go, backend/internal/filestage/filestage.go, backend/config/config.go, backend/server/run.go, backend/server/middleware.go]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-16
 ---
 
 # Backend (Go service)
@@ -38,7 +38,7 @@ fallback-хендлер.[^3] По отношению к другим серве�
 | `push` | Web Push (RFC 8030), VAPID-ключи |
 | `ratelimit` | In-memory rate limiter + извлечение клиентского IP |
 | `internal/httputil` | Request ID, JSON-ответы |
-| `internal/filestage` | Staging загрузок: MIME-сниффинг, хеширование, атомарный rename |
+| `internal/filestage` | Staging загрузок: MIME-сниффинг, хеширование, атомарный rename; потоковый multipart без `os.TempDir` |
 
 Таблица пакетов и их ответственностей — единственное место в README, где границы
 модулей описаны явно.[^6]
@@ -55,6 +55,21 @@ fallback-хендлер.[^3] По отношению к другим серве�
   сервер-сервер, с подписью RSA-SHA256; тело ограничено 1 МиБ.[^9]
 - **Push.** Офлайн-сессиям получателя уходит Web Push через их браузерный
   push-сервис.[^10]
+
+## Files and transfer limits
+
+- Размер одной загрузки и квота неприкреплённых файлов задаются
+  `uploads.max_file_bytes` (default 2 GiB) и `uploads.max_unattached_file_bytes`
+  (default 4 GiB), cap 1 TiB; env `FASTCHAT_UPLOADS_MAX_FILE_BYTES` /
+  `FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES`. Для plaintext лимит применяется
+  к телу файла, для encrypted — к ciphertext с overhead FCFILE01.[^14]
+- `uploadFile` читает multipart через `MultipartReader` и сразу пишет в staging
+  под uploads dir (без временных файлов в `os.TempDir`), поля `encrypted`/`hash`
+  могут идти после `file`; при ошибке staged-файл удаляется.[^14]
+- Bot download endpoint использует тот же `IsInsideUploads` + `os.Stat` guard до
+  заголовков, что и `/api/files/{fileId}`; federated-прокси ограничен
+  `maxStoredFileBytes`, а `config.TransferTimeout` масштабирует read/write/stream
+  дедлайны от лимита загрузки.[^14]
 
 ## Deliberate constraints
 
@@ -101,3 +116,5 @@ fallback-хендлер.[^3] По отношению к другим серве�
 [^11]: raw/readme-2026-11-30.md §Чаты L90 против §Федеративные группы L532-542 — "федеративные группы для MVP не поддерживаются" устарело относительно "Группа создаётся на сервере владельца и может включать пользователей других серверов." Актуальная семантика в коде: `backend/service/chat_members.go` (реплика обязана уведомлять владельца, только владелец выселяет), `backend/service/federation.go` (`CreateFederatedGroup` хранит owner-реплику, `RenameFederatedGroup`/`DeleteFederatedGroup` применяют решения владельца).
 [^12]: raw/readme-2026-11-30.md §Федерация L71-73 — "E2EE-payload v3 пересылается как opaque шифротекст: сервер-получатель не расшифровывает его."
 [^13]: raw/readme-2026-11-30.md §Конфигурация L470 — "| `server.static_dir` | `../frontend/dist` | Путь к собранному фронтенду |"
+
+[^14]: backend/config/config.go §Uploads, §TransferTimeout; backend/transport/files.go §maxStoredFileBytes, §parseUploadMultipart, §uploadFile, §openFederatedFile, §registerServeFile; backend/transport/bots_files.go §registerBotsFiles; backend/internal/filestage/filestage.go §StageAndHashFileWithLimit; backend/server/run.go §newHTTPServer — файловые лимиты, потоковый staging, path guard и масштабируемые дедлайны.
