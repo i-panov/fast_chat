@@ -1,10 +1,14 @@
 import { mergeAccounts } from "@fastchat/shared/session/accounts";
+import { switchAccountStorage } from "@fastchat/shared/session/actions";
 import {
-	addAccountStorage,
-	removeAccountStorage,
-	switchAccountStorage,
-	updateAccountUserStorage,
-} from "@fastchat/shared/session/actions";
+	addAccountSession,
+	logoutAllSession,
+	logoutSession,
+	removeAccountSession,
+	sessionExpiredSession,
+	switchAccountSession,
+	updateAccountUserSession,
+} from "@fastchat/shared/session/controller";
 import {
 	type Dispatch,
 	type SetStateAction,
@@ -319,6 +323,22 @@ export function useSessionAccounts() {
 	};
 }
 
+function sessionEffects(
+	setAccounts: Dispatch<SetStateAction<StoredAccount[]>>,
+	setActiveToken: Dispatch<SetStateAction<string | null>>,
+) {
+	return {
+		setAccounts: (accounts: StoredAccount[]) => setAccounts(accounts),
+		setActiveToken: (token: string | null) => setActiveToken(token),
+		lockLocalKeys: (userId: string) => lockLocalKeys(userId),
+		clearAccountSwitchState: () => clearAccountSwitchState(),
+		clearLocalKeysForAccount: () => clearLocalKeys(),
+		deleteAccountDB: (userId: string) => deleteAccountDB(userId),
+		navigateToLogin: () =>
+			void getRouter().navigate({ to: "/login", search: { add: undefined } }),
+	};
+}
+
 export function useSessionActions(
 	accounts: StoredAccount[],
 	activeToken: string | null,
@@ -344,101 +364,73 @@ export function useSessionActions(
 			deviceId?: string,
 			deviceName?: string,
 		) => {
-			const { accounts: updated } = addAccountStorage(
-				token,
-				user,
-				email,
-				expiresAt,
-				sessionId,
-				deviceId,
-				deviceName,
+			addAccountSession(
+				{ token, user, email, expiresAt, sessionId, deviceId, deviceName },
+				activeAccount,
+				sessionEffects(setAccounts, setActiveToken),
 			);
-			setAccounts(updated);
-			if (activeAccount !== null && activeAccount.user.id !== user.id) {
-				lockLocalKeys(activeAccount.user.id);
-				clearAccountSwitchState();
-			}
-			setActiveToken(token);
 		},
 		[activeAccount, setAccounts, setActiveToken],
 	);
 
 	const removeAccount = useCallback(
 		(token: string) => {
-			const result = removeAccountStorage(token, activeToken);
-			setAccounts(result.accounts);
-			if (result.activeWasRemoved) {
-				setActiveToken(result.nextActiveToken);
-				if (result.nextActiveToken === null) {
-					void getRouter().navigate({
-						to: "/login",
-						search: { add: undefined },
-					});
-				}
-			}
+			removeAccountSession(
+				token,
+				activeToken,
+				sessionEffects(setAccounts, setActiveToken),
+			);
 		},
 		[activeToken, setAccounts, setActiveToken],
 	);
 
 	const updateAccountUser = useCallback(
 		(user: StoredUserPatch) => {
-			setAccounts(updateAccountUserStorage(user));
+			updateAccountUserSession(
+				user,
+				sessionEffects(setAccounts, setActiveToken),
+			);
 		},
-		[setAccounts],
+		[setAccounts, setActiveToken],
 	);
 
 	const switchAccountWithCleanup = useCallback(
 		(token: string) => {
-			// Do not leave the previous account's master key unlocked in
-			// memory while another account is active.
-			const leaving = accounts.find((a) => a.token === activeToken);
-			if (leaving !== undefined) lockLocalKeys(leaving.user.id);
-			clearAccountSwitchState();
-			switchAccount(token);
+			switchAccountSession(
+				token,
+				activeToken,
+				accounts,
+				sessionEffects(setAccounts, setActiveToken),
+			);
 		},
-		[accounts, activeToken, switchAccount],
+		[accounts, activeToken, setAccounts, setActiveToken],
 	);
 
 	const logout = useCallback(() => {
-		const token = activeToken;
-		const leaving = accounts.find((a) => a.token === token) ?? null;
-		removeAccount(token ?? "");
-		clearAccountSwitchState();
-		if (leaving !== null) {
-			void clearLocalKeys().finally(() => deleteAccountDB(leaving.user.id));
-		}
+		logoutSession(
+			activeToken,
+			accounts,
+			sessionEffects(setAccounts, setActiveToken),
+			(token) => void revokeSession(token),
+		);
+	}, [activeToken, accounts, setAccounts, setActiveToken]);
 
-		// The token is revoked on the server as well: a token that only
-		// disappears from this browser stays usable until it expires.
-		if (token !== null) {
-			void revokeSession(token);
-		}
-	}, [activeToken, accounts, removeAccount]);
-
-	// logoutAll resolves only after the server has revoked the other devices:
-	// the local session is dropped first, and a failed request is reported to
-	// the caller so the UI does not claim that every device was signed out.
 	const logoutAll = useCallback(async () => {
-		const token = activeToken;
-		const leaving = accounts.find((a) => a.token === token) ?? null;
-		removeAccount(token ?? "");
-		clearAccountSwitchState();
-		if (leaving !== null) {
-			void clearLocalKeys().finally(() => deleteAccountDB(leaving.user.id));
-		}
-		if (token !== null) {
-			await logoutAllSessions(token);
-		}
-	}, [activeToken, accounts, removeAccount]);
+		await logoutAllSession(
+			activeToken,
+			accounts,
+			sessionEffects(setAccounts, setActiveToken),
+			(token) => logoutAllSessions(token).then(() => undefined),
+		);
+	}, [activeToken, accounts, setAccounts, setActiveToken]);
 
 	const sessionExpired = useCallback(() => {
-		const token = activeToken;
-		if (token === null) return;
-		const leaving = accounts.find((a) => a.token === token);
-		if (leaving !== undefined) lockLocalKeys(leaving.user.id);
-		removeAccount(token);
-		clearAccountSwitchState();
-	}, [activeToken, accounts, removeAccount]);
+		sessionExpiredSession(
+			activeToken,
+			accounts,
+			sessionEffects(setAccounts, setActiveToken),
+		);
+	}, [activeToken, accounts, setAccounts, setActiveToken]);
 
 	return {
 		switchAccount,

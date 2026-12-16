@@ -5,7 +5,7 @@ import { setActiveAccountKey } from "../db/init.ts";
 import type { Chat } from "../types/api.ts";
 import { useChatList } from "./useChatList.ts";
 
-vi.mock("../sync/syncEngine.ts", () => ({
+vi.mock("@fastchat/shared/sync/syncEngine", () => ({
 	scheduleSync: vi.fn(),
 }));
 

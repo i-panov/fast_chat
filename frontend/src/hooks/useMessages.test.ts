@@ -24,8 +24,9 @@ vi.mock("./useAuth.tsx", () => ({
 // decrypt so the serial-vs-chunked shape of the hook's decrypt loop shows
 // up in wall-clock time. Plaintext keeps the real fast path so the other
 // tests stay fast.
-vi.mock("../e2ee/message.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../e2ee/message.ts")>();
+vi.mock("@fastchat/shared/e2ee/message", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@fastchat/shared/e2ee/message")>();
 	return {
 		...actual,
 		decryptMessage: vi.fn(

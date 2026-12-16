@@ -1,33 +1,29 @@
+import { callAvailability } from "@fastchat/shared/calls/callAvailability";
+import {
+	type CallSwitchTarget,
+	confirmCallSwitchAction,
+	requestDirectCallAction,
+	requestGroupCallAction,
+} from "@fastchat/shared/calls/callSwitch";
+import {
+	chatRouteTarget,
+	deleteChatAction,
+	deleteSelectedMessages,
+	selectChannelResultAction,
+} from "@fastchat/shared/chat/chatPageActions";
+import {
+	loadPinnedMessages,
+	togglePinnedMessage,
+} from "@fastchat/shared/chat/pins";
+import { getNotifications } from "@fastchat/shared/runtime";
 import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
-import {
-	ApiError,
-	deleteChat,
-	getPinnedMessages,
-	pinMessage,
-	subscribeChannelByHandle,
-	unpinMessage,
-} from "../api.ts";
-import { callAvailability } from "../calls/callAvailability.ts";
 import { toUiPhase } from "../calls/callUi.ts";
 import type { MessageSelection } from "../context/MessageSelectionContext.tsx";
-import { chatsRepo } from "../db/chatsRepo.ts";
-import { outboxRepo } from "../db/outboxRepo.ts";
-import { webCrypto } from "../platform/crypto.ts";
-import { dropIntentsForChat } from "../sync/outbox/chatIntents.ts";
-import { purgeSupersededChatOps } from "../sync/outbox/outboxChatOps.ts";
-import { scheduleSync } from "../sync/syncEngine.ts";
 import type { ChannelSearchResult, Chat, Message } from "../types/api.ts";
 import type { ChatPageState } from "../types/chat.ts";
-import { chatFromPath, privateChatRef } from "../utils/chat.ts";
-import { emitNotification } from "../utils/notify.ts";
+import { chatFromPath } from "../utils/chat.ts";
 import { usePushNotifications } from "./usePushNotifications.ts";
-
-// Shared by the three call entry points below: duplicating the literal trips
-// sonarjs/no-duplicate-string, and a typo in any branch would show the raw
-// key instead of the hint.
-const OFFLINE_CALL_MESSAGE_KEY = "call.offlineUnavailable";
 
 export function useActiveChatViewState(s: ChatPageState) {
 	const [pinsOpen, setPinsOpen] = useState(false);
@@ -52,8 +48,7 @@ export function useActiveChatViewState(s: ChatPageState) {
 		if (chat === undefined || token === undefined) return;
 		setPinsLoading(true);
 		try {
-			const result = await getPinnedMessages(token, chat.id);
-			setPins(result.messages);
+			setPins(await loadPinnedMessages(token, chat.id));
 		} finally {
 			setPinsLoading(false);
 		}
@@ -67,29 +62,7 @@ export function useActiveChatViewState(s: ChatPageState) {
 	const togglePin = useCallback(
 		async (chatId: string, messageId: string) => {
 			if (chat === undefined || token === undefined) return;
-			const pinned = chat.pinnedMessageIds?.includes(messageId) === true;
-			if (typeof navigator !== "undefined" && !navigator.onLine) {
-				await outboxRepo.enqueue({
-					kind: "pin",
-					opId: webCrypto.randomUUID(),
-					chatId,
-					messageId,
-					pinned: !pinned,
-					previousPinned: pinned,
-					createdAt: new Date().toISOString(),
-					attempts: 0,
-				});
-				scheduleSync();
-			} else if (pinned) {
-				await unpinMessage(token, chatId, messageId);
-			} else {
-				await pinMessage(token, chatId, messageId);
-			}
-			const current = chat.pinnedMessageIds ?? [];
-			const next = pinned
-				? current.filter((id) => id !== messageId)
-				: [messageId, ...current];
-			await chatsRepo.upsert({ ...chat, pinnedMessageIds: next });
+			await togglePinnedMessage({ token, chat, chatId, messageId });
 			if (pinsOpen) await loadPins();
 		},
 		[chat, token, pinsOpen, loadPins],
@@ -132,9 +105,7 @@ export function useActiveChatViewState(s: ChatPageState) {
 		setBulkDeleting(true);
 		setBulkError(null);
 		try {
-			for (const messageId of selected) {
-				await s.handleDeleteMessage(chat.id, messageId);
-			}
+			await deleteSelectedMessages(chat.id, selected, s.handleDeleteMessage);
 			setConfirmBulkDelete(false);
 			clearSelection();
 		} catch (err) {
@@ -172,7 +143,6 @@ export function useActiveChatViewState(s: ChatPageState) {
 // eslint-disable-next-line max-lines-per-function -- the page state groups pins, search, calls, routing and security gates.
 export function useChatPageState(s: ChatPageState) {
 	const { selectChat, handleOpenThread } = s;
-	const { t } = useTranslation();
 	const [messageSearchOpen, setMessageSearchOpen] = useState(false);
 	// A nonce distinguishes repeated jumps to the same message: openChat
 	// clears the target and the next line sets it again in one batch, which
@@ -186,58 +156,40 @@ export function useChatPageState(s: ChatPageState) {
 	const [deletingChat, setDeletingChat] = useState(false);
 	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
 	const [callMinimized, setCallMinimized] = useState(false);
-	const [switchTarget, setSwitchTarget] = useState<{
-		kind: "group" | "direct";
-		chatId: string | null;
-	} | null>(null);
+	const [switchTarget, setSwitchTarget] = useState<CallSwitchTarget | null>(
+		null,
+	);
 	const requestGroupJoin = () => {
-		if (typeof navigator !== "undefined" && !navigator.onLine) {
-			// Buttons disable offline, but the switch dialog and future
-			// callers can reach here too: never start signaling blind.
-			emitNotification(t(OFFLINE_CALL_MESSAGE_KEY));
-			return;
-		}
-		if (callAvailability(s).otherCall !== "none") {
-			setSwitchTarget({ kind: "group", chatId: s.activeChatId });
-			return;
-		}
-		void s.groupCall?.join();
+		requestGroupCallAction({
+			otherCall: callAvailability(s).otherCall,
+			activeChatId: s.activeChatId,
+			setSwitchTarget,
+			joinGroupCall:
+				s.groupCall === undefined ? undefined : () => s.groupCall?.join(),
+		});
 	};
 
 	const requestDirectCall = (chatId: string) => {
-		if (typeof navigator !== "undefined" && !navigator.onLine) {
-			emitNotification(t(OFFLINE_CALL_MESSAGE_KEY));
-			return;
-		}
-		if (callAvailability(s).otherCall !== "none") {
-			setSwitchTarget({ kind: "direct", chatId });
-			return;
-		}
-		void s.startCall(chatId);
+		requestDirectCallAction({
+			chatId,
+			otherCall: callAvailability(s).otherCall,
+			setSwitchTarget,
+			startCall: (id) => s.startCall(id),
+		});
 	};
 
 	const confirmSwitch = async () => {
-		if (typeof navigator !== "undefined" && !navigator.onLine) {
-			setSwitchTarget(null);
-			emitNotification(t(OFFLINE_CALL_MESSAGE_KEY));
-			return;
-		}
-		const target = switchTarget;
-		setSwitchTarget(null);
-		if (target === null) return;
-
-		const other = callAvailability(s).otherCall;
-		if (other === "direct") {
-			await s.hangupCall();
-		} else if (other === "group") {
-			await s.groupCall?.leave();
-		}
-
-		if (target.kind === "group") {
-			await s.groupCall?.join();
-			return;
-		}
-		if (target.chatId !== null) await s.startCall(target.chatId);
+		await confirmCallSwitchAction({
+			target: switchTarget,
+			otherCall: callAvailability(s).otherCall,
+			setSwitchTarget,
+			hangupCall: s.hangupCall,
+			leaveGroupCall:
+				s.groupCall === undefined ? undefined : () => s.groupCall?.leave(),
+			joinGroupCall:
+				s.groupCall === undefined ? undefined : () => s.groupCall?.join(),
+			startCall: (id) => s.startCall(id),
+		});
 	};
 	const groupUiPhase =
 		s.groupCall === undefined ? undefined : toUiPhase(s.groupCall.phase);
@@ -266,27 +218,7 @@ export function useChatPageState(s: ChatPageState) {
 		if (chatToDelete === null || deleteToken === undefined) return;
 		setDeletingChat(true);
 		try {
-			if (typeof navigator !== "undefined" && !navigator.onLine) {
-				// Offline the delete waits in the outbox; the row stays until
-				// the drain confirms it, so a terminal refusal cannot strand
-				// a vanished chat. Delete-wins over queued renames/members.
-				await purgeSupersededChatOps(chatToDelete.id);
-				await dropIntentsForChat(chatToDelete.id);
-				await outboxRepo.enqueue({
-					kind: "chatDelete",
-					opId: webCrypto.randomUUID(),
-					chatId: chatToDelete.id,
-					createdAt: new Date().toISOString(),
-					attempts: 0,
-				});
-				scheduleSync();
-				emitNotification(t("chat.pendingIntentQueued"));
-			} else {
-				await deleteChat(deleteToken, chatToDelete.id);
-				// The SSE event does the same, but removing locally makes the row
-				// disappear even when the event is delayed.
-				await chatsRepo.remove(chatToDelete.id);
-			}
+			await deleteChatAction(deleteToken, chatToDelete);
 			if (currentChatId === chatToDelete.id) {
 				selectChatState(null);
 				void navigate({
@@ -297,11 +229,12 @@ export function useChatPageState(s: ChatPageState) {
 			}
 			setChatToDelete(null);
 		} catch {
-			emitNotification(t("chat.deleteChatFailed"));
+			getNotifications().notify("chat.deleteChatFailed");
 		} finally {
 			setDeletingChat(false);
 		}
-	}, [chatToDelete, deleteToken, currentChatId, selectChatState, t, navigate]);
+	}, [chatToDelete, deleteToken, currentChatId, selectChatState, navigate]);
+
 	const closeMobileChat = useCallback(() => {
 		if (activeThread !== null) {
 			closeThread();
@@ -329,27 +262,33 @@ export function useChatPageState(s: ChatPageState) {
 	const navigateToChat = useCallback(
 		(chat: Chat, replace = false) => {
 			lastOpenedChatRef.current = chat.id;
-			if (chat.type === "self") {
-				void navigate({ to: "/favorite", replace });
-			} else if (chat.type === "group") {
-				void navigate({
-					to: "/group/$groupId",
-					params: { groupId: chat.id },
-					replace,
-				});
-			} else if (chat.type === "channel") {
-				void navigate({
-					to: "/channel/$channelId",
-					params: { channelId: chat.id },
-					replace,
-				});
-			} else {
-				void navigate({
-					to: "/chat/$chatRef",
-					params: { chatRef: privateChatRef(chat, s.user?.id ?? "") },
-					search: { chatId: undefined, threadId: undefined },
-					replace,
-				});
+			const target = chatRouteTarget(chat, s.user?.id ?? "");
+			switch (target.to) {
+				case "/favorite":
+					void navigate({ to: "/favorite", replace });
+					break;
+				case "/group/$groupId":
+					void navigate({
+						to: target.to,
+						params: target.params,
+						replace,
+					});
+					break;
+				case "/channel/$channelId":
+					void navigate({
+						to: target.to,
+						params: target.params,
+						replace,
+					});
+					break;
+				case "/chat/$chatRef":
+					void navigate({
+						to: target.to,
+						params: target.params,
+						search: target.search,
+						replace,
+					});
+					break;
 			}
 		},
 		[navigate, s.user?.id],
@@ -371,33 +310,14 @@ export function useChatPageState(s: ChatPageState) {
 
 	const selectChannelResult = useCallback(
 		(result: ChannelSearchResult) => {
-			const token = s.activeAccount?.token;
-			if (token === undefined) return;
-			const existing = s.chats.find((chat) => chat.id === result.chatId);
-			if (existing !== undefined) {
-				openChat(existing.id);
-				return;
-			}
-			void (async () => {
-				try {
-					const { chat } = await subscribeChannelByHandle(
-						token,
-						result.username,
-					);
-					await chatsRepo.upsert(chat);
-					openChat(chat.id);
-				} catch (err) {
-					emitNotification(
-						t(
-							err instanceof ApiError && err.status === 409
-								? "error.channelFull"
-								: "error.requestFailed",
-						),
-					);
-				}
-			})();
+			selectChannelResultAction({
+				token: s.activeAccount?.token,
+				result,
+				chats: s.chats,
+				openChat,
+			});
 		},
-		[s.activeAccount?.token, s.chats, openChat, t],
+		[s.activeAccount?.token, s.chats, openChat],
 	);
 
 	useEffect(() => {

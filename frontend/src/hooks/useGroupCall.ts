@@ -1,28 +1,23 @@
-import { DisconnectReason, type Participant } from "livekit-client";
-import { useCallback, useEffect, useRef, useState } from "react";
 import {
-	ApiError,
-	getGroupCallKey,
-	joinGroupCall,
-	putGroupCallKey,
-} from "../api.ts";
+	ensureGroupCallKey,
+	publishNextGroupCallKey,
+} from "@fastchat/shared/calls/groupCallKeyExchange";
 import {
 	type GroupCallEnvelope,
-	generateGroupCallKey,
-	nextGroupCallKeyVersion,
 	openGroupCallKey,
-} from "../calls/groupCallKeys.ts";
-import {
-	GroupCallManager,
-	type GroupCallMediaState,
-} from "../calls/groupCallManager.ts";
+} from "@fastchat/shared/calls/groupCallKeys";
 import {
 	accountOwner,
 	errorCode,
 	keyBinding,
-	sealForMembers,
-} from "../calls/groupCallSession.ts";
-import { chatsRepo } from "../db/chatsRepo.ts";
+} from "@fastchat/shared/calls/groupCallSession";
+import { DisconnectReason, type Participant } from "livekit-client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { joinGroupCall } from "../api.ts";
+import {
+	GroupCallManager,
+	type GroupCallMediaState,
+} from "../calls/groupCallManager.ts";
 import type { GroupCall, GroupCallKeyEvent } from "../types/api.ts";
 import type {
 	GroupCallPhaseState,
@@ -173,72 +168,6 @@ export function useGroupCall({
 		setPhase("idle");
 	}, [token, userId, detachManager]);
 
-	const ensureKey = useCallback(
-		async (
-			activeCall: GroupCall,
-		): Promise<{ key: Uint8Array; version: number }> => {
-			if (token === undefined || userId === undefined) {
-				throw new Error("noKeys");
-			}
-			const owner = await accountOwner(userId);
-			if (owner === null) throw new Error("noKeys");
-
-			const chat = await chatsRepo.getById(activeCall.chatId);
-			const members =
-				chat?.members.map((member) => member.id) ?? memberIdsRef.current;
-
-			let latestVersion: number | undefined;
-			try {
-				const latest = await getGroupCallKey(token, activeCall.id);
-				latestVersion = latest.version;
-				const opened = await openGroupCallKey(
-					latest.envelopes as GroupCallEnvelope[],
-					owner,
-					keyBinding(activeCall.id, latest.version),
-					members,
-				);
-				if (opened !== null) return { key: opened, version: latest.version };
-			} catch (err) {
-				// Only "no key yet" starts version 1. A 401/5xx must surface:
-				// publishing over an unknown state could rotate for nothing.
-				if (!(err instanceof ApiError && err.status === 404)) throw err;
-			}
-
-			const version = nextGroupCallKeyVersion(latestVersion);
-			const key = await generateGroupCallKey();
-			const envelopes = await sealForMembers(
-				token,
-				key,
-				members,
-				owner,
-				keyBinding(activeCall.id, version),
-			);
-
-			try {
-				await putGroupCallKey(token, activeCall.id, version, envelopes);
-			} catch (err) {
-				// Both participants may publish version 1 while joining. Adopt
-				// the winner instead of failing the join.
-				if (err instanceof ApiError && err.code === "group-call-key-stale") {
-					const latest = await getGroupCallKey(token, activeCall.id);
-					const opened = await openGroupCallKey(
-						latest.envelopes as GroupCallEnvelope[],
-						owner,
-						keyBinding(activeCall.id, latest.version),
-						members,
-					);
-					if (opened !== null) {
-						return { key: opened, version: latest.version };
-					}
-				}
-				throw err;
-			}
-
-			return { key, version };
-		},
-		[token, userId],
-	);
-
 	const join = useCallback(async () => {
 		if (token === undefined || chatId === null || userId === undefined) return;
 		if (joinInFlightRef.current || phaseRef.current === "joining") return;
@@ -274,7 +203,13 @@ export function useGroupCall({
 			const joined = await joinGroupCall(token, chatId);
 			if (generation !== joinGenerationRef.current) return;
 			joiningCallIdRef.current = joined.call.id;
-			const { key, version } = await ensureKey(joined.call);
+			const { key, version } = await ensureGroupCallKey({
+				token,
+				userId,
+				callId: joined.call.id,
+				chatId: joined.call.chatId,
+				fallbackMemberIds: memberIdsRef.current,
+			});
 			if (generation !== joinGenerationRef.current) return;
 
 			// A single-node SFU can briefly answer "no available nodes" while
@@ -356,7 +291,6 @@ export function useGroupCall({
 		chatId,
 		userId,
 		supported,
-		ensureKey,
 		managerFactory,
 		attachManager,
 		detachManager,
@@ -378,85 +312,29 @@ export function useGroupCall({
 		setPhase("ended");
 	}, [detachManager]);
 
-	const adoptLatestKey = useCallback(
-		async (activeCall: GroupCall): Promise<boolean> => {
-			if (token === undefined || userId === undefined) return false;
-			const owner = await accountOwner(userId);
-			if (owner === null) return false;
-
-			const latest = await getGroupCallKey(token, activeCall.id);
-			const key = await openGroupCallKey(
-				latest.envelopes as GroupCallEnvelope[],
-				owner,
-				keyBinding(activeCall.id, latest.version),
-				memberIdsRef.current,
-			);
-			if (key === null) return false;
-
-			await managerRef.current?.setKey(latest.version, key);
-			keyVersionRef.current = latest.version;
-
-			return true;
-		},
-		[token, userId],
-	);
-
 	const publishNextKey = useCallback(
 		(activeCall: GroupCall): Promise<void> => {
 			const run = rekeyChainRef.current.then(async () => {
-				if (token === undefined || userId === undefined) return;
-				const owner = await accountOwner(userId);
-				if (owner === null) return;
-
-				let latestVersion: number | undefined;
 				try {
-					const latest = await getGroupCallKey(token, activeCall.id);
-					latestVersion = latest.version;
-				} catch {
-					// No previous version.
-				}
-
-				const chat = await chatsRepo.getById(activeCall.chatId);
-				const members =
-					chat?.members.map((member) => member.id) ?? memberIdsRef.current;
-				const version = nextGroupCallKeyVersion(latestVersion);
-				const key = await generateGroupCallKey();
-				const envelopes = await sealForMembers(
-					token,
-					key,
-					members,
-					owner,
-					keyBinding(activeCall.id, version),
-				);
-
-				try {
-					await putGroupCallKey(token, activeCall.id, version, envelopes);
-					await managerRef.current?.setKey(version, key);
-					keyVersionRef.current = version;
+					const version = await publishNextGroupCallKey({
+						token,
+						userId,
+						callId: activeCall.id,
+						chatId: activeCall.chatId,
+						fallbackMemberIds: memberIdsRef.current,
+						getTarget: () => managerRef.current,
+					});
+					if (version !== null) keyVersionRef.current = version;
 				} catch (err) {
-					// Another device won the same version. Adopt its key instead
-					// of dropping a healthy call; only a real distribution
-					// failure is security-critical.
-					if (
-						typeof err === "object" &&
-						err !== null &&
-						(err as { code?: unknown }).code === "group-call-key-stale" &&
-						(await adoptLatestKey(activeCall))
-					) {
-						return;
-					}
-
 					console.error("group call rekey failed", err);
 					setError("keyUnavailable");
 					await leave();
 				}
 			});
-
 			rekeyChainRef.current = run.catch(() => undefined);
-
 			return run;
 		},
-		[token, userId, leave, adoptLatestKey],
+		[token, userId, leave],
 	);
 
 	const handleCallUpdate = useCallback(

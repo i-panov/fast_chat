@@ -82,7 +82,8 @@ vi.mock("../hooks/useSse.ts", () => ({
 	useSse: vi.fn(),
 }));
 
-vi.mock("../sync/syncEngine.ts", () => ({
+vi.mock("@fastchat/shared/sync/syncEngine", () => ({
+	registerBackgroundSync: vi.fn(),
 	setTokenProvider: vi.fn(),
 	retryFailedOps: vi.fn(async () => {}),
 	scheduleSync: vi.fn(),

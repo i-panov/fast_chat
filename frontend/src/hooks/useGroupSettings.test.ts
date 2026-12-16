@@ -15,12 +15,12 @@ vi.mock("@fastchat/shared/api", () => ({
 	uploadChatAvatar: vi.fn(),
 }));
 
-vi.mock("../sync/syncEngine.ts", () => ({
+vi.mock("@fastchat/shared/sync/syncEngine", () => ({
 	scheduleSync: vi.fn(),
 }));
 
 const api = await import("@fastchat/shared/api");
-const { scheduleSync } = await import("../sync/syncEngine.ts");
+const { scheduleSync } = await import("@fastchat/shared/sync/syncEngine");
 const { useGroupSettings } = await import("./useGroupSettings.ts");
 
 function chat(id: string, name: string): Chat {

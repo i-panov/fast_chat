@@ -1,6 +1,4 @@
-import { decryptFileStream } from "../e2ee/file-crypto.ts";
-import { webCrypto } from "../platform/crypto.ts";
-import type { Message, PendingFile } from "../types/api.ts";
+import { forwardMessage } from "@fastchat/shared/chat/forward";
 import type { ChatPageState } from "../types/chat.ts";
 import type { useCall } from "./useCall.ts";
 import type { useChatActions } from "./useChatActions.ts";
@@ -51,48 +49,6 @@ interface ChatPageStateParts {
 	};
 }
 
-// forwardAttachments downloads each attachment, decrypts it when the source
-// message carried a key, and returns a pending file ready for the normal
-// encrypted upload path. The caller revokes the blob URLs after send.
-async function forwardAttachments(
-	message: Message,
-	token: string | undefined,
-): Promise<PendingFile[]> {
-	const out: PendingFile[] = [];
-	for (const file of message.files ?? []) {
-		const key =
-			(file.hash === undefined ? undefined : message.fileKeys?.[file.hash]) ??
-			message.fileKeys?.[file.id];
-		const headers: Record<string, string> = {};
-		if (token !== undefined) headers.Authorization = `Bearer ${token}`;
-		const response = await fetch(file.url, { headers });
-		if (!response.ok) throw new Error(`forward fetch ${response.status}`);
-		const blob = await response.blob();
-		let plain = blob;
-		if (key !== undefined) {
-			const plainBytes = await decryptFileStream(
-				new Uint8Array(await blob.arrayBuffer()),
-				key,
-			);
-			plain = new Blob([plainBytes as unknown as ArrayBuffer], {
-				type: file.mimeType,
-			});
-		}
-		const local = new File([plain], file.originalName, { type: file.mimeType });
-		out.push({
-			id: webCrypto.randomUUID(),
-			file: local,
-			blobUrl: URL.createObjectURL(plain),
-			originalName: file.originalName,
-			size: plain.size,
-			mimeType: file.mimeType,
-			fileType: file.fileType,
-			encrypted: true,
-		});
-	}
-	return out;
-}
-
 export function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 	return {
 		activeAccount: parts.account.activeAccount,
@@ -138,39 +94,13 @@ export function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 		selectPendingChat: parts.search.selectPendingChat,
 		cancelPendingChat: parts.search.clearPendingChat,
 		handleDeleteMessage: parts.sender.deleteMessage,
-		handleForwardMessage: async (targetChatId, message) => {
-			if (message.undecryptable === true) return false;
-			if (
-				message.text.trim() === "" &&
-				(message.files ?? []).length === 0 &&
-				message.location === undefined
-			) {
-				return false;
-			}
-			const token = parts.account.activeAccount?.token;
-			let pendingFiles: PendingFile[] = [];
-			let stored = false;
-			try {
-				pendingFiles = await forwardAttachments(message, token);
-				stored = await parts.sender.sendMessage({
-					chatId: targetChatId,
-					text: message.text,
-					location: message.location,
-					pendingFiles,
-				});
-				return stored;
-			} catch {
-				return false;
-			} finally {
-				// A stored row renders the forwarded photo from these previews
-				// until the server copy replaces it; the row owns them then.
-				if (!stored) {
-					for (const file of pendingFiles) {
-						URL.revokeObjectURL(file.blobUrl);
-					}
-				}
-			}
-		},
+		handleForwardMessage: async (targetChatId, message) =>
+			forwardMessage({
+				targetChatId,
+				message,
+				token: parts.account.activeAccount?.token,
+				sendMessage: parts.sender.sendMessage,
+			}),
 		editingMessage: parts.editor.editingMessage,
 		handleStartEdit: parts.editor.handleStartEdit,
 		handleCancelEdit: parts.actions.handleCancelEdit,

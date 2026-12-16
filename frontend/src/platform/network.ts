@@ -9,4 +9,13 @@ export const webNetwork: NetworkPort = {
 		window.addEventListener("online", listener, { once: true });
 		return () => window.removeEventListener("online", listener);
 	},
+	onStatusChange(listener) {
+		if (typeof window === "undefined") return null;
+		window.addEventListener("online", listener);
+		window.addEventListener("offline", listener);
+		return () => {
+			window.removeEventListener("online", listener);
+			window.removeEventListener("offline", listener);
+		};
+	},
 };

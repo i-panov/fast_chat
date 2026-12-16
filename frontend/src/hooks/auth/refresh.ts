@@ -1,5 +1,8 @@
 import {
-	applyTokenRotationToStorage,
+	applyTokenRotationSession,
+	handleUnauthorizedSession,
+} from "@fastchat/shared/session/controller";
+import {
 	refreshAccountTokenStorage,
 	updateAccountTokenInStorage,
 	withRefreshLock,
@@ -13,17 +16,7 @@ import {
 import { clearAccountSwitchState } from "../../clearAllData.ts";
 import { lockLocalKeys } from "../../e2ee/keys.ts";
 import { getRouter } from "../../router.tsx";
-import {
-	readAccounts,
-	readLastActiveToken,
-	readSessionToken,
-	removeActiveToken,
-	removeLastActiveToken,
-	resolveActiveToken,
-	type StoredAccount,
-	writeAccounts,
-	writeActiveToken,
-} from "../../utils/activeToken.ts";
+import type { StoredAccount } from "../../utils/activeToken.ts";
 import {
 	broadcastTokenRotation,
 	onTokenRotation,
@@ -40,12 +33,10 @@ export function useTokenRotationSync(
 ) {
 	useEffect(() => {
 		return onTokenRotation((message) => {
-			const update = applyTokenRotationToStorage(message);
+			const update = applyTokenRotationSession(message);
 			if (update.accounts !== undefined) setAccounts(update.accounts);
 			registerTokenReplacement(message.oldToken, message.token);
-			if (update.sessionToken !== undefined) {
-				setActiveToken(update.sessionToken);
-			}
+			if (update.activeToken !== undefined) setActiveToken(update.activeToken);
 		});
 	}, [setAccounts, setActiveToken]);
 }
@@ -59,52 +50,22 @@ export function useUnauthorizedSync(
 	setActiveToken: (token: string | null) => void,
 ) {
 	useEffect(() => {
-		function handleUnauthorized(token: string) {
-			const stored = readAccounts();
-			const account = stored.find((a) => a.token === token);
-			if (account === undefined) {
-				if (replacementToken(token) !== undefined) return;
-				if (readLastActiveToken() === token) removeLastActiveToken();
-				if (readSessionToken() === token) {
-					const next = resolveActiveToken(stored);
-					setActiveToken(next);
-					if (next === null) {
-						removeActiveToken();
+		return onUnauthorized((token) => {
+			void withRefreshLock(() => {
+				handleUnauthorizedSession(token, activeToken, {
+					setAccounts,
+					setActiveToken,
+					lockLocalKeys: (userId) => lockLocalKeys(userId),
+					clearAccountSwitchState: () => clearAccountSwitchState(),
+					clearLocalKeysForAccount: () => Promise.resolve(),
+					deleteAccountDB: () => {},
+					navigateToLogin: () =>
 						void getRouter().navigate({
 							to: "/login",
 							search: { add: undefined },
-						});
-					}
-				}
-				return;
-			}
-
-			const updated = stored.filter((a) => a.token !== token);
-			writeAccounts(updated);
-			setAccounts(updated);
-			if (readLastActiveToken() === token) {
-				removeLastActiveToken();
-			}
-			lockLocalKeys(account.user.id);
-			clearAccountSwitchState();
-			if (activeToken === token) {
-				const next = updated[0]?.token ?? null;
-				setActiveToken(next);
-				if (next === null) {
-					removeActiveToken();
-					void getRouter().navigate({
-						to: "/login",
-						search: { add: undefined },
-					});
-				} else {
-					writeActiveToken(next);
-				}
-			}
-		}
-
-		return onUnauthorized((token) => {
-			void withRefreshLock(() => {
-				handleUnauthorized(token);
+						}),
+					replacementFor: (t) => replacementToken(t),
+				});
 				return Promise.resolve();
 			});
 		});

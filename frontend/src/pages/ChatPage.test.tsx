@@ -96,7 +96,8 @@ vi.mock("../hooks/useSse.ts", () => ({
 	useSse: vi.fn(),
 }));
 
-vi.mock("../sync/syncEngine.ts", () => ({
+vi.mock("@fastchat/shared/sync/syncEngine", () => ({
+	registerBackgroundSync: vi.fn(),
 	setTokenProvider: vi.fn(),
 	retryFailedOps: vi.fn(async () => {}),
 	scheduleSync: vi.fn(),
@@ -138,7 +139,7 @@ vi.mock("../components/chat/AudioPlayerBar.tsx", () => ({
 const { useSse } = await import("../hooks/useSse.ts");
 const { refreshToken } = await import("@fastchat/shared/api");
 const { retryFailedOps, setTokenProvider } = await import(
-	"../sync/syncEngine.ts"
+	"@fastchat/shared/sync/syncEngine"
 );
 
 type SseHandler = (event: string, data: unknown) => Promise<void> | void;

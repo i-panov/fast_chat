@@ -51,7 +51,7 @@ vi.mock("@fastchat/shared/api", () => ({
 	deleteKeyBackup: vi.fn(),
 }));
 
-vi.mock("../sync/syncEngine.ts", () => ({
+vi.mock("@fastchat/shared/sync/syncEngine", () => ({
 	scheduleSync: vi.fn(),
 }));
 

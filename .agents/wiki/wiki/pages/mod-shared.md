@@ -1,9 +1,9 @@
 ---
 title: Shared core (@fastchat/shared)
 category: Modules
-summary: Платформенно-нейтральная библиотека для веба и будущего React Native клиента — API-клиент, типы, утилиты, крипто-протокол, ключи, message/file pipeline, storage/repositories, optimisticWrites, delta/sync/outbox, session-утилиты и SSE-диспетчер.
-tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox, session, realtime]
-sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, packages/shared/src/realtime/sseEvents.ts, packages/shared/src/session/activeToken.ts, frontend/src/platform/runtime.ts]
+summary: Платформенно-нейтральная библиотека для веба и будущего React Native клиента — API-клиент, типы, утилиты, крипто-протокол, ключи, message/file pipeline, storage/repositories, optimisticWrites, delta/sync/outbox, session-контроллер, чат-контроллеры, SSE-транспорт, логика звонков и мелкие контроллеры.
+tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox, session, realtime, chat, calls, push]
+sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, packages/shared/src/realtime/sseEvents.ts, packages/shared/src/session/activeToken.ts, packages/shared/src/session/controller.ts, packages/shared/src/chat/, packages/shared/src/search/messageSearch.ts, packages/shared/src/utils/chat.ts, packages/shared/src/calls/callAvailability.ts, packages/shared/src/calls/callSwitch.ts, packages/shared/src/calls/callSignaling.ts, packages/shared/src/calls/groupCallKeyExchange.ts, packages/shared/src/realtime/sseTransport.ts, packages/shared/src/notifications/pushSetup.ts, frontend/src/platform/runtime.ts]
 created: 2026-12-15
 updated: 2026-12-16
 ---
@@ -52,17 +52,65 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
   каналов, подготовка файлов) перенесены в `packages/shared/src/e2ee`; вместо
   `navigator`/i18n/global crypto используются порты `network`, `notifications`,
   `translator`, `crypto`, а `PendingFileInput` принимает Blob-подобный файл;
-  веб-специфичные `fileCache`, `passkeyLock` и `PendingFile` остаются в
-  `frontend`.[^7]
+  веб-специфичные `fileCache` и `passkeyLock` остаются в `frontend`; тип
+  `PendingFile` живёт в `packages/shared/src/types/chat.ts`, а браузерное
+  превью вложений (`File`/ObjectURL) — в UI-слое.[^7]
 - **Сессия и realtime.** `session/activeToken`, `session/accounts`,
   `session/refresh`, `session/mutations`, `session/actions` работают через порт
-  `authStorage` (веб-адаптер `frontend/src/platform/authStorage.ts`); `realtime/sseEvents.ts` содержит
+  `authStorage` (веб-адаптер `frontend/src/platform/authStorage.ts`);
+  `session/controller.ts` — headless-контроллер switch/add/remove/logout/
+  logoutAll/expired/unauthorized/token-rotation с колбэками эффектов, а
+  `useSessionAccounts`/`useSessionActions`/`useUnauthorizedSync` остаются
+  React-обвязкой; `realtime/sseEvents.ts` содержит
   доменный процессор SSE-событий (сообщения, чаты, треды, групповые звонки,
   typing, token events) с колбэками на UI/звонки, а `useSseEvents` — тонкая
   React-обвязка.[^8] Политика reconnect/backoff и watchdog вынесена в
   `realtime/ssePolicy.ts`; локальный поиск сообщений и политика typing также
   вынесены (`search/localMessages.ts`, `realtime/typingPolicy.ts`), как и
   `groupCallAvailability`.
+- **Доменные контроллеры чатов.** В `packages/shared/src/chat/` вынесены
+  платформенно-нейтральные операции: `messageSender.ts` (отправка/правка/
+  удаление/retry/cancel, optimistic writes, подготовка вложений),
+  `groupSettingsActions.ts` (группы, участники, аватар, офлайн-интенты),
+  `threadActions.ts`/`threads.ts` (треды, расшифровка, parent-превью,
+  пагинация, offline-create), `messages.ts` (decrypt-кэш с ревизиями и
+  пагинация ленты), `readStatuses.ts` (очередь/дебаунс/ретраи read-квитанций; при смене
+  identity pending-очередь и таймер сбрасываются, чтобы старые квитанции не
+  ушли под новым аккаунтом),
+  `pin.ts`/`pins.ts`, `list.ts`, `editor.ts`, `submit.ts`, `composerState.ts`,
+  `forward.ts`, `chatPageActions.ts`, `lifecycle.ts`. Поиск пользователей и
+  каналов — `search/messageSearch.ts`; `utils/chat.ts` (заголовки/пути/форматы
+  дат) работает через `translator` (`translate` + `currentLocale`), а
+  `useSse`-независимые правила звонков — `calls/callAvailability.ts` и
+  `calls/callSwitch.ts`. Веб-хуки `useMessageSender`, `useThreads`,
+  `useGroupSettings`, `useMessages`, `useMessageReadStatuses`, `useChatPin`,
+  `useChatList`, `useMessageEditor`, `useMessageSearch`, `useChatSubmit`,
+  `useChatPageState`, `useChatLifecycle`, `useChatInteraction` стали тонкими
+  React-обвязками над этими контроллерами; порты `translator`, `notifications`
+  (включая `notifyOfflineHistoryOnce`) и `files` (ObjectURL) расширены.[^9]
+- **SSE-транспорт и звонки.** `realtime/sseTransport.ts` переносит lifecycle
+  EventSource-потока (connectionId, `sseAuth`, auth-retry, reconnect/backoff,
+  watchdog, последовательная очередь данных) за `SseTransportPort`; веб-адаптер
+  `platform/sse.ts` лишь оборачивает `EventSource`, `useSse` — тонкая
+  React-обвязка. `calls/` содержит платформенно-нейтральные куски звонков:
+  payload-валидаторы и union ICE (`callPayloads.ts`), UI-проекции и error-коды
+  (`callUi.ts`), generic store (`callStore.ts`), контекст/endings/media-release
+  (`callContext.ts`, `callEndings.ts`), state machine signaling-событий
+  (`callSignaling.ts`), роутинг событий (`handleCallEvent.ts`), групповые
+  E2EE-ключи (`groupCallKeys.ts`), owner/binding/seal и `errorCode`
+  (`groupCallSession.ts`), ensure/adopt/publish/rekey-race
+  (`groupCallKeyExchange.ts`) и quality ladder/video-cap policy
+  (`groupCallPolicy.ts`). `callManager.ts`, `groupCallManager.ts` и `useGroupCall`
+  стали тоньше; WebRTC/LiveKit-медиа, `callPeer`, `ringtone`, `callParticipants`
+  и браузерный tab-reconcile `useCall` остаются хостом.
+- **Мелкие контроллеры.** `realtime/typing.ts` (`TypingController`),
+  `chat/pendingFiles.ts` (создание вложений и `PendingFileUrlTracker`),
+  `chat/locationPicker.ts` (reducer), `config/serverConfig.ts`,
+  `notifications/pushSetup.ts` (`parsePushSubscription`, VAPID decode и
+  `PushNotificationController`) закрывают оставшиеся мелкие хуки; порты
+  расширены `NetworkPort.onStatusChange` и `PushPort`. Веб-адаптер
+  `platform/push.ts` и `platform/network.ts` — тонкие обёртки над браузерными
+  API.
 - **Хранилище и синк.** Контракты репозиториев (`ChatsRepoPort`,
   `MessagesRepoPort`, `ThreadMessagesRepoPort`, `ThreadsRepoPort`,
   `OutboxRepoPort`, `PendingBlobsRepoPort`), `OptimisticTxPort` и
@@ -81,12 +129,16 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
 
 ## Что пока осталось в вебе
 
-`fileCache`/`passkeyLock` и IndexedDB-реализации репозиториев остаются
-платформенными адаптерами; React-хуки сессии/refresh, доменные операции чатов
-(`useMessageSender`, `useThreads`, `useGroupSettings`, `useChat*`) и транспорт
-`useSse` пока остаются в вебе — их вынос в контроллеры следующий этап.
-`calls/` и Service Worker-обновления остаются платформенными до отдельного
-этапа звонков и мобильного push-адаптера.
+Веб-часть выноса платформенно-нейтральной логики закрыта: хуки сессии, чатов, SSE,
+звонков, typing, вложений, location picker, server config и push-оркестрации —
+тонкие обвязки над shared-контроллерами. В `frontend/src/platform` и `calls`
+остались только платформенные адаптеры: `EventSource` (`sse.ts`),
+`PushManager`/`Notification` (`push.ts`), WebRTC/getUserMedia/MediaStream
+(`callPeer.ts`, медиа-часть `callManager.ts`), LiveKit room
+(`groupCallManager.ts`), Web Audio (`ringtone.ts`), UI-маппинг
+`callParticipants.ts`, браузерный tab-reconcile `useCall.ts`, IndexedDB,
+Workbox, passkey и browser service worker. Следующий этап — React Native
+каркас и нативные адаптеры за уже готовыми портами.
 
 ## Build & tooling
 
@@ -94,8 +146,10 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
 включает `make shared:test`; CI ставит зависимости из корня (`npm ci`) и
 проверяет `@fastchat/shared` вместе с фронтендом. Веб-адаптеры и порты
 покрыты прежними vitest-тестами через реэкспорты, плюс тесты shared для
-base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges.test.ts`
-и контрактные тесты `testing/inMemoryStorage.test.ts` (in-memory `StoragePort`).
+base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges.test.ts`,
+`realtime/sseTransport.test.ts`, `calls/callSignaling.test.ts`,
+`calls/groupCallPolicy.test.ts`, `notifications/pushSetup.test.ts` и контрактные
+тесты `testing/inMemoryStorage.test.ts` (in-memory `StoragePort`).
 
 ## Related Concepts
 
@@ -110,5 +164,6 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 [^4]: packages/shared/src/runtime.ts; packages/shared/src/ports/; frontend/src/platform/runtime.ts, events.ts, locks.ts, storage.ts — регистрация портов и реализации.
 [^5]: packages/shared/src/ports/repositories.ts; packages/shared/src/repositories.ts; packages/shared/src/storage/optimisticWrites.ts; packages/shared/src/sync/deltaApplier.ts; packages/shared/src/sync/syncEngine.ts; packages/shared/src/sync/outbox/; frontend/src/platform/storage.ts; frontend/src/platform/syncTriggers.ts — контракты, фасады и вынесенный синк.
 [^6]: frontend/src/sw.ts §import; frontend/src/platform/swRuntime.ts; frontend/src/platform/__tests__/swRuntime.test.ts — минимальная конфигурация портов storage/files/locks для service worker.
-[^7]: packages/shared/src/e2ee/message.ts; packages/shared/src/e2ee/chat-encrypt.ts; frontend/src/e2ee/message.ts; frontend/src/e2ee/chat-encrypt.ts; frontend/src/i18nBridge.ts; frontend/src/platform/notifications.ts — message/file pipeline и порты translator/notifications/network/crypto.
-[^8]: packages/shared/src/session/activeToken.ts; packages/shared/src/session/accounts.ts; packages/shared/src/session/refresh.ts; packages/shared/src/realtime/sseEvents.ts; frontend/src/platform/authStorage.ts; frontend/src/hooks/useSseEvents.ts — сессионные утилиты, SSE-процессор и веб-адаптер authStorage.
+[^7]: packages/shared/src/e2ee/message.ts; packages/shared/src/e2ee/chat-encrypt.ts; packages/shared/src/types/chat.ts; frontend/src/e2ee/message.ts; frontend/src/e2ee/chat-encrypt.ts; frontend/src/types/pendingFile.ts; frontend/src/i18nBridge.ts; frontend/src/platform/notifications.ts — message/file pipeline, тип вложения и порты translator/notifications/network/crypto.
+[^8]: packages/shared/src/session/activeToken.ts; packages/shared/src/session/accounts.ts; packages/shared/src/session/refresh.ts; packages/shared/src/session/mutations.ts; packages/shared/src/session/controller.ts; packages/shared/src/realtime/sseEvents.ts; frontend/src/platform/authStorage.ts; frontend/src/hooks/useSseEvents.ts; frontend/src/hooks/auth/session.ts; frontend/src/hooks/auth/refresh.ts — сессионные утилиты/контроллер, SSE-процессор и веб-адаптер authStorage.
+[^9]: packages/shared/src/chat/messageSender.ts; packages/shared/src/chat/groupSettingsActions.ts; packages/shared/src/chat/threadActions.ts; packages/shared/src/chat/threads.ts; packages/shared/src/chat/messages.ts; packages/shared/src/chat/readStatuses.ts; packages/shared/src/chat/pin.ts; packages/shared/src/chat/pins.ts; packages/shared/src/chat/list.ts; packages/shared/src/chat/editor.ts; packages/shared/src/chat/submit.ts; packages/shared/src/chat/composerState.ts; packages/shared/src/chat/forward.ts; packages/shared/src/chat/chatPageActions.ts; packages/shared/src/chat/lifecycle.ts; packages/shared/src/search/messageSearch.ts; packages/shared/src/utils/chat.ts; packages/shared/src/calls/callAvailability.ts; packages/shared/src/calls/callSwitch.ts; packages/shared/src/ports/platform.ts; frontend/src/platform/runtime.ts; frontend/src/platform/files.ts; frontend/src/platform/notifications.ts; frontend/src/i18nBridge.ts; frontend/src/hooks/useMessages.ts; frontend/src/hooks/useThreads.ts; frontend/src/hooks/useChatPageState.ts; frontend/src/hooks/useChatLifecycle.ts; frontend/src/hooks/useChatInteraction.ts — доменные контроллеры чатов, расширенные порты и тонкие веб-обёртки.

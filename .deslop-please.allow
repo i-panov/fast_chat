@@ -60,6 +60,7 @@ shallow-module @fastchat/shared
 shallow-module @fastchat/shared/src
 shallow-module @fastchat/shared/src/api
 shallow-module @fastchat/shared/src/e2ee
+shallow-module @fastchat/shared/src/chat
 shallow-module @fastchat/shared/src/session
 shallow-module @fastchat/shared/src/sync
 shallow-module @fastchat/shared/src/sync/outbox
@@ -79,3 +80,7 @@ shallow-module fast_chat_frontend/src/e2ee
 # modules (runtime, repositories, storage, index); splitting further is not
 # worth import churn while the package grows.
 wide-directory packages/shared/src/
+shallow-module @fastchat/shared/src/calls
+wide-directory packages/shared/src/chat/
+wide-directory frontend/src/platform/
+wide-directory packages/shared/src/calls/

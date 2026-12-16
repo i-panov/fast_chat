@@ -12,26 +12,9 @@ import type {
 import type { CallView } from "./call.ts";
 import type { UseGroupCallResult } from "./groupCall.ts";
 
-export interface EditingMessage {
-	chatId: string;
-	messageId: string;
-	text: string;
-	files?: FileInfo[];
-	// IDs of attachments the user removed from the original message. The
-	// sender needs the explicit list because edit compares it with the
-	// stored files, not with the filtered preview.
-	filesToRemove?: string[];
-	threadId?: string;
-	location?: Location | null;
-}
+export type { EditingMessage, ReplyTarget } from "@fastchat/shared/types/chat";
 
-export interface ReplyTarget {
-	chatId: string;
-	messageId: string;
-	fromNick: string;
-	text: string;
-	files?: FileInfo[];
-}
+import type { EditingMessage, ReplyTarget } from "@fastchat/shared/types/chat";
 
 export interface ChatPageState {
 	groupCall?: UseGroupCallResult;

@@ -10,6 +10,8 @@ import type {
 	NetworkPort,
 	NotificationsPort,
 	PasskeyPort,
+	PushPort,
+	SseTransportPort,
 	TranslatorPort,
 } from "./ports/platform.ts";
 import type { ChangesPort, SessionPort, StoragePort } from "./ports/storage.ts";
@@ -32,6 +34,8 @@ export interface SharedRuntimeConfig {
 	translator: TranslatorPort;
 	files: FilesPort;
 	network: NetworkPort;
+	sse: SseTransportPort;
+	push: PushPort;
 	backgroundSync: BackgroundSyncPort;
 	authStorage: AuthStoragePort;
 }
@@ -110,6 +114,14 @@ export function getFiles(): FilesPort {
 
 export function getNetwork(): NetworkPort {
 	return requirePort("network");
+}
+
+export function getSse(): SseTransportPort {
+	return requirePort("sse");
+}
+
+export function getPush(): PushPort {
+	return requirePort("push");
 }
 
 export function getBackgroundSync(): BackgroundSyncPort {

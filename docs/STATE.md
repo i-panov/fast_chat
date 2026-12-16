@@ -45,15 +45,17 @@ make test    # go test -race + vitest
 | Общая библиотека `@fastchat/shared` (npm workspaces): типы, утилиты, API, крипто-протокол и жизненный цикл ключей за портами; веб-адаптеры в `frontend/src/platform` | готово | `mod-shared`, `mod-frontend` |
 | Storage + sync core в `@fastchat/shared`: контракты репозиториев и транзакций, optimisticWrites, deltaApplier, syncEngine и outbox-раннеры; IndexedDB-адаптер в `frontend/src/platform` | готово | `mod-shared`, `mod-client-storage` |
 | Message/file pipeline в `@fastchat/shared`: шифрование/расшифровка сообщений и каналов, подготовка вложений за портами translator/notifications/network/crypto | готово | `mod-shared`, `mod-e2ee` |
-| Session-утилиты и SSE-диспетчер в `@fastchat/shared`: active-token/merge/refreshDue за `AuthStoragePort`, доменный процессор SSE-событий; веб-хуки остаются обвязкой | готово | `mod-shared`, `mod-frontend` |
+| Session-утилиты и SSE-диспетчер в `@fastchat/shared`: active-token/merge/refreshDue за `AuthStoragePort`, headless-контроллер сессии, доменный процессор SSE-событий; веб-хуки остаются обвязкой | готово | `mod-shared`, `mod-frontend` |
+| Доменные контроллеры чатов в `@fastchat/shared`: `useMessageSender`, `useGroupSettings`, `useThreads`, `useMessages`, read statuses, pin/list/submit/editor/search, `useChatPageState`/`useChatLifecycle`/`chatPageAssembly`, `utils/chat.ts` за портами translator/notifications/network/files | готово | `mod-shared`, `mod-frontend` |
+| SSE-транспорт, логика звонков и мелкие контроллеры в `@fastchat/shared`: `SseTransportController` за `SseTransportPort`, `PushNotificationController` за `PushPort`, `TypingController`, `PendingFileUrlTracker`/создание вложений, `locationPicker` reducer, загрузка `serverConfig`; call signaling/state/endings/UI/store, group-call keys/key-exchange/policy и `handleCallEvent` в `shared/calls` | готово | `mod-shared`, `mod-frontend` |
 
 ## Что осталось сделать
 
-- Вынести в `@fastchat/shared` оставшиеся React-хуки сессии/refresh в headless
-  контроллеры, доменные операции чатов (`useMessageSender`, `useThreads`,
-  `useGroupSettings`, `useChat*`) и транспорт `useSse`; затем скелет React Native
-  и нативные адаптеры (SQLite-репозитории за `StoragePort`, JSI libsodium,
-  Unified Push через ntfy, CallKeep/WebRTC).
+- Скелет React Native и нативные адаптеры: SQLite-репозитории за
+  `StoragePort`, JSI libsodium, SecureStore, SSE-транспорт через `SseTransportPort`,
+  Unified Push через ntfy (`PushPort`), CallKeep/WebRTC/LiveKit. Веб-часть выноса
+  платформенно-нейтральной логики закрыта; в `frontend` остались платформенные
+  адаптеры и UI-обвязки.
 - Остальное — по новым задачам и результатам ревью.
 
 ## Правила работы

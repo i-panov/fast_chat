@@ -1,4 +1,8 @@
-import { useCallback, useState } from "react";
+import {
+	INITIAL_LOCATION_PICKER_STATE,
+	locationPickerReducer,
+} from "@fastchat/shared/chat/locationPicker";
+import { useCallback, useReducer } from "react";
 import type { Location } from "../types/api.ts";
 
 export interface UseLocationPickerReturn {
@@ -11,25 +15,26 @@ export interface UseLocationPickerReturn {
 }
 
 export function useLocationPicker(): UseLocationPickerReturn {
-	const [pendingLocation, setPendingLocation] = useState<Location | null>(null);
-	const [locationPickerOpen, setLocationPickerOpen] = useState(false);
-
+	const [state, dispatch] = useReducer(
+		locationPickerReducer,
+		INITIAL_LOCATION_PICKER_STATE,
+	);
+	const setLocationPickerOpen = useCallback((open: boolean) => {
+		dispatch({ type: "setOpen", open });
+	}, []);
 	const openLocationPicker = useCallback(() => {
-		setLocationPickerOpen(true);
+		dispatch({ type: "open" });
 	}, []);
-
-	const handleLocationConfirm = useCallback((loc: Location) => {
-		setPendingLocation(loc);
-		setLocationPickerOpen(false);
+	const handleLocationConfirm = useCallback((location: Location) => {
+		dispatch({ type: "confirm", location });
 	}, []);
-
 	const clearPendingLocation = useCallback(() => {
-		setPendingLocation(null);
+		dispatch({ type: "clear" });
 	}, []);
 
 	return {
-		pendingLocation,
-		locationPickerOpen,
+		pendingLocation: state.pendingLocation,
+		locationPickerOpen: state.locationPickerOpen,
 		setLocationPickerOpen,
 		openLocationPicker,
 		handleLocationConfirm,

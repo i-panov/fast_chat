@@ -1,3 +1,10 @@
+import {
+	buildEditingMessage,
+	buildReplyTarget,
+	findEditableMessage,
+	removeExistingFile,
+	removeExistingLocation,
+} from "@fastchat/shared/chat/editor";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FileInfo, Message } from "../types/api.ts";
 import type { EditingMessage, ReplyTarget } from "../types/chat.ts";
@@ -38,9 +45,6 @@ export function useMessageEditor(
 	useEffect(() => {
 		activeMessagesRef.current = activeMessages;
 	}, [activeMessages]);
-	// Thread rows live in a different store and a different list: reply and
-	// edit must resolve them too, otherwise the menu items silently no-op
-	// inside ThreadView.
 	const activeThreadMessagesRef = useRef(activeThreadMessages);
 	useEffect(() => {
 		activeThreadMessagesRef.current = activeThreadMessages;
@@ -48,8 +52,11 @@ export function useMessageEditor(
 
 	const findMessage = useCallback(
 		(messageId: string) =>
-			activeMessagesRef.current.find((m) => m.id === messageId) ??
-			activeThreadMessagesRef.current.find((m) => m.id === messageId),
+			findEditableMessage(
+				messageId,
+				activeMessagesRef.current,
+				activeThreadMessagesRef.current,
+			),
 		[],
 	);
 
@@ -62,51 +69,32 @@ export function useMessageEditor(
 			threadId?: string,
 		) => {
 			const msg = findMessage(messageId);
-			setEditingMessage({
-				chatId,
-				messageId,
-				text,
-				files,
-				filesToRemove: [],
-				threadId,
-				location: msg?.location ?? null,
-			});
+			setEditingMessage(
+				buildEditingMessage({
+					chatId,
+					messageId,
+					text,
+					files,
+					threadId,
+					message: msg,
+				}),
+			);
 		},
 		[findMessage],
 	);
 
 	const handleRemoveExistingFile = useCallback((fileId: string) => {
-		setEditingMessage((prev) => {
-			if (!prev) return null;
-			const removed = prev.filesToRemove ?? [];
-			return {
-				...prev,
-				files: prev.files?.filter((f) => f.id !== fileId),
-				filesToRemove: removed.includes(fileId)
-					? removed
-					: [...removed, fileId],
-			};
-		});
+		setEditingMessage((prev) => removeExistingFile(prev, fileId));
 	}, []);
 
 	const handleRemoveExistingLocation = useCallback(() => {
-		setEditingMessage((prev) => {
-			if (!prev) return null;
-			return { ...prev, location: null };
-		});
+		setEditingMessage((prev) => removeExistingLocation(prev));
 	}, []);
 
 	const handleReply = useCallback(
 		(chatId: string, messageId: string) => {
-			const msg = findMessage(messageId);
-			if (!msg) return;
-			setReplyToMessage({
-				chatId,
-				messageId,
-				fromNick: msg.fromNick,
-				text: msg.text,
-				files: msg.files,
-			});
+			const target = buildReplyTarget(chatId, findMessage(messageId));
+			if (target !== null) setReplyToMessage(target);
 		},
 		[findMessage],
 	);

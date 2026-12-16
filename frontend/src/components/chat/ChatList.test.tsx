@@ -54,12 +54,18 @@ vi.mock("react-i18next", () => ({
 	}),
 }));
 
-vi.mock("../../i18n.ts", () => ({
-	default: {
-		t: (key: string) => STRINGS[key] ?? key,
-	},
-	getCurrentLocale: () => "ru",
-}));
+vi.mock("../../i18n.ts", async () => {
+	const { setWebLocaleProvider, setWebTranslator } = await import(
+		"../../i18nBridge.ts"
+	);
+	const t = (key: string) => STRINGS[key] ?? key;
+	setWebTranslator(t);
+	setWebLocaleProvider(() => "ru");
+	return {
+		default: { t },
+		getCurrentLocale: () => "ru",
+	};
+});
 
 vi.mock("../../hooks/useAuth.tsx", () => ({
 	useAuth: () => ({

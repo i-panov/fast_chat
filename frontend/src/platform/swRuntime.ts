@@ -11,5 +11,5 @@ configureShared({
 	storage: webStorage,
 	files: webFiles,
 	locks: webLocks,
-	notifications: { notify() {} },
+	notifications: { notify() {}, notifyOfflineHistoryOnce() {} },
 });

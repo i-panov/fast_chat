@@ -25,7 +25,12 @@
 		"./types/session": "./src/types/session.ts",
 		"./realtime/*": "./src/realtime/*.ts",
 		"./search/*": "./src/search/*.ts",
-		"./calls/*": "./src/calls/*.ts"
+		"./calls/*": "./src/calls/*.ts",
+		"./chat/*": "./src/chat/*.ts",
+		"./types/chat": "./src/types/chat.ts",
+		"./storage": "./src/storage.ts",
+		"./config/*": "./src/config/*.ts",
+		"./notifications/*": "./src/notifications/*.ts"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
