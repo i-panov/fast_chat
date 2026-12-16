@@ -99,6 +99,7 @@ export function buildChatPageState(parts: ChatPageStateParts): ChatPageState {
 				targetChatId,
 				message,
 				token: parts.account.activeAccount?.token,
+				maxFileBytes: parts.ui.config?.maxFileBytes,
 				sendMessage: parts.sender.sendMessage,
 			}),
 		editingMessage: parts.editor.editingMessage,

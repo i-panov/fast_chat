@@ -4,6 +4,7 @@ import {
 	restoreEditDraftValue,
 	updateDraftMap,
 } from "@fastchat/shared/chat/composerState";
+import { DEFAULT_MAX_FILE_BYTES } from "@fastchat/shared/config/serverConfig";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatPageState } from "../types/chat.ts";
 import { buildChatPageState } from "./chatPageAssembly.ts";
@@ -78,8 +79,9 @@ export function useChatPage(): ChatPageState {
 		[draftKey],
 	);
 	const typing = useTyping({ token });
-	const pendingFiles = usePendingFiles();
-	const sender = useMessageSender({ token });
+	const maxFileBytes = config?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+	const pendingFiles = usePendingFiles(undefined, maxFileBytes);
+	const sender = useMessageSender({ token, maxFileBytes });
 	const location = useLocationPicker();
 	const editor = useMessageEditor(
 		messages.messages,

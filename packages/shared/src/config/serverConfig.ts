@@ -1,9 +1,15 @@
 import { getConfig } from "../api/index.ts";
 
+// Matches the backend's uploads.max_file_bytes default; used as a safe
+// client-side fallback while /api/config is unavailable or older servers do
+// not send maxFileBytes.
+export const DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024;
+
 export interface ServerConfig {
 	messageEditTTL: number;
 	messageDeleteTTL: number;
 	livekitEnabled?: boolean;
+	maxFileBytes?: number;
 }
 
 export interface ServerConfigSnapshot {

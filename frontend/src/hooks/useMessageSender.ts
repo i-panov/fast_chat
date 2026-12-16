@@ -14,6 +14,7 @@ import { useAuth } from "./useAuth";
 
 interface UseMessageSenderParams {
 	token?: string;
+	maxFileBytes?: number;
 }
 
 interface UseMessageSenderReturn {
@@ -38,6 +39,7 @@ interface UseMessageSenderReturn {
 
 export function useMessageSender({
 	token,
+	maxFileBytes,
 }: UseMessageSenderParams): UseMessageSenderReturn {
 	const { activeAccount } = useAuth();
 	const user = activeAccount?.user ?? null;
@@ -49,8 +51,9 @@ export function useMessageSender({
 				prepareFilePayloads,
 				encryptForChat,
 				token,
+				maxFileBytes,
 			}),
-		[user, token],
+		[user, token, maxFileBytes],
 	);
 
 	const editMessage = useCallback(
@@ -60,8 +63,9 @@ export function useMessageSender({
 				prepareFilePayloads,
 				encryptForChat,
 				token,
+				maxFileBytes,
 			}),
-		[user, token],
+		[user, token, maxFileBytes],
 	);
 
 	const deleteMessage = useCallback(

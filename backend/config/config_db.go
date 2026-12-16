@@ -5,5 +5,7 @@ type DatabaseConfig struct {
 }
 
 type UploadsConfig struct {
-	Dir string `yaml:"dir"`
+	Dir                    string `yaml:"dir"`
+	MaxFileBytes           int64  `yaml:"max_file_bytes"`
+	MaxUnattachedFileBytes int64  `yaml:"max_unattached_file_bytes"`
 }

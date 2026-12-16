@@ -15,6 +15,7 @@ import { webTranslator } from "../i18nBridge.ts";
 import { webAuthStorage } from "./authStorage.ts";
 import { webBackgroundSync } from "./backgroundSync.ts";
 import { webCrypto } from "./crypto.ts";
+import { withFileCryptoOffload } from "./cryptoOffload.ts";
 import { webEvents } from "./events.ts";
 import { webFiles } from "./files.ts";
 import { webLocks } from "./locks.ts";
@@ -31,7 +32,7 @@ import "./apiRuntime.ts";
 // before tests install their mocks; the file cache is wired statically because
 // shared attachment/preview code depends on it.
 configureShared({
-	crypto: webCrypto,
+	crypto: withFileCryptoOffload(webCrypto),
 	events: webEvents,
 	locks: webLocks,
 	storage: webStorage,

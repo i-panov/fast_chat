@@ -177,7 +177,7 @@
 	"error.encryptionKeyMissingMembers": "Failed to encrypt message: {{members}} have no encryption key",
 	"error.encryptionKeyMissingOffline": "No connection: the encryption key of a participant is unknown and cannot be fetched offline. Reconnect and send again.",
 	"error.encryptionKeyMissingOfflineMembers": "No connection: {{members}} have no known encryption key and it cannot be fetched offline. Reconnect and send again.",
-	"error.fileTooLarge": "File {{name}} exceeds the 50 MB upload limit",
+	"error.fileTooLarge": "File {{name}} exceeds the upload size limit",
 	"message.loadExternalImage": "Load external image: {{alt}}",
 	"error.boundaryTitle": "Something went wrong",
 	"error.boundaryMessage": "The application encountered an unexpected error.",

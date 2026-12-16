@@ -28,7 +28,7 @@ const maxConcurrentRequests = 16
 const maxResponseBody = 10 << 20
 
 // federatedStreamMaxBytes bounds a streamed file when the caller does not
-// pass a limit. It leaves room for ciphertext above the 50 MiB upload limit.
+// pass a limit. Callers that stream files pass the configured upload limit.
 const federatedStreamMaxBytes = 64 << 20
 
 // statusErrorBodyLimit bounds how much of a failed peer response is quoted

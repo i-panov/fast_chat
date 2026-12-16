@@ -179,7 +179,7 @@
 	"error.encryptionKeyMissingMembers": "Не удалось зашифровать сообщение: у {{members}} нет ключа шифрования",
 	"error.encryptionKeyMissingOffline": "Нет соединения: ключ шифрования участника неизвестен и не может быть получен офлайн. Подключитесь и отправьте снова.",
 	"error.encryptionKeyMissingOfflineMembers": "Нет соединения: у {{members}} нет известного ключа шифрования, получить его офлайн нельзя. Подключитесь и отправьте снова.",
-	"error.fileTooLarge": "Файл {{name}} превышает лимит загрузки 50 МБ",
+	"error.fileTooLarge": "Файл {{name}} превышает допустимый лимит загрузки",
 	"message.loadExternalImage": "Загрузить внешнее изображение: {{alt}}",
 	"error.boundaryTitle": "Что-то пошло не так",
 	"error.boundaryMessage": "В приложении произошла непредвиденная ошибка.",

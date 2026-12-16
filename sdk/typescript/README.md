@@ -28,8 +28,12 @@ await bot.start();
 - `getChat(chatId)`
 - `sendChatAction(chatId, action)`
 - `uploadFile(data, filename, mimeType?)`
+- `uploadFileStream(source, filename, mimeType?, { size, encrypted?, hash? })` — Node-only streaming upload with exact `Content-Length`; `source` is an async/sync iterable of `Uint8Array`
+- `uploadFilePath(path, filename?, mimeType?)` — Node-only streaming plaintext upload from disk
+- `uploadEncryptedFile(pathOrSource, { fileKey?, plaintextHash?, size? })` — Node-only streaming hash + chunked `FCFILE01` encrypt + upload; paths are opened once, generic streams require `plaintextHash` and `size`; returns `{ file, fileKey, plaintextHash }`
 - `sendFile(chatId, fileId, caption?)`
-- `downloadFile(fileId)`
+- `downloadFile(fileId, maxBytes?)` — buffers the response in memory; optional `maxBytes` rejects larger files (`BotApiError("file is too large")`)
+- `downloadFileTo(fileId, destinationPath, maxBytes?)` — Node-only streaming download to disk; writes a temporary file in the destination directory and renames atomically after a complete, within-limit download
 - `sendLocation(chatId, latitude, longitude)`
 - `answerCallbackQuery(id, text?, showAlert?)`
 - `enableE2EE()` — returns `{ encryptionKey, identityKey }`
@@ -37,7 +41,7 @@ await bot.start();
 - `getMyChannels()` — channels where the bot is an admin
 - `getChannelKeys(chatId)` — published E2EE channel key versions
 - `getChannelDeviceKeys(chatId)` — subscriber/admin device keys of a channel
-- `sendChannelMessage(chatId, text, { replyMarkup })` — plaintext or anonymous v4 post
+- `sendChannelMessage(chatId, text, { replyMarkup, files, fileKeys, fileMeta })` — plaintext or anonymous v4 post; `files` may contain raw `BotFileInput` items or uploaded file ids
 - `editChannelMessage(chatId, messageId, text, { replyMarkup })` — edit a channel post
 - `onMessage(handler)`
 - `onCallbackQuery(handler)`
@@ -72,7 +76,38 @@ plaintext.
 
 ## Encrypted files
 
-`sendEncryptedFile` uploads ciphertext with the plaintext hash and sends hash-keyed `fileKeys`/`fileMeta`. `downloadFile` returns ciphertext; decrypt it with `decryptFileBytes` and the matching key. Locations travel in encrypted `sendMessage` content.
+Files use the chunked `FCFILE01` AEAD format (4 MiB plaintext chunks) shared with the Python SDK and web client; legacy whole-file ciphertext is still accepted by `decryptFileBytes`.
+
+`sendEncryptedFile` uploads ciphertext with the plaintext hash and sends hash-keyed `fileKeys`/`fileMeta`. `downloadFile` returns ciphertext and buffers the whole response in memory (no default size limit); pass `maxBytes` to cap it, decrypt with `decryptFileBytes` and the matching key, or use Node-only `downloadFileTo` for large files. Locations travel in encrypted `sendMessage` content.
+
+### Large files and memory limits
+
+The convenience helpers `send`, `sendEncryptedFile`, `sendChannelMessage` with
+raw `BotFileInput` items, and `downloadFile` read/process whole files in
+memory. Browser `fetch` and `Blob` APIs also buffer the request body, so a
+multi-gigabyte file does not fit in browser memory; use the web application's
+file download/upload path there.
+
+In Node (v26+), stream large files instead:
+
+```ts
+import { statSync } from "node:fs";
+
+const path = "/path/build.tar.gz";
+const size = statSync(path).size;
+const { file, fileKey, plaintextHash } = await bot.uploadEncryptedFile(path);
+await bot.sendChannelMessage(channelId, "build", {
+  files: [file.id],
+  fileKeys: { [plaintextHash]: fileKey },
+  fileMeta: {
+    [plaintextHash]: { mimeType: "application/gzip", name: "build.tar.gz", size },
+  },
+});
+await bot.downloadFileTo(file.id, "/tmp/downloaded.encrypted", size + 10 * 1024 * 1024);
+```
+
+The streaming helpers dynamically import `node:` modules only when called;
+bundling the SDK for a browser does not pull them in.
 
 ## Unified sending
 

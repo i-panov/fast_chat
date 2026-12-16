@@ -22,7 +22,12 @@ import {
 	signSenderBinding,
 } from "./crypto.ts";
 import type { FileKey } from "./file-crypto.ts";
-import { encryptBytes, generateFileKey, hashBytes } from "./file-crypto.ts";
+import {
+	encryptFileBlob,
+	generateFileKey,
+	hashAndEncryptFileBlob,
+	hashBlob,
+} from "./file-crypto.ts";
 import {
 	ensureAccountKeys,
 	ensureIdentityKeys,
@@ -402,16 +407,14 @@ export interface PreparedFile {
 	fileMeta?: FileMeta;
 }
 
-// MaxSendableFileSize mirrors the server's MaxUploadSize (50 MiB): bigger
-// files can never upload, so they are rejected before any byte is read.
-// Without this, a 500 MiB attachment would be fully read and encrypted
-// (~1 GiB transient RAM for raw + ciphertext) only to fail server-side.
-export const MaxSendableFileSize = 50 * 1024 * 1024;
+// prepareFilePayloads hashes and encrypts each pending file without touching
+// IndexedDB and without reading the whole file into memory: the atomic writer
+// persists the row, the blobs and the outbox op in one transaction, so there
+// is no commit window where blobs exist without their row or a row exists
+// without its blobs. Large files are processed in FILE_CHUNK_SIZE slices.
+const MIXED_MODE_DUPLICATE_ERROR =
+	"cannot attach the same file as both encrypted and plaintext in one message";
 
-// prepareFilePayloads hashes and encrypts each pending file in memory without
-// touching IndexedDB: the atomic writer persists the row, the blobs and the
-// outbox op in one transaction, so there is no commit window where blobs
-// exist without their row or a row exists without its blobs.
 export interface PendingFileInput {
 	file: Blob;
 	originalName: string;
@@ -427,70 +430,69 @@ export async function prepareFilePayloads<T extends PendingFileInput>(
 	const out: PreparedFile[] = [];
 	const blobs: PendingBlob[] = [];
 
+	// Dedup key includes the encryption mode: plaintext and encrypted copies
+	// of the same bytes have different upload/key semantics and must not
+	// alias each other.
 	const seenHashes = new Map<string, PreparedFile>();
+	const seenSizes = new Set<number>();
+	const seenKey = (encrypted: boolean, hash: string): string =>
+		`${encrypted ? "encrypted" : "plain"}:${hash}`;
 
 	for (const pf of pending) {
-		if (pf.file.size > MaxSendableFileSize) {
-			getNotifications().notify("error.fileTooLarge", {
-				name: pf.originalName,
-			});
-			throw new Error(`file ${pf.originalName} exceeds the upload limit`);
-		}
 		const clientId = getCrypto().randomUUID();
-		// Single read of the file bytes for both hashing and encryption.
-		const raw = new Uint8Array(await pf.file.arrayBuffer());
-		const plaintextHash = await hashBytes(raw);
-		const previous = seenHashes.get(plaintextHash);
-		if (previous !== undefined) {
-			// Two identical attachments (a screenshot pasted twice, a file
-			// copied under another name) used to abort the whole batch.
-			// Reuse the first occurrence's key/upload: one upload, one key,
-			// two attachments that both decrypt.
-			out.push({
-				clientId,
-				plaintextHash,
-				fileKey: previous.fileKey,
-				onServer: previous.onServer,
-				duplicate: true,
-				fileMeta: {
-					mimeType: pf.mimeType,
-					name: pf.originalName,
-					size: pf.size,
-				},
-			});
-			continue;
-		}
-
 		const fileMeta: FileMeta = {
 			mimeType: pf.mimeType,
 			name: pf.originalName,
 			size: pf.size,
 		};
 
-		// Only an unencrypted file can skip the upload: its bytes on the server
-		// are the bytes of the original file, so a stored copy is
-		// interchangeable. An encrypted file uses a fresh key per upload, and
-		// the stored ciphertext belongs to the key of the upload that created
-		// it, so it is always uploaded again.
-		if (pf.encrypted === false && token !== undefined) {
-			try {
-				if (await fileExistsByHash(token, plaintextHash)) {
-					const prepared: PreparedFile = {
-						clientId,
-						plaintextHash,
-						onServer: true,
-						fileMeta,
-					};
-					out.push(prepared);
-					seenHashes.set(plaintextHash, prepared);
-					continue;
-				}
-			} catch {
-				// On any error, fall through to upload the file.
-			}
-		}
-
 		if (pf.encrypted === false) {
+			const plaintextHash = await hashBlob(pf.file);
+			seenSizes.add(pf.file.size);
+			if (seenHashes.has(seenKey(true, plaintextHash))) {
+				throw new Error(MIXED_MODE_DUPLICATE_ERROR);
+			}
+			const dedupKey = seenKey(false, plaintextHash);
+			const previous = seenHashes.get(dedupKey);
+			if (previous !== undefined) {
+				// Two identical attachments (a screenshot pasted twice, a file
+				// copied under another name) used to abort the whole batch.
+				// Reuse the first occurrence's key/upload: one upload, one key,
+				// two attachments that both decrypt.
+				out.push({
+					clientId,
+					plaintextHash,
+					fileKey: previous.fileKey,
+					onServer: previous.onServer,
+					duplicate: true,
+					fileMeta,
+				});
+				continue;
+			}
+
+			// Only an unencrypted file can skip the upload: its bytes on the
+			// server are the bytes of the original file, so a stored copy is
+			// interchangeable. An encrypted file uses a fresh key per upload,
+			// and the stored ciphertext belongs to the key of the upload that
+			// created it, so it is always uploaded again.
+			if (token !== undefined) {
+				try {
+					if (await fileExistsByHash(token, plaintextHash)) {
+						const prepared: PreparedFile = {
+							clientId,
+							plaintextHash,
+							onServer: true,
+							fileMeta,
+						};
+						out.push(prepared);
+						seenHashes.set(dedupKey, prepared);
+						continue;
+					}
+				} catch {
+					// On any error, fall through to upload the file.
+				}
+			}
+
 			// Unencrypted: store plaintext blob, no file key.
 			blobs.push({
 				id: clientId,
@@ -503,18 +505,51 @@ export async function prepareFilePayloads<T extends PendingFileInput>(
 			});
 			const prepared: PreparedFile = { clientId, plaintextHash, fileMeta };
 			out.push(prepared);
-			seenHashes.set(plaintextHash, prepared);
+			seenHashes.set(dedupKey, prepared);
 			continue;
 		}
 
-		// Encrypted: generate file key, encrypt the already-read bytes, store
-		// ciphertext.
-		const fileKey = await generateFileKey();
-		const ciphertext = await encryptBytes(raw, fileKey);
+		// Encrypted: a file whose exact byte size has not appeared earlier in
+		// the batch cannot be a duplicate, so hash and encrypt in one streaming
+		// pass. Only a possibly-duplicate file pays a hash pass first, which
+		// lets an actual duplicate reuse the first key without encrypting.
+		const mayDuplicate = seenSizes.has(pf.file.size);
+		seenSizes.add(pf.file.size);
+		let plaintextHash: string;
+		let fileKey: FileKey;
+		let ciphertext: Blob;
+		if (mayDuplicate) {
+			plaintextHash = await hashBlob(pf.file);
+			if (seenHashes.has(seenKey(false, plaintextHash))) {
+				throw new Error(MIXED_MODE_DUPLICATE_ERROR);
+			}
+			const previous = seenHashes.get(seenKey(true, plaintextHash));
+			if (previous !== undefined) {
+				out.push({
+					clientId,
+					plaintextHash,
+					fileKey: previous.fileKey,
+					onServer: previous.onServer,
+					duplicate: true,
+					fileMeta,
+				});
+				continue;
+			}
+			fileKey = await generateFileKey();
+			ciphertext = await encryptFileBlob(pf.file, fileKey);
+		} else {
+			fileKey = await generateFileKey();
+			const encrypted = await hashAndEncryptFileBlob(pf.file, fileKey);
+			plaintextHash = encrypted.plaintextHash;
+			ciphertext = encrypted.ciphertext;
+			if (seenHashes.has(seenKey(false, plaintextHash))) {
+				throw new Error(MIXED_MODE_DUPLICATE_ERROR);
+			}
+		}
 
 		blobs.push({
 			id: clientId,
-			blob: new Blob([Uint8Array.from(ciphertext)]),
+			blob: ciphertext,
 			// The server stores the multipart filename. For an encrypted
 			// upload it must not learn the real name: the sender restores
 			// it from fileMeta after decryption.
@@ -531,7 +566,7 @@ export async function prepareFilePayloads<T extends PendingFileInput>(
 			fileMeta,
 		};
 		out.push(prepared);
-		seenHashes.set(plaintextHash, prepared);
+		seenHashes.set(seenKey(true, plaintextHash), prepared);
 	}
 
 	return { prepared: out, blobs };
@@ -568,46 +603,4 @@ export async function prepareFiles<T extends PendingFileInput>(
 	return prepared;
 }
 
-// buildFileMaps indexes prepared files for encryption and upload:
-// fileKeys/fileMeta by plaintext hash for the encrypted content, fileHashes
-// for server-side dedup, uploadClientIds for the outbox. Same-byte files
-// share one fileMeta entry (last wins): identical bytes are interchangeable
-// on the wire, so a renamed duplicate shows one of the names.
-export function buildFileMaps(prepared: PreparedFile[]): {
-	fileKeys: Record<string, FileKey>;
-	fileMeta: Record<string, FileMeta>;
-	fileHashes: string[];
-	uploadClientIds: string[];
-} {
-	const fileKeys: Record<string, FileKey> = {};
-	const fileMeta: Record<string, FileMeta> = {};
-	for (const p of prepared) {
-		if (p.fileKey !== undefined) fileKeys[p.plaintextHash] = p.fileKey;
-		if (p.fileMeta !== undefined) fileMeta[p.plaintextHash] = p.fileMeta;
-	}
-	return {
-		fileKeys,
-		fileMeta,
-		fileHashes: [
-			...new Set(
-				prepared.filter((p) => p.onServer).map((p) => p.plaintextHash),
-			),
-		],
-		uploadClientIds: prepared
-			.filter((p) => !p.onServer && p.duplicate !== true)
-			.map((p) => p.clientId),
-	};
-}
-
-// dropPreparedBlobs deletes the staged blobs of prepared files that still
-// need uploading (used when encryption is skipped or fails).
-export async function dropPreparedBlobs(
-	prepared: PreparedFile[],
-): Promise<void> {
-	const ids = prepared
-		.filter((p) => !p.onServer && p.duplicate !== true)
-		.map((p) => p.clientId);
-	if (ids.length > 0) {
-		await pendingBlobsRepo.deleteMany(ids);
-	}
-}
+export { buildFileMaps, dropPreparedBlobs } from "./fileMaps.ts";

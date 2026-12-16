@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,8 @@ func clearConfigEnv(t *testing.T) {
 		"FASTCHAT_PORT",
 		"FASTCHAT_DB_PATH",
 		"FASTCHAT_UPLOADS_DIR",
+		"FASTCHAT_UPLOADS_MAX_FILE_BYTES",
+		"FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES",
 		"FASTCHAT_PUSH_KEY_PATH",
 		"FASTCHAT_FEDERATION_KEY_PATH",
 		"FASTCHAT_SEND_CODE_LIMIT",
@@ -118,6 +121,12 @@ database:
 	if cfg.Uploads.Dir == "" {
 		t.Error("expected Uploads.Dir default")
 	}
+	if cfg.Uploads.MaxFileBytes != DefaultMaxFileBytes {
+		t.Errorf("MaxFileBytes = %d, want %d", cfg.Uploads.MaxFileBytes, DefaultMaxFileBytes)
+	}
+	if cfg.Uploads.MaxUnattachedFileBytes != DefaultMaxUnattachedFileBytes {
+		t.Errorf("MaxUnattachedFileBytes = %d, want %d", cfg.Uploads.MaxUnattachedFileBytes, DefaultMaxUnattachedFileBytes)
+	}
 }
 
 func TestLoadCustom(t *testing.T) {
@@ -181,16 +190,18 @@ database:
   path: /tmp/test.db
 `
 	cases := map[string]string{
-		"bad port":          "server:\n  host: localhost\n  port: 99999\ndatabase:\n  path: /tmp/test.db\n",
-		"bad scheme":        header + "federation:\n  scheme: ftp\n",
-		"bad timeout":       header + "federation:\n  timeout: -5\n",
-		"bad rate limit":    header + "rate_limits:\n  general:\n    limit: -1\n",
-		"bad token warn":    header + "auth:\n  token_expiry: 5m\n  token_expiry_warning: 10m\n",
-		"negative sessions": header + "auth:\n  max_sessions_per_user: -1\n",
-		"bad cors":          header + "cors:\n  origin: 'ftp://evil'\n",
-		"bad turn urls":     header + "ice:\n  turn:\n    - urls: []\n",
-		"bad vapid":         header + "push:\n  vapid_subject: not-a-url\n",
-		"negative ttl":      header + "message_edit_ttl: -1\n",
+		"bad port":                "server:\n  host: localhost\n  port: 99999\ndatabase:\n  path: /tmp/test.db\n",
+		"bad scheme":              header + "federation:\n  scheme: ftp\n",
+		"bad timeout":             header + "federation:\n  timeout: -5\n",
+		"bad rate limit":          header + "rate_limits:\n  general:\n    limit: -1\n",
+		"bad token warn":          header + "auth:\n  token_expiry: 5m\n  token_expiry_warning: 10m\n",
+		"negative sessions":       header + "auth:\n  max_sessions_per_user: -1\n",
+		"bad cors":                header + "cors:\n  origin: 'ftp://evil'\n",
+		"bad turn urls":           header + "ice:\n  turn:\n    - urls: []\n",
+		"bad vapid":               header + "push:\n  vapid_subject: not-a-url\n",
+		"negative ttl":            header + "message_edit_ttl: -1\n",
+		"negative upload":         header + "uploads:\n  max_file_bytes: -1\n",
+		"upload quota below file": header + "uploads:\n  max_file_bytes: 1000\n  max_unattached_file_bytes: 500\n",
 	}
 
 	for name, doc := range cases {
@@ -354,6 +365,43 @@ federation:
 
 	if !filepath.HasPrefix(cfg.Database.Path, dir) {
 		t.Errorf("database path %q not anchored at config dir %q", cfg.Database.Path, dir)
+	}
+}
+
+func TestLoadUploadLimitsFromEnv(t *testing.T) {
+	yaml := `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+`
+	t.Setenv("FASTCHAT_UPLOADS_MAX_FILE_BYTES", "3145728")
+	t.Setenv("FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES", "6291456")
+
+	cfg, err := Load(writeTestConfig(t, yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Uploads.MaxFileBytes != 3145728 {
+		t.Errorf("MaxFileBytes = %d, want 3145728", cfg.Uploads.MaxFileBytes)
+	}
+	if cfg.Uploads.MaxUnattachedFileBytes != 6291456 {
+		t.Errorf("MaxUnattachedFileBytes = %d, want 6291456", cfg.Uploads.MaxUnattachedFileBytes)
+	}
+}
+
+func TestLoadUploadLimitEnvRejectsInvalid(t *testing.T) {
+	yaml := `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+`
+	t.Setenv("FASTCHAT_UPLOADS_MAX_FILE_BYTES", "nope")
+	if _, err := Load(writeTestConfig(t, yaml)); !errors.Is(err, ErrInvalidUploadLimit) {
+		t.Fatalf("err = %v, want ErrInvalidUploadLimit", err)
 	}
 }
 
@@ -568,5 +616,75 @@ func testLiveKitConfig() LiveKitConfig {
 		APIKey:          "test-key",
 		APISecret:       "test-secret",
 		MaxParticipants: 16,
+	}
+}
+
+func TestUploadLimitsRejectOverflowingValues(t *testing.T) {
+	base := `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+`
+	tooBig := strconv.FormatInt(MaxUploadLimitBytes+1, 10)
+	atCap := strconv.FormatInt(MaxUploadLimitBytes, 10)
+
+	t.Run("yaml max file above cap", func(t *testing.T) {
+		yaml := base + "uploads:\n  max_file_bytes: " + tooBig + "\n"
+		if _, err := Load(writeTestConfig(t, yaml)); !errors.Is(err, ErrInvalidUploadLimit) {
+			t.Fatalf("err = %v, want ErrInvalidUploadLimit", err)
+		}
+	})
+
+	t.Run("yaml quota above cap", func(t *testing.T) {
+		yaml := base + "uploads:\n  max_file_bytes: " + atCap + "\n  max_unattached_file_bytes: " + tooBig + "\n"
+		if _, err := Load(writeTestConfig(t, yaml)); !errors.Is(err, ErrInvalidUploadQuota) {
+			t.Fatalf("err = %v, want ErrInvalidUploadQuota", err)
+		}
+	})
+
+	t.Run("env max file above cap", func(t *testing.T) {
+		t.Setenv("FASTCHAT_UPLOADS_MAX_FILE_BYTES", tooBig)
+		if _, err := Load(writeTestConfig(t, base)); !errors.Is(err, ErrInvalidUploadLimit) {
+			t.Fatalf("err = %v, want ErrInvalidUploadLimit", err)
+		}
+	})
+
+	t.Run("env quota above cap", func(t *testing.T) {
+		t.Setenv("FASTCHAT_UPLOADS_MAX_FILE_BYTES", "1024")
+		t.Setenv("FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES", tooBig)
+		if _, err := Load(writeTestConfig(t, base)); !errors.Is(err, ErrInvalidUploadQuota) {
+			t.Fatalf("err = %v, want ErrInvalidUploadQuota", err)
+		}
+	})
+
+	t.Run("cap itself is allowed", func(t *testing.T) {
+		yaml := base + "uploads:\n  max_file_bytes: " + atCap + "\n  max_unattached_file_bytes: " + atCap + "\n"
+		cfg, err := Load(writeTestConfig(t, yaml))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Uploads.MaxFileBytes != MaxUploadLimitBytes {
+			t.Fatalf("MaxFileBytes = %d, want %d", cfg.Uploads.MaxFileBytes, MaxUploadLimitBytes)
+		}
+	})
+}
+
+func TestTransferTimeoutScalesWithUploadLimit(t *testing.T) {
+	if got := TransferTimeout(64 << 20); got < 30*time.Minute {
+		t.Fatalf("small upload timeout = %v, want at least 30m", got)
+	}
+	// A 1 GiB file at 10 Mbps takes ~14m; the budget must exceed it.
+	if got := TransferTimeout(1 << 30); got < 15*time.Minute {
+		t.Fatalf("1 GiB timeout = %v, want at least 15m", got)
+	}
+	defaultTimeout := TransferTimeout(DefaultMaxFileBytes)
+	largeTimeout := TransferTimeout(MaxUploadLimitBytes)
+	if defaultTimeout <= 30*time.Minute {
+		t.Fatalf("default timeout = %v, want > 30m for 2 GiB", defaultTimeout)
+	}
+	if largeTimeout <= defaultTimeout {
+		t.Fatalf("timeout did not scale: max=%v default=%v", largeTimeout, defaultTimeout)
 	}
 }

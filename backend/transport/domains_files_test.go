@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"fast_chat/config"
 	"fast_chat/federation"
-	"fast_chat/internal/filestage"
 )
 
 func TestOversizedUploadRejected(t *testing.T) {
@@ -28,9 +28,9 @@ func TestOversizedUploadRejected(t *testing.T) {
 
 	// Shrink the upload cap for the test; the upload handler reads it at
 	// request time.
-	prev := filestage.MaxUploadSize
-	filestage.MaxUploadSize = 64 << 10
-	t.Cleanup(func() { filestage.MaxUploadSize = prev })
+	prev := ts.Cfg.Uploads.MaxFileBytes
+	ts.Cfg.Uploads.MaxFileBytes = 64 << 10
+	t.Cleanup(func() { ts.Cfg.Uploads.MaxFileBytes = prev })
 
 	big := bytes.Repeat([]byte("x"), 128<<10)
 
@@ -64,6 +64,91 @@ func TestOversizedUploadRejected(t *testing.T) {
 
 	if resp := decodeBody(t, rec); resp["error"] != "file too large" {
 		t.Errorf("error = %v", resp["error"])
+	}
+}
+
+func TestUploadAtLimitAllowsMultipartOverhead(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	alice := createTestUser(t, ts.Store)
+
+	prev := ts.Cfg.Uploads.MaxFileBytes
+	ts.Cfg.Uploads.MaxFileBytes = 64 << 10
+	t.Cleanup(func() { ts.Cfg.Uploads.MaxFileBytes = prev })
+
+	// A plaintext file exactly at max_file_bytes must fit despite the
+	// multipart boundary and headers around it.
+	atLimit := bytes.Repeat([]byte("x"), 64<<10)
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("file", "at-limit.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(atLimit); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/files/upload", &buf)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+alice.Token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 at file limit, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestEncryptedUploadAllowsCiphertextOverhead(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	alice := createTestUser(t, ts.Store)
+
+	prev := ts.Cfg.Uploads.MaxFileBytes
+	ts.Cfg.Uploads.MaxFileBytes = 64 << 10
+	t.Cleanup(func() { ts.Cfg.Uploads.MaxFileBytes = prev })
+
+	// Encrypted uploads are slightly larger than their plaintext; the stage
+	// limit must leave room for the FCFILE01 framing and AEAD tags.
+	plaintextSize := int64(64 << 10)
+	ciphertextSize := plaintextSize + fileEncryptionMagicBytes +
+		(plaintextSize/fileEncryptionChunkSize+1)*fileEncryptionChunkOverhead
+	ciphertext := bytes.Repeat([]byte("c"), int(ciphertextSize))
+	hash := strings.Repeat("a", 64)
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.WriteField("encrypted", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("hash", hash); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("file", "encrypted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(ciphertext); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/files/upload", &buf)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+alice.Token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for oversized-ciphertext encrypted upload, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if resp := decodeBody(t, rec); resp["file"] == nil {
+		t.Fatalf("expected file metadata, got %v", resp)
 	}
 }
 
@@ -482,5 +567,158 @@ func TestBotManagementAPI(t *testing.T) {
 	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/bots/managed_bot/token", owner.Token, ""))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("rotate = %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUploadCleansMultipartTempFiles(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	alice := createTestUser(t, ts.Store)
+
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+
+	// A large non-file part used to spill to TMPDIR under
+	// ParseMultipartForm; the streaming reader discards unknown fields and
+	// never creates a multipart-* temp file.
+	payload := bytes.Repeat([]byte("x"), (1<<20)+1024)
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("wrong", "big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/files/upload", &buf)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+alice.Token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 missing file, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "multipart-") {
+			t.Fatalf("multipart temp file leaked: %s", entry.Name())
+		}
+	}
+}
+
+func TestStreamingUploadDoesNotSpoolToTempDir(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	alice := createTestUser(t, ts.Store)
+
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+
+	payload := bytes.Repeat([]byte("x"), (2<<20)+123)
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("file", "big.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/files/upload", &buf)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+alice.Token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("upload wrote temporary files to TMPDIR: %v", entries)
+	}
+}
+
+func TestEncryptedUploadFieldsAfterFileStream(t *testing.T) {
+	ts := newDomainTestServer(t)
+	h := ts.Handler
+	alice := createTestUser(t, ts.Store)
+
+	clientHash := strings.Repeat("b", 64)
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("file", "encrypted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("ciphertext-bytes")); err != nil {
+		t.Fatal(err)
+	}
+	// Python/TypeScript streaming clients append encrypted/hash after file.
+	if err := writer.WriteField("encrypted", "true"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("hash", clientHash); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/files/upload", &buf)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Authorization", "Bearer "+alice.Token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	fileMap, _ := decodeBody(t, rec)["file"].(map[string]any)
+	fileID, _ := fileMap["id"].(string)
+	stored, err := ts.Store.GetFile(context.Background(), fileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stored.Encrypted || stored.Hash != clientHash {
+		t.Fatalf("stored file encrypted=%v hash=%q, want encrypted with %q", stored.Encrypted, stored.Hash, clientHash)
+	}
+}
+
+func TestUploadLimitsAccountForChunkedCiphertextAtMaxConfig(t *testing.T) {
+	ts := newDomainTestServer(t)
+	cfg := ts.Cfg
+	prev := cfg.Uploads.MaxFileBytes
+	cfg.Uploads.MaxFileBytes = config.MaxUploadLimitBytes
+	t.Cleanup(func() { cfg.Uploads.MaxFileBytes = prev })
+
+	// At the 1 TiB configured cap the chunked FCFILE01 framing is ~5.24 MiB,
+	// far above the old fixed 1 MiB margins. The staging/federated limit and
+	// the multipart request cap must both cover a full-size ciphertext.
+	plaintext := int64(config.MaxUploadLimitBytes)
+	chunks := plaintext/fileEncryptionChunkSize + 1
+	minimumCiphertext := plaintext + fileEncryptionMagicBytes + chunks*fileEncryptionChunkOverhead
+	if got := maxStoredFileBytes(cfg); got < minimumCiphertext {
+		t.Fatalf("maxStoredFileBytes = %d, want >= %d", got, minimumCiphertext)
+	}
+	if got := maxUploadBodyBytes(cfg); got < minimumCiphertext+uploadMultipartOverhead {
+		t.Fatalf("maxUploadBodyBytes = %d, want >= %d", got, minimumCiphertext+uploadMultipartOverhead)
+	}
+	// Plaintext uploads keep the plaintext limit; encrypted ones include
+	// framing. Verify the overhead is derived from the limit, not fixed.
+	if encryptedFileOverhead(64<<10) >= encryptedFileOverhead(2<<30) {
+		t.Fatalf("encryptedFileOverhead did not grow with the limit")
 	}
 }

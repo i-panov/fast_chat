@@ -3,6 +3,7 @@ import {
 	type LargeFileHandler,
 	PendingFileUrlTracker,
 } from "@fastchat/shared/chat/pendingFiles";
+import { getNotifications } from "@fastchat/shared/runtime";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingFile } from "../types/api.ts";
 
@@ -19,6 +20,7 @@ interface UsePendingFilesReturn {
 
 export function usePendingFiles(
 	onLargeFile?: LargeFileHandler,
+	maxFileBytes?: number,
 ): UsePendingFilesReturn {
 	const [pendingFiles, setPendingFilesState] = useState<PendingFile[]>([]);
 	const trackerRef = useRef<PendingFileUrlTracker | null>(null);
@@ -41,12 +43,18 @@ export function usePendingFiles(
 				files,
 				existingCount: filesRef.current.length,
 				onLargeFile,
+				maxFileBytes,
+				onFileTooLarge: (file) => {
+					getNotifications().notify("error.fileTooLarge", {
+						name: file.name,
+					});
+				},
 			});
 			const tracker = trackerRef.current;
 			for (const entry of entries) tracker?.track(entry.blobUrl);
 			setPendingFilesState((prev) => [...prev, ...entries]);
 		},
-		[onLargeFile],
+		[onLargeFile, maxFileBytes],
 	);
 
 	const handleRemoveFile = useCallback((fileId: string) => {

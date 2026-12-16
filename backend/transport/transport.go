@@ -77,7 +77,7 @@ func New(deps *Deps) *Transport {
 
 	humaConfig := newHumaConfig("Fast Chat", "1.0.0")
 	// Body limits: Huma's per-operation default (1MB) matches the pre-migration
-	// maxBody wrapper; the upload operation overrides it with MaxUploadSize.
+	// maxBody wrapper; the upload operation overrides it with uploads.max_file_bytes.
 	humaConfig.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
 		bearerScheme: {
 			Type:         "http",

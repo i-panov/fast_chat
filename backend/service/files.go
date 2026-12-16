@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"fast_chat/config"
 	"fast_chat/internal/filestage"
 	"fast_chat/model"
 )
@@ -19,11 +20,9 @@ const (
 	orphanFileSweepInterval = 24 * time.Hour
 	orphanFileBatch         = 200
 
-	// maxUnattachedFileBytes caps the total size of one account's uploads
-	// that are not attached to a message or an avatar. Such files live for
-	// the whole orphan retention window, so without the cap one account can
-	// fill the instance disk with uploads that are never used.
-	maxUnattachedFileBytes = 512 << 20
+	// defaultMaxUnattachedFileBytes is used when a test service has no
+	// configured upload quota. Production always sets Uploads.MaxUnattachedFileBytes.
+	defaultMaxUnattachedFileBytes = config.DefaultMaxUnattachedFileBytes
 )
 
 // ErrUploadQuotaExceeded reports that the user's unattached uploads are at the
@@ -109,8 +108,19 @@ func (s *Service) removeUploadedFile(relativePath string) {
 	}
 }
 
+// maxUnattachedFileBytes returns the configured quota for one account's
+// uploads that are not attached to a message or an avatar. Such files live
+// for the whole orphan retention window, so without the cap one account can
+// fill the instance disk with uploads that are never used.
+func (s *Service) maxUnattachedFileBytes() int64 {
+	if s.cfg != nil && s.cfg.Uploads.MaxUnattachedFileBytes > 0 {
+		return s.cfg.Uploads.MaxUnattachedFileBytes
+	}
+	return defaultMaxUnattachedFileBytes
+}
+
 // EnsureUploadQuota rejects an upload that would push the user's unattached
-// files past maxUnattachedFileBytes. It is checked before the bytes hit the
+// files past the configured quota. It is checked before the bytes hit the
 // disk, so a rejected upload costs nothing. It is only a fast-path: the
 // final insert must recheck under fileMu via CreateUploadedFile, or two
 // uploads racing past a nearly-exhausted quota both succeed.
@@ -134,7 +144,7 @@ func (s *Service) checkUploadQuota(ctx context.Context, userID string, size int6
 		return err
 	}
 
-	if used+size > maxUnattachedFileBytes {
+	if used+size > s.maxUnattachedFileBytes() {
 		return ErrUploadQuotaExceeded
 	}
 

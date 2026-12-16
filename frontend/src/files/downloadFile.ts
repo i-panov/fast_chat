@@ -1,5 +1,5 @@
 import type { FileKey } from "../e2ee/file-crypto.ts";
-import { decryptFileStream } from "../e2ee/file-crypto.ts";
+import { decryptFileBlob } from "../e2ee/file-crypto.ts";
 
 // fetchFileBlob downloads an attachment and decrypts it when a key is given.
 // Shared by the download link and the clipboard copy.
@@ -52,15 +52,10 @@ export async function downloadFile(
 	}
 }
 
-async function decryptBlob(
+function decryptBlob(
 	blob: Blob,
 	fileKey: FileKey,
 	mimeType?: string,
 ): Promise<Blob> {
-	const ciphertext = new Uint8Array(await blob.arrayBuffer());
-	const plain = await decryptFileStream(ciphertext, fileKey);
-
-	return new Blob([plain as unknown as ArrayBuffer], {
-		type: mimeType || "application/octet-stream",
-	});
+	return decryptFileBlob(blob, fileKey, mimeType || "application/octet-stream");
 }

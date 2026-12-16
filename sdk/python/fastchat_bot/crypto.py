@@ -11,12 +11,16 @@ The wire format is the same as the browser client:
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
+import struct
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, BinaryIO
 
 from nacl.bindings import (
+    crypto_aead_xchacha20poly1305_ietf_ABYTES,
     crypto_aead_xchacha20poly1305_ietf_decrypt,
     crypto_aead_xchacha20poly1305_ietf_encrypt,
     crypto_aead_xchacha20poly1305_ietf_KEYBYTES,
@@ -519,19 +523,126 @@ def generate_file_key() -> FileKey:
     )
 
 
-def encrypt_file_bytes(data: bytes, file_key: FileKey) -> bytes:
-    return crypto_aead_xchacha20poly1305_ietf_encrypt(
-        data,
-        None,
-        _unb64(file_key.nonce),
-        _unb64(file_key.key),
+# Chunked E2EE file format, identical to packages/shared/src/e2ee/file-crypto.ts:
+#   FILE_MAGIC || [uint32 BE ciphertext_len][ciphertext]*
+# Plaintext chunks are FILE_CHUNK_SIZE bytes; every chunk except the last is
+# exactly that size and the last is shorter, including an empty terminal chunk
+# when the plaintext is empty or a multiple of FILE_CHUNK_SIZE.
+# The nonce for chunk i is the base nonce with big-endian uint64 i XORed into
+# its last 8 bytes; AAD is FILE_MAGIC || uint64 BE i.
+# Absence of FILE_MAGIC means the legacy whole-file AEAD format.
+FILE_MAGIC = b"FCFILE01"
+FILE_CHUNK_SIZE = 4 * 1024 * 1024
+_FILE_TAG_BYTES = crypto_aead_xchacha20poly1305_ietf_ABYTES
+_MAX_CHUNK_CIPHERTEXT = FILE_CHUNK_SIZE + _FILE_TAG_BYTES
+
+
+def chunked_ciphertext_size(plaintext_size: int) -> int:
+    """Exact ciphertext size produced by iter_encrypt_file for this size."""
+    if plaintext_size < 0:
+        raise ValueError("plaintext_size must be non-negative")
+    chunks = plaintext_size // FILE_CHUNK_SIZE + 1
+    return (
+        len(FILE_MAGIC)
+        + plaintext_size
+        + chunks * (4 + _FILE_TAG_BYTES)
     )
+
+
+def _chunk_nonce(base_nonce: bytes, index: int) -> bytes:
+    suffix = bytes(
+        byte ^ mask
+        for byte, mask in zip(
+            base_nonce[-8:], struct.pack(">Q", index), strict=True
+        )
+    )
+    return base_nonce[:-8] + suffix
+
+
+def _chunk_aad(index: int) -> bytes:
+    return FILE_MAGIC + struct.pack(">Q", index)
+
+
+def _read_up_to(reader: BinaryIO, size: int) -> bytes:
+    parts: list[bytes] = []
+    remaining = size
+    while remaining > 0:
+        chunk = reader.read(remaining)
+        if not chunk:
+            break
+        parts.append(chunk)
+        remaining -= len(chunk)
+    if len(parts) == 1:
+        return parts[0]
+    return b"".join(parts)
+
+
+def _read_exact(reader: BinaryIO, size: int, what: str) -> bytes:
+    data = _read_up_to(reader, size)
+    if len(data) != size:
+        raise ValueError(f"truncated encrypted file: missing {what}")
+    return data
+
+
+def iter_encrypt_file(reader: BinaryIO, file_key: FileKey) -> Iterator[bytes]:
+    """Encrypt a binary stream in FILE_CHUNK_SIZE chunks, yielding wire bytes."""
+    key = _unb64(file_key.key)
+    base_nonce = _unb64(file_key.nonce)
+    yield FILE_MAGIC
+    index = 0
+    while True:
+        chunk = _read_up_to(reader, FILE_CHUNK_SIZE)
+        ciphertext = crypto_aead_xchacha20poly1305_ietf_encrypt(
+            chunk,
+            _chunk_aad(index),
+            _chunk_nonce(base_nonce, index),
+            key,
+        )
+        yield struct.pack(">I", len(ciphertext)) + ciphertext
+        if len(chunk) < FILE_CHUNK_SIZE:
+            return
+        index += 1
+
+
+def iter_decrypt_file(reader: BinaryIO, file_key: FileKey) -> Iterator[bytes]:
+    """Decrypt a chunked E2EE file stream; accepts the legacy AEAD format.
+
+    Yields plaintext pieces (one per chunk); the last piece may be empty.
+    """
+    key = _unb64(file_key.key)
+    base_nonce = _unb64(file_key.nonce)
+    magic = _read_up_to(reader, len(FILE_MAGIC))
+    if magic != FILE_MAGIC:
+        rest = reader.read()
+        yield crypto_aead_xchacha20poly1305_ietf_decrypt(
+            magic + rest, None, base_nonce, key
+        )
+        return
+    index = 0
+    while True:
+        header = _read_exact(reader, 4, "chunk length")
+        length = struct.unpack(">I", header)[0]
+        if length < _FILE_TAG_BYTES or length > _MAX_CHUNK_CIPHERTEXT:
+            raise ValueError("invalid encrypted chunk length")
+        ciphertext = _read_exact(reader, length, "chunk ciphertext")
+        plaintext = crypto_aead_xchacha20poly1305_ietf_decrypt(
+            ciphertext,
+            _chunk_aad(index),
+            _chunk_nonce(base_nonce, index),
+            key,
+        )
+        if len(plaintext) < FILE_CHUNK_SIZE:
+            if reader.read(1):
+                raise ValueError("trailing data after encrypted file")
+            yield plaintext
+            return
+        yield plaintext
+        index += 1
+
+
+def encrypt_file_bytes(data: bytes, file_key: FileKey) -> bytes:
+    return b"".join(iter_encrypt_file(io.BytesIO(data), file_key))
 
 
 def decrypt_file_bytes(data: bytes, file_key: FileKey) -> bytes:
-    return crypto_aead_xchacha20poly1305_ietf_decrypt(
-        data,
-        None,
-        _unb64(file_key.nonce),
-        _unb64(file_key.key),
-    )
+    return b"".join(iter_decrypt_file(io.BytesIO(data), file_key))

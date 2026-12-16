@@ -164,10 +164,14 @@ func fedTestConfig(t *testing.T, domain string) *config.Config {
 	}
 
 	return &config.Config{
-		Server:           config.ServerConfig{Host: host, Port: port, Domain: domain},
-		CORS:             config.CORSConfig{Origin: "*"},
-		Auth:             config.AuthConfig{TokenExpiry: time.Hour, TokenExpiryWarning: 5 * time.Minute},
-		Uploads:          config.UploadsConfig{Dir: t.TempDir()},
+		Server: config.ServerConfig{Host: host, Port: port, Domain: domain},
+		CORS:   config.CORSConfig{Origin: "*"},
+		Auth:   config.AuthConfig{TokenExpiry: time.Hour, TokenExpiryWarning: 5 * time.Minute},
+		Uploads: config.UploadsConfig{
+			Dir:                    t.TempDir(),
+			MaxFileBytes:           config.DefaultMaxFileBytes,
+			MaxUnattachedFileBytes: config.DefaultMaxUnattachedFileBytes,
+		},
 		Federation:       config.FederationConfig{AllowPrivateAddresses: true},
 		MessageEditTTL:   300,
 		MessageDeleteTTL: 0,

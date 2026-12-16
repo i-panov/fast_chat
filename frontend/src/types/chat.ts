@@ -58,6 +58,7 @@ export interface ChatPageState {
 		messageEditTTL: number;
 		messageDeleteTTL: number;
 		livekitEnabled?: boolean;
+		maxFileBytes?: number;
 	} | null;
 	// configLoaded distinguishes "the request has not finished" from
 	// "LiveKit is disabled": the group-call banner must stay quiet while the

@@ -28,6 +28,12 @@ database:
 
 uploads:
     dir: /data/uploads
+    # Per-upload cap (2 GiB) and unattached-upload quota (4 GiB). A 1 GiB+
+    # file needs both large enough; env overrides are
+    # FASTCHAT_UPLOADS_MAX_FILE_BYTES and
+    # FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES.
+    max_file_bytes: 2147483648
+    max_unattached_file_bytes: 4294967296
 
 cors:
     # Must match the public URL of the frontend (no trailing slash).

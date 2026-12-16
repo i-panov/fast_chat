@@ -17,7 +17,7 @@ import {
 	messagesRepo,
 	threadMessagesRepo,
 } from "../repositories.ts";
-import { getCrypto, getFileCache } from "../runtime.ts";
+import { getCrypto, getFileCache, getNotifications } from "../runtime.ts";
 import {
 	writeOptimisticDelete,
 	writeOptimisticMessage,
@@ -70,6 +70,23 @@ export interface SenderDeps {
 	prepareFilePayloads: typeof prepareFilePayloads;
 	encryptForChat: typeof encryptForChat;
 	token: string | undefined;
+	maxFileBytes?: number;
+}
+
+// Reject oversized attachments before hashing/encrypting/reading them. The
+// server enforces the same limit, but failing here avoids wasting time on a
+// multi-gigabyte file that will be refused.
+function rejectOversizedFiles(
+	files: PendingFileForSend[] | undefined,
+	maxFileBytes: number | undefined,
+): boolean {
+	if (maxFileBytes === undefined) return false;
+	const tooLarge = (files ?? []).find((file) => file.size > maxFileBytes);
+	if (tooLarge === undefined) return false;
+	getNotifications().notify("error.fileTooLarge", {
+		name: tooLarge.originalName,
+	});
+	return true;
 }
 
 export function genId(): string {
@@ -151,6 +168,7 @@ export async function doSendMessage(
 	} = params;
 	const { user, token } = deps;
 	if (user === null) return false;
+	if (rejectOversizedFiles(pendingFiles, deps.maxFileBytes)) return false;
 	const chat = await chatsRepo.getById(chatId);
 
 	if (
@@ -350,6 +368,7 @@ export async function doEditMessage(
 		threadId,
 	} = params;
 	const { token, user } = deps;
+	if (rejectOversizedFiles(pendingFiles, deps.maxFileBytes)) return false;
 	const chat = await chatsRepo.getById(chatId);
 
 	const target = await resolveEditTarget(chatId, messageId, threadId);

@@ -59,6 +59,15 @@ uploads:
     # Directory for uploaded files. Must be writable by the server process.
     # Relative paths are resolved against the config file directory.
     dir: /var/lib/fastchat/uploads
+    # Maximum size of one upload in bytes (default 2 GiB). The upload body
+    # includes multipart framing and, for E2EE files, chunked ciphertext
+    # overhead of 20 bytes per 4 MiB chunk.
+    # FASTCHAT_UPLOADS_MAX_FILE_BYTES overrides this value.
+    max_file_bytes: 2147483648
+    # Maximum total size of one account's uploads that are not attached to a
+    # message yet (default 4 GiB; must be >= max_file_bytes).
+    # FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES overrides this value.
+    max_unattached_file_bytes: 4294967296
 
 cors:
     # The origin allowed for browser requests. It must match the public URL

@@ -10,15 +10,24 @@ export type LargeFileHandler = (
 	resolve: (encrypt: boolean) => void,
 ) => Promise<void> | void;
 
+export type FileTooLargeHandler = (file: File) => void;
+
 export async function createPendingFileEntries(params: {
 	files: File[];
 	existingCount: number;
 	onLargeFile?: LargeFileHandler;
+	maxFileBytes?: number;
+	onFileTooLarge?: FileTooLargeHandler;
 }): Promise<PendingFile[]> {
-	const { files, existingCount, onLargeFile } = params;
+	const { files, existingCount, onLargeFile, maxFileBytes, onFileTooLarge } =
+		params;
 	const entries: PendingFile[] = [];
 	for (const file of files) {
 		if (existingCount + entries.length >= MAX_PENDING_FILES) break;
+		if (maxFileBytes !== undefined && file.size > maxFileBytes) {
+			onFileTooLarge?.(file);
+			continue;
+		}
 		const exceedsThreshold = file.size > LargeFileThreshold;
 		let encrypt = true;
 		if (exceedsThreshold && onLargeFile !== undefined) {

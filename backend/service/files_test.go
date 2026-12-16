@@ -40,7 +40,11 @@ func newTestServiceContext(ctx context.Context, t *testing.T) *Service {
 			TokenExpiryWarning: 5 * time.Minute,
 			MaxSessionsPerUser: 50,
 		},
-		Uploads: config.UploadsConfig{Dir: t.TempDir()},
+		Uploads: config.UploadsConfig{
+			Dir:                    t.TempDir(),
+			MaxFileBytes:           config.DefaultMaxFileBytes,
+			MaxUnattachedFileBytes: 512 << 20,
+		},
 	}
 
 	return New(store.New(db), cfg, nil, nil)
@@ -257,7 +261,7 @@ func TestEnsureUploadQuota(t *testing.T) {
 		t.Fatalf("a small upload must pass: %v", err)
 	}
 
-	saved, err := s.store.SaveFile(ctx, "hash-big", "video/mp4", maxUnattachedFileBytes, "big.mp4", "20060102/big", "alice:local")
+	saved, err := s.store.SaveFile(ctx, "hash-big", "video/mp4", s.maxUnattachedFileBytes(), "big.mp4", "20060102/big", "alice:local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +391,7 @@ func TestDedupHitRespectsQuota(t *testing.T) {
 	storeBlob(t, s, existing.StoragePath)
 
 	// Alice's quota is already exhausted by her own unattached upload.
-	if _, err := s.store.SaveFile(ctx, "prefill-hash", "video/mp4", maxUnattachedFileBytes, "prefill.mp4", "20060102/prefill", "alice:local"); err != nil {
+	if _, err := s.store.SaveFile(ctx, "prefill-hash", "video/mp4", s.maxUnattachedFileBytes(), "prefill.mp4", "20060102/prefill", "alice:local"); err != nil {
 		t.Fatal(err)
 	}
 

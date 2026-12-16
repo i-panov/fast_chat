@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- covers encryption, file staging and key flows */
 import sodium from "libsodium-wrappers";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
@@ -31,8 +32,6 @@ const keyStore = vi.hoisted(() => ({
 	bob: null as KeyPair | null,
 	carol: null as KeyPair | null,
 }));
-
-const UPLOAD_LIMIT_PATTERN = /upload limit/;
 
 // The api module is mocked so encryption runs without a network: recipient
 // public keys resolve to the per-test key pairs, and the key-backup lookup
@@ -537,39 +536,11 @@ describe("encryptForChat → decryptMessage roundtrip (v2 content format)", () =
 	});
 });
 
-describe("prepareFiles upload limit", () => {
-	it("rejects files over the server limit without reading them", async () => {
-		const { MaxSendableFileSize, prepareFiles } = await import(
-			"./chat-encrypt.ts"
-		);
-		const arrayBuffer = vi.fn();
-		const big = {
-			size: MaxSendableFileSize + 1,
-			arrayBuffer,
-		} as unknown as File;
-		const pending = {
-			id: "p1",
-			file: big,
-			blobUrl: "blob:big",
-			originalName: "big.bin",
-			size: MaxSendableFileSize + 1,
-			mimeType: "application/octet-stream",
-			fileType: "file",
-		} as const;
-
-		await expect(prepareFiles([pending], "tok")).rejects.toThrow(
-			UPLOAD_LIMIT_PATTERN,
-		);
-		expect(arrayBuffer).not.toHaveBeenCalled();
-	});
-
+describe("prepareFiles", () => {
 	it("stages one upload for duplicate attachment content", async () => {
 		// Two identical attachments used to abort the whole batch. They now
 		// share the first occurrence's key and upload.
-		const { MaxSendableFileSize, prepareFiles, buildFileMaps } = await import(
-			"./chat-encrypt.ts"
-		);
-		expect(MaxSendableFileSize).toBeGreaterThan(0);
+		const { prepareFiles, buildFileMaps } = await import("./chat-encrypt.ts");
 		const pending = (name: string) =>
 			({
 				id: name,
@@ -591,5 +562,50 @@ describe("prepareFiles upload limit", () => {
 		expect(prepared[1].plaintextHash).toBe(prepared[0].plaintextHash);
 		expect(prepared[1].fileKey).toBe(prepared[0].fileKey);
 		expect(buildFileMaps(prepared).uploadClientIds).toHaveLength(1);
+	});
+
+	it("rejects plaintext and encrypted copies of the same bytes", async () => {
+		const { prepareFiles, buildFileMaps } = await import("./chat-encrypt.ts");
+		const file = new File(["same-bytes"], "a.txt", { type: "text/plain" });
+		const pending = (encrypted: boolean) =>
+			({
+				id: encrypted ? "enc" : "plain",
+				file,
+				blobUrl: `blob:${encrypted ? "enc" : "plain"}`,
+				originalName: encrypted ? "enc.txt" : "plain.txt",
+				size: file.size,
+				mimeType: file.type,
+				fileType: "file",
+				encrypted,
+			}) as const;
+
+		for (const order of [
+			[false, true],
+			[true, false],
+		] as const) {
+			await expect(
+				prepareFiles(
+					order.map((encrypted) => pending(encrypted)),
+					"token",
+				),
+			).rejects.toThrow(/both encrypted and plaintext/);
+		}
+		// The hash-keyed content format cannot carry two modes for one hash;
+		// buildFileMaps refuses to alias the key and metadata silently.
+		expect(() =>
+			buildFileMaps([
+				{
+					clientId: "plain",
+					plaintextHash: "same-hash",
+					fileMeta: { mimeType: "text/plain", name: "plain.txt", size: 10 },
+				},
+				{
+					clientId: "enc",
+					plaintextHash: "same-hash",
+					fileKey: { nonce: "n", key: "k" },
+					fileMeta: { mimeType: "text/plain", name: "enc.txt", size: 10 },
+				},
+			]),
+		).toThrow(/conflicting encrypted and plaintext/);
 	});
 });
