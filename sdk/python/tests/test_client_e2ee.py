@@ -405,7 +405,7 @@ class EncryptedClientTests(unittest.TestCase):
                 }
             raise AssertionError(path)
 
-        with tempfile.TemporaryDirectory(dir="/tmp/opencode") as tmp:
+        with tempfile.TemporaryDirectory() as tmp:
             first = Path(tmp) / "a.bin"
             second = Path(tmp) / "b.bin"
             first.write_bytes(b"duplicate bytes")
