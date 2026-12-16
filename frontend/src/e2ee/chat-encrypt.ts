@@ -4,6 +4,7 @@ import { chatsRepo } from "../db/chatsRepo.ts";
 import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
 import type { PendingBlob } from "../db/schema.ts";
 import i18n from "../i18n.ts";
+import { webCrypto } from "../platform/crypto.ts";
 import type { Location, MemberInfo, PendingFile } from "../types/api.ts";
 import { emitNotification } from "../utils/notify.ts";
 import { channelAdminIds, loadOrRotateChannelKey } from "./channelKeys.ts";
@@ -431,7 +432,7 @@ export async function prepareFilePayloads(
 			emitNotification(i18n.t("error.fileTooLarge", { name: pf.originalName }));
 			throw new Error(`file ${pf.originalName} exceeds the upload limit`);
 		}
-		const clientId = crypto.randomUUID();
+		const clientId = webCrypto.randomUUID();
 		// Single read of the file bytes for both hashing and encryption.
 		const raw = new Uint8Array(await pf.file.arrayBuffer());
 		const plaintextHash = await hashBytes(raw);

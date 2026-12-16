@@ -48,51 +48,9 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 // The real module supplies ApiError: the call hook tells the refusals of the
 // server by the type of the error, and a mock without the class would crash
 // on the check instead of showing the notification.
-vi.mock("../api.ts", async (importOriginal) => {
-	const { ApiError } = await importOriginal<typeof import("../api.ts")>();
-
-	return {
-		ApiError,
-		getMyProfile: vi.fn(() =>
-			Promise.resolve({
-				user: { id: "me:test", nick: "me", online: true },
-			}),
-		),
-		getConfig: vi.fn(() =>
-			Promise.resolve({ messageEditTTL: 60, messageDeleteTTL: 120 }),
-		),
-		getThreads: vi.fn(() => Promise.resolve({ threads: [] })),
-		getThreadMessages: vi.fn(() => Promise.resolve({ messages: [] })),
-		getMessages: vi.fn(() => Promise.resolve({ messages: [] })),
-		searchUsers: vi.fn(() => Promise.resolve({ users: [] })),
-		searchChannels: vi.fn(() => Promise.resolve({ channels: [] })),
-		subscribeChannelByHandle: vi.fn(),
-		createChat: vi.fn(),
-		deleteChat: vi.fn(() => Promise.resolve({ status: "ok" })),
-		refreshToken: vi.fn(),
-		uploadPublicKey: vi.fn(),
-		getPublicKey: vi.fn(),
-		getKeyBackup: vi.fn(() => {
-			throw new Error("http 404: no key backup");
-		}),
-		setKeyBackup: vi.fn(),
-		deleteKeyBackup: vi.fn(),
-		revokeSession: vi.fn(() => Promise.resolve()),
-		getIceServers: vi.fn(() => Promise.resolve({ stun: [], turn: [] })),
-		startCall,
-		acceptCall: vi.fn(() =>
-			Promise.resolve({ callId: "c-1", state: "active" }),
-		),
-		rejectCall: vi.fn(() => Promise.resolve({ status: "ok" })),
-		hangupCall: vi.fn(() => Promise.resolve({ status: "ok" })),
-		hangupCallOnLeave: vi.fn(() => Promise.resolve({ status: "ok" })),
-		sendCallIce: vi.fn(() => Promise.resolve({ status: "ok" })),
-		getCurrentCall: vi.fn(() => Promise.reject(new Error("http 404"))),
-	};
-});
-
-vi.mock("../../../packages/shared/src/api/index.ts", async (importOriginal) => {
-	const { ApiError } = await importOriginal<typeof import("../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const { ApiError } =
+		await importOriginal<typeof import("@fastchat/shared/api")>();
 
 	return {
 		ApiError,
@@ -178,7 +136,7 @@ vi.mock("../components/chat/AudioPlayerBar.tsx", () => ({
 }));
 
 const { useSse } = await import("../hooks/useSse.ts");
-const { refreshToken } = await import("../api.ts");
+const { refreshToken } = await import("@fastchat/shared/api");
 const { retryFailedOps, setTokenProvider } = await import(
 	"../sync/syncEngine.ts"
 );
@@ -734,7 +692,7 @@ describe("chat page", () => {
 			}),
 		);
 
-		const { deleteChat } = await import("../api.ts");
+		const { deleteChat } = await import("@fastchat/shared/api");
 		await waitFor(() => {
 			expect(deleteChat).toHaveBeenCalledWith("tok", "c2");
 		});
@@ -756,7 +714,7 @@ describe("chat page", () => {
 			members: [{ id: "alice:test", nick: "alice" }],
 			createdAt: "2026-01-01T00:00:00Z",
 		};
-		const { createChat } = await import("../api.ts");
+		const { createChat } = await import("@fastchat/shared/api");
 		vi.mocked(createChat).mockResolvedValue({ chat: created });
 		try {
 			renderPage();
@@ -816,7 +774,7 @@ describe("chat page", () => {
 
 	it("starts a pending chat from search", async () => {
 		seedAccount();
-		const { searchUsers } = await import("../api.ts");
+		const { searchUsers } = await import("@fastchat/shared/api");
 		vi.mocked(searchUsers).mockResolvedValue({
 			users: [{ id: "carol:test", nick: "carol", online: false }],
 		});
@@ -843,7 +801,7 @@ describe("chat page", () => {
 	it("subscribes to a channel from search and opens its route", async () => {
 		seedAccount();
 		const { searchChannels, subscribeChannelByHandle } = await import(
-			"../api.ts"
+			"@fastchat/shared/api"
 		);
 		vi.mocked(searchChannels).mockResolvedValue({
 			channels: [
@@ -971,7 +929,7 @@ describe("chat page", () => {
 			text: "parent text",
 			createdAt: "2026-01-01T00:00:00Z",
 		});
-		const { getThreadMessages } = await import("../api.ts");
+		const { getThreadMessages } = await import("@fastchat/shared/api");
 		vi.mocked(getThreadMessages).mockResolvedValue({
 			messages: [
 				{

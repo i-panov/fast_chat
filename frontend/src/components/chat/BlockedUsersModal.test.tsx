@@ -4,12 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n.ts";
 import { BlockedUsersModal } from "./BlockedUsersModal.tsx";
 
-vi.mock("../../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getBlockedUsers: vi.fn(),
 	unblockUser: vi.fn(),
 }));
 
-const { getBlockedUsers, unblockUser } = await import("../../api.ts");
+const { getBlockedUsers, unblockUser } = await import("@fastchat/shared/api");
 
 const UNBLOCK_RE = /blocks\.unblock|Unblock|Разблокировать/;
 const EMPTY_RE = /blocks\.empty|not blocked anyone|никого не блокировали/i;

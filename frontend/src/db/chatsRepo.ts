@@ -1,5 +1,5 @@
 import type { Chat } from "../types/api.ts";
-import { compareChats } from "../utils/chat.ts";
+import { compareChats } from "../utils/chatCompare.ts";
 import { getDB } from "./init.ts";
 import { releaseLocalFileUrls } from "./localFileUrls.ts";
 import { notify } from "./notify.ts";

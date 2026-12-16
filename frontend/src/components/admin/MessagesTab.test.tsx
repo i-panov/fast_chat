@@ -1,13 +1,17 @@
+import {
+	type AdminChat,
+	ApiError,
+	adminListMessages,
+} from "@fastchat/shared/api";
 import { MantineProvider } from "@mantine/core";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { TFunction } from "i18next";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type AdminChat, ApiError, adminListMessages } from "../../api.ts";
 import type { Message } from "../../types/api.ts";
 import { MessagesTab } from "./MessagesTab.tsx";
 
-vi.mock("../../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 
 	return {
 		...actual,
@@ -16,7 +20,7 @@ vi.mock("../../api.ts", async (importOriginal) => {
 	};
 });
 
-const { adminDeleteMessage } = await import("../../api.ts");
+const { adminDeleteMessage } = await import("@fastchat/shared/api");
 
 const DELETE_BUTTON_RE = /admin\.delete:/;
 

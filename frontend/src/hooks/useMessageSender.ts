@@ -1,4 +1,5 @@
 /* eslint-disable max-lines -- the plaintext bot and encrypted paths share the same send/edit pipeline. */
+
 import { useCallback } from "react";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { getActiveAccountKey } from "../db/init.ts";
@@ -30,6 +31,7 @@ import {
 } from "../e2ee/fileCache.ts";
 import { getMyKeyPair } from "../e2ee/keys.ts";
 import { recoverKeptFileKeys } from "../e2ee/message.ts";
+import { webCrypto } from "../platform/crypto.ts";
 import { outbox } from "../sync/outbox/outbox.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type {
@@ -90,7 +92,7 @@ interface UseMessageSenderReturn {
 }
 
 function genId(): string {
-	return crypto.randomUUID();
+	return webCrypto.randomUUID();
 }
 
 function statusForEdit(current: MessageStatus): MessageStatus {

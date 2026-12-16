@@ -14,6 +14,7 @@ import { toUiPhase } from "../calls/callUi.ts";
 import type { MessageSelection } from "../context/MessageSelectionContext.tsx";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
+import { webCrypto } from "../platform/crypto.ts";
 import { dropIntentsForChat } from "../sync/outbox/chatIntents.ts";
 import { purgeSupersededChatOps } from "../sync/outbox/outboxChatOps.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
@@ -70,7 +71,7 @@ export function useActiveChatViewState(s: ChatPageState) {
 			if (typeof navigator !== "undefined" && !navigator.onLine) {
 				await outboxRepo.enqueue({
 					kind: "pin",
-					opId: crypto.randomUUID(),
+					opId: webCrypto.randomUUID(),
 					chatId,
 					messageId,
 					pinned: !pinned,
@@ -273,7 +274,7 @@ export function useChatPageState(s: ChatPageState) {
 				await dropIntentsForChat(chatToDelete.id);
 				await outboxRepo.enqueue({
 					kind: "chatDelete",
-					opId: crypto.randomUUID(),
+					opId: webCrypto.randomUUID(),
 					chatId: chatToDelete.id,
 					createdAt: new Date().toISOString(),
 					attempts: 0,

@@ -39,8 +39,8 @@ vi.mock("react-virtuoso", () => ({
 
 // useMessages.loadMore hits the API on mount; stub it out — ordering
 // comes from the local cache, not the network.
-vi.mock("../../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 	return {
 		...actual,
 		getMessages: () => Promise.resolve({ messages: [], nextCursor: null }),

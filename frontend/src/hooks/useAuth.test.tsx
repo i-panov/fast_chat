@@ -26,7 +26,7 @@ const api = vi.hoisted(() => ({
 	logoutAllSessions: vi.fn(() => Promise.resolve({ status: "ok" })),
 }));
 
-vi.mock("../api.ts", () => api);
+vi.mock("@fastchat/shared/api", () => api);
 
 vi.mock("../router.tsx", () => ({
 	getRouter: () => ({ navigate }),

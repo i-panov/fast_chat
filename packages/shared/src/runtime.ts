@@ -1,7 +1,15 @@
 import type { CryptoPort } from "./ports/crypto.ts";
 import type { EventsPort } from "./ports/events.ts";
 import type { LocksPort } from "./ports/locks.ts";
-import type { FileCachePort, PasskeyPort } from "./ports/platform.ts";
+import type {
+	BackgroundSyncPort,
+	FileCachePort,
+	FileLifecyclePort,
+	FilesPort,
+	NetworkPort,
+	NotificationsPort,
+	PasskeyPort,
+} from "./ports/platform.ts";
 import type { ChangesPort, SessionPort, StoragePort } from "./ports/storage.ts";
 
 // Hosts configure the platform adapters once at startup (web: IndexedDB +
@@ -17,6 +25,11 @@ export interface SharedRuntimeConfig {
 	session: SessionPort;
 	fileCache: FileCachePort;
 	passkey: PasskeyPort;
+	fileLifecycle: FileLifecyclePort;
+	notifications: NotificationsPort;
+	files: FilesPort;
+	network: NetworkPort;
+	backgroundSync: BackgroundSyncPort;
 }
 
 export type PortName = keyof SharedRuntimeConfig;
@@ -69,6 +82,26 @@ export function getFileCache(): FileCachePort {
 
 export function getPasskey(): PasskeyPort {
 	return requirePort("passkey");
+}
+
+export function getFileLifecycle(): FileLifecyclePort {
+	return requirePort("fileLifecycle");
+}
+
+export function getNotifications(): NotificationsPort {
+	return requirePort("notifications");
+}
+
+export function getFiles(): FilesPort {
+	return requirePort("files");
+}
+
+export function getNetwork(): NetworkPort {
+	return requirePort("network");
+}
+
+export function getBackgroundSync(): BackgroundSyncPort {
+	return requirePort("backgroundSync");
 }
 
 export function hasPort<K extends PortName>(key: K): boolean {

@@ -147,7 +147,7 @@ cp config/prod.yaml.example config/prod.yaml
 | `push` | Web Push (RFC 8030) с VAPID |
 | `email`, `config`, `model` | SMTP-доставка, YAML/env-конфигурация, модели данных |
 
-Фронтенд — React PWA. E2EE лежит в `frontend/src/e2ee`, офлайн-база и outbox — в `frontend/src/db`, звонки — в `frontend/src/calls`. Real-time идёт через SSE, медиа — через WebRTC.
+Фронтенд — React PWA, опирающийся на платформенно-нейтральное ядро `@fastchat/shared` (`packages/shared`, npm workspaces). E2EE-протокол и жизненный цикл ключей лежат в `packages/shared/src/e2ee` (веб-адаптеры и реэкспорты — в `frontend/src/e2ee`), адаптеры браузерной базы/outbox — в `frontend/src/db` и `frontend/src/platform`, звонки — в `frontend/src/calls`. Real-time идёт через SSE, медиа — через WebRTC.
 
 Подробное описание архитектуры, федерации и эксплуатации: [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md).
 

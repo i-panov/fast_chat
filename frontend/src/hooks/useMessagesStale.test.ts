@@ -23,7 +23,7 @@ vi.mock("../db/useLiveQuery.ts", () => ({
 	useLiveQuery: () => staleRows,
 }));
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getMessages: vi.fn(() => Promise.resolve({ messages: [] })),
 }));
 

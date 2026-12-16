@@ -1,4 +1,6 @@
 /* eslint-disable max-lines */
+
+import { ApiError, pinChat, unpinChat } from "@fastchat/shared/api";
 import { MantineProvider } from "@mantine/core";
 import {
 	act,
@@ -9,7 +11,6 @@ import {
 } from "@testing-library/react";
 import { type ReactElement, useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, pinChat, unpinChat } from "../../api.ts";
 import { chatsRepo } from "../../db/chatsRepo.ts";
 import { resetAllDBs, setActiveAccountKey } from "../../db/init.ts";
 import { messagesRepo } from "../../db/messagesRepo.ts";
@@ -21,8 +22,8 @@ function renderChatList(ui: ReactElement) {
 	return render(<MantineProvider>{ui}</MantineProvider>);
 }
 
-vi.mock("../../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 	return { ...actual, pinChat: vi.fn(), unpinChat: vi.fn() };
 });
 

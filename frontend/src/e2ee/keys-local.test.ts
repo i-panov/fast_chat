@@ -12,7 +12,7 @@ import {
 	onNewKeyConfirmationNeeded,
 } from "./keys.ts";
 
-vi.mock("../../../packages/shared/src/api/index.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	uploadPublicKey: vi.fn(),
 	getPublicKey: vi.fn(),
 	getKeyBackup: vi.fn(() => {
@@ -28,9 +28,7 @@ vi.mock("../../../packages/shared/src/api/index.ts", () => ({
 	deleteKeyBackup: vi.fn(),
 }));
 
-const { getPublicKey, uploadPublicKey } = await import(
-	"../../../packages/shared/src/api/index.ts"
-);
+const { getPublicKey, uploadPublicKey } = await import("@fastchat/shared/api");
 
 let scopeCounter = 0;
 

@@ -19,6 +19,7 @@ import {
 } from "../e2ee/keys.ts";
 import { decryptMessage, decryptMessageContent } from "../e2ee/message.ts";
 import i18n from "../i18n.ts";
+import { webCrypto } from "../platform/crypto.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type { Message, Thread } from "../types/api.ts";
 import { stripMeta } from "../utils/helpers.ts";
@@ -395,7 +396,7 @@ export function useThreads({
 				);
 				await outboxRepo.enqueue({
 					kind: "threadCreate",
-					opId: crypto.randomUUID(),
+					opId: webCrypto.randomUUID(),
 					chatId: cId,
 					parentMessageId: messageId,
 					createdAt: new Date().toISOString(),

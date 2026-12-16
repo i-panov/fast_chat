@@ -5,7 +5,7 @@ summary: Локальное хранилище клиента — база на 
 tags: [module, indexeddb, cache, service-worker, outbox]
 sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md]
 created: 2026-11-30
-updated: 2026-12-11
+updated: 2026-12-15
 ---
 
 # Client storage (IndexedDB)
@@ -51,6 +51,18 @@ Sync и Periodic Sync. Токен зеркалится в IndexedDB (`background
   не оставляет сирот (плюс одноразовая чистка `pendingBlobs` без ссылающихся
   строк при старте за флагом `optimisticOrphanSweep.v1`).
 
+## Shared extraction (2026-12-15)
+
+IndexedDB-репозитории остались веб-адаптером, но их контракты, типы stored-строк
+и вся доменная работа с хранилищем перенесены в `@fastchat/shared`: `StoragePort`
+и `OptimisticTxPort` (`ports/repositories.ts`, `ports/storage.ts`), фасады
+`repositories.ts`, `storage/optimisticWrites.ts` (атомарный send/delete через
+`runReadWriteTx`), `sync/messageStateMerges.ts`, `sync/deltaApplier.ts`,
+`sync/syncEngine.ts` и `sync/outbox/*`.[^8] Веб-реализация портов — `frontend/src/platform/storage.ts` и
+`storageMerges.ts`; браузерные триггеры фонового синка — `syncTriggers.ts`, а
+Service Worker подключает минимальный `swRuntime.ts` (storage/files/locks +
+no-op notifications), чтобы фоновый outbox не зависел от window-рантайма.[^9]
+
 ## Appearances in Sources
 
 - `raw/session-state-2026-11-30b.md` §Остаток L195-202 — background outbox, conflict resolution, decryptedFiles.
@@ -72,3 +84,5 @@ Sync и Periodic Sync. Токен зеркалится в IndexedDB (`background
 [^5]: raw/session-state-2026-11-30b.md §Текущая сессия: v3 E2EE L133-135 — "расшифрованные вложения и текстовый кэш чистятся при блокировке"
 [^6]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L72-73 — "Important: реакции/readBy в клиентском delta-sync"
 [^7]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L74 — "общая IDB-транзакция «строка + blobs + enqueue»"
+[^8]: packages/shared/src/ports/repositories.ts; packages/shared/src/ports/storage.ts; packages/shared/src/repositories.ts; packages/shared/src/storage/optimisticWrites.ts; packages/shared/src/sync/ — контракты, фасады и вынесенная доменная логика хранилища/синка.
+[^9]: frontend/src/platform/storage.ts; frontend/src/platform/storageMerges.ts; frontend/src/platform/syncTriggers.ts; frontend/src/platform/swRuntime.ts — веб-адаптеры портов и триггеры.

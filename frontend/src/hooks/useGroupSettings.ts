@@ -14,6 +14,7 @@ import { chatsRepo } from "../db/chatsRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { pendingBlobsRepo } from "../db/pendingBlobsRepo.ts";
 import { rotateChannelKeyForChat } from "../e2ee/channelKeys.ts";
+import { webCrypto } from "../platform/crypto.ts";
 import {
 	dropIntentsForChat,
 	queueChatIntent,
@@ -87,7 +88,7 @@ async function queueRenameOffline(chatId: string, name: string): Promise<void> {
 	await chatsRepo.setName(chatId, name);
 	await outboxRepo.enqueue({
 		kind: "chatRename",
-		opId: crypto.randomUUID(),
+		opId: webCrypto.randomUUID(),
 		chatId,
 		name,
 		previousName: local?.name,
@@ -116,7 +117,7 @@ async function queueMemberChangeOffline(
 	}
 	await outboxRepo.enqueue({
 		kind: add ? "chatMemberAdd" : "chatMemberRemove",
-		opId: crypto.randomUUID(),
+		opId: webCrypto.randomUUID(),
 		chatId,
 		userId,
 		createdAt: nowIso(),
@@ -133,7 +134,7 @@ async function queueDeleteOffline(chatId: string): Promise<void> {
 	await dropIntentsForChat(chatId);
 	await outboxRepo.enqueue({
 		kind: "chatDelete",
-		opId: crypto.randomUUID(),
+		opId: webCrypto.randomUUID(),
 		chatId,
 		createdAt: nowIso(),
 		attempts: 0,
@@ -185,14 +186,10 @@ async function uploadAvatarOrStage(
 	return { chat };
 }
 async function stageAvatarOffline(chatId: string, file: File): Promise<void> {
-	const blobId = crypto.randomUUID();
-	await pendingBlobsRepo.put({
-		id: blobId,
-		blob: file,
-		name: file.name,
-		mimeType: file.type,
-		size: file.size,
-	});
+	const blobId = webCrypto.randomUUID();
+	// Intent first: the orphan sweep snapshots pending blob keys before it
+	// reads pendingChatIntents, so an intent written before its blob is always
+	// visible when the blob key appears in that snapshot.
 	await queueChatIntent({
 		kind: "avatar",
 		chatId,
@@ -200,6 +197,13 @@ async function stageAvatarOffline(chatId: string, file: File): Promise<void> {
 		fileName: file.name,
 		mimeType: file.type,
 		createdAt: nowIso(),
+	});
+	await pendingBlobsRepo.put({
+		id: blobId,
+		blob: file,
+		name: file.name,
+		mimeType: file.type,
+		size: file.size,
 	});
 	scheduleSync();
 }

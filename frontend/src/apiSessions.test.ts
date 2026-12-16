@@ -1,5 +1,9 @@
+import {
+	getSessions,
+	logoutAllSessions,
+	revokeDeviceSession,
+} from "@fastchat/shared/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getSessions, logoutAllSessions, revokeDeviceSession } from "./api.ts";
 
 function jsonResponse(status: number, body: unknown) {
 	return {

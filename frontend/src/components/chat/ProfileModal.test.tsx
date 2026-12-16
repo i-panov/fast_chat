@@ -3,8 +3,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfileModal } from "./ProfileModal.tsx";
 
-vi.mock("../../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 
 	return {
 		...actual,
@@ -24,7 +24,7 @@ vi.mock("../../hooks/useAuth.tsx", () => ({
 }));
 
 const { uploadFile, uploadUserAvatar, updateProfile } = await import(
-	"../../api.ts"
+	"@fastchat/shared/api"
 );
 
 const SAVE_LABEL_RE = /profile\.save|^Save$|^Сохранить$/;

@@ -7,6 +7,7 @@ import { messagesRepo } from "../../../db/messagesRepo.ts";
 import { outboxRepo } from "../../../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../../../db/threadMessagesRepo.ts";
 import { useAuth } from "../../../hooks/useAuth.tsx";
+import { webCrypto } from "../../../platform/crypto.ts";
 import { scheduleSync } from "../../../sync/syncEngine.ts";
 import type { ReactionSummary } from "../../../types/api.ts";
 
@@ -66,7 +67,7 @@ export function ReactionBar({
 		if (typeof navigator !== "undefined" && !navigator.onLine) {
 			await outboxRepo.enqueue({
 				kind: "reaction",
-				opId: crypto.randomUUID(),
+				opId: webCrypto.randomUUID(),
 				chatId,
 				messageId,
 				emoji,

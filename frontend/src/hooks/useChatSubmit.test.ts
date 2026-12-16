@@ -5,11 +5,11 @@ import { chatsRepo } from "../db/chatsRepo.ts";
 import { setActiveAccountKey } from "../db/init.ts";
 import type { Chat, PendingFile } from "../types/api.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	createChat: vi.fn(),
 }));
 
-const { createChat } = await import("../api.ts");
+const { createChat } = await import("@fastchat/shared/api");
 const { useChatSubmit } = await import("./useChatSubmit.ts");
 
 function event() {

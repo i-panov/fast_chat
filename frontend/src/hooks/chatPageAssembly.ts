@@ -1,4 +1,5 @@
 import { decryptFileStream } from "../e2ee/file-crypto.ts";
+import { webCrypto } from "../platform/crypto.ts";
 import type { Message, PendingFile } from "../types/api.ts";
 import type { ChatPageState } from "../types/chat.ts";
 import type { useCall } from "./useCall.ts";
@@ -79,7 +80,7 @@ async function forwardAttachments(
 		}
 		const local = new File([plain], file.originalName, { type: file.mimeType });
 		out.push({
-			id: crypto.randomUUID(),
+			id: webCrypto.randomUUID(),
 			file: local,
 			blobUrl: URL.createObjectURL(plain),
 			originalName: file.originalName,

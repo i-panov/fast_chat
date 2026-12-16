@@ -21,7 +21,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 	return { ...actual, useNavigate: () => navigate };
 });
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getMyProfile: vi.fn(() =>
 		Promise.resolve({
 			user: { id: "me:test", nick: "me", online: true },
@@ -33,7 +33,7 @@ vi.mock("../api.ts", () => ({
 }));
 
 const { sendCode, verifyCode, completeRegistration } = await import(
-	"../api.ts"
+	"@fastchat/shared/api"
 );
 
 function renderPage() {

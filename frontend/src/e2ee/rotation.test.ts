@@ -37,7 +37,7 @@ let serverIdentityPublicKey = "";
 let serverVersion = 1;
 let failNextBackup = false;
 
-vi.mock("../../../packages/shared/src/api/index.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	uploadPublicKey: vi.fn(
 		(_token: string, publicKey: string, identity: string, version: number) => {
 			serverPublicKey = publicKey;

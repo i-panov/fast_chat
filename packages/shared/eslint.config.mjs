@@ -2,13 +2,15 @@
 
 import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
-import globals from "globals";
 import sonarjs from "eslint-plugin-sonarjs";
 import tseslint from "typescript-eslint";
 
 // @fastchat/shared must stay platform-neutral: no DOM, no React, no
 // Mantine, no browser storage or crypto implementations. Platform hosts
 // wire these through the ports in src/ports.
+// Host primitives allowed by src/host.d.ts and the minimal ports are
+// fetch/Headers/FormData/Blob/File, timers, console and structuredClone;
+// everything DOM-only or browser-storage-specific is forbidden here.
 const FORBIDDEN_GLOBALS = [
 	"window",
 	"document",
@@ -30,6 +32,14 @@ const FORBIDDEN_GLOBALS = [
 	"matchMedia",
 	"location",
 	"history",
+	"TextEncoder",
+	"TextDecoder",
+	"atob",
+	"btoa",
+	"XMLHttpRequest",
+	"crypto",
+	"process",
+	"Buffer",
 ];
 
 const FORBIDDEN_IMPORTS = [
@@ -54,10 +64,10 @@ export default defineConfig([
 		extends: [tseslint.configs.recommendedTypeChecked],
 		languageOptions: {
 			parserOptions: {
-				projectService: true,
+				project: ["./tsconfig.json", "./tsconfig.test.json"],
 				tsconfigRootDir: import.meta.dirname,
 			},
-			globals: globals.node,
+			globals: {},
 		},
 		plugins: {
 			sonarjs: sonarjs.configs.recommended.plugins.sonarjs,

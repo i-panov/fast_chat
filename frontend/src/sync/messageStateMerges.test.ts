@@ -43,6 +43,12 @@ describe("applyReadState", () => {
 		const stored = await messagesRepo.getById("chat-1", "m1");
 		expect(stored?.readBy).toEqual(["bob:test", "carol:test"]);
 		expect(stored?.deliveryStatus).toBe("read");
+		const updatedAt = stored?._updatedAt;
+		await new Promise((resolve) => setTimeout(resolve, 2));
+		await applyReadState("m1", "bob:test");
+		expect((await messagesRepo.getById("chat-1", "m1"))?._updatedAt).toBe(
+			updatedAt,
+		);
 	});
 
 	it("ignores unknown message ids", async () => {
@@ -67,6 +73,13 @@ describe("applyReactionsState", () => {
 		expect((await messagesRepo.getById("chat-1", "m1"))?.reactions).toEqual([
 			{ emoji: "❤️", count: 2 },
 		]);
+		const reactionsUpdatedAt = (await messagesRepo.getById("chat-1", "m1"))
+			?._updatedAt;
+		await new Promise((resolve) => setTimeout(resolve, 2));
+		await applyReactionsState("m1", [{ emoji: "❤️", count: 2 }]);
+		expect((await messagesRepo.getById("chat-1", "m1"))?._updatedAt).toBe(
+			reactionsUpdatedAt,
+		);
 		expect(
 			(await messagesRepo.getById("chat-1", "m2"))?.reactions,
 		).toBeUndefined();

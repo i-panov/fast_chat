@@ -5,7 +5,7 @@ import { messagesRepo } from "../db/messagesRepo.ts";
 import type { Message } from "../types/api.ts";
 import { onNotification } from "../utils/notify.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getMessages: vi.fn(),
 }));
 
@@ -52,7 +52,7 @@ vi.mock("../e2ee/message.ts", async (importOriginal) => {
 	};
 });
 
-const { getMessages } = await import("../api.ts");
+const { getMessages } = await import("@fastchat/shared/api");
 const { useMessages } = await import("./useMessages.ts");
 
 function msg(id: string, extra: Partial<Message> = {}): Message {

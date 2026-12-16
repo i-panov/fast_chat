@@ -10,8 +10,9 @@ import { routeTree } from "../routeTree.gen.ts";
 // The real module supplies ApiError: the call hook tells the refusals of the
 // server by the type of the error, and a mock without the class would crash
 // on the check instead of showing the notification.
-vi.mock("../api.ts", async (importOriginal) => {
-	const { ApiError } = await importOriginal<typeof import("../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const { ApiError } =
+		await importOriginal<typeof import("@fastchat/shared/api")>();
 
 	return {
 		ApiError,
@@ -249,7 +250,7 @@ describe("routes", () => {
 	});
 
 	it("logs in and lands on chat", async () => {
-		const { sendCode, verifyCode } = await import("../api.ts");
+		const { sendCode, verifyCode } = await import("@fastchat/shared/api");
 		vi.mocked(sendCode).mockResolvedValue({ status: "ok" });
 		vi.mocked(verifyCode).mockResolvedValue({
 			isNew: false,

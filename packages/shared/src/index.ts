@@ -6,6 +6,7 @@ export * from "./sync/outbox/outboxPolicy.ts";
 export * from "./sync/outbox/tombstones.ts";
 export * from "./types/api.ts";
 export * from "./utils/base64.ts";
+export * from "./utils/chatOrder.ts";
 export * from "./utils/constants.ts";
 export * from "./utils/files.ts";
 export * from "./utils/fileType.ts";

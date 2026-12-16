@@ -5,13 +5,13 @@ import { AuthProvider } from "../../hooks/useAuth.tsx";
 import type { Chat } from "../../types/api.ts";
 import { GroupSettingsModal } from "./GroupSettingsModal.tsx";
 
-vi.mock("../../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 
 	return { ...actual, searchUsers: vi.fn() };
 });
 
-const { searchUsers } = await import("../../api.ts");
+const { searchUsers } = await import("@fastchat/shared/api");
 
 const RENAME_BUTTON = /Rename|chat\.rename/;
 const SAVE_BUTTON = /^Save$|^chat\.save$/;

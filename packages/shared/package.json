@@ -16,10 +16,14 @@
 		"./runtime": "./src/runtime.ts",
 		"./ports/*": "./src/ports/*.ts",
 		"./e2ee/*": "./src/e2ee/*.ts",
-		"./sync/*": "./src/sync/*.ts"
+		"./sync/*": "./src/sync/*.ts",
+		"./storage/*": "./src/storage/*.ts",
+		"./repositories": "./src/repositories.ts",
+		"./sync/outbox/*": "./src/sync/outbox/*.ts",
+		"./types/storage": "./src/types/storage.ts"
 	},
 	"scripts": {
-		"typecheck": "tsc --noEmit",
+		"typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
 		"test": "vitest run",
 		"lint": "biome check && eslint ."
 	},
@@ -29,7 +33,6 @@
 		"@types/node": "^26.6.11",
 		"eslint": "^9.39.4",
 		"eslint-plugin-sonarjs": "^4.0.0",
-		"globals": "^17.11.0",
 		"typescript": "^6.0.2",
 		"typescript-eslint": "^8.74.0",
 		"vitest": "^4.1.12"

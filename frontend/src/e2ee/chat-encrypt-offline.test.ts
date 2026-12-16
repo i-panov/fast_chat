@@ -9,7 +9,7 @@ const keyStore = vi.hoisted(() => ({
 	alice: null as KeyPair | null,
 }));
 
-vi.mock("../../../packages/shared/src/api/index.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	uploadPublicKey: vi.fn(),
 	getChatInfo: vi.fn(() => Promise.reject(new Error("offline"))),
 	fileExistsByHash: vi.fn(() => Promise.reject(new Error("offline"))),

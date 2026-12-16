@@ -6,3 +6,33 @@ export interface FileCachePort {
 export interface PasskeyPort {
 	hasPasskeyLock(scope: string): Promise<boolean>;
 }
+
+import type { FileInfo } from "../types/api.ts";
+
+export interface FileLifecyclePort {
+	dropReplacedLocalFileUrls(
+		previous: FileInfo[] | undefined,
+		next: FileInfo[] | undefined,
+	): void;
+	releaseLocalFileUrls(files: FileInfo[] | undefined): void;
+	dropDecryptedFiles(files: FileInfo[] | undefined): Promise<void>;
+}
+
+export interface NotificationsPort {
+	/** Translate a notification key with optional params and show it. */
+	notify(key: string, options?: Record<string, unknown>): void;
+}
+
+export interface FilesPort {
+	createFile(blob: Blob, name: string, mimeType: string): File;
+}
+
+export interface NetworkPort {
+	isOnline(): boolean;
+	/** Returns null when the host has no online-event subscription. */
+	onOnline(listener: () => void): (() => void) | null;
+}
+
+export interface BackgroundSyncPort {
+	register(): void;
+}

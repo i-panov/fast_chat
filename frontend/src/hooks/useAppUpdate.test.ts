@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppUpdate } from "./useAppUpdate.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getConfig: vi.fn(
 		(): Promise<{
 			messageEditTTL: number;
@@ -23,7 +23,7 @@ vi.mock("../appVersion.ts", () => ({
 	APP_COMMIT: "abc1234",
 }));
 
-import { getConfig } from "../api.ts";
+import { getConfig } from "@fastchat/shared/api";
 
 const mockedGetConfig = vi.mocked(getConfig);
 const DISMISSED_KEY = "update.dismissedWebClient";

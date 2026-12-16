@@ -5,7 +5,7 @@ summary: Модель сборки и эксплуатации — Makefile с �
 tags: [module, build, ci, deployment, docker, baremetal, ops]
 sources: [raw/Makefile-2026-12-05.mk, raw/Makefile-2026-12-03.mk, raw/deslop-allow-2026-12-03.txt, raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/docker-compose-2026-12-03.yml, raw/livekit-config-2026-12-02.yaml, raw/livekit-config-2026-12-03.yaml, raw/livekit-config-2026-12-06.yaml, raw/livekit-readme-2026-12-03.md, raw/deploy-ru-2026-12-03.md, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh, raw/docker-compose-2026-12-06.yml, raw/docker-compose-override-example-2026-12-06.yml, raw/coturn-compose-2026-12-06.yml, raw/coturn-entrypoint-2026-12-06.sh, raw/coturn-readme-2026-12-06.md, raw/coturn-override-example-2026-12-06.yml, raw/deploy-ru-2026-12-06b.md, raw/docker-prod-yaml-example-2026-12-06b.yaml, raw/livekit-readme-2026-12-06.md, raw/baremetal-caddyfile-2026-12-06, raw/codeql-2026-12-12.yml, raw/codeql-go-alert-suppression-2026-12-12.qls]
 created: 2026-11-30
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Build, CI and deployment
@@ -18,8 +18,11 @@ updated: 2026-12-14
 
 ## Local build
 
-`make build` собирает обе части: `build:frontend` (`npm ci` и `vite build`) и
-`build:backend` (статический Go-бинарник в `backend/bin/fastchat`).[^1]
+`make build` собирает обе части: `build:frontend` (корневой `npm ci` по
+workspaces `frontend` + `packages/shared` и `vite build`) и `build:backend`
+(статический Go-бинарник в `backend/bin/fastchat`).[^1] `lint`/`test` включают
+цели `shared:lint`, `shared:typecheck` и `shared:test` для пакета
+`@fastchat/shared`.
 `build:frontend` ставит зависимости и в `sdk/typescript`: фронтендный `tsc`
 проверяет e2e-спеки, которые импортируют исходники TS SDK напрямую, и без
 `sdk/typescript/node_modules` сборка падает на `libsodium-wrappers`. Поэтому шаг
@@ -239,8 +242,9 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 Монотонные счётчики сборок живут в `backend/VERSION` и `frontend/VERSION`
 (plain int, начальное значение — `1`). Ими владеет pre-commit хук
 `docs/wiki/bin/hooks/pre-commit` через `docs/wiki/bin/bump-versions.sh`:
-застейдженные пути под `backend/` инкрементят backend-счётчик, под
-`frontend/` — frontend-счётчик, `git add` входит в тот же коммит.
+застейдженные пути под `backend/` инкрементят backend-счётчик, а под
+`frontend/` или `packages/shared/` — frontend-счётчик (shared входит в
+веб-бандл), `git add` входит в тот же коммит.
 Вручную файлы не править; обход — `git commit --no-verify` (следующий
 обычный коммит догонит счётчик).
 

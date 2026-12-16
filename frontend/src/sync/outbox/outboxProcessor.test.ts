@@ -9,7 +9,7 @@ import { threadMessagesRepo } from "../../db/threadMessagesRepo.ts";
 import { extractRetryAfterMs, processOutbox } from "./outboxProcessor.ts";
 import { markLocalTombstone, resetLocalTombstones } from "./tombstones.ts";
 
-vi.mock("../../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getSync: vi.fn(),
 	sendMessage: vi.fn(),
 	editMessage: vi.fn(),
@@ -22,7 +22,6 @@ vi.mock("../../api.ts", () => ({
 	markMessagesRead: vi.fn(),
 }));
 
-import type { Mock } from "vitest";
 import {
 	addMessageReaction,
 	deleteMessage,
@@ -31,7 +30,8 @@ import {
 	pinMessage,
 	sendMessage,
 	uploadFile,
-} from "../../api.ts";
+} from "@fastchat/shared/api";
+import type { Mock } from "vitest";
 
 const sendMessageMock = sendMessage as Mock;
 const editMessageMock = editMessage as Mock;

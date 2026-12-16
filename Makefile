@@ -124,7 +124,7 @@ shared\:test:
 	cd packages/shared && npx vitest run
 
 shared\:typecheck:
-	cd packages/shared && npx tsc --noEmit
+	cd packages/shared && npx tsc --noEmit -p tsconfig.json && npx tsc --noEmit -p tsconfig.test.json
 
 frontend\:run:
 	cd frontend && VITE_API_PROXY=$(API_PROXY) npx vite --host --port $(FRONTEND_PORT)
@@ -163,7 +163,7 @@ analyze\:frontend:
 		--config $(SEMGREP_RULES)/typescript/react/security \
 		--config $(SEMGREP_RULES)/javascript/lang \
 		--config $(SEMGREP_RULES)/javascript/browser \
-		frontend/src/
+		frontend/src/ packages/shared/src/
 
 # Глубокий анализ: полные пакеты правил (шумнее, но покрывает всё).
 analyze\:deep: analyze\:deep\:backend analyze\:deep\:frontend
@@ -178,7 +178,7 @@ analyze\:deep\:frontend:
 		--exclude-rule home.ilya.semgrep-rules.typescript.react.portability.i18next.i18next-key-format \
 		--config $(SEMGREP_RULES)/javascript \
 		--config $(SEMGREP_RULES)/typescript \
-		frontend/src/
+		frontend/src/ packages/shared/src/
 
 # Глубокий анализ CodeQL (periodic): создаёт базы в .codeql/, SARIF в .codeql/sarif/.
 codeql: codeql\:backend codeql\:frontend codeql\:python

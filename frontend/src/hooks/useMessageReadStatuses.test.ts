@@ -6,7 +6,7 @@ import { messagesRepo } from "../db/messagesRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
 import type { Chat, Message } from "../types/api.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	markMessagesRead: vi.fn(),
 }));
 
@@ -25,7 +25,7 @@ vi.mock("./useAuth.tsx", () => ({
 	}),
 }));
 
-const { markMessagesRead } = await import("../api.ts");
+const { markMessagesRead } = await import("@fastchat/shared/api");
 const { scheduleSync } = await import("../sync/syncEngine.ts");
 const { useMessageReadStatuses } = await import("./useMessageReadStatuses.ts");
 

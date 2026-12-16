@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ReactionBar } from "./ReactionBar.tsx";
 
-vi.mock("../../../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	addMessageReaction: vi.fn(),
 	removeMessageReaction: vi.fn(),
 }));
@@ -13,7 +13,7 @@ vi.mock("../../../hooks/useAuth.tsx", () => ({
 }));
 
 const { addMessageReaction, removeMessageReaction } = await import(
-	"../../../api.ts"
+	"@fastchat/shared/api"
 );
 
 const ADD_REACTION_RE = /reaction\.add|Add reaction/;

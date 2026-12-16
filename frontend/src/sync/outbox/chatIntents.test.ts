@@ -9,14 +9,14 @@ import {
 	replayPendingChatIntents,
 } from "./chatIntents.ts";
 
-vi.mock("../../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	createChat: vi.fn(),
 	uploadChatAvatar: vi.fn(),
 	uploadFile: vi.fn(),
 }));
 
+import { createChat, uploadChatAvatar, uploadFile } from "@fastchat/shared/api";
 import type { Mock } from "vitest";
-import { createChat, uploadChatAvatar, uploadFile } from "../../api.ts";
 
 const createChatMock = createChat as Mock;
 const uploadFileMock = uploadFile as Mock;

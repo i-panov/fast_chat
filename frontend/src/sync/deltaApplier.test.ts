@@ -15,7 +15,7 @@ import {
 	resetLocalTombstones,
 } from "./outbox/tombstones.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getSync: vi.fn(),
 	sendMessage: vi.fn(),
 	editMessage: vi.fn(),
@@ -23,8 +23,8 @@ vi.mock("../api.ts", () => ({
 	uploadFile: vi.fn(),
 }));
 
+import { getSync } from "@fastchat/shared/api";
 import type { Mock } from "vitest";
-import { getSync } from "../api.ts";
 
 const getSyncMock = getSync as Mock;
 

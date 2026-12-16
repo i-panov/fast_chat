@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InlineKeyboard } from "./bubble/InlineKeyboard.tsx";
 
-vi.mock("../../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	pressBotCallback: vi.fn(),
 }));
 
@@ -21,7 +21,7 @@ vi.mock("@mantine/notifications", () => ({
 	},
 }));
 
-const { pressBotCallback } = await import("../../api.ts");
+const { pressBotCallback } = await import("@fastchat/shared/api");
 
 const MARKUP = {
 	inline_keyboard: [

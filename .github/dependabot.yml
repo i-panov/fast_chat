@@ -79,9 +79,9 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
-  # npm (frontend)
+  # npm (frontend + @fastchat/shared workspace, root package-lock.json)
   - package-ecosystem: "npm"
-    directory: "/frontend"
+    directory: "/"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 3

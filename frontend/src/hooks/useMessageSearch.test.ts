@@ -1,12 +1,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	searchUsers: vi.fn(),
 	searchChannels: vi.fn(),
 }));
 
-const { searchChannels, searchUsers } = await import("../api.ts");
+const { searchChannels, searchUsers } = await import("@fastchat/shared/api");
 const { useMessageSearch } = await import("./useMessageSearch.ts");
 
 function mockSearchUsers() {

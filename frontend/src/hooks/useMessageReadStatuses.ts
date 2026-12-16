@@ -4,6 +4,7 @@ import { chatsRepo } from "../db/chatsRepo.ts";
 import { messagesRepo } from "../db/messagesRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../db/threadMessagesRepo.ts";
+import { webCrypto } from "../platform/crypto.ts";
 import { extractRetryAfterMs } from "../sync/outbox/outboxProcessor.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import { useAuth } from "./useAuth.tsx";
@@ -46,7 +47,7 @@ export function useMessageReadStatuses({
 		if (typeof navigator !== "undefined" && !navigator.onLine) {
 			await outboxRepo.enqueue({
 				kind: "read",
-				opId: crypto.randomUUID(),
+				opId: webCrypto.randomUUID(),
 				chatId,
 				messageIds,
 				createdAt: new Date().toISOString(),

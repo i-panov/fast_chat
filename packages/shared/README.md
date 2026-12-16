@@ -6,17 +6,21 @@
 
 ## Границы
 
-Разрешено: чистый TypeScript, `Uint8Array`, `fetch` через `configureApi`,
-`AbortSignal`, `URL`, типы из `src/types`.
+Разрешено: чистый TypeScript, `Uint8Array`, типы из `src/types` и минимальный
+host-контракт из `src/host.d.ts` — `fetch` (через `configureApi`), `Headers`,
+`FormData`, `Blob`, `File`, `URLSearchParams`, `AbortSignal`/`AbortController`, таймеры,
+`console`, `structuredClone`. Production-typecheck (`tsconfig.json`, без тестов и `vitest.config.ts`) больше не
+подключает `@types/node`: всё, что не объявлено в `host.d.ts` или портах, не
+пройдёт typecheck. Тесты и конфиг проверяются отдельным `tsconfig.test.json`.
 
-Запрещено (проверяется `eslint.config.mjs` и `lib: ["ES2022"]` в `tsconfig`):
-`window`, `document`, `navigator`, `localStorage`, `indexedDB`,
-`BroadcastChannel`, `EventSource`, React/JSX, Mantine, TanStack, `idb`,
+Запрещено (проверяется `eslint.config.mjs` и `host.d.ts`): `window`, `document`,
+`navigator`, `localStorage`, `indexedDB`, `BroadcastChannel`, `EventSource`,
+`TextEncoder`/`TextDecoder`, `atob`/`btoa`, React/JSX, Mantine, TanStack, `idb`,
 `libsodium-wrappers`, `livekit-client`, workbox.
 
 Платформенные реализации подключаются хостом один раз через
 `configureShared({ crypto, events, locks, storage, changes, session, fileCache,
-passkey })`:
+passkey, fileLifecycle, notifications, files, network, backgroundSync })`:
 
 - веб — `frontend/src/platform/runtime.ts` (libsodium/WebCrypto, Web Locks,
   BroadcastChannel, IndexedDB-репозитории);
@@ -31,21 +35,28 @@ passkey })`:
   `atob`/`TextEncoder`, ordering, identityTimeline, pushText и т.д.);
 - `src/e2ee` — протокол v3/v4, AAD, подписи, конверты, файловый AEAD, бэкап,
   identity trust, ротация и локальный PIN/passkey-интерфейс;
-- `src/sync/outbox` — классификация ошибок outbox и tombstone-хранилище;
-- `src/ports`, `src/runtime.ts` — порты и их конфигурация;
-- `src/storage.ts` — фасады `metaRepo`/`getActiveAccountKey` для кода, который
-  пока пользуется привычными именами репозиториев.
+- `src/types/storage.ts`, `src/ports/repositories.ts`, `src/repositories.ts` —
+  контракты репозиториев и optimistic-транзакций, фасады `chatsRepo`,
+  `messagesRepo`, `outboxRepo` и т.д.;
+- `src/storage/optimisticWrites.ts` — атомарные optimistic send/delete и sweep
+  staged-блобов через `StoragePort.runReadWriteTx`;
+- `src/sync/` — `deltaApplier`, `messageStateMerges`, `syncEngine`, `outbox/*`
+  (outbox, раннеры, chatIntents, фоновый outbox) и tombstone-хранилище;
+- `src/ports`, `src/runtime.ts` — порты (`crypto`, `events`, `locks`, `storage`,
+  `changes`, `session`, `fileCache`, `passkey`, `fileLifecycle`,
+  `notifications`, `files`, `network`, `backgroundSync`) и их конфигурация;
+- `src/storage.ts` — фасады `metaRepo`/`getActiveAccountKey`/фоновой сессии.
 
-Веб-специфичные `passkeyLock`, `fileCache` (Blob/ObjectURL) и IndexedDB
-репозитории остаются в `frontend`; `message.ts`/`chat-encrypt.ts`, sync-раннеры,
-сессия и доменные хуки ещё ждут своих портов (файлы/перевод/репозитории с
-транзакциями).
+Веб-специфичные `passkeyLock`, `fileCache` (Blob/ObjectURL), `PendingFile`
+(UI-превью с `File`/blob URL), IndexedDB-реализации репозиториев,
+`message.ts`/`chat-encrypt.ts`, сессия/refresh, SSE-диспетчер и доменные хуки
+ещё остаются в `frontend` и ждут своих портов (файлы/перевод/UI).
 
 ## Проверки
 
 ```sh
 cd packages/shared
-npx tsc --noEmit        # lib ES2022, без DOM
+npm run typecheck       # production tsconfig + separate test tsconfig
 npx vitest run
 npx biome check && npx eslint .
 ```

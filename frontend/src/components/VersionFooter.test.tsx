@@ -10,7 +10,7 @@ import { VersionFooter } from "./VersionFooter.tsx";
 const CLIENT_FULL_RE = /client v7 \(abc1234\)|клиент v7 \(abc1234\)/;
 const SERVER_FULL_RE = /server v42|сервер v42/;
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getConfig: vi.fn(() =>
 		Promise.resolve({ messageEditTTL: 0, messageDeleteTTL: 0 }),
 	),
@@ -21,7 +21,7 @@ vi.mock("../appVersion.ts", () => ({
 	APP_COMMIT: "abc1234567",
 }));
 
-import { getConfig } from "../api.ts";
+import { getConfig } from "@fastchat/shared/api";
 
 const mockedGetConfig = vi.mocked(getConfig);
 

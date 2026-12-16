@@ -50,26 +50,7 @@ async function encryptThreadMessage(
 	};
 }
 
-vi.mock("../api.ts", () => ({
-	createThread: vi.fn(),
-	getThreadMessages: vi.fn(),
-	getThreads: vi.fn(),
-	uploadPublicKey: vi.fn(),
-	getPublicKey: vi.fn(),
-	getKeyBackup: vi.fn(() => {
-		throw new Error("http 404: no key backup");
-	}),
-	getSessions: vi.fn(() =>
-		Promise.resolve({
-			currentSessionId: "s1",
-			sessions: [{ id: "s1", current: true }],
-		}),
-	),
-	setKeyBackup: vi.fn(),
-	deleteKeyBackup: vi.fn(),
-}));
-
-vi.mock("../../../packages/shared/src/api/index.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	createThread: vi.fn(),
 	getThreadMessages: vi.fn(),
 	getThreads: vi.fn(),
@@ -100,7 +81,7 @@ vi.mock("./useAuth.tsx", () => ({
 }));
 
 const { createThread, getThreadMessages, getThreads } = await import(
-	"../api.ts"
+	"@fastchat/shared/api"
 );
 const { useThreads } = await import("./useThreads.ts");
 

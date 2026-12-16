@@ -1,6 +1,6 @@
+import { ApiError } from "@fastchat/shared/api";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError } from "../api.ts";
 import type { CallInfo } from "../types/api.ts";
 import { useCall } from "./useCall.ts";
 
@@ -27,8 +27,8 @@ const acceptCall = vi.hoisted(() =>
 
 // The real module is kept for its error class: the hook tells the status of
 // the refusal, so the test refuses with the same type the server produces.
-vi.mock("../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 
 	return {
 		...actual,

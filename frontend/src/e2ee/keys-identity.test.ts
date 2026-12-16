@@ -22,7 +22,7 @@ let backupOnServer: string | null = null;
 let deleteCalls: number[] = [];
 let uploadFails = false;
 
-vi.mock("../../../packages/shared/src/api/index.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	uploadPublicKey: vi.fn(() => {
 		if (uploadFails) throw new Error("network down");
 	}),

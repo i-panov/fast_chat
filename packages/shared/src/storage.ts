@@ -12,8 +12,22 @@ export const metaRepo: MetaRepoPort = {
 		getStorage().meta.setNoNotifyFor(accountKey, key, value),
 	deleteManyFor: (accountKey, keys) =>
 		getStorage().meta.deleteManyFor(accountKey, keys),
+	getLastSyncedAt: () => getStorage().meta.getLastSyncedAt(),
+	setLastSyncedAt: (value) => getStorage().meta.setLastSyncedAt(value),
 };
 
 export function getActiveAccountKey(): string | null {
 	return getStorage().getActiveAccountKey();
+}
+
+export function setActiveAccountKey(key: string | null): void {
+	getStorage().setActiveAccountKey(key);
+}
+
+export function readBackgroundSession() {
+	return getStorage().readBackgroundSession();
+}
+
+export function clearBackgroundSession(): Promise<void> {
+	return getStorage().clearBackgroundSession();
 }

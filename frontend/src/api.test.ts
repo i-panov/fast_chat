@@ -1,5 +1,5 @@
 /* eslint-disable max-lines */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
 import {
 	acceptCall,
 	addChatMember,
@@ -44,7 +44,8 @@ import {
 	uploadFile,
 	uploadPublicKey,
 	verifyCode,
-} from "./api.ts";
+} from "@fastchat/shared/api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { onUnauthorized } from "./utils/authEvents.ts";
 
 function jsonResponse(

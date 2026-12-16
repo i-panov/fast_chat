@@ -2,11 +2,11 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode, StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getConfig: vi.fn(),
 }));
 
-const { getConfig } = await import("../api.ts");
+const { getConfig } = await import("@fastchat/shared/api");
 const { useServerConfig } = await import("./useServerConfig.ts");
 
 function mockGetConfig() {

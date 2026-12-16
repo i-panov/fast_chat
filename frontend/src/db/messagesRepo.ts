@@ -1,8 +1,5 @@
-import type {
-	Message,
-	MessageDeliveryStatus,
-	MessageStatus,
-} from "../types/api.ts";
+import type { StoredStatus } from "@fastchat/shared/types/storage";
+import type { Message, MessageDeliveryStatus } from "../types/api.ts";
 import { compareByCreatedAt } from "../utils/ordering.ts";
 import { decryptedFilesRepo } from "./decryptedFilesRepo.ts";
 import { getDB } from "./init.ts";
@@ -13,7 +10,7 @@ import {
 import { notify } from "./notify.ts";
 import type { OptimisticTx, StoredMessage } from "./schema.ts";
 
-export type StoredStatus = MessageStatus | "deleted";
+export type { StoredStatus } from "@fastchat/shared/types/storage";
 
 function stamp(message: Message, status: StoredStatus): StoredMessage {
 	return { ...message, status, _updatedAt: new Date().toISOString() };
@@ -172,11 +169,13 @@ export const messagesRepo = {
 					? existing.readBy
 					: m.readBy;
 
+			const viewCount = Math.max(existing?.viewCount ?? 0, m.viewCount ?? 0);
 			const stored: StoredMessage = {
 				...stamp(m, status),
 				createdAt,
 				deliveryStatus,
 				readBy,
+				viewCount: viewCount > 0 ? viewCount : undefined,
 			};
 			replaced.push({ previous: existing?.files, next: m.files });
 			await tx.store.put(stored);

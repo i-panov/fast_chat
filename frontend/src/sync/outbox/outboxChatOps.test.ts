@@ -8,7 +8,7 @@ import { applyDelta } from "../deltaApplier.ts";
 import { processOutbox } from "./outboxProcessor.ts";
 import { resetLocalTombstones } from "./tombstones.ts";
 
-vi.mock("../../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getSync: vi.fn(),
 	pinChat: vi.fn(),
 	unpinChat: vi.fn(),
@@ -20,7 +20,6 @@ vi.mock("../../api.ts", () => ({
 	getThreads: vi.fn(),
 }));
 
-import type { Mock } from "vitest";
 import {
 	addChatMember,
 	createThread,
@@ -30,7 +29,8 @@ import {
 	removeChatMember,
 	unpinChat,
 	updateChat,
-} from "../../api.ts";
+} from "@fastchat/shared/api";
+import type { Mock } from "vitest";
 
 const pinChatMock = pinChat as Mock;
 const unpinChatMock = unpinChat as Mock;

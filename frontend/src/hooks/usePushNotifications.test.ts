@@ -1,12 +1,14 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getVapidPublicKey: vi.fn(),
 	subscribePush: vi.fn(),
 }));
 
-const { getVapidPublicKey, subscribePush } = await import("../api.ts");
+const { getVapidPublicKey, subscribePush } = await import(
+	"@fastchat/shared/api"
+);
 const { usePushNotifications } = await import("./usePushNotifications.ts");
 
 let subscribeCalls = 0;

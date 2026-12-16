@@ -23,7 +23,7 @@ import {
 	WeakLocalPinError,
 } from "./localLock.ts";
 
-vi.mock("../../../packages/shared/src/api/index.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	uploadPublicKey: vi.fn(),
 	getPublicKey: vi.fn(() => ({
 		publicKey: "",

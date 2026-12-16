@@ -1,10 +1,11 @@
 {
-	"include": ["src", "vitest.config.ts"],
+	"include": ["src"],
+	"exclude": ["src/**/*.test.ts"],
 	"compilerOptions": {
 		"target": "ES2022",
 		"module": "ESNext",
 		"lib": ["ES2022"],
-		"types": ["node"],
+		"types": [],
 		"moduleResolution": "bundler",
 		"allowImportingTsExtensions": true,
 		"resolveJsonModule": true,

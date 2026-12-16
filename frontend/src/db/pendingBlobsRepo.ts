@@ -17,6 +17,11 @@ export const pendingBlobsRepo = {
 		);
 	},
 
+	async listIds(): Promise<string[]> {
+		const db = await getDB();
+		return db.getAllKeys("pendingBlobs");
+	},
+
 	async get(id: string): Promise<PendingBlob | undefined> {
 		const db = await getDB();
 		return db.get("pendingBlobs", id);

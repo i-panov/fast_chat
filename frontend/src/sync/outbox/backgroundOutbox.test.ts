@@ -1,3 +1,4 @@
+import { sendMessage } from "@fastchat/shared/api";
 import {
 	afterEach,
 	beforeEach,
@@ -7,7 +8,6 @@ import {
 	type Mock,
 	vi,
 } from "vitest";
-import { sendMessage } from "../../api.ts";
 import {
 	clearBackgroundSession,
 	readBackgroundSession,
@@ -19,7 +19,7 @@ import { outboxRepo } from "../../db/outboxRepo.ts";
 import type { OutboxOpSend } from "../../db/schema.ts";
 import { runBackgroundOutbox } from "./backgroundOutbox.ts";
 
-vi.mock("../../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	sendMessage: vi.fn(),
 	editMessage: vi.fn(),
 	deleteMessage: vi.fn(),

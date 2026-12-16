@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { sseAuth } from "../api.ts";
+import { webCrypto } from "../platform/crypto.ts";
 
 type EventHandler = (event: string, data: unknown) => void | Promise<void>;
 
@@ -76,7 +77,7 @@ export function useSse(token: string, onEvent: EventHandler) {
 		// server binds the auth to the stream, so reusing the previous
 		// account's id would authenticate the wrong stream after a switch.
 		// Internal reconnects within one effect run keep the same id.
-		const connectionId = crypto.randomUUID();
+		const connectionId = webCrypto.randomUUID();
 		const url = `/api/events?connectionId=${encodeURIComponent(connectionId)}`;
 		let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 		let reconnectAttempt = 0;

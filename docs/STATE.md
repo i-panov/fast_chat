@@ -6,7 +6,7 @@
 
 - Обновлено: 2026-12-15.
 - Ветка: `master`, **всё запушено** (`origin/master` = HEAD).
-- Счётчики сборок: `backend/VERSION` = 26, `frontend/VERSION` = 12.
+- Счётчики сборок: `backend/VERSION` = 36, `frontend/VERSION` = 24.
   Оба файла принадлежат pre-commit хуку — руками не править.
 
 ## Первый запуск на новом компьютере
@@ -43,14 +43,15 @@ make test    # go test -race + vitest
 | Стабильность e2e: общий layout чат-маршрутов (без ремаунта `ChatPage`) и создание первого ключа без reload | готово | `mod-frontend` |
 | UI аккаунтов: полноэкранный Drawer с тематическими подменю без `@` и без дубля версии; постоянный маркер смены ключа подписи в хронологии | готово | `mod-frontend`, `mod-e2ee` |
 | Общая библиотека `@fastchat/shared` (npm workspaces): типы, утилиты, API, крипто-протокол и жизненный цикл ключей за портами; веб-адаптеры в `frontend/src/platform` | готово | `mod-shared`, `mod-frontend` |
+| Storage + sync core в `@fastchat/shared`: контракты репозиториев и транзакций, optimisticWrites, deltaApplier, syncEngine и outbox-раннеры; IndexedDB-адаптер в `frontend/src/platform` | готово | `mod-shared`, `mod-client-storage` |
 
 ## Что осталось сделать
 
-- Вынести в `@fastchat/shared` оставшуюся доменную логику: IndexedDB-репозитории
-  за порты Storage (репозитории + `OptimisticTx`), `e2ee/message.ts` и
-  `e2ee/chat-encrypt.ts` (файловый/переводной порты), sync/outbox-раннеры,
-  сессию/refresh и доменные операции чатов; затем скелет React Native и
-  нативные адаптеры (SQLite, JSI libsodium, Unified Push через ntfy, CallKeep/WebRTC).
+- Вынести в `@fastchat/shared` оставшуюся доменную логику: `e2ee/message.ts` и
+  `e2ee/chat-encrypt.ts` (файловый/переводной порты), сессию/refresh, SSE-диспетчер
+  и доменные операции чатов; затем скелет React Native и нативные адаптеры
+  (SQLite-репозитории за `StoragePort`, JSI libsodium, Unified Push через ntfy,
+  CallKeep/WebRTC).
 - Остальное — по новым задачам и результатам ревью.
 
 ## Правила работы

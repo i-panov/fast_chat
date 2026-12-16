@@ -8,8 +8,10 @@
 # the client can tell a stale bundle or an old server apart without guessing.
 #
 # Trigger: any staged path under backend/ (except backend/VERSION itself)
-# bumps backend/VERSION; same for frontend/. Additions, edits, deletions and
-# renames all count. Docs, CI config and other top-level files bump nothing.
+# bumps backend/VERSION; any path under frontend/ or packages/shared/ bumps
+# frontend/VERSION because the shared package is bundled into the web client.
+# Additions, edits, deletions and renames all count. Docs, CI config and
+# other top-level files bump nothing.
 # A commit staged with --no-verify skips the bump; the next regular commit
 # re-syncs the counter (monotonicity holds, numbers may skip).
 #
@@ -31,10 +33,10 @@ if [ "${1:-}" = "--check" ]; then
 fi
 
 bump_if_touched() {
-	# $1 = directory prefix (backend|frontend), $2 = VERSION file (relative)
-	dir="$1"
-	file="$2"
-	if ! git -C "$ROOT" diff --cached --name-only --diff-filter=ACDMRT -- "$dir" 2>/dev/null |
+	# $1 = VERSION file (relative), remaining args = directory prefixes
+	file="$1"
+	shift
+	if ! git -C "$ROOT" diff --cached --name-only --diff-filter=ACDMRT -- "$@" 2>/dev/null |
 		grep -v -x "$file" |
 		grep -q .; then
 		return 0
@@ -69,5 +71,5 @@ bump_if_touched() {
 	fi
 }
 
-bump_if_touched backend backend/VERSION
-bump_if_touched frontend frontend/VERSION
+bump_if_touched backend/VERSION backend
+bump_if_touched frontend/VERSION frontend packages/shared

@@ -1,5 +1,5 @@
+import { refreshToken } from "@fastchat/shared/api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { refreshToken } from "./api.ts";
 import {
 	onUnauthorized,
 	registerTokenReplacement,

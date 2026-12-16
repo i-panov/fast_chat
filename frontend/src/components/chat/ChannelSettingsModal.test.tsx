@@ -1,3 +1,4 @@
+import { listInvites, revokeInvite, searchUsers } from "@fastchat/shared/api";
 import { MantineProvider } from "@mantine/core";
 import {
 	cleanup,
@@ -7,7 +8,6 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { listInvites, revokeInvite, searchUsers } from "../../api.ts";
 import type { Chat, ChatInvite } from "../../types/api.ts";
 import { ChannelSettingsModal } from "./ChannelSettingsModal.tsx";
 
@@ -17,8 +17,8 @@ vi.mock("react-i18next", () => ({
 	}),
 }));
 
-vi.mock("../../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 	return {
 		...actual,
 		createInvite: vi.fn(),

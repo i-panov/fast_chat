@@ -1,9 +1,9 @@
 ---
 title: Shared core (@fastchat/shared)
 category: Modules
-summary: Платформенно-нейтральная библиотека для веба и будущего React Native клиента — API-клиент, типы, чистые утилиты, крипто-протокол и жизненный цикл ключей за портами crypto/events/locks/storage.
-tags: [module, shared, typescript, workspaces, ports, e2ee, api]
-sources: [packages/shared/package.json, packages/shared/src/runtime.ts, frontend/src/platform/runtime.ts]
+summary: Платформенно-нейтральная библиотека для веба и будущего React Native клиента — API-клиент, типы, утилиты, крипто-протокол и lifecycle ключей, контракты storage/repositories, optimisticWrites, delta/sync/outbox и порты crypto/events/locks/storage/files/notifications/network.
+tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox]
+sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, frontend/src/platform/runtime.ts]
 created: 2026-12-15
 updated: 2026-12-15
 ---
@@ -15,7 +15,8 @@ updated: 2026-12-15
 Корень репозитория — npm workspaces `frontend` и `packages/shared`; lock-файл
 поднят в корень (`package-lock.json`). Пакет `@fastchat/shared` поставляется
 исходниками TypeScript без сборки (`main`/`types` → `src/index.ts`), его
-транспилируют Vite и будущий Metro. В `tsconfig` только `lib: ["ES2022"]`, а
+транспилируют Vite и будущий Metro. В `tsconfig` только `lib: ["ES2022"]` без `@types/node`, плюс минимальный `host.d.ts`
+(fetch/Headers/FormData/Blob/File, таймеры, `structuredClone`), а
 ESLint-конфиг пакета запрещает DOM-глобалы, React, Mantine, `idb`,
 `libsodium-wrappers`, `livekit-client` и workbox.[^1]
 
@@ -46,19 +47,30 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
   cross-tab BroadcastChannel), `locks` (Web Locks + fallback-лиз),
   `storage` (meta-репозиторий и активный аккаунт), `changes`, `session`,
   `fileCache` и `passkey`.[^4]
-- **Синк-хелперы.** Классификация ошибок outbox и хранилище tombstone'ов
-  перенесены в `sync/outbox` (tombstone'ы работают через facade `metaRepo`).[^5]
-  Service Worker подключает минимальный `frontend/src/platform/swRuntime.ts`
-  (только порт `storage`), чтобы фоновый outbox не зависел от window-рантайма.[^6]
+- **Хранилище и синк.** Контракты репозиториев (`ChatsRepoPort`,
+  `MessagesRepoPort`, `ThreadMessagesRepoPort`, `ThreadsRepoPort`,
+  `OutboxRepoPort`, `PendingBlobsRepoPort`), `OptimisticTxPort` и
+  `runReadWriteTx` живут в `ports/repositories.ts`/`ports/storage.ts`;
+  `repositories.ts` даёт привычные фасады `chatsRepo`, `messagesRepo` и т.д.
+  Веб-адаптер `frontend/src/platform/storage.ts` реализует их поверх
+  IndexedDB-репозиториев и одной IDB-транзакции; мобильный клиент позже
+  подставит SQLite. В shared перенесены `optimisticWrites`, `deltaApplier`,
+  `messageStateMerges` (транзакционная часть — метод порта), `syncEngine`,
+  `outbox/*`, `chatIntents`, `backgroundOutbox`.[^5] Для них добавлены порты
+  `fileLifecycle`, `notifications`, `files`, `network`, `backgroundSync` и
+  методы фоновой сессии в `storage`; веб-триггеры service worker вынесены в
+  `frontend/src/platform/syncTriggers.ts`. Service Worker подключает
+  `frontend/src/platform/swRuntime.ts` (storage/files/locks + no-op
+  notifications), чтобы фоновый outbox не зависел от window-рантайма.[^6]
 
 ## Что пока осталось в вебе
 
-IndexedDB-репозитории (`frontend/src/db`), обработчики сообщений и вложений
-(`e2ee/message.ts`, `e2ee/chat-encrypt.ts`), sync engine/outbox-раннеры,
-сессия/refresh хуков и доменные операции чатов пока используют браузерные
-репозитории, i18n и File/Blob; их вынос — следующий этап вместе с портами
-репозиториев и файлов. `calls/` и Service Worker остаются платформенными до
-отдельного этапа звонков и мобильного push-адаптера.
+Обработчики сообщений и вложений (`e2ee/message.ts`, `e2ee/chat-encrypt.ts`),
+`fileCache`/`passkeyLock` и IndexedDB-реализации репозиториев, а также
+сессия/refresh хуков, SSE-диспетчер и доменные операции чатов пока используют
+браузерные File/Blob, i18n, React и `window`; их вынос — следующие этапы.
+`calls/` и Service Worker-обновления остаются платформенными до отдельного
+этапа звонков и мобильного push-адаптера.
 
 ## Build & tooling
 
@@ -66,7 +78,8 @@ IndexedDB-репозитории (`frontend/src/db`), обработчики с�
 включает `make shared:test`; CI ставит зависимости из корня (`npm ci`) и
 проверяет `@fastchat/shared` вместе с фронтендом. Веб-адаптеры и порты
 покрыты прежними vitest-тестами через реэкспорты, плюс тесты shared для
-base64/UTF-8/утилит.
+base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges.test.ts`
+и контрактные тесты `testing/inMemoryStorage.test.ts` (in-memory `StoragePort`).
 
 ## Related Concepts
 
@@ -79,5 +92,5 @@ base64/UTF-8/утилит.
 [^2]: packages/shared/src/api/runtime.ts; packages/shared/src/api/client.ts; frontend/src/platform/apiRuntime.ts — `configureApi`, `apiUrl`, `request`.
 [^3]: packages/shared/src/ports/crypto.ts; packages/shared/src/e2ee/crypto.ts; packages/shared/src/e2ee/backup.ts; packages/shared/src/e2ee/file-crypto.ts; frontend/src/platform/crypto.ts — порт и веб-адаптер.
 [^4]: packages/shared/src/runtime.ts; packages/shared/src/ports/; frontend/src/platform/runtime.ts, events.ts, locks.ts, storage.ts — регистрация портов и реализации.
-[^5]: packages/shared/src/sync/outbox/outboxPolicy.ts; packages/shared/src/sync/outbox/tombstones.ts; packages/shared/src/storage.ts — вынесенные синк-хелперы и facade `metaRepo`.
-[^6]: frontend/src/sw.ts §import; frontend/src/platform/swRuntime.ts; frontend/src/platform/swRuntime.test.ts — отдельная конфигурация порта storage для service worker.
+[^5]: packages/shared/src/ports/repositories.ts; packages/shared/src/repositories.ts; packages/shared/src/storage/optimisticWrites.ts; packages/shared/src/sync/deltaApplier.ts; packages/shared/src/sync/syncEngine.ts; packages/shared/src/sync/outbox/; frontend/src/platform/storage.ts; frontend/src/platform/syncTriggers.ts — контракты, фасады и вынесенный синк.
+[^6]: frontend/src/sw.ts §import; frontend/src/platform/swRuntime.ts; frontend/src/platform/__tests__/swRuntime.test.ts — минимальная конфигурация портов storage/files/locks для service worker.

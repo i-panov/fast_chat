@@ -4,14 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n.ts";
 import { SessionsModal } from "./SessionsModal.tsx";
 
-vi.mock("../../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 
 	return { ...actual, getSessions: vi.fn(), revokeDeviceSession: vi.fn() };
 });
 
 const { ApiError, getSessions, revokeDeviceSession } = await import(
-	"../../api.ts"
+	"@fastchat/shared/api"
 );
 
 const REVOKE_RE =

@@ -73,8 +73,8 @@ vi.mock("react-virtuoso", () => ({
 	}),
 }));
 
-vi.mock("../../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 	return {
 		...actual,
 		getMessages: () => Promise.resolve({ messages: [], nextCursor: null }),
@@ -100,7 +100,7 @@ vi.mock("../../hooks/useAuth.tsx", () => ({
 	}),
 }));
 
-const { markMessagesRead } = await import("../../api.ts");
+const { markMessagesRead } = await import("@fastchat/shared/api");
 
 function msg(
 	id: string,

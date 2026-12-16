@@ -1,11 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	sendTyping: vi.fn(),
 }));
 
-const { sendTyping } = await import("../api.ts");
+const { sendTyping } = await import("@fastchat/shared/api");
 const { useTyping } = await import("./useTyping.ts");
 
 function mockSendTyping() {

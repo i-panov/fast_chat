@@ -163,7 +163,7 @@ The backend is one Go process with strict layers:
 | `push` | Web Push (RFC 8030) with VAPID |
 | `email`, `config`, `model` | SMTP delivery, YAML/env configuration, data models |
 
-The frontend is a React PWA. The E2EE layer lives in `frontend/src/e2ee`, the offline database and outbox in `frontend/src/db`, and calls in `frontend/src/calls`. Real-time updates arrive over SSE; WebRTC handles media.
+The frontend is a React PWA backed by the platform-neutral `@fastchat/shared` core (`packages/shared`, npm workspaces). The E2EE protocol and key lifecycle live in `packages/shared/src/e2ee` (web adapters and re-exports in `frontend/src/e2ee`), the browser database/outbox adapters in `frontend/src/db` and `frontend/src/platform`, and calls in `frontend/src/calls`. Real-time updates arrive over SSE; WebRTC handles media.
 
 Deeper architecture, federation and operations notes: [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md) (in Russian; an English translation is planned).
 

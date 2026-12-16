@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { webCrypto } from "../platform/crypto.ts";
 import type { PendingFile } from "../types/api.ts";
 import { LargeFileThreshold } from "../types/api.ts";
 import { getFileType } from "../utils/files.ts";
@@ -91,7 +92,7 @@ export function usePendingFiles(
 				const blobUrl = URL.createObjectURL(file);
 				cleanupRef.current.add(blobUrl);
 				newEntries.push({
-					id: crypto.randomUUID(),
+					id: webCrypto.randomUUID(),
 					file,
 					blobUrl,
 					originalName: file.name,

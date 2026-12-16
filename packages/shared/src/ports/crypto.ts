@@ -9,6 +9,7 @@ export interface KeyPairBytes {
 export interface CryptoPort {
 	/** Resolve once the underlying implementation is ready. */
 	init(): Promise<void>;
+	randomUUID(): string;
 	signKeypair(): KeyPairBytes;
 	signKeypairFromSeed(seed: Uint8Array): KeyPairBytes;
 	boxKeypair(): KeyPairBytes;

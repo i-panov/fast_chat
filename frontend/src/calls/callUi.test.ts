@@ -1,5 +1,5 @@
+import { ApiError } from "@fastchat/shared/api";
 import { describe, expect, it } from "vitest";
-import { ApiError } from "../api.ts";
 import {
 	callErrorKey,
 	directCallSession,

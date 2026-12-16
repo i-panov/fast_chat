@@ -15,7 +15,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 	};
 });
 
-vi.mock("./api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getConfig: vi.fn(),
 	getMyProfile: vi.fn(() =>
 		Promise.resolve({

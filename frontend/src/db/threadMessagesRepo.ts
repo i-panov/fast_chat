@@ -1,8 +1,5 @@
-import type {
-	Message,
-	MessageDeliveryStatus,
-	MessageStatus,
-} from "../types/api.ts";
+import type { StoredThreadStatus } from "@fastchat/shared/types/storage";
+import type { Message, MessageDeliveryStatus } from "../types/api.ts";
 import { compareByCreatedAt } from "../utils/ordering.ts";
 import { getDB } from "./init.ts";
 import {
@@ -12,7 +9,7 @@ import {
 import { notify } from "./notify.ts";
 import type { OptimisticTx, StoredThreadMessage } from "./schema.ts";
 
-export type StoredThreadStatus = MessageStatus | "deleted";
+export type { StoredThreadStatus } from "@fastchat/shared/types/storage";
 
 // unionReadBy merges the readers of the stored row and the incoming
 // record: either side may carry readers the other one missed (delta
@@ -188,12 +185,14 @@ export const threadMessagesRepo = {
 					? "read"
 					: (m.deliveryStatus ?? existing?.deliveryStatus);
 			const readBy = unionReadBy(existing?.readBy, m.readBy);
+			const viewCount = Math.max(existing?.viewCount ?? 0, m.viewCount ?? 0);
 			replaced.push({ previous: existing?.files, next: m.files });
 			await tx.store.put({
 				...stamp(m, status, threadId),
 				createdAt,
 				deliveryStatus,
 				readBy,
+				viewCount: viewCount > 0 ? viewCount : undefined,
 			});
 		}
 		await tx.done;

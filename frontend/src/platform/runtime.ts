@@ -1,8 +1,17 @@
 import { configureShared } from "@fastchat/shared/runtime";
+import {
+	dropReplacedLocalFileUrls,
+	releaseLocalFileUrls,
+} from "../db/localFileUrls.ts";
+import { dropDecryptedFiles } from "../db/messagesRepo.ts";
 import { notify } from "../db/notify.ts";
+import { webBackgroundSync } from "./backgroundSync.ts";
 import { webCrypto } from "./crypto.ts";
 import { webEvents } from "./events.ts";
+import { webFiles } from "./files.ts";
 import { webLocks } from "./locks.ts";
+import { webNetwork } from "./network.ts";
+import { webNotifications } from "./notifications.ts";
 import { webStorage } from "./storage.ts";
 import "./apiRuntime.ts";
 
@@ -34,6 +43,15 @@ configureShared({
 			return clearDecryptedFileCache(accountKey);
 		},
 	},
+	fileLifecycle: {
+		dropReplacedLocalFileUrls,
+		releaseLocalFileUrls,
+		dropDecryptedFiles,
+	},
+	notifications: webNotifications,
+	files: webFiles,
+	network: webNetwork,
+	backgroundSync: webBackgroundSync,
 	passkey: {
 		async hasPasskeyLock(scope) {
 			const { hasPasskeyLock } = await import("../e2ee/passkeyLock.ts");

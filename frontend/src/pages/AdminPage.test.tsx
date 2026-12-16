@@ -3,8 +3,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminPage } from "./AdminPage.tsx";
 
-vi.mock("../api.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../api.ts")>();
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 
 	return {
 		...actual,
@@ -44,7 +44,7 @@ vi.mock("../i18n.ts", () => ({
 }));
 
 const { adminListUsers, adminPatchUser, adminListChats, adminDeleteChat } =
-	await import("../api.ts");
+	await import("@fastchat/shared/api");
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -109,7 +109,7 @@ describe("AdminPage", () => {
 	});
 
 	it("shows a localized error when a role change is refused", async () => {
-		const { ApiError } = await import("../api.ts");
+		const { ApiError } = await import("@fastchat/shared/api");
 		vi.mocked(adminPatchUser).mockRejectedValue(
 			new ApiError(403, "http 403: forbidden"),
 		);

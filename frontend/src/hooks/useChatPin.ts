@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError, pinChat, unpinChat } from "../api.ts";
 import { chatsRepo } from "../db/chatsRepo.ts";
 import { outboxRepo } from "../db/outboxRepo.ts";
+import { webCrypto } from "../platform/crypto.ts";
 import { scheduleSync } from "../sync/syncEngine.ts";
 import type { Chat } from "../types/api.ts";
 import { emitNotification } from "../utils/notify.ts";
@@ -37,7 +38,7 @@ export function useChatPin(token: string | undefined) {
 				if (typeof navigator !== "undefined" && !navigator.onLine) {
 					await outboxRepo.enqueue({
 						kind: "chatPin",
-						opId: crypto.randomUUID(),
+						opId: webCrypto.randomUUID(),
 						chatId: chat.id,
 						pinned: !wasPinned,
 						previousPinnedAt: previous,

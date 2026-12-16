@@ -14,7 +14,7 @@ const generateGroupCallKey = vi.fn();
 const sealGroupCallKey = vi.fn();
 const openGroupCallKey = vi.fn();
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	ApiError: class ApiError extends Error {
 		readonly status: number;
 		readonly code: string | undefined;
@@ -111,7 +111,7 @@ vi.mock("../calls/groupCallManager.ts", () => ({
 	},
 }));
 
-const { ApiError } = await import("../api.ts");
+const { ApiError } = await import("@fastchat/shared/api");
 const { useGroupCall } = await import("./useGroupCall.ts");
 const { GroupCallManager } = await import("../calls/groupCallManager.ts");
 

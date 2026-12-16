@@ -4,7 +4,7 @@ import { chatsRepo } from "../db/chatsRepo.ts";
 import { setActiveAccountKey } from "../db/init.ts";
 import type { Chat } from "../types/api.ts";
 
-vi.mock("../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	createChat: vi.fn(),
 	getChatInfo: vi.fn(),
 	updateChat: vi.fn(),
@@ -19,7 +19,7 @@ vi.mock("../sync/syncEngine.ts", () => ({
 	scheduleSync: vi.fn(),
 }));
 
-const api = await import("../api.ts");
+const api = await import("@fastchat/shared/api");
 const { scheduleSync } = await import("../sync/syncEngine.ts");
 const { useGroupSettings } = await import("./useGroupSettings.ts");
 

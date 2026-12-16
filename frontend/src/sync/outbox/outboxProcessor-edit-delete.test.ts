@@ -7,7 +7,7 @@ import type { OutboxOp, OutboxOpSend } from "../../db/schema.ts";
 import { threadMessagesRepo } from "../../db/threadMessagesRepo.ts";
 import { processOutbox } from "./outboxProcessor.ts";
 
-vi.mock("../../api.ts", () => ({
+vi.mock("@fastchat/shared/api", () => ({
 	getSync: vi.fn(),
 	sendMessage: vi.fn(),
 	editMessage: vi.fn(),
@@ -15,13 +15,13 @@ vi.mock("../../api.ts", () => ({
 	uploadFile: vi.fn(),
 }));
 
-import type { Mock } from "vitest";
 import {
 	deleteMessage,
 	editMessage,
 	sendMessage,
 	uploadFile,
-} from "../../api.ts";
+} from "@fastchat/shared/api";
+import type { Mock } from "vitest";
 
 const sendMessageMock = sendMessage as Mock;
 const editMessageMock = editMessage as Mock;
