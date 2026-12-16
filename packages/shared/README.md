@@ -20,7 +20,7 @@ host-контракт из `src/host.d.ts` — `fetch` (через `configureApi
 
 Платформенные реализации подключаются хостом один раз через
 `configureShared({ crypto, events, locks, storage, changes, session, fileCache,
-passkey, fileLifecycle, notifications, files, network, backgroundSync })`:
+passkey, fileLifecycle, notifications, translator, files, network, backgroundSync })`:
 
 - веб — `frontend/src/platform/runtime.ts` (libsodium/WebCrypto, Web Locks,
   BroadcastChannel, IndexedDB-репозитории);
@@ -34,7 +34,9 @@ passkey, fileLifecycle, notifications, files, network, backgroundSync })`:
 - `src/types`, `src/utils` — типы API и чистые утилиты (base64/UTF-8 без
   `atob`/`TextEncoder`, ordering, identityTimeline, pushText и т.д.);
 - `src/e2ee` — протокол v3/v4, AAD, подписи, конверты, файловый AEAD, бэкап,
-  identity trust, ротация и локальный PIN/passkey-интерфейс;
+  identity trust, ротация и локальный PIN/passkey-интерфейс, а также
+  шифрование/расшифровка сообщений (`message.ts`, `chat-encrypt.ts`) и
+  подготовка вложений (`prepareFilePayloads`);
 - `src/types/storage.ts`, `src/ports/repositories.ts`, `src/repositories.ts` —
   контракты репозиториев и optimistic-транзакций, фасады `chatsRepo`,
   `messagesRepo`, `outboxRepo` и т.д.;
@@ -44,13 +46,14 @@ passkey, fileLifecycle, notifications, files, network, backgroundSync })`:
   (outbox, раннеры, chatIntents, фоновый outbox) и tombstone-хранилище;
 - `src/ports`, `src/runtime.ts` — порты (`crypto`, `events`, `locks`, `storage`,
   `changes`, `session`, `fileCache`, `passkey`, `fileLifecycle`,
-  `notifications`, `files`, `network`, `backgroundSync`) и их конфигурация;
+  `notifications`, `translator`, `files`, `network`, `backgroundSync`) и их
+  конфигурация;
 - `src/storage.ts` — фасады `metaRepo`/`getActiveAccountKey`/фоновой сессии.
 
 Веб-специфичные `passkeyLock`, `fileCache` (Blob/ObjectURL), `PendingFile`
 (UI-превью с `File`/blob URL), IndexedDB-реализации репозиториев,
-`message.ts`/`chat-encrypt.ts`, сессия/refresh, SSE-диспетчер и доменные хуки
-ещё остаются в `frontend` и ждут своих портов (файлы/перевод/UI).
+сессия/refresh, SSE-диспетчер и доменные хуки ещё остаются в `frontend` и
+ждут своих портов (UI/сессия/realtime).
 
 ## Проверки
 

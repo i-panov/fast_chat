@@ -1,11 +1,11 @@
 ---
 title: Shared core (@fastchat/shared)
 category: Modules
-summary: Платформенно-нейтральная библиотека для веба и будущего React Native клиента — API-клиент, типы, утилиты, крипто-протокол и lifecycle ключей, контракты storage/repositories, optimisticWrites, delta/sync/outbox и порты crypto/events/locks/storage/files/notifications/network.
+summary: Платформенно-нейтральная библиотека для веба и будущего React Native клиента — API-клиент, типы, утилиты, крипто-протокол, ключи и message/file pipeline, контракты storage/repositories, optimisticWrites, delta/sync/outbox и порты платформы.
 tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox]
 sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, frontend/src/platform/runtime.ts]
 created: 2026-12-15
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Shared core (`@fastchat/shared`)
@@ -65,10 +65,9 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
 
 ## Что пока осталось в вебе
 
-Обработчики сообщений и вложений (`e2ee/message.ts`, `e2ee/chat-encrypt.ts`),
-`fileCache`/`passkeyLock` и IndexedDB-реализации репозиториев, а также
-сессия/refresh хуков, SSE-диспетчер и доменные операции чатов пока используют
-браузерные File/Blob, i18n, React и `window`; их вынос — следующие этапы.
+`fileCache`/`passkeyLock` и IndexedDB-реализации репозиториев остаются
+платформенными адаптерами; сессия/refresh хуков, SSE-диспетчер и доменные
+операции чатов пока используют React и `window` — их вынос следующий этап.
 `calls/` и Service Worker-обновления остаются платформенными до отдельного
 этапа звонков и мобильного push-адаптера.
 
@@ -94,3 +93,4 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 [^4]: packages/shared/src/runtime.ts; packages/shared/src/ports/; frontend/src/platform/runtime.ts, events.ts, locks.ts, storage.ts — регистрация портов и реализации.
 [^5]: packages/shared/src/ports/repositories.ts; packages/shared/src/repositories.ts; packages/shared/src/storage/optimisticWrites.ts; packages/shared/src/sync/deltaApplier.ts; packages/shared/src/sync/syncEngine.ts; packages/shared/src/sync/outbox/; frontend/src/platform/storage.ts; frontend/src/platform/syncTriggers.ts — контракты, фасады и вынесенный синк.
 [^6]: frontend/src/sw.ts §import; frontend/src/platform/swRuntime.ts; frontend/src/platform/__tests__/swRuntime.test.ts — минимальная конфигурация портов storage/files/locks для service worker.
+[^7]: packages/shared/src/e2ee/message.ts; packages/shared/src/e2ee/chat-encrypt.ts; frontend/src/e2ee/message.ts; frontend/src/e2ee/chat-encrypt.ts; frontend/src/i18nBridge.ts; frontend/src/platform/notifications.ts — message/file pipeline и порты translator/notifications/network/crypto.

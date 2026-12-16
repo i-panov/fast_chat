@@ -44,14 +44,13 @@ make test    # go test -race + vitest
 | UI аккаунтов: полноэкранный Drawer с тематическими подменю без `@` и без дубля версии; постоянный маркер смены ключа подписи в хронологии | готово | `mod-frontend`, `mod-e2ee` |
 | Общая библиотека `@fastchat/shared` (npm workspaces): типы, утилиты, API, крипто-протокол и жизненный цикл ключей за портами; веб-адаптеры в `frontend/src/platform` | готово | `mod-shared`, `mod-frontend` |
 | Storage + sync core в `@fastchat/shared`: контракты репозиториев и транзакций, optimisticWrites, deltaApplier, syncEngine и outbox-раннеры; IndexedDB-адаптер в `frontend/src/platform` | готово | `mod-shared`, `mod-client-storage` |
+| Message/file pipeline в `@fastchat/shared`: шифрование/расшифровка сообщений и каналов, подготовка вложений за портами translator/notifications/network/crypto | готово | `mod-shared`, `mod-e2ee` |
 
 ## Что осталось сделать
 
-- Вынести в `@fastchat/shared` оставшуюся доменную логику: `e2ee/message.ts` и
-  `e2ee/chat-encrypt.ts` (файловый/переводной порты), сессию/refresh, SSE-диспетчер
-  и доменные операции чатов; затем скелет React Native и нативные адаптеры
-  (SQLite-репозитории за `StoragePort`, JSI libsodium, Unified Push через ntfy,
-  CallKeep/WebRTC).
+- Вынести в `@fastchat/shared` сессию/refresh, SSE-диспетчер и доменные операции
+  чатов; затем скелет React Native и нативные адаптеры (SQLite-репозитории за
+  `StoragePort`, JSI libsodium, Unified Push через ntfy, CallKeep/WebRTC).
 - Остальное — по новым задачам и результатам ревью.
 
 ## Правила работы

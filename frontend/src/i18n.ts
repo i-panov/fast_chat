@@ -1,5 +1,6 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
+import { setWebTranslator } from "./i18nBridge.ts";
 import { LANGUAGE_PREFERENCE_KEY } from "./languagePreference.ts";
 import en from "./locales/en.json";
 import ru from "./locales/ru.json";
@@ -106,6 +107,11 @@ void i18n.use(initReactI18next).init({
 	interpolation: {
 		escapeValue: false,
 	},
+});
+
+setWebTranslator((key, options) => {
+	const translated: unknown = i18n.t(key, options as never);
+	return typeof translated === "string" ? translated : key;
 });
 
 if (typeof window !== "undefined") {

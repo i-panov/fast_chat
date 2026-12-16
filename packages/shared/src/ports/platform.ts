@@ -36,3 +36,7 @@ export interface NetworkPort {
 export interface BackgroundSyncPort {
 	register(): void;
 }
+
+export interface TranslatorPort {
+	translate(key: string, options?: Record<string, unknown>): string;
+}

@@ -9,6 +9,7 @@ import type {
 	NetworkPort,
 	NotificationsPort,
 	PasskeyPort,
+	TranslatorPort,
 } from "./ports/platform.ts";
 import type { ChangesPort, SessionPort, StoragePort } from "./ports/storage.ts";
 
@@ -27,6 +28,7 @@ export interface SharedRuntimeConfig {
 	passkey: PasskeyPort;
 	fileLifecycle: FileLifecyclePort;
 	notifications: NotificationsPort;
+	translator: TranslatorPort;
 	files: FilesPort;
 	network: NetworkPort;
 	backgroundSync: BackgroundSyncPort;
@@ -90,6 +92,10 @@ export function getFileLifecycle(): FileLifecyclePort {
 
 export function getNotifications(): NotificationsPort {
 	return requirePort("notifications");
+}
+
+export function getTranslator(): TranslatorPort {
+	return requirePort("translator");
 }
 
 export function getFiles(): FilesPort {

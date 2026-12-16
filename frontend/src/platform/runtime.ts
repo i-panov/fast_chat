@@ -5,6 +5,7 @@ import {
 } from "../db/localFileUrls.ts";
 import { dropDecryptedFiles } from "../db/messagesRepo.ts";
 import { notify } from "../db/notify.ts";
+import { webTranslator } from "../i18nBridge.ts";
 import { webBackgroundSync } from "./backgroundSync.ts";
 import { webCrypto } from "./crypto.ts";
 import { webEvents } from "./events.ts";
@@ -49,6 +50,7 @@ configureShared({
 		dropDecryptedFiles,
 	},
 	notifications: webNotifications,
+	translator: webTranslator,
 	files: webFiles,
 	network: webNetwork,
 	backgroundSync: webBackgroundSync,
