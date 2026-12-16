@@ -39,10 +39,9 @@ shallow-module fast_chat/internal
 # depends on.
 shallow-module fast_chat/store
 #
-# `src/api.ts` is a barrel: the whole client surface is re-exported through one
-# import point on purpose (~100 importers). The ratio rule cannot distinguish
-# that contract from a module that leaks internals.
-shallow-module fast_chat_frontend/src/api
+# `src/utils.ts` is a public utility barrel: the long-running import surface
+# is intentional, and the ratio rule cannot distinguish that contract from a
+# module that leaks internals.
 shallow-module fast_chat_frontend/src/utils
 wide-directory frontend/src/
 wide-directory frontend/src/calls/
@@ -53,17 +52,11 @@ wide-directory frontend/src/e2ee/
 wide-directory frontend/src/hooks/
 wide-directory frontend/src/utils/
 
-# @fastchat/shared is split into public barrels by domain, mirroring the web
-# api/utils entry above. `src/index.ts` is the package entry for hosts, and
-# api/e2ee/sync/utils barrels expose whole domain surfaces on purpose.
-shallow-module @fastchat/shared
-shallow-module @fastchat/shared/src
+# @fastchat/shared keeps public per-domain surfaces for hosts and the web
+# client, mirroring the web utils barrel above.
 shallow-module @fastchat/shared/src/api
-shallow-module @fastchat/shared/src/e2ee
 shallow-module @fastchat/shared/src/chat
 shallow-module @fastchat/shared/src/session
-shallow-module @fastchat/shared/src/sync
-shallow-module @fastchat/shared/src/sync/outbox
 shallow-module @fastchat/shared/src/utils
 # Shared package directories are split by the same domain boundaries as the
 # web client; the split into finer subdirectories is part of the mobile port
