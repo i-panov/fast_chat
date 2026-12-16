@@ -5,7 +5,7 @@ summary: Модель сборки и эксплуатации — Makefile с �
 tags: [module, build, ci, deployment, docker, baremetal, ops]
 sources: [raw/Makefile-2026-12-05.mk, raw/Makefile-2026-12-03.mk, raw/deslop-allow-2026-12-03.txt, raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/docker-compose-2026-12-03.yml, raw/livekit-config-2026-12-02.yaml, raw/livekit-config-2026-12-03.yaml, raw/livekit-config-2026-12-06.yaml, raw/livekit-readme-2026-12-03.md, raw/deploy-ru-2026-12-03.md, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh, raw/docker-compose-2026-12-06.yml, raw/docker-compose-override-example-2026-12-06.yml, raw/coturn-compose-2026-12-06.yml, raw/coturn-entrypoint-2026-12-06.sh, raw/coturn-readme-2026-12-06.md, raw/coturn-override-example-2026-12-06.yml, raw/deploy-ru-2026-12-06b.md, raw/docker-prod-yaml-example-2026-12-06b.yaml, raw/livekit-readme-2026-12-06.md, raw/baremetal-caddyfile-2026-12-06, raw/codeql-2026-12-12.yml, raw/codeql-go-alert-suppression-2026-12-12.qls]
 created: 2026-11-30
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Build, CI and deployment
@@ -241,7 +241,7 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 
 Монотонные счётчики сборок живут в `backend/VERSION` и `frontend/VERSION`
 (plain int, начальное значение — `1`). Ими владеет pre-commit хук
-`docs/wiki/bin/hooks/pre-commit` через `docs/wiki/bin/bump-versions.sh`:
+`.agents/wiki/bin/hooks/pre-commit` через `.agents/wiki/bin/bump-versions.sh`:
 застейдженные пути под `backend/` инкрементят backend-счётчик, а под
 `frontend/` или `packages/shared/` — frontend-счётчик (shared входит в
 веб-бандл), `git add` входит в тот же коммит.
@@ -315,5 +315,5 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 [^19]: raw/baremetal-service-2026-11-30 [synthesis] L1-26 — unit: `fastchat`, `/opt/fastchat`, `/etc/fastchat/prod.yaml`, `EnvironmentFile`, hardening.
 [^20]: raw/baremetal-caddyfile-2026-11-30 L1-7 — `chat.example.com { reverse_proxy 127.0.0.1:8085 }`.
 [^21]: raw/baremetal-readme-2026-11-30.md [synthesis] L1-191 — установка, конфиг, systemd/Caddy, бэкапы и переезд на Docker.
-[^37]: backend/VERSION, frontend/VERSION, docs/wiki/bin/hooks/pre-commit + docs/wiki/bin/bump-versions.sh — pre-commit инкрементит счётчик стороны, затронутой застейдженными путями, и добавляет файлы в тот же коммит.
+[^37]: backend/VERSION, frontend/VERSION, .agents/wiki/bin/hooks/pre-commit + .agents/wiki/bin/bump-versions.sh — pre-commit инкрементит счётчик стороны, затронутой застейдженными путями, и добавляет файлы в тот же коммит.
 [^38]: frontend/src/hooks/useAppUpdate.ts, frontend/src/components/ServiceWorkerUpdateBanner.tsx, frontend/src/components/VersionFooter.tsx, frontend/src/refreshAppShell.ts, Dockerfile (ARG VITE_APP_COMMIT), .github/workflows/docker.yml (build-args VERSION/COMMIT/VITE_APP_COMMIT).
