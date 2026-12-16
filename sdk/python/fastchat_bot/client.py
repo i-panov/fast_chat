@@ -1456,8 +1456,13 @@ def _source_plaintext_size(source: Any) -> int:
     return end - start
 
 
-def _stat_snapshot(stream: Any) -> tuple[int, int, int, int, int] | None:
-    """Return identity/size/mtime/ctime metadata for a file-backed stream."""
+def _stat_snapshot(stream: Any) -> tuple[int, int, int, int] | None:
+    """Return identity/size/mtime metadata for a file-backed stream.
+
+    ctime is deliberately excluded: replacing the path while the open handle
+    still points at the original inode changes nlink/ctime, but the uploaded
+    bytes are unchanged.
+    """
     fileno = getattr(stream, "fileno", None)
     if fileno is None:
         return None
@@ -1469,11 +1474,11 @@ def _stat_snapshot(stream: Any) -> tuple[int, int, int, int, int] | None:
         st = os.fstat(fd)
     except OSError:
         return None
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
 
 
 def _ensure_unchanged(
-    stream: Any, snapshot: tuple[int, int, int, int, int] | None
+    stream: Any, snapshot: tuple[int, int, int, int] | None
 ) -> None:
     if snapshot is None:
         return
