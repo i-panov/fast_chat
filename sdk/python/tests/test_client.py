@@ -357,7 +357,7 @@ class UploadDownloadTests(unittest.TestCase):
         data = b"streamed payload"
         stream = io.BytesIO(data)
         with patch.object(self.client, "_request", side_effect=fake_request):
-            uploaded, key, file_hash = self.client.upload_encrypted_file(
+            uploaded, _key, file_hash = self.client.upload_encrypted_file(
                 stream, filename="stream.bin"
             )
         self.assertEqual(file_hash, hashlib.sha256(data).hexdigest())
@@ -376,7 +376,7 @@ class UploadDownloadTests(unittest.TestCase):
             "upload_encrypted_file",
             return_value=(SimpleNamespace(id="f1"), "key", "hash"),
         ) as upload:
-            ids, keys, meta = self.client._prepare_files(
+            ids, _keys, meta = self.client._prepare_files(
                 "e2ee", [{"file": stream, "name": "a.bin"}]
             )
         self.assertEqual(ids, ["f1"])
@@ -406,12 +406,14 @@ class UploadDownloadTests(unittest.TestCase):
             # Oversized download must leave the existing destination untouched
             # and clean up its temporary file.
             response = _ChunkedResponse([b"1234", b"5678"])
-            with patch(
-                "fastchat_bot.client.urllib.request.urlopen",
-                return_value=response,
+            with (
+                patch(
+                    "fastchat_bot.client.urllib.request.urlopen",
+                    return_value=response,
+                ),
+                self.assertRaises(BotAPIError),
             ):
-                with self.assertRaises(BotAPIError):
-                    self.client.download_file_to("f1", dest, max_bytes=4)
+                self.client.download_file_to("f1", dest, max_bytes=4)
             self.assertEqual(dest.read_bytes(), b"new-data")
             self.assertEqual(list(Path(tmp).glob("*.part")), [])
             self.assertEqual(list(Path(tmp).glob(".*.part")), [])
@@ -423,12 +425,14 @@ class UploadDownloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dest = Path(tmp) / "out.bin"
             response = _ChunkedResponse([], {"Content-Length": "999"})
-            with patch(
-                "fastchat_bot.client.urllib.request.urlopen",
-                return_value=response,
+            with (
+                patch(
+                    "fastchat_bot.client.urllib.request.urlopen",
+                    return_value=response,
+                ),
+                self.assertRaises(BotAPIError),
             ):
-                with self.assertRaises(BotAPIError):
-                    self.client.download_file_to("f1", dest, max_bytes=10)
+                self.client.download_file_to("f1", dest, max_bytes=10)
             self.assertFalse(dest.exists())
 
     def test_upload_encrypted_file_single_open_survives_path_replacement(self) -> None:
@@ -488,9 +492,11 @@ class UploadDownloadTests(unittest.TestCase):
                     pass
                 return {"file": {"id": "f1", "size": 0}}
 
-            with patch.object(self.client, "_request", side_effect=fake_request):
-                with self.assertRaises(ValueError):
-                    self.client.upload_encrypted_file(source, filename="f.bin")
+            with (
+                patch.object(self.client, "_request", side_effect=fake_request),
+                self.assertRaises(ValueError),
+            ):
+                self.client.upload_encrypted_file(source, filename="f.bin")
 
     def test_upload_encrypted_file_non_seekable_stream_does_not_probe_trailing_byte(
         self,

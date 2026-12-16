@@ -182,12 +182,12 @@ class CryptoTests(unittest.TestCase):
         from fastchat_bot.crypto import (
             FILE_CHUNK_SIZE,
             FILE_MAGIC,
+            _unb64,
             chunked_ciphertext_size,
             decrypt_file_bytes,
             encrypt_file_bytes,
             generate_file_key,
         )
-        from fastchat_bot.crypto import _unb64
 
         key = generate_file_key()
         for size in (0, 1, FILE_CHUNK_SIZE - 1, FILE_CHUNK_SIZE, FILE_CHUNK_SIZE + 1):

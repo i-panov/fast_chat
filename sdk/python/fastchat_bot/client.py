@@ -15,7 +15,7 @@ import urllib.request
 import uuid
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, BinaryIO, Callable
+from typing import Any, BinaryIO, Callable, cast
 
 from .crypto import (
     ChannelKey,
@@ -24,10 +24,10 @@ from .crypto import (
     FileKey,
     channel_key_binding,
     channel_key_binding_signature,
+    chunked_ciphertext_size,
     decrypt_callback_data,
     decrypt_content,
     encrypt_channel_content,
-    chunked_ciphertext_size,
     encrypt_content,
     encrypt_file_bytes,
     encrypt_reply_markup,
@@ -304,6 +304,8 @@ class BotClient:
                         file_keys=keys,
                     )
                 else:
+                    if data_value is None:
+                        raise BotAPIError("file entry requires data, path or id")
                     data = bytes(data_value)
                     file_hash = hashlib.sha256(data).hexdigest()
                     key = (
@@ -333,6 +335,8 @@ class BotClient:
                     path_value, filename=name, mime_type=mime_type
                 )
             else:
+                if data_value is None:
+                    raise BotAPIError("file entry requires data, path or id")
                 uploaded = self.upload_file(bytes(data_value), name, mime_type)
             file_ids.append(uploaded.id)
         return file_ids, keys, meta
@@ -1023,21 +1027,14 @@ class BotClient:
         the end-of-stream trailing-byte probe is skipped for such streams.
         """
         plaintext_hash = _normalize_plaintext_hash(plaintext_hash)
-        is_path = isinstance(source, (str, os.PathLike))
-        file_path = os.fspath(source) if is_path else None
         handle: Any = None
-        if is_path:
-            assert file_path is not None
-            handle = open(file_path, "rb")  # noqa: SIM115 - held open while streaming
+        if isinstance(source, (str, os.PathLike)):
+            handle = open(os.fspath(source), "rb")  # noqa: SIM115 - held open while streaming
             stream: Any = handle
-            name = filename or os.path.basename(file_path)
             start = 0
             seekable = True
         else:
             stream = source
-            name = filename or os.path.basename(
-                str(getattr(stream, "name", "file"))
-            )
             try:
                 start = stream.tell()
             except (OSError, ValueError):
@@ -1063,11 +1060,6 @@ class BotClient:
                 if size < 0:
                     raise ValueError("size must be non-negative")
                 file_size = size
-            mime = (
-                mime_type
-                or mimetypes.guess_type(name)[0]
-                or "application/octet-stream"
-            )
 
             if plaintext_hash is None:
                 if not seekable:
@@ -1101,7 +1093,7 @@ class BotClient:
                 limited = _LimitedReader(
                     stream, file_size, check_trailing=seekable
                 )
-                yield from iter_encrypt_file(limited, key)
+                yield from iter_encrypt_file(cast(BinaryIO, limited), key)
                 limited.verify_complete()
                 _ensure_unchanged(stream, snapshot)
 
@@ -1185,8 +1177,10 @@ class BotClient:
         oversized download never leaves a partial file at the destination.
         A caller-owned stream is written directly (it cannot be rolled back).
         """
-        is_path = isinstance(destination, (str, os.PathLike))
-        path = os.fspath(destination) if is_path else None
+        if isinstance(destination, (str, os.PathLike)):
+            path: str | None = os.fspath(destination)
+        else:
+            path = None
         request = urllib.request.Request(  # noqa: S310
             self.base_url
             + f"/api/bot-api/files/{urllib.parse.quote(file_id)}",
@@ -1231,7 +1225,8 @@ class BotClient:
                     target.flush()
                     target.close()
                     target = None
-                    assert temp_path is not None
+                    if temp_path is None:
+                        raise OSError("temporary download file was not created")
                     os.replace(temp_path, path)
                     temp_path = None
         except urllib.error.HTTPError as exc:
@@ -1242,15 +1237,11 @@ class BotClient:
         finally:
             if temp_path is not None:
                 if target is not None:
-                    try:
+                    with contextlib.suppress(OSError):
                         target.close()
-                    except OSError:
-                        pass
                     target = None
-                try:
+                with contextlib.suppress(OSError):
                     temp_path.unlink()
-                except OSError:
-                    pass
         return written
 
     def run(

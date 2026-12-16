@@ -24,6 +24,9 @@ import {
 } from "./keys.ts";
 import { decryptMessage } from "./message.ts";
 
+const MIXED_MODE_ERROR = /both encrypted and plaintext/;
+const CONFLICTING_MAP_ERROR = /conflicting encrypted and plaintext/;
+
 // Mutable holder for the keys generated per test. vi.mock factories are
 // hoisted, so plain top-level variables cannot be referenced there —
 // vi.hoisted is the supported indirection.
@@ -588,7 +591,7 @@ describe("prepareFiles", () => {
 					order.map((encrypted) => pending(encrypted)),
 					"token",
 				),
-			).rejects.toThrow(/both encrypted and plaintext/);
+			).rejects.toThrow(MIXED_MODE_ERROR);
 		}
 		// The hash-keyed content format cannot carry two modes for one hash;
 		// buildFileMaps refuses to alias the key and metadata silently.
@@ -606,6 +609,6 @@ describe("prepareFiles", () => {
 					fileMeta: { mimeType: "text/plain", name: "enc.txt", size: 10 },
 				},
 			]),
-		).toThrow(/conflicting encrypted and plaintext/);
+		).toThrow(CONFLICTING_MAP_ERROR);
 	});
 });

@@ -46,12 +46,7 @@ describe("file crypto worker offload transport", () => {
 			expect(ciphertextOnly).toBeInstanceOf(Blob);
 			const decrypted = await port.decryptFileBlob?.(blob, key, "text/plain");
 			expect(decrypted?.type).toBe("text/plain");
-			expect(requests).toEqual([
-				"hash",
-				"encrypt",
-				"encryptOnly",
-				"decrypt",
-			]);
+			expect(requests).toEqual(["hash", "encrypt", "encryptOnly", "decrypt"]);
 		} finally {
 			vi.unstubAllGlobals();
 		}

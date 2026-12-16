@@ -707,7 +707,7 @@ func TestUploadLimitsAccountForChunkedCiphertextAtMaxConfig(t *testing.T) {
 	// At the 1 TiB configured cap the chunked FCFILE01 framing is ~5.24 MiB,
 	// far above the old fixed 1 MiB margins. The staging/federated limit and
 	// the multipart request cap must both cover a full-size ciphertext.
-	plaintext := int64(config.MaxUploadLimitBytes)
+	plaintext := config.MaxUploadLimitBytes
 	chunks := plaintext/fileEncryptionChunkSize + 1
 	minimumCiphertext := plaintext + fileEncryptionMagicBytes + chunks*fileEncryptionChunkOverhead
 	if got := maxStoredFileBytes(cfg); got < minimumCiphertext {

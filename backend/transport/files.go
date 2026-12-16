@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -27,7 +28,11 @@ import (
 
 const (
 	// msgSaveFileMetadata is shared by the upload and dedup failure paths.
-	msgSaveFileMetadata = "failed to save file metadata"
+	msgSaveFileMetadata     = "failed to save file metadata"
+	msgFileTooLarge         = "file too large"
+	msgInvalidMultipartBody = "invalid multipart body"
+	fieldEncrypted          = "encrypted"
+	fieldHash               = "hash"
 	// Multipart headers/boundaries add a small amount on top of the file
 	// limit. Chunked encryption framing is derived from the configured limit
 	// by encryptedFileOverhead so a file at the limit still fits.
@@ -387,20 +392,82 @@ func maxUploadBodyBytes(cfg *config.Config) int64 {
 	return maxStoredFileBytes(cfg) + uploadMultipartOverhead
 }
 
+// multipartUpload is the result of streaming a multipart request into staged
+// storage.
+type multipartUpload struct {
+	staged   filestage.StagedFile
+	filename string
+	fields   map[string]string
+}
+
+func isMaxBytesError(err error) bool {
+	maxErr, ok := errors.AsType[*http.MaxBytesError](err)
+	return ok && maxErr != nil
+}
+
+func closeMultipartPart(part *multipart.Part) {
+	if err := part.Close(); err != nil {
+		slog.Debug("failed to close multipart part", "err", err)
+	}
+}
+
+func multipartReadFailure(err error) *statusError {
+	if isMaxBytesError(err) {
+		return &statusError{ErrorMessage: msgFileTooLarge, code: http.StatusRequestEntityTooLarge}
+	}
+	return &statusError{ErrorMessage: msgInvalidMultipartBody, code: http.StatusBadRequest}
+}
+
+func stageUploadPart(part *multipart.Part, cfg *config.Config) (filestage.StagedFile, *statusError) {
+	staged, err := filestage.StageAndHashFileWithLimit(
+		part, "", false, cfg.Uploads.Dir, maxStoredFileBytes(cfg),
+	)
+	closeMultipartPart(part)
+	if err == nil {
+		return staged, nil
+	}
+	if isMaxBytesError(err) || errors.Is(err, filestage.ErrFileTooLarge) {
+		return staged, &statusError{ErrorMessage: msgFileTooLarge, code: http.StatusRequestEntityTooLarge}
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return staged, &statusError{ErrorMessage: msgInvalidMultipartBody, code: http.StatusBadRequest}
+	}
+	slog.Error("failed to stage file", "err", err)
+	return staged, &statusError{ErrorMessage: "failed to process file", code: http.StatusInternalServerError}
+}
+
+func readUploadField(part *multipart.Part) (string, *statusError) {
+	defer closeMultipartPart(part)
+	data, err := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes+1))
+	if err != nil {
+		return "", multipartReadFailure(err)
+	}
+	if len(data) > maxUploadFieldBytes {
+		return "", &statusError{ErrorMessage: msgInvalidMultipartBody, code: http.StatusBadRequest}
+	}
+	return string(data), nil
+}
+
+func discardMultipartPart(part *multipart.Part) *statusError {
+	defer closeMultipartPart(part)
+	if _, err := io.Copy(io.Discard, part); err != nil {
+		return multipartReadFailure(err)
+	}
+	return nil
+}
+
 // parseUploadMultipart streams a multipart upload straight into staged
 // storage entirely under uploadsDir: unlike ParseMultipartForm it never
 // spools the file part to os.TempDir first and then copies it again. Fields
 // may appear in any order; unknown fields are discarded.
-func parseUploadMultipart(
-	cfg *config.Config,
-	r *http.Request,
-) (staged filestage.StagedFile, filename string, fields map[string]string, status *statusError) {
-	fields = map[string]string{}
+func parseUploadMultipart(cfg *config.Config, r *http.Request) (*multipartUpload, *statusError) {
+	upload := &multipartUpload{fields: map[string]string{}}
 	reader, err := r.MultipartReader()
 	if err != nil {
-		return staged, "", fields, &statusError{ErrorMessage: "invalid multipart body", code: http.StatusBadRequest}
+		return nil, &statusError{ErrorMessage: msgInvalidMultipartBody, code: http.StatusBadRequest}
 	}
 
+	var staged filestage.StagedFile
 	hasFile := false
 	success := false
 	defer func() {
@@ -415,72 +482,43 @@ func parseUploadMultipart(
 			break
 		}
 		if partErr != nil {
-			if _, isTooLarge := errors.AsType[*http.MaxBytesError](partErr); isTooLarge {
-				return staged, "", fields, &statusError{ErrorMessage: "file too large", code: http.StatusRequestEntityTooLarge}
-			}
-			return staged, "", fields, &statusError{ErrorMessage: "invalid multipart body", code: http.StatusBadRequest}
+			return nil, multipartReadFailure(partErr)
 		}
 
 		name := part.FormName()
-		if !hasFile && name == "file" && part.FileName() != "" {
+		switch {
+		case !hasFile && name == "file" && part.FileName() != "":
 			hasFile = true
-			filename = part.FileName()
+			upload.filename = part.FileName()
 			// The encrypted/hash fields can follow the file part, so stage
 			// with the largest allowed limit and validate plaintext size
 			// after parsing the fields.
-			staged, err = filestage.StageAndHashFileWithLimit(
-				part, "", false, cfg.Uploads.Dir, maxStoredFileBytes(cfg),
-			)
-			_ = part.Close()
-			if err != nil {
-				if _, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge {
-					return staged, "", fields, &statusError{ErrorMessage: "file too large", code: http.StatusRequestEntityTooLarge}
-				}
-				if errors.Is(err, filestage.ErrFileTooLarge) {
-					return staged, "", fields, &statusError{ErrorMessage: "file too large", code: http.StatusRequestEntityTooLarge}
-				}
-				if errors.Is(err, io.ErrUnexpectedEOF) {
-					return staged, "", fields, &statusError{ErrorMessage: "invalid multipart body", code: http.StatusBadRequest}
-				}
-				slog.Error("failed to stage file", "err", err)
-				return staged, "", fields, &statusError{ErrorMessage: "failed to process file", code: http.StatusInternalServerError}
+			var status *statusError
+			staged, status = stageUploadPart(part, cfg)
+			if status != nil {
+				return nil, status
 			}
-			continue
+		case name == fieldEncrypted || name == fieldHash:
+			value, status := readUploadField(part)
+			if status != nil {
+				return nil, status
+			}
+			if _, exists := upload.fields[name]; !exists {
+				upload.fields[name] = value
+			}
+		default:
+			if status := discardMultipartPart(part); status != nil {
+				return nil, status
+			}
 		}
-
-		if name == "encrypted" || name == "hash" {
-			data, readErr := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes+1))
-			if readErr != nil {
-				if _, isTooLarge := errors.AsType[*http.MaxBytesError](readErr); isTooLarge {
-					return staged, "", fields, &statusError{ErrorMessage: "file too large", code: http.StatusRequestEntityTooLarge}
-				}
-				return staged, "", fields, &statusError{ErrorMessage: "invalid multipart body", code: http.StatusBadRequest}
-			}
-			if len(data) > maxUploadFieldBytes {
-				return staged, "", fields, &statusError{ErrorMessage: "invalid multipart body", code: http.StatusBadRequest}
-			}
-			_ = part.Close()
-			if _, exists := fields[name]; !exists {
-				fields[name] = string(data)
-			}
-			continue
-		}
-
-		if _, copyErr := io.Copy(io.Discard, part); copyErr != nil {
-			_ = part.Close()
-			if _, isTooLarge := errors.AsType[*http.MaxBytesError](copyErr); isTooLarge {
-				return staged, "", fields, &statusError{ErrorMessage: "file too large", code: http.StatusRequestEntityTooLarge}
-			}
-			return staged, "", fields, &statusError{ErrorMessage: "invalid multipart body", code: http.StatusBadRequest}
-		}
-		_ = part.Close()
 	}
 
 	if !hasFile {
-		return staged, "", fields, &statusError{ErrorMessage: "missing file", code: http.StatusBadRequest}
+		return nil, &statusError{ErrorMessage: "missing file", code: http.StatusBadRequest}
 	}
+	upload.staged = staged
 	success = true
-	return staged, filename, fields, nil
+	return upload, nil
 }
 
 // uploadFile mirrors the pre-migration multipart upload flow: cap, parse, stage,
@@ -498,13 +536,14 @@ func uploadFile(
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBodyBytes(cfg))
 
-	staged, filename, fields, parseStatus := parseUploadMultipart(cfg, r)
+	parsed, parseStatus := parseUploadMultipart(cfg, r)
 	if parseStatus != nil {
 		return nil, parseStatus
 	}
+	staged, filename := parsed.staged, parsed.filename
 	defer os.Remove(staged.TempPath) //nolint:errcheck // best-effort: failure is not actionable
 
-	clientHash, encrypted, errKey := filestage.ParseFileHashValues(fields["encrypted"], fields["hash"])
+	clientHash, encrypted, errKey := filestage.ParseFileHashValues(parsed.fields[fieldEncrypted], parsed.fields[fieldHash])
 	if errKey != "" {
 		return nil, &statusError{ErrorMessage: errKey, code: http.StatusBadRequest}
 	}

@@ -44,10 +44,7 @@ scope.onmessage = (event) => {
 					request.fileKey,
 				);
 			} else if (request.op === "encryptOnly") {
-				result = await encryptFileBlobLocal(
-					request.blob,
-					request.fileKey,
-				);
+				result = await encryptFileBlobLocal(request.blob, request.fileKey);
 			} else {
 				result = await decryptFileBlobLocal(
 					request.blob,

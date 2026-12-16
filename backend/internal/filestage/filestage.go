@@ -101,11 +101,9 @@ type StagedFile struct {
 	RelativePath string
 }
 
-// StageAndHashFile writes the uploaded file to a temp location, computes its
-// MIME type and size, and returns the hash (from client or computed). The
-// caller finalizes the upload by renaming TempPath to FullPath.
-//
-// StageAndHashFileWithLimit stages an upload with an explicit byte limit.
+// StageAndHashFileWithLimit writes the uploaded file to a temp location,
+// computes its MIME type and size, and returns the hash (from client or
+// computed). The caller finalizes the upload by renaming TempPath to FullPath.
 // The stream is capped via LimitReader as defense in depth: the caller
 // already caps the body, but the stage must not trust it. A limit <= 0 falls
 // back to DefaultMaxUploadSize. A stream longer than the limit fails with

@@ -42,10 +42,13 @@ var (
 	ErrLiveKitPlaceholderConfig      = errors.New("livekit.api_key/api_secret still contain <...> placeholders")
 	ErrInvalidCORSOrigin             = errors.New("cors.origin must be an http(s)://host[:port] origin or empty")
 	ErrInvalidUploadLimit            = errors.New("uploads.max_file_bytes/FASTCHAT_UPLOADS_MAX_FILE_BYTES must be > 0")
-	ErrInvalidUploadQuota            = errors.New("uploads.max_unattached_file_bytes/FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES must be > 0 and >= uploads.max_file_bytes")
-	ErrUnsafeDebugEmail              = errors.New("email.debug_mode must be off when server.public_domain is set")
-	ErrUnsafeCorsWildcard            = errors.New("cors.origin must not be \"*\" when server.public_domain is set (set the exact frontend origin)")
-	ErrStaticTurnWithPublicDomain    = errors.New(
+	ErrInvalidUploadQuota            = errors.New(
+		"uploads.max_unattached_file_bytes/" +
+			"FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES must be > 0 and >= uploads.max_file_bytes",
+	)
+	ErrUnsafeDebugEmail           = errors.New("email.debug_mode must be off when server.public_domain is set")
+	ErrUnsafeCorsWildcard         = errors.New("cors.origin must not be \"*\" when server.public_domain is set (set the exact frontend origin)")
+	ErrStaticTurnWithPublicDomain = errors.New(
 		"ice.turn must use a REST secret instead of static credentials " +
 			"when server.public_domain is set (set ice.turn[].secret or FASTCHAT_TURN_SECRET)",
 	)
@@ -172,6 +175,25 @@ func applyTokenExpiryEnv(cfg *Config) error {
 // FASTCHAT_LIVEKIT_ENABLED toggles the section. The Docker deployment passes
 // the API secret from docker-compose.override.yml, so it never has to be
 // written into a mounted config file.
+func applyUploadEnvOverrides(cfg *Config) error {
+	if raw := strings.TrimSpace(os.Getenv("FASTCHAT_UPLOADS_MAX_FILE_BYTES")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			return fmt.Errorf("%w: FASTCHAT_UPLOADS_MAX_FILE_BYTES=%q", ErrInvalidUploadLimit, raw)
+		}
+		cfg.Uploads.MaxFileBytes = parsed
+	}
+
+	if raw := strings.TrimSpace(os.Getenv("FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			return fmt.Errorf("%w: FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES=%q", ErrInvalidUploadQuota, raw)
+		}
+		cfg.Uploads.MaxUnattachedFileBytes = parsed
+	}
+	return nil
+}
+
 func applyEnvOverrides(cfg *Config) error {
 	if host := strings.TrimSpace(os.Getenv("FASTCHAT_HOST")); host != "" {
 		cfg.Server.Host = host
@@ -198,20 +220,8 @@ func applyEnvOverrides(cfg *Config) error {
 		cfg.Uploads.Dir = dir
 	}
 
-	if raw := strings.TrimSpace(os.Getenv("FASTCHAT_UPLOADS_MAX_FILE_BYTES")); raw != "" {
-		parsed, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || parsed <= 0 {
-			return fmt.Errorf("%w: FASTCHAT_UPLOADS_MAX_FILE_BYTES=%q", ErrInvalidUploadLimit, raw)
-		}
-		cfg.Uploads.MaxFileBytes = parsed
-	}
-
-	if raw := strings.TrimSpace(os.Getenv("FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES")); raw != "" {
-		parsed, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || parsed <= 0 {
-			return fmt.Errorf("%w: FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES=%q", ErrInvalidUploadQuota, raw)
-		}
-		cfg.Uploads.MaxUnattachedFileBytes = parsed
+	if err := applyUploadEnvOverrides(cfg); err != nil {
+		return err
 	}
 
 	if path := os.Getenv("FASTCHAT_PUSH_KEY_PATH"); path != "" {
@@ -547,8 +557,9 @@ func validateConfig(cfg *Config) error {
 		return fmt.Errorf("%w: got %d", ErrInvalidUploadLimit, cfg.Uploads.MaxFileBytes)
 	}
 
-	if cfg.Uploads.MaxUnattachedFileBytes < cfg.Uploads.MaxFileBytes ||
-		cfg.Uploads.MaxUnattachedFileBytes > MaxUploadLimitBytes {
+	outsideQuota := cfg.Uploads.MaxUnattachedFileBytes < cfg.Uploads.MaxFileBytes ||
+		cfg.Uploads.MaxUnattachedFileBytes > MaxUploadLimitBytes
+	if outsideQuota {
 		return fmt.Errorf(
 			"%w: got %d (< %d or > %d)",
 			ErrInvalidUploadQuota,
