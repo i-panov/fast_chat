@@ -37,6 +37,17 @@ export interface BackgroundSyncPort {
 	register(): void;
 }
 
+export interface AuthStoragePort {
+	readAccounts(): import("../types/session.ts").StoredAccount[];
+	writeAccounts(accounts: import("../types/session.ts").StoredAccount[]): void;
+	readSessionToken(): string | null;
+	writeActiveToken(token: string): void;
+	removeActiveToken(): void;
+	readLastActiveToken(): string | null;
+	writeLastActiveToken(token: string): void;
+	removeLastActiveToken(): void;
+}
+
 export interface TranslatorPort {
 	translate(key: string, options?: Record<string, unknown>): string;
 }

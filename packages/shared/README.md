@@ -20,7 +20,7 @@ host-контракт из `src/host.d.ts` — `fetch` (через `configureApi
 
 Платформенные реализации подключаются хостом один раз через
 `configureShared({ crypto, events, locks, storage, changes, session, fileCache,
-passkey, fileLifecycle, notifications, translator, files, network, backgroundSync })`:
+passkey, fileLifecycle, notifications, translator, authStorage, files, network, backgroundSync })`:
 
 - веб — `frontend/src/platform/runtime.ts` (libsodium/WebCrypto, Web Locks,
   BroadcastChannel, IndexedDB-репозитории);
@@ -42,18 +42,22 @@ passkey, fileLifecycle, notifications, translator, files, network, backgroundSyn
   `messagesRepo`, `outboxRepo` и т.д.;
 - `src/storage/optimisticWrites.ts` — атомарные optimistic send/delete и sweep
   staged-блобов через `StoragePort.runReadWriteTx`;
+- `src/session` — типы аккаунтов, работа с active-token через `AuthStoragePort`,
+  `mergeAccounts` и `refreshDue`;
+- `src/realtime/sseEvents.ts` — доменный SSE-диспетчер (сообщения, чаты, треды,
+  групповые звонки, typing, token events) с колбэками на UI/звонки;
 - `src/sync/` — `deltaApplier`, `messageStateMerges`, `syncEngine`, `outbox/*`
   (outbox, раннеры, chatIntents, фоновый outbox) и tombstone-хранилище;
 - `src/ports`, `src/runtime.ts` — порты (`crypto`, `events`, `locks`, `storage`,
-  `changes`, `session`, `fileCache`, `passkey`, `fileLifecycle`,
+  `changes`, `session`, `authStorage`, `fileCache`, `passkey`, `fileLifecycle`,
   `notifications`, `translator`, `files`, `network`, `backgroundSync`) и их
   конфигурация;
 - `src/storage.ts` — фасады `metaRepo`/`getActiveAccountKey`/фоновой сессии.
 
 Веб-специфичные `passkeyLock`, `fileCache` (Blob/ObjectURL), `PendingFile`
-(UI-превью с `File`/blob URL), IndexedDB-реализации репозиториев,
-сессия/refresh, SSE-диспетчер и доменные хуки ещё остаются в `frontend` и
-ждут своих портов (UI/сессия/realtime).
+(UI-превью с `File`/blob URL), IndexedDB-реализации репозиториев остаются
+платформенными адаптерами; React-обвязки сессии/refresh, транспорт `useSse`,
+крупные доменные хуки чатов и медиа-часть звонков пока остаются в `frontend`.
 
 ## Проверки
 

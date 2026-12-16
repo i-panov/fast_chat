@@ -2,6 +2,7 @@ import type { CryptoPort } from "./ports/crypto.ts";
 import type { EventsPort } from "./ports/events.ts";
 import type { LocksPort } from "./ports/locks.ts";
 import type {
+	AuthStoragePort,
 	BackgroundSyncPort,
 	FileCachePort,
 	FileLifecyclePort,
@@ -32,6 +33,7 @@ export interface SharedRuntimeConfig {
 	files: FilesPort;
 	network: NetworkPort;
 	backgroundSync: BackgroundSyncPort;
+	authStorage: AuthStoragePort;
 }
 
 export type PortName = keyof SharedRuntimeConfig;
@@ -84,6 +86,10 @@ export function getFileCache(): FileCachePort {
 
 export function getPasskey(): PasskeyPort {
 	return requirePort("passkey");
+}
+
+export function getAuthStorage(): AuthStoragePort {
+	return requirePort("authStorage");
 }
 
 export function getFileLifecycle(): FileLifecyclePort {

@@ -1,3 +1,7 @@
+import {
+	shouldSendTyping,
+	TYPING_TIMEOUT_MS,
+} from "@fastchat/shared/realtime/typingPolicy";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sendTyping } from "../api.ts";
 import type { TypingPayload } from "../types/api.ts";
@@ -13,9 +17,6 @@ interface UseTypingReturn {
 	addTypingUser: (payload: TypingPayload) => void;
 }
 
-const TYPING_TIMEOUT = 3000;
-const TYPING_THROTTLE = 2000;
-
 export function useTyping({ token }: UseTypingParams): UseTypingReturn {
 	const [typingUsers, setTypingUsers] = useState<
 		Record<string, TypingPayload[]>
@@ -30,8 +31,9 @@ export function useTyping({ token }: UseTypingParams): UseTypingReturn {
 
 			if (active) {
 				const now = Date.now();
-				const last = lastTypingSent.current[chatId] ?? 0;
-				if (now - last < TYPING_THROTTLE) return;
+				if (!shouldSendTyping(active, now, lastTypingSent.current[chatId])) {
+					return;
+				}
 				lastTypingSent.current[chatId] = now;
 			}
 
@@ -80,7 +82,7 @@ export function useTyping({ token }: UseTypingParams): UseTypingReturn {
 
 			typingTimersRef.current[timerKey] = window.setTimeout(() => {
 				clearTyping(chatId, userId);
-			}, TYPING_TIMEOUT);
+			}, TYPING_TIMEOUT_MS);
 		},
 		[clearTyping],
 	);

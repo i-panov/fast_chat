@@ -4,7 +4,7 @@
 (на любом компьютере) поднимается по нему за один ход: здесь состояние, планы,
 точки входа и грабли. Историю сессий и отчёты ревью не храним — они отработаны.
 
-- Обновлено: 2026-12-15.
+- Обновлено: 2026-12-16.
 - Ветка: `master`, **всё запушено** (`origin/master` = HEAD).
 - Счётчики сборок: `backend/VERSION` = 36, `frontend/VERSION` = 24.
   Оба файла принадлежат pre-commit хуку — руками не править.
@@ -45,12 +45,15 @@ make test    # go test -race + vitest
 | Общая библиотека `@fastchat/shared` (npm workspaces): типы, утилиты, API, крипто-протокол и жизненный цикл ключей за портами; веб-адаптеры в `frontend/src/platform` | готово | `mod-shared`, `mod-frontend` |
 | Storage + sync core в `@fastchat/shared`: контракты репозиториев и транзакций, optimisticWrites, deltaApplier, syncEngine и outbox-раннеры; IndexedDB-адаптер в `frontend/src/platform` | готово | `mod-shared`, `mod-client-storage` |
 | Message/file pipeline в `@fastchat/shared`: шифрование/расшифровка сообщений и каналов, подготовка вложений за портами translator/notifications/network/crypto | готово | `mod-shared`, `mod-e2ee` |
+| Session-утилиты и SSE-диспетчер в `@fastchat/shared`: active-token/merge/refreshDue за `AuthStoragePort`, доменный процессор SSE-событий; веб-хуки остаются обвязкой | готово | `mod-shared`, `mod-frontend` |
 
 ## Что осталось сделать
 
-- Вынести в `@fastchat/shared` сессию/refresh, SSE-диспетчер и доменные операции
-  чатов; затем скелет React Native и нативные адаптеры (SQLite-репозитории за
-  `StoragePort`, JSI libsodium, Unified Push через ntfy, CallKeep/WebRTC).
+- Вынести в `@fastchat/shared` оставшиеся React-хуки сессии/refresh в headless
+  контроллеры, доменные операции чатов (`useMessageSender`, `useThreads`,
+  `useGroupSettings`, `useChat*`) и транспорт `useSse`; затем скелет React Native
+  и нативные адаптеры (SQLite-репозитории за `StoragePort`, JSI libsodium,
+  Unified Push через ntfy, CallKeep/WebRTC).
 - Остальное — по новым задачам и результатам ревью.
 
 ## Правила работы

@@ -1,3 +1,10 @@
+import { mergeAccounts } from "@fastchat/shared/session/accounts";
+import {
+	addAccountStorage,
+	removeAccountStorage,
+	switchAccountStorage,
+	updateAccountUserStorage,
+} from "@fastchat/shared/session/actions";
 import {
 	type Dispatch,
 	type SetStateAction,
@@ -31,15 +38,12 @@ import { getRouter } from "../../router.tsx";
 import {
 	ACCOUNTS_KEY,
 	readAccounts,
-	readLastActiveToken,
 	removeActiveToken,
 	removeLastActiveToken,
 	resolveActiveToken,
 	type StoredAccount,
 	type StoredUser,
 	writeAccounts,
-	writeActiveToken,
-	writeLastActiveToken,
 } from "../../utils/activeToken.ts";
 import { getDeviceId, getDeviceName } from "../../utils/device.ts";
 
@@ -78,20 +82,6 @@ export interface AuthContextValue {
 		userId: string,
 		oldToken: string,
 	) => Promise<{ token: string; expiresAt: string }>;
-}
-
-function mergeAccounts(
-	current: StoredAccount[],
-	incoming: StoredAccount[],
-): StoredAccount[] {
-	// Union by user id for concurrent multi-tab writes: the token is a
-	// rotating field, not an identity — merging by token would resurrect a
-	// stale entry as a ghost duplicate after updateAccountToken rotates
-	// t1->t2 in another tab (incoming=[t2], prev=[t1]). Incoming wins on
-	// field conflicts (fresher refresh).
-	const byUser = new Map(current.map((a) => [a.user.id, a] as const));
-	for (const a of incoming) byUser.set(a.user.id, a);
-	return [...byUser.values()];
 }
 
 // Accounts stored before multi-device do not carry a session id. Resolve the
@@ -338,9 +328,8 @@ export function useSessionActions(
 ) {
 	const switchAccount = useCallback(
 		(token: string) => {
+			switchAccountStorage(token);
 			setActiveToken(token);
-			writeActiveToken(token);
-			writeLastActiveToken(token);
 		},
 		[setActiveToken],
 	);
@@ -355,48 +344,36 @@ export function useSessionActions(
 			deviceId?: string,
 			deviceName?: string,
 		) => {
-			// Re-read storage at write time and merge by user id so an account
-			// added concurrently from another tab is not overwritten.
-			const updated = mergeAccounts(readAccounts(), [
-				{ token, user, email, expiresAt, sessionId, deviceId, deviceName },
-			]);
-			writeAccounts(updated);
+			const { accounts: updated } = addAccountStorage(
+				token,
+				user,
+				email,
+				expiresAt,
+				sessionId,
+				deviceId,
+				deviceName,
+			);
 			setAccounts(updated);
-			// Signing in as another account must not leave the previous
-			// account's master key unlocked in memory.
 			if (activeAccount !== null && activeAccount.user.id !== user.id) {
 				lockLocalKeys(activeAccount.user.id);
 				clearAccountSwitchState();
 			}
 			setActiveToken(token);
-			writeActiveToken(token);
-			writeLastActiveToken(token);
 		},
 		[activeAccount, setAccounts, setActiveToken],
 	);
 
 	const removeAccount = useCallback(
 		(token: string) => {
-			const updated = readAccounts().filter((a) => a.token !== token);
-			writeAccounts(updated);
-			setAccounts(updated);
-			// Scrub the last-active pointer when it referenced the removed
-			// session, or a restart would keep pointing at a dead token.
-			if (readLastActiveToken() === token) {
-				removeLastActiveToken();
-			}
-			if (activeToken === token) {
-				const next = updated[0]?.token ?? null;
-				setActiveToken(next);
-				if (next === null) {
-					removeActiveToken();
-					removeLastActiveToken();
+			const result = removeAccountStorage(token, activeToken);
+			setAccounts(result.accounts);
+			if (result.activeWasRemoved) {
+				setActiveToken(result.nextActiveToken);
+				if (result.nextActiveToken === null) {
 					void getRouter().navigate({
 						to: "/login",
 						search: { add: undefined },
 					});
-				} else {
-					writeActiveToken(next);
 				}
 			}
 		},
@@ -405,13 +382,7 @@ export function useSessionActions(
 
 	const updateAccountUser = useCallback(
 		(user: StoredUserPatch) => {
-			const updated = readAccounts().map((a) =>
-				// Merge: profile updates carry only the fields they changed, and
-				// replacing the whole object would drop isAdmin/isBot.
-				a.user.id === user.id ? { ...a, user: { ...a.user, ...user } } : a,
-			);
-			writeAccounts(updated);
-			setAccounts(updated);
+			setAccounts(updateAccountUserStorage(user));
 		},
 		[setAccounts],
 	);

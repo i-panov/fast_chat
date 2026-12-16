@@ -60,6 +60,7 @@ shallow-module @fastchat/shared
 shallow-module @fastchat/shared/src
 shallow-module @fastchat/shared/src/api
 shallow-module @fastchat/shared/src/e2ee
+shallow-module @fastchat/shared/src/session
 shallow-module @fastchat/shared/src/sync
 shallow-module @fastchat/shared/src/sync/outbox
 shallow-module @fastchat/shared/src/utils
@@ -73,3 +74,8 @@ wide-directory packages/shared/src/utils/
 # re-export of @fastchat/shared/src/e2ee, plus the web-only passkeyLock/fileCache
 # adapters. The shallow ratio is the intended barrel shape.
 shallow-module fast_chat_frontend/src/e2ee
+
+# @fastchat/shared/src has one directory per domain plus four public root
+# modules (runtime, repositories, storage, index); splitting further is not
+# worth import churn while the package grows.
+wide-directory packages/shared/src/

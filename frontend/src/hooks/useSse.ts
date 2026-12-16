@@ -4,15 +4,11 @@ import { webCrypto } from "../platform/crypto.ts";
 
 type EventHandler = (event: string, data: unknown) => void | Promise<void>;
 
-const RECONNECT_BASE_MS = 3000;
-const RECONNECT_MAX_MS = 30_000;
-const RECONNECT_JITTER_MS = 1000;
-
-// The stream is authenticated by a separate request. A failure of that
-// request leaves the stream open but unauthorized, and an unauthorized stream
-// delivers no events without ever reporting an error — so the request is
-// retried a few times before the stream is dropped and reopened.
-const AUTH_RETRY_DELAYS_MS = [0, 200, 500, 1000, 2000];
+import {
+	AUTH_RETRY_DELAYS_MS,
+	reconnectDelayMs,
+	WATCHDOG_TIMEOUT_MS,
+} from "@fastchat/shared/realtime/ssePolicy";
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -51,16 +47,6 @@ function isConnecting(source: EventSource): boolean {
 	}
 }
 
-function reconnectDelayMs(attempt: number): number {
-	const exp = Math.min(
-		RECONNECT_MAX_MS,
-		RECONNECT_BASE_MS * 2 ** Math.max(0, attempt - 1),
-	);
-	// Small random jitter avoids a thundering herd when the server
-	// comes back after an outage.
-	return exp + Math.random() * RECONNECT_JITTER_MS;
-}
-
 export function useSse(token: string, onEvent: EventHandler) {
 	const onEventRef = useRef<EventHandler>(onEvent);
 
@@ -89,7 +75,6 @@ export function useSse(token: string, onEvent: EventHandler) {
 		// The server sends a real "ping" event every HeartbeatInterval
 		// (30s). A half-open connection delivers nothing and raises no
 		// error; without this watchdog the tab would sit silently forever.
-		const WATCHDOG_TIMEOUT_MS = 90_000;
 		function noteActivity() {
 			lastActivity = Date.now();
 		}

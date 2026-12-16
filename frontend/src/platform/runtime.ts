@@ -6,6 +6,7 @@ import {
 import { dropDecryptedFiles } from "../db/messagesRepo.ts";
 import { notify } from "../db/notify.ts";
 import { webTranslator } from "../i18nBridge.ts";
+import { webAuthStorage } from "./authStorage.ts";
 import { webBackgroundSync } from "./backgroundSync.ts";
 import { webCrypto } from "./crypto.ts";
 import { webEvents } from "./events.ts";
@@ -54,6 +55,7 @@ configureShared({
 	files: webFiles,
 	network: webNetwork,
 	backgroundSync: webBackgroundSync,
+	authStorage: webAuthStorage,
 	passkey: {
 		async hasPasskeyLock(scope) {
 			const { hasPasskeyLock } = await import("../e2ee/passkeyLock.ts");

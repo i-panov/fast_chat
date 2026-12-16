@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- the SSE contract covers messages, calls, chat membership, presence and auth in one handler. */
 import { notifications } from "@mantine/notifications";
+import "../i18n.ts";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
@@ -13,7 +14,7 @@ vi.mock("./useSse.ts", () => ({
 	useSse: vi.fn(),
 }));
 
-vi.mock("../sync/syncEngine.ts", () => ({
+vi.mock("@fastchat/shared/sync/syncEngine", () => ({
 	scheduleSync: vi.fn(),
 }));
 
@@ -26,8 +27,9 @@ vi.mock("./useAuth.tsx", () => ({
 
 // The local-lock state is the only part of the key module the notification
 // path consults; everything else stays real.
-vi.mock("../e2ee/keys.ts", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("../e2ee/keys.ts")>();
+vi.mock("@fastchat/shared/e2ee/keys", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@fastchat/shared/e2ee/keys")>();
 	return {
 		...actual,
 		hasLocalLock: vi.fn(() => Promise.resolve(false)),
@@ -36,8 +38,10 @@ vi.mock("../e2ee/keys.ts", async (importOriginal) => {
 });
 
 const { useSse } = await import("./useSse.ts");
-const { scheduleSync } = await import("../sync/syncEngine.ts");
-const { hasLocalLock, isLocalLockUnlocked } = await import("../e2ee/keys.ts");
+const { scheduleSync } = await import("@fastchat/shared/sync/syncEngine");
+const { hasLocalLock, isLocalLockUnlocked } = await import(
+	"@fastchat/shared/e2ee/keys"
+);
 const { useSseEvents } = await import("./useSseEvents.ts");
 
 type Handler = (event: string, data: unknown) => Promise<void>;
@@ -862,5 +866,24 @@ describe("group call events", () => {
 		await h("group_call_updated", null);
 		await h("group_call_started", undefined);
 		expect(await chatsRepo.getById("c1")).toBeUndefined();
+	});
+	it("persists connected state across callback-only rerenders and resets it on token change", async () => {
+		const { rerender } = renderHook(
+			({ token, cb }: { token: string; cb: () => void }) =>
+				useSseEvents(baseParams({ token, onTokenExpired: cb })),
+			{ initialProps: { token: "tok", cb: vi.fn() } },
+		);
+		await handler()("connected", {});
+		expect(vi.mocked(scheduleSync)).not.toHaveBeenCalled();
+
+		rerender({ token: "tok", cb: vi.fn() });
+		await handler()("connected", {});
+		expect(vi.mocked(scheduleSync)).toHaveBeenCalledTimes(1);
+
+		rerender({ token: "tok2", cb: vi.fn() });
+		await handler()("connected", {});
+		expect(vi.mocked(scheduleSync)).toHaveBeenCalledTimes(1);
+		await handler()("connected", {});
+		expect(vi.mocked(scheduleSync)).toHaveBeenCalledTimes(2);
 	});
 });

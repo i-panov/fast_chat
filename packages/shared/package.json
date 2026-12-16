@@ -20,7 +20,12 @@
 		"./storage/*": "./src/storage/*.ts",
 		"./repositories": "./src/repositories.ts",
 		"./sync/outbox/*": "./src/sync/outbox/*.ts",
-		"./types/storage": "./src/types/storage.ts"
+		"./types/storage": "./src/types/storage.ts",
+		"./session/*": "./src/session/*.ts",
+		"./types/session": "./src/types/session.ts",
+		"./realtime/*": "./src/realtime/*.ts",
+		"./search/*": "./src/search/*.ts",
+		"./calls/*": "./src/calls/*.ts"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json",
