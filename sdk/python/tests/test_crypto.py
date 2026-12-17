@@ -178,18 +178,35 @@ class CryptoTests(unittest.TestCase):
                 {"chatId": "chan-1", "messageId": "m1", "fromId": "bot:test"},
             )
 
-    def test_file_round_trip(self) -> None:
+    def test_file_round_trip_chunked_and_legacy(self) -> None:
         from fastchat_bot.crypto import (
+            FILE_CHUNK_SIZE,
+            FILE_MAGIC,
+            _unb64,
+            chunked_ciphertext_size,
             decrypt_file_bytes,
             encrypt_file_bytes,
             generate_file_key,
         )
 
         key = generate_file_key()
-        plaintext = b"attachment bytes"
-        encrypted = encrypt_file_bytes(plaintext, key)
-        self.assertNotEqual(encrypted, plaintext)
-        self.assertEqual(decrypt_file_bytes(encrypted, key), plaintext)
+        for size in (0, 1, FILE_CHUNK_SIZE - 1, FILE_CHUNK_SIZE, FILE_CHUNK_SIZE + 1):
+            with self.subTest(size=size):
+                plaintext = (b"attachment bytes" * (size // 16 + 1))[:size]
+                encrypted = encrypt_file_bytes(plaintext, key)
+                self.assertTrue(encrypted.startswith(FILE_MAGIC))
+                self.assertEqual(len(encrypted), chunked_ciphertext_size(size))
+                self.assertEqual(decrypt_file_bytes(encrypted, key), plaintext)
+
+        # A file encrypted by an older client has no magic and uses a single
+        # whole-file AEAD (no AAD); decryption must keep accepting it.
+        from nacl.bindings import crypto_aead_xchacha20poly1305_ietf_encrypt
+
+        plaintext = b"old attachment"
+        legacy = crypto_aead_xchacha20poly1305_ietf_encrypt(
+            plaintext, None, _unb64(key.nonce), _unb64(key.key)
+        )
+        self.assertEqual(decrypt_file_bytes(legacy, key), plaintext)
 
 
 if __name__ == "__main__":

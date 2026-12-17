@@ -126,6 +126,7 @@ func registerClientConfig(api huma.API, cfg *config.Config, apiCfg *APIConfig) {
 		out.Body.MessageEditTTL = cfg.MessageEditTTL
 		out.Body.MessageDeleteTTL = cfg.MessageDeleteTTL
 		out.Body.LiveKitEnabled = cfg.LiveKit.Enabled
+		out.Body.MaxFileBytes = cfg.Uploads.MaxFileBytes
 		out.Body.Version = apiCfg.Version
 		out.Body.Commit = apiCfg.Commit
 		out.Body.BuildNumber = apiCfg.BuildNumber
@@ -389,6 +390,7 @@ type configOutput struct {
 		MessageEditTTL   int    `json:"messageEditTTL"`   //nolint:tagliatelle // wire format fixed by the frontend
 		MessageDeleteTTL int    `json:"messageDeleteTTL"` //nolint:tagliatelle // wire format fixed by the frontend
 		LiveKitEnabled   bool   `json:"livekitEnabled"`   //nolint:tagliatelle // the public API spells the SFU name as one word
+		MaxFileBytes     int64  `json:"maxFileBytes"`     //nolint:tagliatelle // wire format fixed by the frontend
 		Version          string `json:"version"`
 		Commit           string `json:"commit"`
 		BuildNumber      string `json:"buildNumber"`

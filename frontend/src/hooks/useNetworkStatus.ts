@@ -1,28 +1,32 @@
+import { getNetwork } from "@fastchat/shared/runtime";
 import { useEffect, useSyncExternalStore } from "react";
 
-function subscribe(cb: () => void): () => void {
-	window.addEventListener("online", cb);
-	window.addEventListener("offline", cb);
-	return () => {
-		window.removeEventListener("online", cb);
-		window.removeEventListener("offline", cb);
-	};
+function subscribeNetwork(listener: () => void): () => void {
+	return getNetwork().onStatusChange(listener) ?? (() => {});
+}
+
+function getNetworkSnapshot(): boolean {
+	return getNetwork().isOnline();
+}
+
+function getNetworkServerSnapshot(): boolean {
+	return true;
 }
 
 export function useNetworkStatus(): boolean {
 	return useSyncExternalStore(
-		subscribe,
-		() => navigator.onLine,
-		() => true,
+		subscribeNetwork,
+		getNetworkSnapshot,
+		getNetworkServerSnapshot,
 	);
 }
 
 export function useOnlineNotifications(onBackOnline: () => void): void {
 	useEffect(() => {
-		const handler = () => {
-			if (navigator.onLine) onBackOnline();
-		};
-		window.addEventListener("online", handler);
-		return () => window.removeEventListener("online", handler);
+		const network = getNetwork();
+		const unsubscribe = network.onStatusChange(() => {
+			if (network.isOnline()) onBackOnline();
+		});
+		return () => unsubscribe?.();
 	}, [onBackOnline]);
 }

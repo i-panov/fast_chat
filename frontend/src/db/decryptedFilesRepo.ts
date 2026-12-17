@@ -5,7 +5,7 @@ import type { DecryptedFile } from "./schema.ts";
 // second view instant, but it must not push the ciphertext of the same file
 // out and force a re-download after every restart.
 const MAX_DECRYPTED_FILES = 100;
-const MAX_DECRYPTED_BYTES = 100 * 1024 * 1024;
+export const MAX_DECRYPTED_BYTES = 100 * 1024 * 1024;
 
 async function byteLimit(): Promise<number> {
 	try {

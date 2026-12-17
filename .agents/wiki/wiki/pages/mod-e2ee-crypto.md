@@ -3,9 +3,9 @@ title: E2EE primitives (client)
 category: Modules
 summary: Криптографические примитивы клиента — конверты crypto_box_easy, подпись sender-binding, XChaCha20-Poly1305 для содержимого, crypto_box_seal и формат анонимного channel payload v4.
 tags: [module, e2ee, crypto, libsodium, envelopes, channels]
-sources: [raw/frontend-e2ee-crypto-2026-11-30.ts, raw/frontend-e2ee-crypto-2026-12-14.ts]
+sources: [raw/frontend-e2ee-crypto-2026-11-30.ts, raw/frontend-e2ee-crypto-2026-12-14.ts, packages/shared/src/e2ee/file-crypto.ts, sdk/python/fastchat_bot/crypto.py, sdk/typescript/src/crypto.ts]
 created: 2026-11-30
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # E2EE primitives (client)
@@ -50,6 +50,19 @@ markup, координаты, превью ответа, `fileKeys` и `fileMeta
 хранятся по ключу **plaintext-хеша**, потому что сервер выдаёт разный `fileId`
 одному и тому же содержимому у разных аккаунтов.[^10] Один blob означает, что
 сервер не видит ни текст, ни локацию, ни имена файлов.
+
+## File encryption (FCFILE01)
+
+Файлы шифруются отдельно от содержимого сообщения тем же XChaCha20-Poly1305,
+но потоковым форматом `FCFILE01`, общим для веба/shared, Python- и
+TypeScript-SDK: 8-байтовый magic, затем последовательность записей
+`[uint32 BE ciphertext_len][ciphertext]`.[^14] Открытый текст режется на чанки
+`FILE_CHUNK_SIZE = 4 МиБ`: все чанки, кроме последнего, ровно 4 МиБ, последний
+короче — включая пустой терминальный чанк для пустого файла и файла, кратного
+4 МиБ. Nonce чанка `i` — базовый 24-байтовый nonce с XOR `uint64 BE i` в
+последние 8 байт, AAD — `MAGIC || uint64 BE i`. Шифрование и расшифровка идут
+чанками без загрузки файла целиком; при отсутствии magic decrypt по-прежнему
+принимает legacy whole-file AEAD.[^14]
 
 ## Channel payload v4
 
@@ -96,3 +109,5 @@ markup, координаты, превью ответа, `fileKeys` и `fileMeta
 [^10]: raw/frontend-e2ee-crypto-2026-11-30.ts §MessageContent L198-200 — "fileMeta maps the plaintext hash of a file to its metadata." и "content for every account."
 [^11]: raw/frontend-e2ee-crypto-2026-11-30.ts §decodeBase64 L117-127 — "Server-stored keys use padded standard base64" ... "Uint8Array.from(binary"
 [^13]: packages/shared/src/utils/base64.ts; packages/shared/src/e2ee/crypto.ts; frontend/src/utils/base64.ts — общий leaf-модуль base64 и реэкспорты для веба.
+
+[^14]: packages/shared/src/e2ee/file-crypto.ts §FILE_MAGIC/FILE_CHUNK_SIZE, §hashAndEncryptFileBlob, §decryptFileBlob; sdk/python/fastchat_bot/crypto.py §iter_encrypt_file/iter_decrypt_file; sdk/typescript/src/crypto.ts §encryptFileChunks/decryptFileChunks — общий chunked-формат FCFILE01, AAD/nonce по индексу чанка и legacy fallback.

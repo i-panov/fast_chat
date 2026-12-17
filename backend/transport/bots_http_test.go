@@ -140,6 +140,42 @@ func TestBotDownloadFileHardensTheResponse(t *testing.T) {
 	}
 }
 
+// Corrupted StoragePath escaping the uploads directory must be refused by the
+// bot download endpoint too, before any bytes or headers are sent.
+func TestBotDownloadFileRejectsTraversal(t *testing.T) {
+	ts := newDomainTestServer(t)
+	ctx := context.Background()
+
+	owner := createTestUser(t, ts.Store)
+	created, err := ts.Svc.CreateBot(ctx, owner.ID, "traversal_bot", "Traversal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := ts.Svc.OpenBotChat(ctx, owner.ID, "traversal_bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentinel := "bot-traversal-sentinel"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(ts.Cfg.Uploads.Dir), "bot-sentinel.txt"), []byte(sentinel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	evil, err := ts.Store.SaveFile(ctx, "evil-hash-bot", "text/plain; charset=utf-8", int64(len(sentinel)), "evil.txt", "../bot-sentinel.txt", created.User.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ts.Svc.SendBotFile(ctx, created.User.ID, view.ID, evil.ID, "here"); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodGet, "/api/bot-api/files/"+evil.ID, created.Token, ""))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("bot traversal serve = %d, want 404: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), sentinel) {
+		t.Fatal("bot traversal served bytes from outside the uploads dir")
+	}
+}
+
 // The rate limiter counts requests on entry, so a second concurrent long poll
 // of the same bot has to be refused explicitly.
 func TestBotApiSecondLongPollIsConflict(t *testing.T) {

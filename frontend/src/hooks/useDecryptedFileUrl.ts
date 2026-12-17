@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { getActiveAccountKey } from "../db/init.ts";
 import type { FileKey } from "../e2ee/file-crypto.ts";
-import { decryptFileStream } from "../e2ee/file-crypto.ts";
+import { decryptFileBlob } from "../e2ee/file-crypto.ts";
 import {
 	cacheDecryptedFile,
 	decryptedCacheKey,
@@ -19,12 +19,6 @@ import type { FileInfo } from "../types/api.ts";
 import { registerBlobUrl, releaseBlobUrl } from "../utils/blobUrlRefs.ts";
 import { useFileUrl } from "./useFileUrl.ts";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
-
-// A file above this size is not decrypted in one piece: both the ciphertext
-// and the plaintext would live in memory and the synchronous libsodium call
-// would freeze the page. Streaming/worker decryption is a separate task; a
-// clear error beats an out-of-memory crash on a phone.
-const MAX_IN_MEMORY_DECRYPT_BYTES = 256 * 1024 * 1024;
 
 function isLockClosed(): boolean {
 	return isLocalLockConfigured() === true && !isLocalLockUnlocked();
@@ -62,13 +56,9 @@ async function decryptIntoBlobUrl(job: DecryptJob): Promise<string | null> {
 		throw new Error(`Failed to load file: ${resp.status}`);
 	}
 	const blob = await resp.blob();
-	if (blob.size > MAX_IN_MEMORY_DECRYPT_BYTES) {
-		throw new Error(
-			`File is too large to decrypt in memory: ${blob.size} bytes`,
-		);
-	}
-	const ciphertext = new Uint8Array(await blob.arrayBuffer());
-	const plain = await decryptFileStream(ciphertext, job.fileKey);
+	// Decrypt in FILE_CHUNK_SIZE pieces so a large attachment never has to be
+	// held whole in memory as bytes; the result is a Blob of plaintext parts.
+	const plainBlob = await decryptFileBlob(blob, job.fileKey, job.mime);
 	if (getActiveAccountKey() !== job.accountKey) return null;
 	// The lock may have closed while the stream was decrypting; cleanup runs
 	// before the next effect, so a stale job must not cache or show anything.
@@ -76,19 +66,10 @@ async function decryptIntoBlobUrl(job: DecryptJob): Promise<string | null> {
 		return null;
 	}
 
-	const plainBlob = new Blob([plain as unknown as ArrayBuffer], {
-		type: job.mime,
-	});
-
 	try {
-		// The bytes are already in memory: do not copy them into a second
-		// ArrayBuffer for the cache.
-		await cacheDecryptedFile(
-			job.cacheKey,
-			plainBlob,
-			job.accountKey,
-			plain.buffer as ArrayBuffer,
-		);
+		// Large plaintext is not cached: cacheDecryptedFile skips it without
+		// copying the Blob into memory, so showing the file still wins.
+		await cacheDecryptedFile(job.cacheKey, plainBlob, job.accountKey);
 	} catch {
 		// Quota or a blocked database: showing the file still wins.
 	}

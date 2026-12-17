@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"fast_chat/federation"
 )
@@ -21,7 +22,7 @@ func TestWriteFederatedFileRelaysRangeHeaders(t *testing.T) {
 		ContentLength: 3,
 	}
 
-	writeFederatedFile(recorder, resp, func() { released++ }, "f1")
+	writeFederatedFile(recorder, resp, func() { released++ }, "f1", time.Hour)
 
 	if recorder.Code != http.StatusPartialContent {
 		t.Fatalf("status = %d, want 206", recorder.Code)
@@ -51,7 +52,7 @@ func TestWriteFederatedFileReleasesOnNotModified(t *testing.T) {
 		Body:       io.NopCloser(strings.NewReader("")),
 	}
 
-	writeFederatedFile(recorder, resp, func() { released++ }, "f1")
+	writeFederatedFile(recorder, resp, func() { released++ }, "f1", time.Hour)
 
 	if recorder.Code != http.StatusNotModified {
 		t.Fatalf("status = %d, want 304", recorder.Code)

@@ -41,9 +41,14 @@ var (
 	ErrInvalidLiveKitEnabled         = errors.New("FASTCHAT_LIVEKIT_ENABLED must be true or false")
 	ErrLiveKitPlaceholderConfig      = errors.New("livekit.api_key/api_secret still contain <...> placeholders")
 	ErrInvalidCORSOrigin             = errors.New("cors.origin must be an http(s)://host[:port] origin or empty")
-	ErrUnsafeDebugEmail              = errors.New("email.debug_mode must be off when server.public_domain is set")
-	ErrUnsafeCorsWildcard            = errors.New("cors.origin must not be \"*\" when server.public_domain is set (set the exact frontend origin)")
-	ErrStaticTurnWithPublicDomain    = errors.New(
+	ErrInvalidUploadLimit            = errors.New("uploads.max_file_bytes/FASTCHAT_UPLOADS_MAX_FILE_BYTES must be > 0")
+	ErrInvalidUploadQuota            = errors.New(
+		"uploads.max_unattached_file_bytes/" +
+			"FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES must be > 0 and >= uploads.max_file_bytes",
+	)
+	ErrUnsafeDebugEmail           = errors.New("email.debug_mode must be off when server.public_domain is set")
+	ErrUnsafeCorsWildcard         = errors.New("cors.origin must not be \"*\" when server.public_domain is set (set the exact frontend origin)")
+	ErrStaticTurnWithPublicDomain = errors.New(
 		"ice.turn must use a REST secret instead of static credentials " +
 			"when server.public_domain is set (set ice.turn[].secret or FASTCHAT_TURN_SECRET)",
 	)
@@ -64,6 +69,45 @@ const federationSchemeHTTPS = "https"
 // maxSecretFileBytes caps a secret file read. The file is read through a
 // limit, so a misconfigured path to a large file fails instead of loading it.
 const maxSecretFileBytes = 64 * 1024
+
+const (
+	// DefaultMaxFileBytes is the default per-upload limit (2 GiB).
+	DefaultMaxFileBytes int64 = 2 << 30
+	// DefaultMaxUnattachedFileBytes is the default quota for files of one
+	// account that are not attached to a message yet (4 GiB, always at least
+	// the per-file limit).
+	DefaultMaxUnattachedFileBytes int64 = 4 << 30
+	// MaxUploadLimitBytes bounds configured upload limits (1 TiB) so adding
+	// multipart/encryption/federation overheads and limit+1 in the staging
+	// reader can never overflow int64.
+	MaxUploadLimitBytes int64 = 1 << 40
+	// MinTransferThroughputBytesPerSecond is the sustained throughput floor a
+	// configured upload limit is expected to complete at before transfer
+	// timeouts cut it off (1 MiB/s covers a 2 GiB file over 10 Mbps).
+	MinTransferThroughputBytesPerSecond int64 = 1 << 20
+	// minTransferTimeout keeps ordinary small requests on the original 30m
+	// budget even when the upload limit is small.
+	minTransferTimeout = 30 * time.Minute
+)
+
+// TransferTimeout returns the read/write/stream budget for transfers up to
+// MaxFileBytes plaintext bytes. It grows with the configured upload limit so
+// large files are not aborted by fixed deadlines, including the FCFILE01
+// chunk framing and multipart overhead.
+func TransferTimeout(maxFileBytes int64) time.Duration {
+	if maxFileBytes < 0 {
+		maxFileBytes = 0
+	}
+	// FCFILE01 adds 20 bytes per 4 MiB chunk plus magic; keep 16 MiB of
+	// slack for chunk framing and multipart headers.
+	transferBytes := maxFileBytes + (maxFileBytes/(4<<20))*20 + (16 << 20)
+	seconds := transferBytes / MinTransferThroughputBytesPerSecond
+	timeout := time.Duration(seconds) * time.Second
+	if timeout < minTransferTimeout {
+		return minTransferTimeout
+	}
+	return timeout
+}
 
 type Config struct {
 	MessageEditTTL   int              `yaml:"message_edit_ttl"`
@@ -131,6 +175,25 @@ func applyTokenExpiryEnv(cfg *Config) error {
 // FASTCHAT_LIVEKIT_ENABLED toggles the section. The Docker deployment passes
 // the API secret from docker-compose.override.yml, so it never has to be
 // written into a mounted config file.
+func applyUploadEnvOverrides(cfg *Config) error {
+	if raw := strings.TrimSpace(os.Getenv("FASTCHAT_UPLOADS_MAX_FILE_BYTES")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			return fmt.Errorf("%w: FASTCHAT_UPLOADS_MAX_FILE_BYTES=%q", ErrInvalidUploadLimit, raw)
+		}
+		cfg.Uploads.MaxFileBytes = parsed
+	}
+
+	if raw := strings.TrimSpace(os.Getenv("FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed <= 0 {
+			return fmt.Errorf("%w: FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES=%q", ErrInvalidUploadQuota, raw)
+		}
+		cfg.Uploads.MaxUnattachedFileBytes = parsed
+	}
+	return nil
+}
+
 func applyEnvOverrides(cfg *Config) error {
 	if host := strings.TrimSpace(os.Getenv("FASTCHAT_HOST")); host != "" {
 		cfg.Server.Host = host
@@ -155,6 +218,10 @@ func applyEnvOverrides(cfg *Config) error {
 
 	if dir := os.Getenv("FASTCHAT_UPLOADS_DIR"); dir != "" {
 		cfg.Uploads.Dir = dir
+	}
+
+	if err := applyUploadEnvOverrides(cfg); err != nil {
+		return err
 	}
 
 	if path := os.Getenv("FASTCHAT_PUSH_KEY_PATH"); path != "" {
@@ -377,6 +444,8 @@ func Load(configPath string) (*Config, error) {
 		"listen", listen,
 		"database_path", cfg.Database.Path,
 		"uploads_dir", cfg.Uploads.Dir,
+		"uploads_max_file_bytes", cfg.Uploads.MaxFileBytes,
+		"uploads_max_unattached_file_bytes", cfg.Uploads.MaxUnattachedFileBytes,
 		"push_key_path", cfg.Push.KeyPath,
 		"federation_key_path", cfg.Federation.KeyPath,
 	)
@@ -405,6 +474,14 @@ func applyDefaults(cfg *Config) {
 
 	if cfg.Uploads.Dir == "" {
 		cfg.Uploads.Dir = "uploads"
+	}
+
+	if cfg.Uploads.MaxFileBytes == 0 {
+		cfg.Uploads.MaxFileBytes = DefaultMaxFileBytes
+	}
+
+	if cfg.Uploads.MaxUnattachedFileBytes == 0 {
+		cfg.Uploads.MaxUnattachedFileBytes = max(DefaultMaxUnattachedFileBytes, cfg.Uploads.MaxFileBytes)
 	}
 
 	if cfg.Auth.TokenExpiry == 0 {
@@ -474,6 +551,22 @@ func validateConfig(cfg *Config) error {
 
 	if cfg.MessageEditTTL < 0 || cfg.MessageDeleteTTL < 0 {
 		return fmt.Errorf("%w: got %d/%d", ErrInvalidTTL, cfg.MessageEditTTL, cfg.MessageDeleteTTL)
+	}
+
+	if cfg.Uploads.MaxFileBytes < 1 || cfg.Uploads.MaxFileBytes > MaxUploadLimitBytes {
+		return fmt.Errorf("%w: got %d", ErrInvalidUploadLimit, cfg.Uploads.MaxFileBytes)
+	}
+
+	outsideQuota := cfg.Uploads.MaxUnattachedFileBytes < cfg.Uploads.MaxFileBytes ||
+		cfg.Uploads.MaxUnattachedFileBytes > MaxUploadLimitBytes
+	if outsideQuota {
+		return fmt.Errorf(
+			"%w: got %d (< %d or > %d)",
+			ErrInvalidUploadQuota,
+			cfg.Uploads.MaxUnattachedFileBytes,
+			cfg.Uploads.MaxFileBytes,
+			MaxUploadLimitBytes,
+		)
 	}
 
 	if err := validateFederation(&cfg.Federation, cfg.Server.PublicDomain); err != nil {

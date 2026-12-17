@@ -638,6 +638,234 @@ export async function decryptCallbackData(
 	return new TextDecoder().decode(plain);
 }
 
+export type ByteSource =
+	| AsyncIterable<Uint8Array>
+	| Iterable<Uint8Array>;
+
+/** Exact ciphertext size produced by encryptFileChunks for this plaintext size. */
+export function chunkedCiphertextSize(plaintextSize: number): number {
+	if (!Number.isSafeInteger(plaintextSize) || plaintextSize < 0) {
+		throw new RangeError(
+			"plaintextSize must be a non-negative safe integer",
+		);
+	}
+	const chunks = Math.floor(plaintextSize / FILE_CHUNK_SIZE) + 1;
+	return FILE_MAGIC.length + plaintextSize + chunks * (4 + FILE_TAG_BYTES);
+}
+
+function encryptRecordForIndex(
+	chunk: Uint8Array,
+	index: number,
+	key: Uint8Array,
+	nonce: Uint8Array,
+): Uint8Array {
+	const ciphertext = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(
+		chunk,
+		fileChunkAAD(index),
+		null,
+		fileChunkNonce(nonce, index),
+		key,
+	);
+	return encodeFileRecord(ciphertext);
+}
+
+/**
+ * Stream-encrypt plaintext chunks using the chunked E2EE file format.
+ * Holds at most one FILE_CHUNK_SIZE plaintext chunk in memory.
+ */
+export async function* encryptFileChunks(
+	source: ByteSource,
+	fileKey: FileKey,
+): AsyncGenerator<Uint8Array> {
+	await sodium.ready;
+	const key = decodeBase64(fileKey.key);
+	const nonce = decodeBase64(fileKey.nonce);
+	yield FILE_MAGIC.slice();
+	let pending = new Uint8Array(FILE_CHUNK_SIZE);
+	let pendingLength = 0;
+	let index = 0;
+	for await (const value of source) {
+		const chunk =
+			value instanceof Uint8Array ? value : new Uint8Array(value);
+		if (chunk.length === 0) continue;
+		let offset = 0;
+		while (offset < chunk.length) {
+			const take = Math.min(
+				FILE_CHUNK_SIZE - pendingLength,
+				chunk.length - offset,
+			);
+			pending.set(chunk.subarray(offset, offset + take), pendingLength);
+			pendingLength += take;
+			offset += take;
+			if (pendingLength === FILE_CHUNK_SIZE) {
+				yield encryptRecordForIndex(pending, index, key, nonce);
+				index++;
+				pending = new Uint8Array(FILE_CHUNK_SIZE);
+				pendingLength = 0;
+			}
+		}
+	}
+	if (pendingLength > 0) {
+		yield encryptRecordForIndex(
+			pending.subarray(0, pendingLength),
+			index,
+			key,
+			nonce,
+		);
+	} else {
+		// Empty input or an exact multiple of FILE_CHUNK_SIZE gets a terminal
+		// empty chunk so the plaintext length is unambiguous.
+		yield encryptRecordForIndex(new Uint8Array(0), index, key, nonce);
+	}
+}
+
+class AsyncByteReader {
+	private readonly iterator: AsyncIterator<Uint8Array>;
+	private parts: Uint8Array[] = [];
+	private head = 0;
+	private bufferedLength = 0;
+	private done = false;
+
+	constructor(source: ByteSource) {
+		const iterable = (async function* () {
+			for await (const value of source) {
+				const chunk =
+					value instanceof Uint8Array ? value : new Uint8Array(value);
+				if (chunk.length > 0) yield chunk;
+			}
+		})();
+		this.iterator = iterable[Symbol.asyncIterator]();
+	}
+
+	private async pull(): Promise<boolean> {
+		while (!this.done) {
+			const result = await this.iterator.next();
+			if (result.done === true) {
+				this.done = true;
+				return false;
+			}
+			const chunk = result.value;
+			if (chunk.length > 0) {
+				this.parts.push(chunk);
+				this.bufferedLength += chunk.length;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private async fillTo(target: number): Promise<void> {
+		while (this.bufferedLength < target) {
+			if (!(await this.pull())) return;
+		}
+	}
+
+	private take(count: number): Uint8Array {
+		const out = new Uint8Array(count);
+		let written = 0;
+		while (written < count) {
+			const part = this.parts[this.head];
+			if (part === undefined) {
+				throw new Error("internal stream buffer underflow");
+			}
+			const need = count - written;
+			if (part.length <= need) {
+				out.set(part, written);
+				written += part.length;
+				this.head += 1;
+			} else {
+				out.set(part.subarray(0, need), written);
+				written += need;
+				this.parts[this.head] = part.subarray(need);
+			}
+		}
+		if (this.head === this.parts.length) {
+			this.parts = [];
+			this.head = 0;
+		} else if (this.head > 1024 && this.head * 2 > this.parts.length) {
+			// Compact consumed chunks without shift() on every take (which
+			// would be quadratic for streams split into small chunks).
+			this.parts = this.parts.slice(this.head);
+			this.head = 0;
+		}
+		this.bufferedLength -= count;
+		return out;
+	}
+
+	async readUpTo(size: number): Promise<Uint8Array> {
+		await this.fillTo(size);
+		return this.take(Math.min(size, this.bufferedLength));
+	}
+
+	async hasMore(): Promise<boolean> {
+		if (this.bufferedLength > 0) return true;
+		return this.pull();
+	}
+}
+/**
+ * Stream-decrypt a chunked E2EE file, accepting the legacy whole-file AEAD
+ * format when the stream does not start with FCFILE01.
+ */
+export async function* decryptFileChunks(
+	source: ByteSource,
+	fileKey: FileKey,
+): AsyncGenerator<Uint8Array> {
+	await sodium.ready;
+	const key = decodeBase64(fileKey.key);
+	const nonce = decodeBase64(fileKey.nonce);
+	const reader = new AsyncByteReader(source);
+	const magic = await reader.readUpTo(FILE_MAGIC.length);
+	if (magic.length < FILE_MAGIC.length || !startsWithFileMagic(magic)) {
+		const rest = await reader.readUpTo(Number.MAX_SAFE_INTEGER);
+		const combined = new Uint8Array(magic.length + rest.length);
+		combined.set(magic, 0);
+		combined.set(rest, magic.length);
+		const plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+			null,
+			combined,
+			null,
+			nonce,
+			key,
+		);
+		if (plain.length > 0) yield plain;
+		return;
+	}
+	let index = 0;
+	while (true) {
+		const header = await reader.readUpTo(4);
+		if (header.length !== 4) {
+			throw new Error("truncated encrypted file");
+		}
+		const len = new DataView(
+			header.buffer,
+			header.byteOffset,
+			4,
+		).getUint32(0, false);
+		if (len < FILE_TAG_BYTES || len > MAX_CHUNK_CIPHERTEXT) {
+			throw new Error("invalid encrypted chunk length");
+		}
+		const chunk = await reader.readUpTo(len);
+		if (chunk.length !== len) {
+			throw new Error("truncated encrypted file chunk");
+		}
+		const plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+			null,
+			chunk,
+			fileChunkAAD(index),
+			fileChunkNonce(nonce, index),
+			key,
+		);
+		if (plain.length > 0) yield plain;
+		if (plain.length < FILE_CHUNK_SIZE) {
+			if (await reader.hasMore()) {
+				throw new Error("trailing data after encrypted file");
+			}
+			return;
+		}
+		index++;
+	}
+}
+
 export async function generateFileKey(): Promise<FileKey> {
 	await sodium.ready;
 	return {
@@ -661,18 +889,94 @@ export async function hashBytes(data: Uint8Array): Promise<string> {
 		.join("");
 }
 
+// Chunked E2EE file format, identical to packages/shared and the Python SDK:
+//   FILE_MAGIC || [uint32 BE ciphertext_len][ciphertext]*
+// See packages/shared/src/e2ee/file-crypto.ts for the full specification.
+export const FILE_CHUNK_SIZE = 4 * 1024 * 1024;
+export const FILE_MAGIC = new Uint8Array([
+	0x46, 0x43, 0x46, 0x49, 0x4c, 0x45, 0x30, 0x31,
+]); // "FCFILE01"
+const FILE_TAG_BYTES = 16;
+const MAX_CHUNK_CIPHERTEXT = FILE_CHUNK_SIZE + FILE_TAG_BYTES;
+
+function startsWithFileMagic(data: Uint8Array): boolean {
+	if (data.length < FILE_MAGIC.length) return false;
+	for (let i = 0; i < FILE_MAGIC.length; i++) {
+		if (data[i] !== FILE_MAGIC[i]) return false;
+	}
+	return true;
+}
+
+function fileChunkNonce(baseNonce: Uint8Array, index: number): Uint8Array {
+	const nonce = new Uint8Array(baseNonce);
+	const hi = Math.floor(index / 0x1_0000_0000) >>> 0;
+	const lo = index >>> 0;
+	const at = nonce.length - 8;
+	for (let i = 0; i < 4; i++) {
+		nonce[at + i] = (nonce[at + i] ?? 0) ^ ((hi >>> (24 - i * 8)) & 0xff);
+		nonce[at + 4 + i] =
+			(nonce[at + 4 + i] ?? 0) ^ ((lo >>> (24 - i * 8)) & 0xff);
+	}
+	return nonce;
+}
+
+function fileChunkAAD(index: number): Uint8Array {
+	const aad = new Uint8Array(FILE_MAGIC.length + 8);
+	aad.set(FILE_MAGIC, 0);
+	const view = new DataView(aad.buffer, aad.byteOffset + FILE_MAGIC.length, 8);
+	view.setBigUint64(0, BigInt(index), false);
+	return aad;
+}
+
+function encodeFileRecord(ciphertext: Uint8Array): Uint8Array {
+	const out = new Uint8Array(4 + ciphertext.length);
+	new DataView(out.buffer, out.byteOffset, 4).setUint32(0, ciphertext.length, false);
+	out.set(ciphertext, 4);
+	return out;
+}
+
 export async function encryptFileBytes(
 	data: Uint8Array,
 	fileKey: FileKey,
 ): Promise<Uint8Array> {
 	await sodium.ready;
-	return sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(
-		data,
-		null,
-		null,
-		decodeBase64(fileKey.nonce),
-		decodeBase64(fileKey.key),
-	);
+	const key = decodeBase64(fileKey.key);
+	const nonce = decodeBase64(fileKey.nonce);
+	const parts: Uint8Array[] = [FILE_MAGIC];
+	let index = 0;
+	for (let offset = 0; offset < data.length; offset += FILE_CHUNK_SIZE) {
+		const chunk = data.subarray(
+			offset,
+			Math.min(offset + FILE_CHUNK_SIZE, data.length),
+		);
+		const ciphertext = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(
+			chunk,
+			fileChunkAAD(index),
+			null,
+			fileChunkNonce(nonce, index),
+			key,
+		);
+		parts.push(encodeFileRecord(ciphertext));
+		index++;
+	}
+	if (data.length === 0 || data.length % FILE_CHUNK_SIZE === 0) {
+		const ciphertext = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(
+			new Uint8Array(0),
+			fileChunkAAD(index),
+			null,
+			fileChunkNonce(nonce, index),
+			key,
+		);
+		parts.push(encodeFileRecord(ciphertext));
+	}
+	const total = parts.reduce((sum, part) => sum + part.length, 0);
+	const out = new Uint8Array(total);
+	let offset = 0;
+	for (const part of parts) {
+		out.set(part, offset);
+		offset += part.length;
+	}
+	return out;
 }
 
 export async function decryptFileBytes(
@@ -680,11 +984,62 @@ export async function decryptFileBytes(
 	fileKey: FileKey,
 ): Promise<Uint8Array> {
 	await sodium.ready;
-	return sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
-		null,
-		ciphertext,
-		null,
-		decodeBase64(fileKey.nonce),
-		decodeBase64(fileKey.key),
-	);
+	const key = decodeBase64(fileKey.key);
+	const nonce = decodeBase64(fileKey.nonce);
+	if (!startsWithFileMagic(ciphertext)) {
+		// Legacy whole-file AEAD format.
+		return sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+			null,
+			ciphertext,
+			null,
+			nonce,
+			key,
+		);
+	}
+	const parts: Uint8Array[] = [];
+	let offset = FILE_MAGIC.length;
+	let index = 0;
+	let total = 0;
+	while (true) {
+		if (offset + 4 > ciphertext.length) {
+			throw new Error("truncated encrypted file");
+		}
+		const len = new DataView(
+			ciphertext.buffer,
+			ciphertext.byteOffset + offset,
+			4,
+		).getUint32(0, false);
+		offset += 4;
+		if (len < FILE_TAG_BYTES || len > MAX_CHUNK_CIPHERTEXT) {
+			throw new Error("invalid encrypted chunk length");
+		}
+		if (offset + len > ciphertext.length) {
+			throw new Error("truncated encrypted file chunk");
+		}
+		const chunk = ciphertext.subarray(offset, offset + len);
+		offset += len;
+		const plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+			null,
+			chunk,
+			fileChunkAAD(index),
+			fileChunkNonce(nonce, index),
+			key,
+		);
+		parts.push(plain);
+		total += plain.length;
+		if (plain.length < FILE_CHUNK_SIZE) {
+			if (offset !== ciphertext.length) {
+				throw new Error("trailing data after encrypted file");
+			}
+			break;
+		}
+		index++;
+	}
+	const out = new Uint8Array(total);
+	let write = 0;
+	for (const part of parts) {
+		out.set(part, write);
+		write += part.length;
+	}
+	return out;
 }

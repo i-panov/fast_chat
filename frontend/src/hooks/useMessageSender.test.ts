@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the sender suite covers encryption, outbox commits and queueing behavior. */
 import { renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatsRepo } from "../db/chatsRepo.ts";
@@ -51,7 +52,7 @@ vi.mock("@fastchat/shared/api", () => ({
 	deleteKeyBackup: vi.fn(),
 }));
 
-vi.mock("../sync/syncEngine.ts", () => ({
+vi.mock("@fastchat/shared/sync/syncEngine", () => ({
 	scheduleSync: vi.fn(),
 }));
 
@@ -129,6 +130,21 @@ describe("useMessageSender", () => {
 		const ops = await outboxRepo.list();
 		expect(ops).toHaveLength(1);
 		expect(ops[0].kind).toBe("send");
+	});
+
+	it("rejects an oversized attachment before sending or encrypting", async () => {
+		const { result } = renderHook(() =>
+			useMessageSender({ token: "tok", maxFileBytes: 5 }),
+		);
+		const ok = await result.current.sendMessage({
+			chatId: "c1",
+			text: "too big",
+			pendingFiles: [pendingFile()],
+		});
+		expect(ok).toBe(false);
+		expect(await messagesRepo.getByChat("c1")).toEqual([]);
+		expect(await outboxRepo.list()).toEqual([]);
+		expect(await pendingBlobsRepo.get("pf-1")).toBeUndefined();
 	});
 
 	it("encrypts attached files and stages blobs for upload", async () => {

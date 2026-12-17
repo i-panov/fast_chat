@@ -90,6 +90,35 @@ describe("usePendingFiles", () => {
 		expect(result.current.pendingFiles[0].encrypted).toBe(false);
 	});
 
+	it("rejects files above maxFileBytes before previewing or prompting", async () => {
+		const notifications: Array<{ message: string; type: string }> = [];
+		const listener = (event: Event) => {
+			notifications.push(
+				(event as CustomEvent<{ message: string; type: string }>).detail,
+			);
+		};
+		window.addEventListener("app:notification", listener);
+		const onLargeFile = vi.fn();
+		try {
+			const { result } = renderHook(() => usePendingFiles(onLargeFile, 4));
+
+			await act(async () => {
+				await result.current.handleAttachFiles([
+					new File(["12345"], "too-big.bin"),
+					new File(["1234"], "fits.bin"),
+				]);
+			});
+
+			expect(result.current.pendingFiles.map((f) => f.originalName)).toEqual([
+				"fits.bin",
+			]);
+			expect(onLargeFile).not.toHaveBeenCalled();
+			expect(notifications.some((n) => n.type === "error")).toBe(true);
+		} finally {
+			window.removeEventListener("app:notification", listener);
+		}
+	});
+
 	it("removes a file and revokes its URL", async () => {
 		const { result } = renderHook(() => usePendingFiles());
 

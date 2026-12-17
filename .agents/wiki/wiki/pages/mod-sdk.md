@@ -1,11 +1,11 @@
 ---
 title: Bot SDKs (TypeScript, Python)
 category: Modules
-summary: Официальные SDK для Bot API — одинаковый метод-сет, long polling, v3-ключи, каналы v4 (отправка и правка постов) и ограничение «сначала входящее сообщение» для E2EE.
+summary: Официальные SDK для Bot API — одинаковый метод-сет, long polling, v3-ключи, каналы v4 (отправка и правка постов), потоковые большие файлы FCFILE01 и ограничение «сначала входящее сообщение» для E2EE.
 tags: [module, sdk, typescript, python, bots, channels]
-sources: [raw/sdk-typescript-readme-2026-11-30.md, raw/sdk-python-readme-2026-11-30.md, raw/sdk-python-client-2026-12-01.py, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/ci-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/Makefile-2026-12-01.mk]
+sources: [raw/sdk-typescript-readme-2026-11-30.md, raw/sdk-python-readme-2026-11-30.md, raw/sdk-python-client-2026-12-01.py, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/ci-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/Makefile-2026-12-01.mk, sdk/typescript/README.md, sdk/python/README.md, sdk/typescript/src/index.ts, sdk/typescript/src/crypto.ts, sdk/python/fastchat_bot/client.py, sdk/python/fastchat_bot/crypto.py]
 created: 2026-11-30
-updated: 2026-12-15
+updated: 2026-12-16
 ---
 
 # Bot SDKs (TypeScript, Python)
@@ -56,6 +56,25 @@ Python-клиент принимает только абсолютный `http(s
 Единый `send()` выбирает plaintext или E2EE по режиму бота и сам загружает/шифрует
 файлы; `sendEncryptedFile` остался совместимой обёрткой, а `sendFile`/
 `sendLocation` идут тем же mode-aware путём.[^9]
+
+Файлы обоих SDK используют потоковый формат `FCFILE01` (4 МиБ чанки; legacy
+whole-file AEAD принимается при расшифровке) и умеют работать с большими файлами
+без буферизации целиком:[^14]
+
+- **Python:** `upload_file_stream`, `upload_file_path`, `upload_encrypted_file`
+  (один открытый дескриптор, проверка неизменности файла, cross-check
+  `size`/`plaintext_hash`) и `download_file_to` (атомарная замена через временный
+  файл, лимит `max_bytes`); `upload_file` и `download_file` остаются
+  memory-buffered.
+- **TypeScript (Node):** `uploadFileStream` с точным `Content-Length`,
+  `uploadFilePath`, `uploadEncryptedFile` и `downloadFileTo`; `node:`-модули
+  подгружаются динамически и не попадают в браузерный бандл. В браузере
+  convenience-методы (`uploadFile`, `downloadFile`, `send` с `BotFileInput`)
+  по-прежнему буферизуют файл в памяти, поэтому большие файлы идут через
+  веб-приложение.
+- **Ключи и хеши:** одинаковые вложения в одном E2EE-сообщении переиспользуют
+  один `fileKey` по plaintext-хешу; переданный вызывающим plaintext hash
+  нормализуется в lowercase и проверяется как 64 hex-символа до запроса.[^14]
 
 ## Каналы
 
@@ -117,3 +136,5 @@ Hermes, но ruff его разбирает и проверяет на security-
 [^11]: raw/sdk-typescript-package-2026-12-01.json L21-31 — `"lint": "biome lint"` и devDependency `@biomejs/biome`; raw/ci-2026-12-01.yml L182-193 — lint/audit/test.
 [^12]: raw/ruff-2026-12-01.toml L17-33 — `select` включает `B`, `BLE`, `S`, `SIM`, `RUF`; raw/Makefile-2026-12-01.mk L233-239 — `ruff` и `mypy`.
 [^13]: sdk/typescript/src/index.ts §getMyChannels, §getChannelKeys, §getChannelDeviceKeys, §sendChannelMessage, §editChannelMessage; sdk/python/fastchat_bot/client.py §get_my_channels, §get_channel_keys, §get_channel_device_keys, §send_channel_message, §edit_channel_message; docs/sdk-conformance.md — канальные методы в обоих SDK.
+
+[^14]: sdk/python/fastchat_bot/client.py §upload_file_stream, §upload_file_path, §upload_encrypted_file, §download_file_to, §_prepare_files, §_normalize_plaintext_hash; sdk/typescript/src/index.ts §uploadFileStream, §uploadFilePath, §uploadEncryptedFile, §downloadFileTo, §send, §normalizePlaintextHash; sdk/python/fastchat_bot/crypto.py §iter_encrypt_file/iter_decrypt_file; sdk/typescript/src/crypto.ts §encryptFileChunks/decryptFileChunks; sdk/typescript/README.md §Large files and memory limits; sdk/python/README.md §Files — потоковые API и FCFILE01.

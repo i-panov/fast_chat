@@ -50,6 +50,10 @@ func testAPIConfig() *config.Config {
 		Email:            config.EmailConfig{DebugMode: false},
 		MessageEditTTL:   300,
 		MessageDeleteTTL: 0,
+		Uploads: config.UploadsConfig{
+			MaxFileBytes:           config.DefaultMaxFileBytes,
+			MaxUnattachedFileBytes: config.DefaultMaxUnattachedFileBytes,
+		},
 	}
 }
 

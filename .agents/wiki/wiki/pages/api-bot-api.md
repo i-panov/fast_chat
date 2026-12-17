@@ -3,9 +3,9 @@ title: Bot API
 category: APIs
 summary: Полный контракт Bot API — 21 операция, два вида креденшелов, payload sendMessage, таблица кодов ошибок и защита файлового эндпоинта.
 tags: [api, bot-api, long-poll, idempotency, e2ee, endpoints]
-sources: [raw/backend-transport-bots-2026-12-06.go, raw/backend-transport-bots-2026-11-30.go, raw/session-state-2026-11-30b.md]
+sources: [raw/backend-transport-bots-2026-12-06.go, raw/backend-transport-bots-2026-11-30.go, raw/session-state-2026-11-30b.md, backend/transport/files.go, backend/transport/bots_files.go, backend/config/config.go]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-16
 ---
 
 # Bot API
@@ -59,7 +59,7 @@ root-бота, а REST остаётся для CLI и интеграций.[^11]
 | `POST` | `/api/bot-api/deleteMessage` | 200 | Удалить своё сообщение |
 | `POST` | `/api/bot-api/sendChatAction` | 200 | Действие в чате (например, `typing`) |
 | `POST` | `/api/bot-api/getChat` | 200 | Данные bot-чата |
-| `POST` | `/api/bot-api/uploadFile` | 200 | Multipart-загрузка файла (лимит `filestage.MaxUploadSize`) |
+| `POST` | `/api/bot-api/uploadFile` | 200 | Multipart-загрузка файла потоком (лимит `uploads.max_file_bytes`, default 2 GiB)[^12] |
 | `POST` | `/api/bot-api/sendFile` | 201 | Отправить ранее загруженный файл (`{chat_id, file_id, caption?}`) |
 | `POST` | `/api/bot-api/sendLocation` | 201 | Отправить координаты |
 | `GET` | `/api/bot-api/files/{fileId}` | 200 | Скачать вложение bot-чата потоком |
@@ -104,7 +104,11 @@ root-бота, а REST остаётся для CLI и интеграций.[^11]
 для федеративных вложений — но только участнику чата (иначе 403) и только
 существующий файл (иначе 404).[^8] Ответ принудительно защищён: `nosniff`,
 `Content-Security-Policy: default-src 'none'; sandbox`, а `inline` выставляется
-лишь для безопасных MIME — иначе файл отдаётся как attachment.[^9]
+лишь для безопасных MIME — иначе файл отдаётся как attachment.[^9] Локальная
+отдача, как и пользовательский `/api/files/{fileId}`, проверяет
+`IsInsideUploads(cfg.Uploads.Dir, StoragePath)` и `os.Stat` до заголовков:
+повреждённая строка БД не превращается в произвольное чтение или 404-тело под
+attachment headers.[^12]
 
 ## SDKs
 
@@ -139,3 +143,5 @@ TypeScript — `keyVersion`; `botID` подгружается лениво, а s
 [^9]: raw/backend-transport-bots-2026-11-30.go §bot-download-file L191-193 — "nosniff" и "default-src 'none'; sandbox"
 [^10]: raw/session-state-2026-11-30b.md §Текущая сессия: v3 E2EE L140-141 — "SDK: Python `identity_key`, TS `keyVersion`; `botID` подгружается лениво; signing-ключи TS/Python совместимы (32-байтовый seed)."
 [^11]: raw/bots-profile-2026-12-01.md §Bot profile and display name L11-24 — "`POST /api/bot-api/setDisplayName` `{name}` → `{"ok": true}`… the username is never changed"; §One-time token L26-32 — "replaces the message text with `rootTokenExpiredText`"; management-мутации ограничены 10/мин (`backend/transport/transport.go` §isBotManagementMutation L307-322)
+
+[^12]: backend/transport/files.go §maxStoredFileBytes, §maxUploadBodyBytes, §parseUploadMultipart, §uploadFile, §registerServeFile; backend/transport/bots_files.go §registerBotsFiles; backend/config/config.go §Uploads, §TransferTimeout — streaming multipart с настраиваемым лимитом и path guard на bot download.

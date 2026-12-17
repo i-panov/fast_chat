@@ -1,3 +1,10 @@
+import {
+	buildDraftKey,
+	captureEditDraft,
+	restoreEditDraftValue,
+	updateDraftMap,
+} from "@fastchat/shared/chat/composerState";
+import { DEFAULT_MAX_FILE_BYTES } from "@fastchat/shared/config/serverConfig";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChatPageState } from "../types/chat.ts";
 import { buildChatPageState } from "./chatPageAssembly.ts";
@@ -21,10 +28,6 @@ import { useSyncStatus } from "./useSyncStatus";
 import { useThreads } from "./useThreads";
 import { useTyping } from "./useTyping";
 
-// Cap for per-conversation input drafts kept in memory.
-const MAX_DRAFTS = 50;
-
-// eslint-disable-next-line max-lines-per-function -- the page hook composes chat list, composer, threads and calls; decomposition is a tracked follow-up.
 export function useChatPage(): ChatPageState {
 	const { activeAccount, logout, sessionExpired, refreshAccountToken } =
 		useAuth();
@@ -52,7 +55,12 @@ export function useChatPage(): ChatPageState {
 		threads.activeThread.chatId === chatList.activeChatId
 			? threads.activeThreadId
 			: null;
-	const draftKey = `${user?.id ?? "anon"}::${chatList.activeChatId ?? "none"}::${activeThreadId ?? "main"}::${search.pendingChatWith ?? ""}`;
+	const draftKey = buildDraftKey(
+		user?.id,
+		chatList.activeChatId,
+		activeThreadId,
+		search.pendingChatWith,
+	);
 	// Load the stored draft only when switching conversations. Keystrokes go
 	// through setInputText (which writes both the field and the map), so
 	// re-running on every drafts change would redo the same setState on
@@ -66,24 +74,14 @@ export function useChatPage(): ChatPageState {
 	const setInputText = useCallback(
 		(value: string) => {
 			setInputTextState(value);
-			setDrafts((prev) => {
-				if (prev[draftKey] === value) return prev;
-				const next = { ...prev, [draftKey]: value };
-				// Bound memory: drop the oldest entries past the cap.
-				const keys = Object.keys(next);
-				if (keys.length > MAX_DRAFTS) {
-					for (const k of keys.slice(0, keys.length - MAX_DRAFTS)) {
-						delete next[k];
-					}
-				}
-				return next;
-			});
+			setDrafts((prev) => updateDraftMap(prev, draftKey, value));
 		},
 		[draftKey],
 	);
 	const typing = useTyping({ token });
-	const pendingFiles = usePendingFiles();
-	const sender = useMessageSender({ token });
+	const maxFileBytes = config?.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+	const pendingFiles = usePendingFiles(undefined, maxFileBytes);
+	const sender = useMessageSender({ token, maxFileBytes });
 	const location = useLocationPicker();
 	const editor = useMessageEditor(
 		messages.messages,
@@ -124,12 +122,12 @@ export function useChatPage(): ChatPageState {
 	const startEdit = useCallback(
 		(...args: Parameters<typeof startEditingMessage>) => {
 			const text = args[2];
-			if (editor.editingMessage === null) {
-				editDraft.current = {
-					text: inputText,
-					reply: editor.replyToMessage,
-				};
-			}
+			const snapshot = captureEditDraft({
+				editingMessage: editor.editingMessage,
+				inputText,
+				replyToMessage: editor.replyToMessage,
+			});
+			if (snapshot !== null) editDraft.current = snapshot;
 			startEditingMessage(...args);
 			clearReplyTarget();
 			setInputText(text);
@@ -148,9 +146,10 @@ export function useChatPage(): ChatPageState {
 		const draft = editDraft.current;
 		editDraft.current = null;
 		editor.clearEditing();
-		setInputText(draft?.text ?? "");
-		if (draft?.reply !== null && draft?.reply !== undefined) {
-			editor.setReplyToMessage(draft.reply);
+		const restored = restoreEditDraftValue(draft);
+		setInputText(restored.text);
+		if (restored.reply !== null) {
+			editor.setReplyToMessage(restored.reply);
 		}
 		// Attachments and the picked location belong to the draft, not to the
 		// edit: they stay attached while the edit text is discarded.

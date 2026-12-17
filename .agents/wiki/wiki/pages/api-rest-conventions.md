@@ -3,9 +3,9 @@ title: REST API conventions
 category: APIs
 summary: Конвенции /api/* — форма ошибки {"error"}, схемы безопасности, пагинация limit/before, лимиты тела и рейтов, правила SSE и fallback на infra-mux.
 tags: [api, rest, huma, errors, pagination, auth]
-sources: [raw/backend-transport-errors-2026-11-30.go, raw/backend-transport-transport-2026-11-30.go, raw/backend-transport-messages-2026-11-30.go, raw/backend-transport-users-2026-12-02.go]
+sources: [raw/backend-transport-errors-2026-11-30.go, raw/backend-transport-transport-2026-11-30.go, raw/backend-transport-messages-2026-11-30.go, raw/backend-transport-users-2026-12-02.go, backend/config/config.go, backend/transport/files.go, backend/server/run.go, backend/server/middleware.go]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-16
 ---
 
 # REST API conventions
@@ -66,10 +66,16 @@ bearer и берут id из контекста аутентификации, а
 ## Body and rate limits
 
 Тело по умолчанию ограничено встроенным лимитом Huma (1 МиБ); загрузка файла
-переопределяет его на `MaxUploadSize`.[^13] Превышение даёт 413 — это
-задокументированное отличие от прежних 400.[^14] Рейт-лимиты ставятся до Huma
-на конкретные маршруты: `send-code`, `verify-code`, `complete-registration`,
-`sse-auth` — по IP, `/api/bot-api/*` — по хешу токена бота.[^15]
+переопределяет его на `uploads.max_file_bytes` (YAML/env, default 2 ГиБ, cap
+1 TiB) плюс multipart-заголовки и overhead FCFILE01 для шифрованных файлов.[^13]
+Превышение даёт 413 — это задокументированное отличие от прежних 400.[^14]
+Загрузка идёт через `MultipartReader` и сразу в staging под uploads dir, без
+`os.TempDir`-спула.[^13] Таймауты чтения, записи и федеративного прокси
+вычисляются из лимита загрузки (`config.TransferTimeout`: минимум 30 минут,
+floor 1 МиБ/с), чтобы большие файлы не обрывались фиксированными дедлайнами.[^22]
+Рейт-лимиты ставятся до Huma на конкретные маршруты: `send-code`,
+`verify-code`, `complete-registration`, `sse-auth` — по IP, `/api/bot-api/*` —
+по хешу токена бота.[^15]
 
 ## SSE conventions
 
@@ -117,7 +123,7 @@ Chi-роутер помечает «настоящий промах» загол
 [^10]: raw/backend-transport-messages-2026-11-30.go §listMessagesInput L678-694 — "before" и "nextCursor"
 [^11]: raw/backend-transport-messages-2026-11-30.go §messageLimit L461-468 — "messageLimit normalizes a page-size query parameter to the service bounds." ... "return service.DefaultMessagesLimit"
 [^12]: raw/backend-transport-messages-2026-11-30.go §query-messages L108-119 — "if limit <= 0 || limit > service.MaxMessagesLimit {" ... "if len(input.Body.MissingIDs) > service.MaxMessagesLimit {"
-[^13]: raw/backend-transport-transport-2026-11-30.go §New L72-74 — "Body limits: Huma's per-operation default (1MB) matches the pre-migration" ... "maxBody wrapper; the upload operation overrides it with MaxUploadSize."
+[^13]: backend/transport/files.go §maxStoredFileBytes, §maxUploadBodyBytes, §parseUploadMultipart; backend/config/config.go §DefaultMaxFileBytes, §DefaultMaxUnattachedFileBytes, §MaxUploadLimitBytes, §TransferTimeout — лимит загрузки из конфига, multipart/FCFILE01 overhead и потоковый парсинг без временных файлов в os.TempDir.
 [^14]: raw/backend-transport-transport-2026-11-30.go §rateLimitMiddleware L135-137 — "Request body size is capped by Huma's built-in MaxBodyBytes (1MB, matching" ... "oversized bodies yield 413 instead of the"
 [^15]: raw/backend-transport-transport-2026-11-30.go §rateLimitMiddleware L143-165 — "bot-api" и "sse-auth"
 [^16]: raw/backend-transport-transport-2026-11-30.go §SSE limits L357-366 — "sseAuthDeadline bounds how long an unauthenticated SSE stream may stay" ... "const maxSSEConnections = 1024"
@@ -126,3 +132,5 @@ Chi-роутер помечает «настоящий промах» загол
 [^19]: raw/backend-transport-transport-2026-11-30.go §FallbackHandler L198-209 — "FallbackHandler serves unmatched requests through the next handler" ... "No Huma route matched — discard the buffered miss response and"
 [^20]: raw/backend-transport-transport-2026-11-30.go §fallbackBuffer L221-231 — "The body is NOT buffered: as soon as the response" ... "streaming response."
 [^21]: raw/backend-transport-users-2026-12-02.go §registerUserProfile L39-107 — "Get the caller's profile" … "pub.IsAdmin = auth.User.IsAdmin" … `Cache-Control: no-store`.
+
+[^22]: backend/config/config.go §TransferTimeout; backend/server/run.go §newHTTPServer (ReadTimeout, writeDeadlineMiddleware); backend/transport/files.go §openFederatedFile, §writeFederatedFile — дедлайн чтения/записи и федеративного прокси масштабируется от uploads.max_file_bytes (минимум 30 минут, floor 1 МиБ/с).

@@ -1,23 +1,28 @@
 /* eslint-disable max-lines -- the manager owns signalling, media, peer and camera lifecycles; decomposition is a tracked follow-up. */
-import type { ICEConfig } from "../types/api.ts";
 import {
 	endRemoteCall,
 	releaseMedia,
 	settleEnded,
 	stopStream,
-} from "./callEndings.ts";
-import { createPeer } from "./callPeer.ts";
+} from "@fastchat/shared/calls/callEndings";
 import {
-	type CallApi,
-	type CallContext,
-	type CallView,
-	isAcceptedCallPayload,
-	isEndedCallPayload,
 	isICEConfig,
-	isIceCallPayload,
-	isIncomingCallPayload,
 	unionIceServers,
-} from "./callTypes.ts";
+} from "@fastchat/shared/calls/callPayloads";
+import {
+	applyAcceptedCallSignal,
+	applyIncomingCallSignal,
+	applyIncomingIceSignal,
+	dismissEndedCallState,
+	handleEndedCallSignal,
+	prepareOutgoingCallSignal,
+	resetCallContext,
+	toggleCameraState,
+	toggleMutedState,
+} from "@fastchat/shared/calls/callSignaling";
+import type { ICEConfig } from "../types/api.ts";
+import { createPeer } from "./callPeer.ts";
+import type { CallApi, CallContext, CallView } from "./callTypes.ts";
 
 const MEDIA_CONSTRAINTS: MediaStreamConstraints = {
 	audio: true,
@@ -25,10 +30,6 @@ const MEDIA_CONSTRAINTS: MediaStreamConstraints = {
 };
 
 const AUDIO_ONLY_CONSTRAINTS: MediaStreamConstraints = { audio: true };
-
-// MAX_PENDING_CANDIDATES bounds the candidates an unanswered call buffers:
-// the server validates the size of one candidate, not their number.
-const MAX_PENDING_CANDIDATES = 256;
 
 // CallManager owns the peer connection and the media of a call. The
 // interface never touches WebRTC directly: it asks the manager to start,
@@ -70,7 +71,6 @@ export interface CallManager {
 	subscribe(listener: () => void): () => void;
 }
 
-// eslint-disable-next-line max-lines-per-function -- the manager owns the whole call lifecycle; decomposition is a tracked follow-up.
 export function createCallManager(
 	api: CallApi,
 	initialIceServers: RTCIceServer[] = [],
@@ -102,7 +102,7 @@ export function createCallManager(
 	const endCall = () => {
 		ctx.generation += 1;
 		releaseMedia(ctx);
-		resetContext(ctx);
+		resetCallContext(ctx);
 		notify();
 	};
 
@@ -186,165 +186,47 @@ export function createCallManager(
 		},
 
 		handleIncoming(payload: unknown) {
-			if (!isIncomingCallPayload(payload)) return;
-
-			const data = payload;
-
-			// A call that is already going on is not replaced: the user is
-			// busy, and dropping the current call without telling the server
-			// would leave the other side ringing.
-			if (ctx.phase === "outgoing" || ctx.phase === "active") return;
-
-			// A retried invite of the same ringing call must not reset the
-			// accept in flight: the server may have accepted it already.
-			if (ctx.phase === "incoming" && ctx.callId === data.callId) return;
-
-			// The new call invalidates the running operations and releases
-			// the old connection: a late answer must not touch it.
-			ctx.generation += 1;
-			releaseMedia(ctx);
-			ctx.accepting = false;
-
-			// The call waits for the user: the media is only asked for when
-			// he accepts it. The servers of the peer wait for the same: the
-			// connection is built with the union of both sides.
-			ctx.callId = data.callId;
-			ctx.chatId = data.chatId;
-			ctx.peerId = data.from.id;
-			ctx.peerNick = data.from.nick;
-			ctx.pendingOffer = data.offer;
-			ctx.remoteIce = data.iceServers;
-			ctx.phase = "incoming";
-			ctx.role = "callee";
-			ctx.pendingCandidates = [];
-			ctx.reason = undefined;
-			// The state of the previous call must not leak into this one:
-			// the microphone and the camera of a new call start on.
-			ctx.muted = false;
-			ctx.cameraOn = true;
+			if (applyIncomingCallSignal(ctx, payload) === null) return;
 			notify();
 		},
 
 		handleAccepted(payload: unknown) {
-			if (!isAcceptedCallPayload(payload)) return;
-
-			const data = payload;
-
-			// The peer attached its own servers: they wait for the next
-			// connection, the running one keeps the servers it was built
-			// with.
-			// NOTE(federated): the caller peer is already created (the
-			// offer is needed for invite), so the saved remoteIce is not
-			// applied to the running connection; that needs a
-			// re-offer/restartIce — follow-up.
-			if (data.iceServers !== undefined) {
-				ctx.remoteIce = data.iceServers;
-			}
-
-			if (data.answer === undefined) {
-				// The call was taken. When this tab is the one that accepted
-				// it, the answer is on its way: nothing to do. When another
-				// tab took it, this one closes its window.
-				if (!ctx.accepting && ctx.phase === "incoming") {
-					ctx.reason = "taken-elsewhere";
-					endCall();
-				}
-
+			const result = applyAcceptedCallSignal(ctx, payload);
+			if (result.kind === "ignored") return;
+			if (result.kind === "taken-elsewhere") {
+				endCall();
 				return;
 			}
-
-			// The answer belongs to the caller. It waits for the call it
-			// belongs to: the answer can arrive before the client learned
-			// the identifier of the call.
-			ctx.pendingAnswer = { callId: data.callId, sdp: data.answer };
-
 			applyPendingAnswer(ctx, api, notify);
 		},
 
 		handleEnded(payload: unknown) {
-			if (!isEndedCallPayload(payload)) return;
-
-			const data = payload as Record<string, unknown>;
-
-			// The event of another call must not touch the current one. An
-			// identifier this manager never saw belonged to another tab: a
-			// tab that was not in the call must not show its ending.
-			if (ctx.callId !== undefined && data.callId !== ctx.callId) {
-				return;
-			}
-			// The same ending may arrive twice: the notice is news only once.
-			if (data.callId === ctx.lastEndedCallId) return;
-			// A call this tab never tracked is only adopted when the ending
-			// names the peer (the reconcile passes it): an event of another
-			// tab carries no peer, and a stale name must not be reported.
-			if (ctx.callId === undefined && typeof data.peerId !== "string") {
-				return;
-			}
-
+			const data = handleEndedCallSignal(ctx, payload);
+			if (data === null) return;
 			settleEnded(ctx, notify, data);
 		},
 
 		handleIce(payload: unknown) {
-			if (!isIceCallPayload(payload)) return;
-
-			const data = payload as {
-				callId?: string;
-				candidate: RTCIceCandidateInit;
-			};
-
-			// The events of another call must not touch the current one. A
-			// candidate that arrives before the identifier is buffered: when
-			// no call is tracked yet it belongs to the pending answer or to
-			// the call being established, but never to an idle manager with
-			// nothing pending.
-			if (ctx.callId === undefined) {
-				if (
-					data.callId !== undefined &&
-					ctx.pendingAnswer !== undefined &&
-					data.callId !== ctx.pendingAnswer.callId
-				) {
-					return;
-				}
-
-				if (ctx.phase === "idle" && ctx.pendingAnswer === undefined) return;
-			} else if (data.callId !== undefined && data.callId !== ctx.callId) {
-				return;
-			}
-
-			// A candidate can arrive before the description it belongs to.
-			// It waits until the connection is ready. The queue is bounded:
-			// a flood of candidates of an unanswered call must not grow the
-			// memory without limit.
-			if (!ctx.peer || !ctx.remoteReady) {
-				if (ctx.pendingCandidates.length < MAX_PENDING_CANDIDATES) {
-					ctx.pendingCandidates.push(data.candidate);
-				}
-
-				return;
-			}
-
-			// A candidate that does not apply is not worth an error: the
-			// connection has other candidates.
-			void ctx.peer.addIceCandidate(data.candidate).catch(() => undefined);
+			const result = applyIncomingIceSignal(ctx, payload);
+			if (result.kind !== "apply") return;
+			void ctx.peer
+				?.addIceCandidate(result.candidate as RTCIceCandidateInit)
+				.catch(() => undefined);
 		},
 
 		toggleMute() {
-			ctx.muted = !ctx.muted;
-
+			const muted = toggleMutedState(ctx);
 			for (const track of ctx.localStream?.getAudioTracks() ?? []) {
-				track.enabled = !ctx.muted;
+				track.enabled = !muted;
 			}
-
 			notify();
 		},
 
 		toggleCamera() {
-			ctx.cameraOn = !ctx.cameraOn;
-
+			const cameraOn = toggleCameraState(ctx);
 			for (const track of ctx.localStream?.getVideoTracks() ?? []) {
-				track.enabled = ctx.cameraOn;
+				track.enabled = cameraOn;
 			}
-
 			notify();
 		},
 
@@ -355,18 +237,7 @@ export function createCallManager(
 		end: endCall,
 
 		dismiss() {
-			// Only the notice of the finished call is closed: the call
-			// itself is over. The state of the call goes with it: the next
-			// call must not inherit the peer or the side of this one.
-			if (ctx.phase !== "ended") return;
-
-			ctx.phase = "idle";
-			ctx.reason = undefined;
-			ctx.callId = undefined;
-			ctx.chatId = undefined;
-			ctx.peerId = undefined;
-			ctx.peerNick = undefined;
-			ctx.role = undefined;
+			if (!dismissEndedCallState(ctx)) return;
 			notify();
 		},
 
@@ -398,23 +269,6 @@ export function createCallManager(
 	};
 }
 
-// resetContext forgets the call. The reason of the last ending stays. The
-// media and the queues are owned by releaseMedia: every caller releases
-// them first.
-function resetContext(ctx: CallContext) {
-	ctx.phase = "idle";
-	ctx.callId = undefined;
-	ctx.chatId = undefined;
-	ctx.peerId = undefined;
-	ctx.peerNick = undefined;
-	ctx.remoteIce = undefined;
-	ctx.accepting = false;
-	ctx.muted = false;
-	ctx.cameraOn = true;
-	ctx.canSwitchCamera = false;
-	ctx.facingMode = undefined;
-}
-
 // startCall asks the server for a call and offers the local media. When the
 // server refuses the call, the media and the connection are released.
 //
@@ -431,30 +285,7 @@ async function startCall(
 		return;
 	}
 
-	const generation = ctx.generation + 1;
-	ctx.generation = generation;
-	ctx.accepting = false;
-	ctx.reason = undefined;
-
-	// The state of the previous call must not leak into the new one: the
-	// identifier of the old call would send the new candidates to it, and a
-	// muted microphone of the old call would lie about the new one.
-	ctx.callId = undefined;
-	ctx.chatId = undefined;
-	ctx.peerId = undefined;
-	ctx.peerNick = undefined;
-	ctx.remoteIce = undefined;
-	ctx.muted = false;
-	ctx.cameraOn = true;
-	releaseMedia(ctx);
-
-	// The call starts before the first wait: the interface must see that the
-	// call is on and must not offer a second one.
-	ctx.phase = "outgoing";
-	ctx.role = "caller";
-	// The chat is known before the server assigns a call id; the panel uses
-	// it to show the peer instead of an empty "Call with".
-	ctx.chatId = chatId;
+	const generation = prepareOutgoingCallSignal(ctx, chatId);
 	notify();
 
 	// The stream and the connection belong to this call only: they are
@@ -529,7 +360,7 @@ async function startCall(
 		}
 
 		releaseMedia(ctx);
-		resetContext(ctx);
+		resetCallContext(ctx);
 		notify();
 
 		throw err;
@@ -630,7 +461,7 @@ async function acceptIncomingCall(
 		}
 
 		releaseMedia(ctx);
-		resetContext(ctx);
+		resetCallContext(ctx);
 		notify();
 
 		throw err;

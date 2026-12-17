@@ -531,7 +531,7 @@ func sendMessage(
 		"text":             msg.Text,
 		"replyToId":        input.ReplyToID,
 		"location":         input.Location,
-		"encrypted":        msg.Encrypted,
+		fieldEncrypted:     msg.Encrypted,
 		"encryptedPayload": msg.EncryptedPayload,
 		"files":            msg.Files,
 	}

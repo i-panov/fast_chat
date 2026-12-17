@@ -258,6 +258,7 @@ func newHTTPServer(
 		cspSources = append(cspSources, source)
 	}
 
+	transferTimeout := config.TransferTimeout(cfg.Uploads.MaxFileBytes)
 	return &http.Server{
 		Addr: net.JoinHostPort(cfg.Server.Host, strconv.Itoa(cfg.Server.Port)),
 		Handler: httputil.RequestIDMiddleware(
@@ -265,7 +266,7 @@ func newHTTPServer(
 				securityHeadersMiddleware(ipExtractor, cspSources...)(
 					corsMiddleware(cfg.CORS.Origin)(
 						rateLimitMiddleware(generalLimiter, ipExtractor)(
-							writeDeadlineMiddleware(
+							writeDeadlineMiddleware(transferTimeout)(
 								spaFallbackMiddleware(staticDir)(handler),
 							),
 						),
@@ -274,10 +275,10 @@ func newHTTPServer(
 			),
 		),
 		ReadHeaderTimeout: 10 * time.Second,
-		// The upload limit is 50 MiB, so a 30-second body deadline rejected
-		// valid files on slow mobile links. A body deadline still matters
-		// (slowloris), hence a generous finite value rather than zero.
-		ReadTimeout: 5 * time.Minute,
+		// Large uploads (1 GiB+) over a slow link need a budget scaled to
+		// uploads.max_file_bytes. A body deadline still matters (slowloris),
+		// hence a generous finite value rather than zero.
+		ReadTimeout: transferTimeout,
 		// Zero on purpose: the SSE stream must not be cut after a fixed
 		// interval. Every other response gets its deadline from
 		// writeDeadlineMiddleware instead.

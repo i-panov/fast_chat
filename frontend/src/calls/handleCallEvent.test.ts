@@ -20,7 +20,7 @@ describe("handleCallEvent", () => {
 			from: { id: "bob:test", nick: "bob" },
 		};
 
-		handleCallEvent(manager as never, "call_incoming", payload);
+		handleCallEvent(manager, "call_incoming", payload);
 
 		expect(manager.handleIncoming).toHaveBeenCalledWith(payload);
 	});
@@ -35,7 +35,7 @@ describe("handleCallEvent", () => {
 			iceServers: null,
 		};
 
-		handleCallEvent(manager as never, "call_incoming", payload);
+		handleCallEvent(manager, "call_incoming", payload);
 
 		expect(manager.handleIncoming).toHaveBeenCalledWith(payload);
 	});
@@ -43,7 +43,7 @@ describe("handleCallEvent", () => {
 	it("routes the accepted call", () => {
 		const manager = fakeManager();
 
-		handleCallEvent(manager as never, "call_accepted", {
+		handleCallEvent(manager, "call_accepted", {
 			callId: "c-1",
 			answer: "answer-sdp",
 		});
@@ -57,7 +57,7 @@ describe("handleCallEvent", () => {
 	it("routes the ending of a call", () => {
 		const manager = fakeManager();
 
-		handleCallEvent(manager as never, "call_ended", {
+		handleCallEvent(manager, "call_ended", {
 			callId: "c-1",
 			reason: "hangup",
 		});
@@ -72,7 +72,7 @@ describe("handleCallEvent", () => {
 		const manager = fakeManager();
 		const payload = { callId: "c-1", candidate: { candidate: "c" } };
 
-		handleCallEvent(manager as never, "call_ice", payload);
+		handleCallEvent(manager, "call_ice", payload);
 
 		expect(manager.handleIce).toHaveBeenCalledWith(payload);
 	});
@@ -80,7 +80,7 @@ describe("handleCallEvent", () => {
 	it("ignores an unknown event", () => {
 		const manager = fakeManager();
 
-		handleCallEvent(manager as never, "something_else", {});
+		handleCallEvent(manager, "something_else", {});
 
 		expect(manager.handleIncoming).not.toHaveBeenCalled();
 		expect(manager.handleEnded).not.toHaveBeenCalled();
@@ -89,8 +89,8 @@ describe("handleCallEvent", () => {
 	it("ignores a broken incoming payload", () => {
 		const manager = fakeManager();
 
-		handleCallEvent(manager as never, "call_incoming", { callId: "c-1" });
-		handleCallEvent(manager as never, "call_incoming", null);
+		handleCallEvent(manager, "call_incoming", { callId: "c-1" });
+		handleCallEvent(manager, "call_incoming", null);
 
 		expect(manager.handleIncoming).not.toHaveBeenCalled();
 	});
@@ -98,7 +98,7 @@ describe("handleCallEvent", () => {
 	it("ignores a broken ending without an identifier", () => {
 		const manager = fakeManager();
 
-		handleCallEvent(manager as never, "call_ended", { reason: "hangup" });
+		handleCallEvent(manager, "call_ended", { reason: "hangup" });
 
 		expect(manager.handleEnded).not.toHaveBeenCalled();
 	});
@@ -106,7 +106,7 @@ describe("handleCallEvent", () => {
 	it("ignores a broken ICE payload", () => {
 		const manager = fakeManager();
 
-		handleCallEvent(manager as never, "call_ice", { candidate: "c" });
+		handleCallEvent(manager, "call_ice", { candidate: "c" });
 
 		expect(manager.handleIce).not.toHaveBeenCalled();
 	});

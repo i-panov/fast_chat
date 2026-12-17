@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- the hook test covers joining, keys, rekey races and disconnect cleanup. */
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { DisconnectReason } from "livekit-client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,13 +31,13 @@ vi.mock("@fastchat/shared/api", () => ({
 	putGroupCallKey,
 }));
 
-vi.mock("../e2ee/keys.ts", () => ({
+vi.mock("@fastchat/shared/e2ee/keys", () => ({
 	getMyKeyPair,
 	getIdentityKeyPair,
 	getRecipientDeviceKeys,
 }));
 
-vi.mock("../db/chatsRepo.ts", () => ({
+vi.mock("@fastchat/shared/repositories", () => ({
 	chatsRepo: {
 		getById: vi.fn(() =>
 			Promise.resolve({
@@ -46,9 +47,11 @@ vi.mock("../db/chatsRepo.ts", () => ({
 	},
 }));
 
-vi.mock("../calls/groupCallKeys.ts", async (importOriginal) => {
+vi.mock("@fastchat/shared/calls/groupCallKeys", async (importOriginal) => {
 	const actual =
-		await importOriginal<typeof import("../calls/groupCallKeys.ts")>();
+		await importOriginal<
+			typeof import("@fastchat/shared/calls/groupCallKeys")
+		>();
 
 	return {
 		...actual,

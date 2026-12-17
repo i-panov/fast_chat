@@ -26,15 +26,19 @@ for update in bot.get_updates():
 - `send_chat_action(chat_id, action="typing")`
 - `answer_callback_query(callback_query_id, text=None, show_alert=False)`
 - `upload_file(data, filename, mime_type=...)`
+- `upload_file_stream(chunks, size, filename, mime_type=..., encrypted=False, plaintext_hash=...)` — stream an upload without buffering the body
+- `upload_file_path(path, filename=..., mime_type=...)` — stream a plaintext file from disk
+- `upload_encrypted_file(path_or_stream, filename=..., mime_type=...)` — hash, chunk-encrypt and stream-upload a file; returns `(BotFile, FileKey, plaintext_hash)`
 - `send_file(chat_id, file_id, caption=None)`
 - `send_location(chat_id, latitude, longitude)`
-- `download_file(file_id)`
+- `download_file(file_id, max_bytes=None)` — bytes; buffers in memory (set `max_bytes` to cap), intended for small files
+- `download_file_to(file_id, path_or_stream, max_bytes=None)` — stream a download to disk/stream; path writes are atomic (temp file + replace)
 - `enable_e2ee(*, encryption_key=None, identity_key=None)`
 - `get_user_device_keys(user_id)`
 - `get_my_channels()` — channels where the bot is an admin
 - `get_channel_keys(chat_id)` — published E2EE channel key versions
 - `get_channel_device_keys(chat_id)` — subscriber/admin device keys of a channel
-- `send_channel_message(chat_id, text, reply_markup=None)` — plaintext or anonymous v4 post
+- `send_channel_message(chat_id, text, reply_markup=None, files=None, file_keys=None, file_meta=None)` — plaintext or anonymous v4 post; `files` accepts raw file dicts (`data` or `path` plus name/mime type) or already-uploaded file ids
 - `edit_channel_message(chat_id, message_id, text, reply_markup=None)` — edit a channel post
 - `run(on_message=..., on_callback=..., stop=..., initial_offset=0)`
 
@@ -96,7 +100,23 @@ signature; legacy v1/v2 payloads are rejected.
 
 ## Encrypted files
 
-`send_encrypted_file` uploads ciphertext with the plaintext hash and sends hash-keyed `file_keys`/`file_meta`. `download_file` returns ciphertext; use `decrypt_file_bytes` with the matching key. Locations travel in encrypted `send_message` content.
+Files use a chunked AEAD format (`FCFILE01`, 4 MiB `FILE_CHUNK_SIZE`
+plaintext chunks, per-chunk nonce/AAD) so large files can be processed with
+bounded memory; legacy whole-file ciphertext is still decrypted. The same
+format is implemented by the TypeScript SDK and web client.
+
+`send_encrypted_file` uploads ciphertext with the plaintext hash and sends hash-keyed `file_keys`/`file_meta`. `upload_encrypted_file` encodes and uploads a path/seekable stream in one streaming pass without holding the file in RAM. `download_file` returns ciphertext; use `decrypt_file_bytes`/`iter_decrypt_file` with the matching key, or `download_file_to` to stream large downloads to disk. Locations travel in encrypted `send_message` content.
+
+Channel files:
+
+```python
+bot.send_channel_message(
+    channel_id,
+    "build 42",
+    files=[{"path": "/tmp/build.tar.gz", "name": "build.tar.gz",
+            "mime_type": "application/gzip"}],
+)
+```
 
 ## Unified sending
 

@@ -223,7 +223,11 @@ func newFallbackTestServer(t *testing.T) (http.Handler, *store.Store, *sse.Hub) 
 	st := newTestStore(t)
 	hub := newTestHub()
 	cfg := testAPIConfig()
-	cfg.Uploads = config.UploadsConfig{Dir: t.TempDir()}
+	cfg.Uploads = config.UploadsConfig{
+		Dir:                    t.TempDir(),
+		MaxFileBytes:           config.DefaultMaxFileBytes,
+		MaxUnattachedFileBytes: config.DefaultMaxUnattachedFileBytes,
+	}
 	svc := newTestService(st, hub)
 	transport := New(&Deps{Hub: hub, Store: st, Svc: svc, Cfg: cfg})
 

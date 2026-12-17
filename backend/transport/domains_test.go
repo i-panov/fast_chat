@@ -40,7 +40,11 @@ func newDomainTestServer(t *testing.T) *domainTestServer {
 	st := newTestStore(t)
 	hub := newTestHub()
 	cfg := testAPIConfig()
-	cfg.Uploads = config.UploadsConfig{Dir: t.TempDir()}
+	cfg.Uploads = config.UploadsConfig{
+		Dir:                    t.TempDir(),
+		MaxFileBytes:           config.DefaultMaxFileBytes,
+		MaxUnattachedFileBytes: config.DefaultMaxUnattachedFileBytes,
+	}
 
 	key, err := federation.LoadOrGenerateKeys(filepath.Join(t.TempDir(), "fed.key"))
 	if err != nil {
@@ -125,6 +129,9 @@ func TestConfigEndpoint(t *testing.T) {
 
 	if _, has := resp["messageEditTTL"]; !has {
 		t.Errorf("missing messageEditTTL in %v", resp)
+	}
+	if got := resp["maxFileBytes"]; got != float64(ts.Cfg.Uploads.MaxFileBytes) {
+		t.Errorf("maxFileBytes = %v, want %d", got, ts.Cfg.Uploads.MaxFileBytes)
 	}
 }
 

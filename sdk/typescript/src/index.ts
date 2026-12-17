@@ -1,12 +1,18 @@
 import {
+	type ByteSource,
+	type ChannelKey,
+	type ChannelKeyRecord,
 	channelKeyBinding,
 	channelKeyBindingSignature,
+	chunkedCiphertextSize,
 	decryptBotMessage,
 	decryptCallbackData,
+	type EncryptionKeyPair,
 	encryptBotReply,
 	encryptCallbackData,
 	encryptChannelContent,
 	encryptFileBytes,
+	encryptFileChunks,
 	generateChannelKey,
 	generateEncryptionKeyPair,
 	generateFileKey,
@@ -14,9 +20,6 @@ import {
 	hashBytes,
 	openChannelKey,
 	sealChannelKey,
-	type ChannelKey,
-	type ChannelKeyRecord,
-	type EncryptionKeyPair,
 } from "./crypto.js";
 
 export interface BotUser {
@@ -118,6 +121,34 @@ export interface SendMessageOptions {
 	location?: { lat: number; lng: number };
 	fileKeys?: Record<string, import("./crypto.js").FileKey>;
 	fileMeta?: Record<string, import("./crypto.js").FileMeta>;
+}
+
+export interface ChannelMessageOptions {
+	replyMarkup?: InlineKeyboardMarkup;
+	files?: Array<BotFileInput | string>;
+	fileKeys?: Record<string, import("./crypto.js").FileKey>;
+	fileMeta?: Record<string, import("./crypto.js").FileMeta>;
+}
+
+export interface UploadFileStreamOptions {
+	/** Exact plaintext/chunk count of the byte source, used for Content-Length. */
+	size: number;
+	encrypted?: boolean;
+	hash?: string;
+}
+
+export interface EncryptedUploadOptions {
+	fileKey?: import("./crypto.js").FileKey;
+	/** Required for generic byte streams; computed by streaming from paths. */
+	plaintextHash?: string;
+	/** Required for generic byte streams; measured from paths. */
+	size?: number;
+}
+
+export interface EncryptedUploadResult {
+	file: BotFile;
+	fileKey: import("./crypto.js").FileKey;
+	plaintextHash: string;
 }
 
 export interface BotClientOptions {
@@ -344,7 +375,7 @@ export class BotClient {
 			const mimeType = file.mimeType ?? "application/octet-stream";
 			if (mode === "e2ee") {
 				const hash = await hashBytes(data);
-				const key = await generateFileKey();
+				const key = fileKeys[hash] ?? await generateFileKey();
 				const ciphertext = await encryptFileBytes(data, key);
 				const uploaded = await this.uploadFile(ciphertext, file.name, mimeType, {
 					encrypted: true,
@@ -573,14 +604,15 @@ export class BotClient {
 		) {
 			throw new Error("encrypted upload is required in e2ee mode");
 		}
-		if (options?.encrypted === true && options.hash === undefined) {
+		const hash = normalizePlaintextHash(options?.hash);
+		if (options?.encrypted === true && hash === undefined) {
 			throw new Error("plaintext hash is required for encrypted uploads");
 		}
 		const form = new FormData();
 		const blob = data instanceof Blob ? data : new Blob([data as BlobPart], { type: mimeType });
 		form.append("file", blob, filename);
 		if (options?.encrypted === true) form.append("encrypted", "true");
-		if (options?.hash !== undefined) form.append("hash", options.hash);
+		if (hash !== undefined) form.append("hash", hash);
 		const response = await this.fetchImpl(`${this.baseUrl}/api/bot-api/uploadFile`, {
 			method: "POST",
 			headers: { Authorization: `Bearer ${this.token}` },
@@ -591,15 +623,343 @@ export class BotClient {
 		return result.file;
 	}
 
-	async downloadFile(fileId: string, maxBytes = 50 * 1024 * 1024): Promise<ArrayBuffer> {
+	/**
+	 * Upload a file from a byte-chunk stream without buffering it in memory.
+	 *
+	 * Node-only streaming path: `size` must be the exact number of bytes the
+	 * source yields so the multipart request can carry Content-Length. Browser
+	 * `fetch` cannot send a streaming request body with Content-Length; use
+	 * `uploadFile` there. The source is consumed once; an early EOF or extra
+	 * bytes reject the upload.
+	 */
+	async uploadFileStream(
+		source: ByteSource,
+		filename: string,
+		mimeType = "application/octet-stream",
+		options: UploadFileStreamOptions,
+	): Promise<BotFile> {
+		if (
+			!Number.isSafeInteger(options.size) ||
+			options.size < 0
+		) {
+			throw new RangeError("size must be a non-negative safe integer");
+		}
+		if (
+			(await this.requireMode()) === "e2ee" &&
+			options.encrypted !== true
+		) {
+			throw new Error("encrypted upload is required in e2ee mode");
+		}
+		const hash = normalizePlaintextHash(options.hash);
+		if (options.encrypted === true && hash === undefined) {
+			throw new Error("plaintext hash is required for encrypted uploads");
+		}
+		const safeName = sanitizeMultipartValue(filename);
+		const safeMime =
+			sanitizeMultipartValue(mimeType) || "application/octet-stream";
+		const boundary = `----fastchat${globalThis.crypto.randomUUID().replace(/-/g, "")}`;
+		const prefix = multipartEnvelopePrefix(
+			boundary,
+			safeName,
+			safeMime,
+		);
+		const suffix = multipartEnvelopeSuffix(
+			boundary,
+			options.encrypted === true,
+			hash,
+		);
+		const encoder = new TextEncoder();
+		const prefixBytes = encoder.encode(prefix);
+		const suffixBytes = encoder.encode(suffix);
+		const contentLength = prefixBytes.length + options.size + suffixBytes.length;
+		if (!Number.isSafeInteger(contentLength)) {
+			throw new RangeError("upload is too large");
+		}
+		const iterable = (async function* () {
+			yield prefixBytes;
+			let sent = 0;
+			for await (const value of source) {
+				const chunk =
+					value instanceof Uint8Array ? value : new Uint8Array(value);
+				if (chunk.length === 0) continue;
+				sent += chunk.length;
+				if (sent > options.size) {
+					throw new RangeError(
+						`upload stream exceeded declared size ${options.size}`,
+					);
+				}
+				yield chunk;
+			}
+			if (sent !== options.size) {
+				throw new RangeError(
+					`upload stream ended after ${sent} bytes, expected ${options.size}`,
+				);
+			}
+			yield suffixBytes;
+		})();
+		const stream = readableStreamFrom(iterable);
+		const init = {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${this.token}`,
+				"Content-Type": `multipart/form-data; boundary=${boundary}`,
+				"Content-Length": String(contentLength),
+			},
+			body: stream,
+			duplex: "half",
+		} as RequestInit & { duplex: "half" };
+		const response = await this.fetchImpl(
+			`${this.baseUrl}/api/bot-api/uploadFile`,
+			init,
+		);
+		if (!response.ok) {
+			throw new BotApiError(
+				await response.text(),
+				response.status,
+				response.status,
+			);
+		}
+		const result = (await response.json()) as { file: BotFile };
+		return result.file;
+	}
+
+	/**
+	 * Upload a plaintext file from a filesystem path in 1 MiB chunks without
+	 * loading it into memory. Node-only (uses dynamic `node:` imports). The
+	 * path is opened once; size is measured from the open descriptor and the
+	 * file metadata is checked after streaming to detect concurrent changes.
+	 */
+	async uploadFilePath(
+		path: string,
+		filename?: string,
+		mimeType?: string,
+	): Promise<BotFile> {
+		const handle = await openNodeFile(path);
+		try {
+			const snapshot = await nodeFileSnapshot(handle);
+			const name = filename ?? nodeBasename(path);
+			const mime = mimeType ?? guessMimeType(name);
+			const file = await this.uploadFileStream(
+				nodeFileChunks(handle, snapshot.size),
+				name,
+				mime,
+				{ size: snapshot.size },
+			);
+			await assertNodeFileUnchanged(handle, snapshot.key);
+			return file;
+		} finally {
+			await handle.close();
+		}
+	}
+
+	/**
+	 * Hash, chunk-encrypt (`FCFILE01`) and stream-upload a plaintext file or
+	 * byte-chunk stream, returning the encrypted upload, its key and plaintext
+	 * hash. Paths are opened once, hashed in 1 MiB blocks and encrypted while
+	 * streaming, so only one chunk is held in memory. Generic byte streams
+	 * must provide `plaintextHash` and `size` because both are needed before
+	 * the multipart body starts.
+	 */
+	async uploadEncryptedFile(
+		source: string | ByteSource,
+		options?: EncryptedUploadOptions,
+	): Promise<EncryptedUploadResult> {
+		const suppliedHash = normalizePlaintextHash(options?.plaintextHash);
+		if (typeof source === "string") {
+			const handle = await openNodeFile(source);
+			try {
+				const snapshot = await nodeFileSnapshot(handle);
+				if (
+					options?.size !== undefined &&
+					options.size !== snapshot.size
+				) {
+					throw new RangeError(
+						`declared size ${options.size} does not match file size ${snapshot.size}`,
+					);
+				}
+				const size = snapshot.size;
+				let plaintextHash = suppliedHash;
+				if (plaintextHash === undefined) {
+					const { createHash } = await import("node:crypto");
+					const hash = createHash("sha256");
+					for await (const chunk of nodeFileChunks(handle, size)) {
+						hash.update(chunk);
+					}
+					plaintextHash = hash.digest("hex");
+				}
+				await assertNodeFileUnchanged(handle, snapshot.key);
+				const fileKey = options?.fileKey ?? (await generateFileKey());
+				const file = await this.uploadFileStream(
+					encryptFileChunks(nodeFileChunks(handle, size), fileKey),
+					"encrypted",
+					"application/octet-stream",
+					{
+						encrypted: true,
+						hash: plaintextHash,
+						size: chunkedCiphertextSize(size),
+					},
+				);
+				await assertNodeFileUnchanged(handle, snapshot.key);
+				return { file, fileKey, plaintextHash };
+			} finally {
+				await handle.close();
+			}
+		}
+		if (suppliedHash === undefined) {
+			throw new Error("plaintextHash is required for stream sources");
+		}
+		if (options === undefined) {
+			throw new Error("size is required for stream sources");
+		}
+		if (options.size === undefined) {
+			throw new Error("size is required for stream sources");
+		}
+		if (!Number.isSafeInteger(options.size) || options.size < 0) {
+			throw new RangeError("size must be a non-negative safe integer");
+		}
+		const fileKey = options.fileKey ?? (await generateFileKey());
+		const file = await this.uploadFileStream(
+			encryptFileChunks(source, fileKey),
+			"encrypted",
+			"application/octet-stream",
+			{
+				encrypted: true,
+				hash: suppliedHash,
+				size: chunkedCiphertextSize(options.size),
+			},
+		);
+		return { file, fileKey, plaintextHash: suppliedHash };
+	}
+
+	/**
+	 * Download a file (ciphertext in e2ee mode) into memory.
+	 *
+	 * The response is buffered in RAM; large files must fit in memory. Pass
+	 * `maxBytes` to reject responses larger than a limit (checked against
+	 * Content-Length first when present, then after buffering). The Python SDK
+	 * offers `download_file_to` for streaming downloads to disk.
+	 */
+	async downloadFile(fileId: string, maxBytes?: number): Promise<ArrayBuffer> {
+		if (maxBytes !== undefined && (!Number.isFinite(maxBytes) || maxBytes < 0)) {
+			throw new RangeError("maxBytes must be a non-negative finite number");
+		}
 		const response = await this.fetchImpl(
 			`${this.baseUrl}/api/bot-api/files/${encodeURIComponent(fileId)}`,
 			{ headers: { Authorization: `Bearer ${this.token}` } },
 		);
 		if (!response.ok) throw new BotApiError(await response.text(), response.status, response.status);
+		const contentLength = Number(response.headers.get("content-length"));
+		if (
+			maxBytes !== undefined &&
+			Number.isFinite(contentLength) &&
+			contentLength > maxBytes
+		) {
+			await response.body?.cancel().catch(() => {});
+			throw new BotApiError("file is too large", 0, 0);
+		}
 		const body = await response.arrayBuffer();
-		if (body.byteLength > maxBytes) throw new BotApiError("file is too large", 0, 0);
+		if (maxBytes !== undefined && body.byteLength > maxBytes) {
+			throw new BotApiError("file is too large", 0, 0);
+		}
 		return body;
+	}
+
+	/**
+	 * Download a file (ciphertext in e2ee mode) to a filesystem path without
+	 * buffering it in memory. Node-only (uses dynamic `node:` imports). The
+	 * data is written to a temporary file next to the destination and renamed
+	 * into place only after a complete, within-limit download; on any error
+	 * the temporary file is removed. Returns the number of bytes written.
+	 * Rejects when the response bytes exceed `maxBytes`.
+	 */
+	async downloadFileTo(
+		fileId: string,
+		destination: string,
+		maxBytes?: number,
+	): Promise<number> {
+		if (
+			maxBytes !== undefined &&
+			(!Number.isFinite(maxBytes) || maxBytes < 0)
+		) {
+			throw new RangeError("maxBytes must be a non-negative finite number");
+		}
+		const pathModule = await import("node:path");
+		const { open, rename, unlink } = await import("node:fs/promises");
+		const response = await this.fetchImpl(
+			`${this.baseUrl}/api/bot-api/files/${encodeURIComponent(fileId)}`,
+			{ headers: { Authorization: `Bearer ${this.token}` } },
+		);
+		if (!response.ok) {
+			throw new BotApiError(
+				await response.text(),
+				response.status,
+				response.status,
+			);
+		}
+		const contentLength = Number(response.headers.get("content-length"));
+		if (
+			maxBytes !== undefined &&
+			Number.isFinite(contentLength) &&
+			contentLength > maxBytes
+		) {
+			await response.body?.cancel().catch(() => {});
+			throw new BotApiError("file is too large", 0, 0);
+		}
+		const reader = response.body?.getReader();
+		if (reader === undefined) {
+			throw new BotApiError("download response has no body", 0, 0);
+		}
+		const directory = pathModule.dirname(destination);
+		const tempPath = pathModule.join(
+			directory,
+			`.${pathModule.basename(destination)}.${globalThis.crypto.randomUUID()}.part`,
+		);
+		let handle: Awaited<ReturnType<typeof open>> | undefined;
+		let written = 0;
+		let renamed = false;
+		let readerDone = false;
+		try {
+			handle = await open(tempPath, "wx");
+			while (true) {
+				const { done, value } = await reader.read();
+				if (done) {
+					readerDone = true;
+					break;
+				}
+				if (value === undefined || value.length === 0) continue;
+				written += value.length;
+				if (maxBytes !== undefined && written > maxBytes) {
+					throw new BotApiError("file is too large", 0, 0);
+				}
+				let offset = 0;
+				while (offset < value.length) {
+					const { bytesWritten } = await handle.write(
+						value,
+						offset,
+						value.length - offset,
+					);
+					if (bytesWritten <= 0) {
+						throw new Error("failed to write download");
+					}
+					offset += bytesWritten;
+				}
+			}
+			await handle.close();
+			handle = undefined;
+			await rename(tempPath, destination);
+			renamed = true;
+			return written;
+		} finally {
+			if (!readerDone) {
+				await reader.cancel().catch(() => {});
+			}
+			if (handle !== undefined) {
+				await handle.close().catch(() => {});
+			}
+			if (!renamed) {
+				await unlink(tempPath).catch(() => {});
+			}
+		}
 	}
 
 	async sendFile(
@@ -759,11 +1119,58 @@ export class BotClient {
 		throw new BotApiError("could not publish a channel key version", 0, 0);
 	}
 
+	private async prepareChannelFiles(
+		mode: "server" | "e2ee",
+		files: Array<BotFileInput | string> | undefined,
+		fileKeys?: Record<string, import("./crypto.js").FileKey>,
+		fileMeta?: Record<string, import("./crypto.js").FileMeta>,
+	): Promise<{
+		ids: string[];
+		keys: Record<string, import("./crypto.js").FileKey>;
+		meta: Record<string, import("./crypto.js").FileMeta>;
+	}> {
+		const ids: string[] = [];
+		const keys: Record<string, import("./crypto.js").FileKey> = { ...(fileKeys ?? {}) };
+		const meta: Record<string, import("./crypto.js").FileMeta> = { ...(fileMeta ?? {}) };
+		for (const file of files ?? []) {
+			if (typeof file === "string") {
+				ids.push(file);
+				continue;
+			}
+			const data = file.data instanceof Blob
+				? new Uint8Array(await file.data.arrayBuffer())
+				: file.data instanceof ArrayBuffer
+					? new Uint8Array(file.data)
+					: file.data;
+			const mimeType = file.mimeType ?? "application/octet-stream";
+			if (mode === "e2ee") {
+				const hash = await hashBytes(data);
+				const key = keys[hash] ?? await generateFileKey();
+				const ciphertext = await encryptFileBytes(data, key);
+				const uploaded = await this.uploadFile(
+					ciphertext,
+					"encrypted",
+					"application/octet-stream",
+					{ encrypted: true, hash },
+				);
+				ids.push(uploaded.id);
+				keys[hash] = key;
+				meta[hash] = { mimeType, name: file.name, size: data.byteLength };
+			} else {
+				const uploaded = await this.uploadFile(data, file.name, mimeType);
+				ids.push(uploaded.id);
+			}
+		}
+		return { ids, keys, meta };
+	}
+
 	private async encryptChannelPostMessage(
 		chatId: string,
 		messageId: string,
 		text: string,
 		replyMarkup: InlineKeyboardMarkup | undefined,
+		fileKeys?: Record<string, import("./crypto.js").FileKey>,
+		fileMeta?: Record<string, import("./crypto.js").FileMeta>,
 	): Promise<{ text: string; payload: string }> {
 		if (this.encryptionKey === undefined || this.identityKey === undefined) {
 			throw new BotApiError(
@@ -820,7 +1227,11 @@ export class BotClient {
 		const content: {
 			text: string;
 			replyMarkup?: { inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> };
+			fileKeys?: Record<string, import("./crypto.js").FileKey>;
+			fileMeta?: Record<string, import("./crypto.js").FileMeta>;
 		} = { text };
+		if (fileKeys !== undefined) content.fileKeys = fileKeys;
+		if (fileMeta !== undefined) content.fileMeta = fileMeta;
 		if (replyMarkup !== undefined) {
 			const markup = await this.encryptedMarkup(replyMarkup);
 			if (markup !== undefined) {
@@ -852,11 +1263,20 @@ export class BotClient {
 	async sendChannelMessage(
 		chatId: string,
 		text: string,
-		options?: { replyMarkup?: InlineKeyboardMarkup },
+		options?: ChannelMessageOptions,
 	): Promise<BotMessage> {
 		const mode = await this.requireMode();
+		const prepared = await this.prepareChannelFiles(
+			mode,
+			options?.files,
+			options?.fileKeys,
+			options?.fileMeta,
+		);
 		if (mode === "server") {
-			return this.sendMessage(chatId, text, options);
+			return this.sendMessage(chatId, text, {
+				replyMarkup: options?.replyMarkup,
+				files: prepared.ids.length > 0 ? prepared.ids : undefined,
+			});
 		}
 		const messageId = randomMessageID();
 		const encrypted = await this.encryptChannelPostMessage(
@@ -864,6 +1284,8 @@ export class BotClient {
 			messageId,
 			text,
 			options?.replyMarkup,
+			Object.keys(prepared.keys).length > 0 ? prepared.keys : undefined,
+			Object.keys(prepared.meta).length > 0 ? prepared.meta : undefined,
 		);
 		const raw = await this.request<RawMessage>(
 			"POST",
@@ -874,9 +1296,18 @@ export class BotClient {
 				text: encrypted.text,
 				encrypted: true,
 				encrypted_payload: encrypted.payload,
+				...(prepared.ids.length > 0
+					? { files: prepared.ids.map((id) => ({ id })) }
+					: {}),
 			},
 		);
-		return { ...(await this.toMessage(raw, false)), text };
+		const message = await this.toMessage(raw, false);
+		return {
+			...message,
+			text,
+			fileKeys: prepared.keys,
+			fileMeta: prepared.meta,
+		};
 	}
 
 	async editChannelMessage(
@@ -1224,6 +1655,179 @@ export class BotClient {
 	}
 }
 
+function normalizePlaintextHash(value: string | undefined): string | undefined {
+	if (value === undefined) return undefined;
+	const normalized = value.trim().toLowerCase();
+	if (normalized === "") return undefined;
+	if (!/^[0-9a-f]{64}$/.test(normalized)) {
+		throw new RangeError(
+			"plaintext hash must be 64 lowercase hex characters",
+		);
+	}
+	return normalized;
+}
+
+function sanitizeMultipartValue(value: string): string {
+	// Header values cannot carry CR/LF or an unescaped quote in the filename
+	// parameter. Strip them instead of letting a caller inject extra parts.
+	return value.replace(/["\r\n]/g, "");
+}
+
+function guessMimeType(name: string): string {
+	const lower = name.toLowerCase();
+	if (lower.endsWith(".txt") || lower.endsWith(".log")) return "text/plain";
+	if (lower.endsWith(".json")) return "application/json";
+	if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) {
+		return "application/gzip";
+	}
+	if (lower.endsWith(".gz")) return "application/gzip";
+	if (lower.endsWith(".zip")) return "application/zip";
+	if (lower.endsWith(".png")) return "image/png";
+	if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+	if (lower.endsWith(".pdf")) return "application/pdf";
+	return "application/octet-stream";
+}
+
+function multipartEnvelopePrefix(
+	boundary: string,
+	safeName: string,
+	safeMime: string,
+): string {
+	return (
+		`--${boundary}\r\n` +
+		`Content-Disposition: form-data; name="file"; filename="${safeName}"\r\n` +
+		`Content-Type: ${safeMime}\r\n\r\n`
+	);
+}
+
+function multipartEnvelopeSuffix(
+	boundary: string,
+	encrypted: boolean,
+	hash: string | undefined,
+): string {
+	let extra = "";
+	if (encrypted) {
+		extra +=
+			`--${boundary}\r\n` +
+			'Content-Disposition: form-data; name="encrypted"\r\n\r\n' +
+			"true\r\n";
+	}
+	if (hash !== undefined && hash !== "") {
+		const safeHash = sanitizeMultipartValue(hash);
+		extra +=
+			`--${boundary}\r\n` +
+			'Content-Disposition: form-data; name="hash"\r\n\r\n' +
+			`${safeHash}\r\n`;
+	}
+	return `\r\n${extra}--${boundary}--\r\n`;
+}
+
+function readableStreamFrom(
+	iterable: AsyncIterable<Uint8Array>,
+): ReadableStream<Uint8Array> {
+	const iterator = iterable[Symbol.asyncIterator]();
+	return new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			try {
+				const result = await iterator.next();
+				if (result.done === true) {
+					controller.close();
+					return;
+				}
+				controller.enqueue(result.value);
+			} catch (error) {
+				controller.error(error);
+			}
+		},
+		async cancel() {
+			await iterator.return?.();
+		},
+	});
+}
+
+interface NodeFileHandle {
+	stat(options: { bigint: true }): Promise<{
+		dev: bigint;
+		ino: bigint;
+		size: bigint;
+		mtimeNs: bigint;
+		ctimeNs: bigint;
+	}>;
+	read(
+		buffer: Uint8Array,
+		offset: number,
+		length: number,
+		position: number | null,
+	): Promise<{ bytesRead: number }>;
+	close(): Promise<void>;
+}
+
+async function openNodeFile(path: string): Promise<NodeFileHandle> {
+	const { open } = await import("node:fs/promises");
+	return (await open(path, "r")) as unknown as NodeFileHandle;
+}
+
+interface NodeFileSnapshot {
+	size: number;
+	key: string;
+}
+
+async function nodeFileSnapshot(
+	handle: NodeFileHandle,
+): Promise<NodeFileSnapshot> {
+	const stat = await handle.stat({ bigint: true });
+	if (stat.size > BigInt(Number.MAX_SAFE_INTEGER)) {
+		throw new RangeError("file is too large for JavaScript streaming");
+	}
+	return {
+		size: Number(stat.size),
+		key: `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`,
+	};
+}
+
+async function assertNodeFileUnchanged(
+	handle: NodeFileHandle,
+	expectedKey: string,
+): Promise<void> {
+	const stat = await handle.stat({ bigint: true });
+	const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+	if (key !== expectedKey) {
+		throw new Error("source changed during upload");
+	}
+}
+
+async function* nodeFileChunks(
+	handle: NodeFileHandle,
+	size: number,
+): AsyncGenerator<Uint8Array> {
+	const buffer = new Uint8Array(1024 * 1024);
+	let position = 0;
+	while (position < size) {
+		const want = Math.min(buffer.length, size - position);
+		const { bytesRead } = await handle.read(
+			buffer,
+			0,
+			want,
+			position,
+		);
+		if (bytesRead <= 0) {
+			throw new Error("unexpected end of file while reading source");
+		}
+		const chunk = new Uint8Array(bytesRead);
+		chunk.set(buffer.subarray(0, bytesRead));
+		yield chunk;
+		position += bytesRead;
+	}
+}
+
+function nodeBasename(path: string): string {
+	// Works for POSIX and Windows separators without importing node:path in
+	// the shared helper (the caller is Node-only anyway, but uploadFilePath
+	// resolves the filename before opening the handle).
+	const parts = path.split(/[\\/]/);
+	return parts[parts.length - 1] ?? "file";
+}
+
 function randomMessageID(): string {
 	return globalThis.crypto.randomUUID().replace(/-/g, "");
 }
@@ -1285,17 +1889,28 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 	});
 }
 
+export type {
+	ByteSource,
+	ChannelKey,
+	ChannelKeyRecord,
+	ChannelPostEnvelope,EncryptionKeyPair, 
+	FileKey,
+	FileMeta
+} from "./crypto.js";
 export {
 	channelKeyBinding,
 	channelKeyBindingSignature,
+	chunkedCiphertextSize,
 	decryptBotMessage,
 	decryptCallbackData,
 	decryptChannelContent,
 	decryptFileBytes,
+	decryptFileChunks,
 	encryptBotReply,
 	encryptCallbackData,
 	encryptChannelContent,
 	encryptFileBytes,
+	encryptFileChunks,
 	generateChannelKey,
 	generateEncryptionKeyPair,
 	generateFileKey,
@@ -1305,11 +1920,3 @@ export {
 	sealChannelKey,
 	verifyChannelKeyRecord,
 } from "./crypto.js";
-export type {
-	ChannelKey,
-	ChannelKeyRecord,
-	ChannelPostEnvelope,
-	FileKey,
-	FileMeta,
-} from "./crypto.js";
-export type { EncryptionKeyPair } from "./crypto.js";

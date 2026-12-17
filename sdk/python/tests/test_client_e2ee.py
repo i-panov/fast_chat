@@ -273,6 +273,215 @@ class EncryptedClientTests(unittest.TestCase):
         )
         self.assertEqual(opened["text"], "hello channel")
 
+    def test_send_channel_message_with_encrypted_file(self) -> None:
+        import hashlib
+
+        bot_key = generate_key_pair()
+        owner_key = generate_key_pair()
+        sub_key = generate_key_pair()
+        client = BotClient("token", encryption_key=bot_key)
+        client.identity_key = generate_signing_key_pair()
+        client._mode = "e2ee"
+        client._bot_id = "bot:test"
+        sent: list[dict] = []
+        uploads: list[dict] = []
+
+        def fake_request(method, path, body=None, **kwargs):
+            if path == "/api/bot-api/getMyChannels":
+                return [
+                    {
+                        "id": "chan-files",
+                        "type": "channel",
+                        "ownerId": "owner:test",
+                        "encryptionMode": "e2ee",
+                        "members": [
+                            {"id": "owner:test", "role": "owner"},
+                            {"id": "bot:test", "role": "admin"},
+                            {"id": "sub:test", "role": "subscriber"},
+                        ],
+                    }
+                ]
+            if path == "/api/bot-api/getChannelKeys":
+                return []
+            if path == "/api/bot-api/getChannelDeviceKeys":
+                return [
+                    {"userId": "owner:test", "keys": [{"id": "owner:test", "publicKey": owner_key.public_key, "keyVersion": 1}]},
+                    {"userId": "bot:test", "keys": [{"id": "bot:test", "publicKey": bot_key.public_key, "keyVersion": 1}]},
+                    {"userId": "sub:test", "keys": [{"id": "sub:test", "publicKey": sub_key.public_key, "keyVersion": 1}]},
+                ]
+            if path == "/api/bot-api/channel-key":
+                return {}
+            if path == "/api/bot-api/uploadFile":
+                uploads.append(kwargs)
+                return {
+                    "file": {
+                        "id": "f1",
+                        "originalName": "encrypted",
+                        "mimeType": "application/octet-stream",
+                        "size": kwargs.get("content_length", 0),
+                    }
+                }
+            if path == "/api/bot-api/sendMessage":
+                sent.append(body or {})
+                return {
+                    "message_id": (body or {}).get("id", "m1"),
+                    "chat_id": "chan-files",
+                    "from": {"id": "bot:test", "username": "bot", "display_name": "Bot", "is_bot": True},
+                    "text": (body or {}).get("text", ""),
+                    "date": "2026-01-01T00:00:00Z",
+                }
+            raise AssertionError(path)
+
+        with patch.object(client, "_request", side_effect=fake_request):
+            reply = client.send_channel_message(
+                "chan-files",
+                "Build 42",
+                files=[
+                    {
+                        "data": b"build artifact",
+                        "name": "build.tar.gz",
+                        "mime_type": "application/gzip",
+                    }
+                ],
+            )
+
+        self.assertEqual(reply.text, "Build 42")
+        self.assertEqual(uploads[0]["content_type"].split(";", 1)[0], "multipart/form-data")
+        self.assertEqual(sent[0]["files"], [{"id": "f1"}])
+        opened = decrypt_channel_content(
+            sent[0]["text"],
+            sent[0]["encrypted_payload"],
+            "sub:test",
+            sub_key,
+            {"chatId": "chan-files", "messageId": sent[0]["id"], "fromId": "bot:test"},
+        )
+        file_hash = hashlib.sha256(b"build artifact").hexdigest()
+        self.assertEqual(opened["fileMeta"][file_hash], {
+            "mimeType": "application/gzip",
+            "name": "build.tar.gz",
+            "size": 14,
+        })
+        self.assertIn(file_hash, opened["fileKeys"])
+        uploaded = uploads[0]
+        raw = uploaded["raw_body"]
+        raw_body = raw if isinstance(raw, bytes) else b"".join(raw)
+        boundary = uploaded["content_type"].split("boundary=", 1)[1].encode()
+        start = raw_body.index(b"FCFILE01")
+        end = raw_body.find(b"\r\n--" + boundary, start)
+        from fastchat_bot.crypto import FileKey, decrypt_file_bytes
+
+        file_key = opened["fileKeys"][file_hash]
+        plain = decrypt_file_bytes(
+            raw_body[start:end],
+            FileKey(nonce=file_key["nonce"], key=file_key["key"]),
+        )
+        self.assertEqual(plain, b"build artifact")
+
+    def test_prepare_files_reuses_key_for_duplicate_content(self) -> None:
+        import hashlib
+        import tempfile
+        from pathlib import Path
+
+        from fastchat_bot.crypto import FileKey, decrypt_file_bytes
+
+        client = BotClient("token")
+        client._mode = "e2ee"
+        bodies: list[tuple[bytes, bytes]] = []
+
+        def fake_request(method, path, body=None, **kwargs):
+            if path == "/api/bot-api/uploadFile":
+                raw = kwargs["raw_body"]
+                boundary = kwargs["content_type"].split("boundary=", 1)[1].encode()
+                bodies.append(
+                    (raw if isinstance(raw, bytes) else b"".join(raw), boundary)
+                )
+                return {
+                    "file": {
+                        "id": f"f{len(bodies)}",
+                        "originalName": "encrypted",
+                        "mimeType": "application/octet-stream",
+                        "size": kwargs.get("content_length", 0),
+                    }
+                }
+            raise AssertionError(path)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "a.bin"
+            second = Path(tmp) / "b.bin"
+            first.write_bytes(b"duplicate bytes")
+            second.write_bytes(b"duplicate bytes")
+            with patch.object(client, "_request", side_effect=fake_request):
+                ids, keys, _ = client._prepare_files(
+                    "e2ee",
+                    [
+                        {"path": first, "name": "a.bin"},
+                        {"path": second, "name": "b.bin"},
+                    ],
+                )
+
+        data_hash = hashlib.sha256(b"duplicate bytes").hexdigest()
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(keys), 1)
+        self.assertIn(data_hash, keys)
+        self.assertEqual(len(bodies), 2)
+        file_key = keys[data_hash]
+        for raw, boundary in bodies:
+            start = raw.index(b"FCFILE01")
+            end = raw.find(b"\r\n--" + boundary, start)
+            plain = decrypt_file_bytes(
+                raw[start:end],
+                FileKey(nonce=file_key.nonce, key=file_key.key),
+            )
+            self.assertEqual(plain, b"duplicate bytes")
+
+    def test_prepare_files_reuses_key_for_duplicate_data(self) -> None:
+        import hashlib
+
+        from fastchat_bot.crypto import FileKey, decrypt_file_bytes
+
+        client = BotClient("token")
+        client._mode = "e2ee"
+        bodies: list[tuple[bytes, bytes]] = []
+
+        def fake_request(method, path, body=None, **kwargs):
+            if path == "/api/bot-api/uploadFile":
+                raw = kwargs["raw_body"]
+                boundary = kwargs["content_type"].split("boundary=", 1)[1].encode()
+                bodies.append(
+                    (raw if isinstance(raw, bytes) else b"".join(raw), boundary)
+                )
+                return {
+                    "file": {
+                        "id": f"f{len(bodies)}",
+                        "originalName": "encrypted",
+                        "mimeType": "application/octet-stream",
+                        "size": kwargs.get("content_length", 0),
+                    }
+                }
+            raise AssertionError(path)
+
+        with patch.object(client, "_request", side_effect=fake_request):
+            ids, keys, _ = client._prepare_files(
+                "e2ee",
+                [
+                    {"data": b"same data", "name": "a.bin"},
+                    {"data": b"same data", "name": "b.bin"},
+                ],
+            )
+        data_hash = hashlib.sha256(b"same data").hexdigest()
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(keys), 1)
+        self.assertIn(data_hash, keys)
+        file_key = keys[data_hash]
+        for raw, boundary in bodies:
+            start = raw.index(b"FCFILE01")
+            end = raw.find(b"\r\n--" + boundary, start)
+            plain = decrypt_file_bytes(
+                raw[start:end],
+                FileKey(nonce=file_key.nonce, key=file_key.key),
+            )
+            self.assertEqual(plain, b"same data")
+
     def test_edit_channel_message_encrypts_v4_with_same_message_id(self) -> None:
         bot_key = generate_key_pair()
         owner_key = generate_key_pair()

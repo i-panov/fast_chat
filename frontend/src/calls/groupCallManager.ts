@@ -1,4 +1,10 @@
 import {
+	type CallQuality,
+	isWeakCallDevice,
+	nextVideoCap,
+	orderRemoteParticipants,
+} from "@fastchat/shared/calls/groupCallPolicy";
+import {
 	BaseKeyProvider,
 	ConnectionQuality,
 	type DisconnectReason,
@@ -74,7 +80,7 @@ export class GroupCallManager {
 			const cores = navigator.hardwareConcurrency ?? 8;
 			const memory =
 				(navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
-			if (cores <= 4 || memory <= 4) {
+			if (isWeakCallDevice(cores, memory)) {
 				this.baseVideoCap = 4;
 				this.videoCap = 4;
 				this.lowQuality = true;
@@ -312,16 +318,12 @@ export class GroupCallManager {
 		// The ladder only changes subscriptions and simulcast dimensions; it
 		// never disables E2EE. Lost is the last step before an audio-only
 		// fallback that the user can force from the controls.
-		if (quality === ConnectionQuality.Poor) {
-			this.videoCap = 4;
-			this.lowQuality = true;
-		} else if (quality === ConnectionQuality.Lost) {
-			this.videoCap = 1;
-			this.lowQuality = true;
-		} else {
-			this.videoCap = this.baseVideoCap;
-			this.lowQuality = false;
-		}
+		let kind: CallQuality = "good";
+		if (quality === ConnectionQuality.Poor) kind = "poor";
+		else if (quality === ConnectionQuality.Lost) kind = "lost";
+		const next = nextVideoCap(kind, this.baseVideoCap);
+		this.videoCap = next.videoCap;
+		this.lowQuality = next.lowQuality;
 		this.applyVideoPolicy();
 		this.emit();
 	}
@@ -335,20 +337,20 @@ export class GroupCallManager {
 	// step, keeping active speakers and the pinned participant first. It never
 	// touches audio subscriptions, so a capped participant remains audible.
 	private applyVideoPolicy(): void {
-		const active = new Set(this.activeSpeakerIds);
-		const remote = this.participants()
-			.filter((participant) => !participant.isLocal)
-			.sort((a, b) => {
-				const aActive = active.has(a.identity) ? 0 : 1;
-				const bActive = active.has(b.identity) ? 0 : 1;
-
-				return aActive - bActive;
-			});
-
+		const participants = this.participants();
+		const ordered = orderRemoteParticipants(
+			participants.map((participant) => ({
+				identity: participant.identity,
+				isLocal: participant.isLocal,
+				participant,
+			})),
+			this.activeSpeakerIds,
+		);
 		const cap = this.audioOnly ? 0 : this.videoCap;
 		const visibleIds: string[] = [];
 
-		for (const participant of remote) {
+		for (const entry of ordered) {
+			const participant = entry.participant;
 			const publication = participant.getTrackPublication(
 				Track.Source.Camera,
 			) as RemoteTrackPublication | undefined;

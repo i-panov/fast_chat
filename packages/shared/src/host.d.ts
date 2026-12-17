@@ -39,6 +39,7 @@ declare class Blob {
 	readonly size: number;
 	readonly type: string;
 	arrayBuffer(): Promise<ArrayBuffer>;
+	slice(start?: number, end?: number, contentType?: string): Blob;
 	text(): Promise<string>;
 }
 
@@ -55,6 +56,7 @@ interface Response {
 	readonly status: number;
 	readonly ok: boolean;
 	readonly headers: { get(name: string): string | null };
+	blob(): Promise<Blob>;
 	json(): Promise<unknown>;
 	text(): Promise<string>;
 }
@@ -79,6 +81,8 @@ declare class AbortController {
 declare function fetch(input: string, init?: RequestInit): Promise<Response>;
 declare function setTimeout(handler: () => void, timeout?: number): number;
 declare function clearTimeout(id?: number): void;
+declare function setInterval(handler: () => void, timeout?: number): number;
+declare function clearInterval(id?: number): void;
 declare const console: {
 	warn(...args: unknown[]): void;
 	error(...args: unknown[]): void;

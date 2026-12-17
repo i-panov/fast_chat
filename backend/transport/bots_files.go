@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 
@@ -24,7 +25,7 @@ func registerBotsFiles(api huma.API, st *store.Store, svc *service.Service, fed 
 		Method:       http.MethodPost,
 		Path:         "/api/bot-api/uploadFile",
 		Summary:      "Upload a file as a bot (multipart/form-data)",
-		MaxBodyBytes: filestage.MaxUploadSize,
+		MaxBodyBytes: maxUploadBodyBytes(cfg),
 	}, func(ctx context.Context, _ *struct{}) (*uploadFileOutput, error) {
 		bot, _, err := botFromContext(ctx, svc)
 		if err != nil {
@@ -93,6 +94,7 @@ func registerBotsFiles(api huma.API, st *store.Store, svc *service.Service, fed 
 			//nolint:bodyclose // writeFederatedFile closes the response
 			resp, release, streamErr := openFederatedFile(
 				ctx, fed, file.RemoteServer, input.FileID,
+				maxStoredFileBytes(cfg), config.TransferTimeout(cfg.Uploads.MaxFileBytes),
 			)
 			if streamErr != nil {
 				slog.Warn("bot federated file stream failed", "fileID", input.FileID, "err", streamErr)
@@ -103,6 +105,19 @@ func registerBotsFiles(api huma.API, st *store.Store, svc *service.Service, fed 
 		}
 
 		fullPath := filepath.Join(cfg.Uploads.Dir, file.StoragePath)
+		// Mirror the user-facing file endpoint: refuse corrupted StoragePath
+		// rows that escape the uploads directory, and check existence before
+		// headers so a 404 body is never saved under the attachment headers.
+		if remoteResp == nil {
+			if !filestage.IsInsideUploads(cfg.Uploads.Dir, file.StoragePath) {
+				slog.Error("refusing to serve a bot file outside the uploads directory", "fileID", input.FileID)
+				return nil, &statusError{ErrorMessage: msgFileNotFound, code: http.StatusNotFound}
+			}
+			if _, statErr := os.Stat(fullPath); statErr != nil {
+				return nil, &statusError{ErrorMessage: msgFileNotFound, code: http.StatusNotFound}
+			}
+		}
+		botTransferTimeout := config.TransferTimeout(cfg.Uploads.MaxFileBytes)
 		return &huma.StreamResponse{Body: func(hctx huma.Context) {
 			r, w := humachi.Unwrap(hctx)
 			// Same hardening as the user-facing file endpoint: never sniff or
@@ -121,7 +136,7 @@ func registerBotsFiles(api huma.API, st *store.Store, svc *service.Service, fed 
 			w.Header().Set("Cache-Control", "private, max-age="+strconv.Itoa(mimeCacheMaxAge))
 
 			if remoteResp != nil {
-				writeFederatedFile(w, remoteResp, releaseSlot, file.ID)
+				writeFederatedFile(w, remoteResp, releaseSlot, file.ID, botTransferTimeout)
 				return
 			}
 			http.ServeFile(w, r, fullPath)

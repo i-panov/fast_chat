@@ -15,9 +15,15 @@ import {
 	signSenderBinding,
 } from "./crypto.ts";
 import {
+	decryptFileBlob,
 	decryptFileStream,
 	encryptFileStream,
+	FILE_CHUNK_SIZE,
+	FILE_MAGIC,
 	generateFileKey,
+	hashAndEncryptFileBlob,
+	hashBlob,
+	hashBytes,
 } from "./file-crypto.ts";
 import { trustSenderIdentity } from "./identityTrust.ts";
 import { IDENTITY_PRIVATE_KEY_META, IDENTITY_PUBLIC_KEY_META } from "./keys.ts";
@@ -423,5 +429,55 @@ describe("File encryption", () => {
 		const a = await generateFileKey();
 		const b = await generateFileKey();
 		expect(a.key).not.toBe(b.key);
+	});
+
+	it("uses the chunked format at chunk boundaries and empty files", async () => {
+		const key = await generateFileKey();
+		for (const size of [0, 1, FILE_CHUNK_SIZE, FILE_CHUNK_SIZE + 5]) {
+			const plain = new Uint8Array(size);
+			for (let i = 0; i < size; i++) plain[i] = i & 0xff;
+			const encrypted = await encryptFileStream(new Blob([plain]), key);
+			expect([...encrypted.subarray(0, FILE_MAGIC.length)]).toEqual([
+				...FILE_MAGIC,
+			]);
+			const decrypted = await decryptFileStream(encrypted, key);
+			expect(decrypted.length).toBe(size);
+			expect(decrypted[0]).toBe(plain[0]);
+			expect(decrypted[size - 1]).toBe(plain[size - 1]);
+		}
+	});
+
+	it("streams blob hash/encrypt/decrypt and reads legacy ciphertext", async () => {
+		const { getCrypto } = await import("@fastchat/shared/runtime");
+		const { decodeBase64 } = await import("@fastchat/shared/utils/base64");
+		const key = await generateFileKey();
+		const plain = new Uint8Array(FILE_CHUNK_SIZE + 17);
+		for (let i = 0; i < plain.length; i++) plain[i] = (i * 7) & 0xff;
+		const blob = new Blob([plain]);
+		const { plaintextHash, ciphertext } = await hashAndEncryptFileBlob(
+			blob,
+			key,
+		);
+		expect(plaintextHash).toBe(await hashBlob(blob));
+		const decrypted = await decryptFileBlob(ciphertext, key, "application/bin");
+		expect(decrypted.type).toBe("application/bin");
+		expect(decrypted.size).toBe(plain.length);
+		const decryptedBytes = new Uint8Array(await decrypted.arrayBuffer());
+		expect(await hashBytes(decryptedBytes)).toBe(plaintextHash);
+
+		const legacyPlain = new TextEncoder().encode("legacy file");
+		const legacy = getCrypto().aeadEncrypt(
+			legacyPlain,
+			null,
+			decodeBase64(key.nonce),
+			decodeBase64(key.key),
+		);
+		const plainLegacy = await decryptFileBlob(
+			new Blob([Uint8Array.from(legacy)]),
+			key,
+		);
+		expect(new Uint8Array(await plainLegacy.arrayBuffer())).toEqual(
+			legacyPlain,
+		);
 	});
 });

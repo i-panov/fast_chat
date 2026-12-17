@@ -1,26 +1,14 @@
-import { useEffect, useState } from "react";
-import { chatsRepo } from "../db/chatsRepo.ts";
-import { getActiveAccountKey } from "../db/init.ts";
-import { messagesRepo } from "../db/messagesRepo.ts";
 import {
-	getMyKeyPair,
-	hasLocalLock,
-	isLocalLockUnlocked,
-} from "../e2ee/keys.ts";
+	type MessageSearchResult,
+	searchLocalMessages,
+} from "@fastchat/shared/search/localMessages";
+import { useEffect, useState } from "react";
+import { getActiveAccountKey } from "../db/init.ts";
 import { onLocalLockChanged } from "../e2ee/localLock.ts";
-import { decryptMessage } from "../e2ee/message.ts";
-import type { Message } from "../types/api.ts";
 import { chatTitle } from "../utils/chat.ts";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
 
 const MIN_QUERY = 2;
-const MAX_RESULTS = 50;
-
-interface MessageSearchResult {
-	chatId: string;
-	chatTitle: string;
-	message: Message;
-}
 
 interface ResultsSnapshot {
 	// Results belong to the account they were decrypted for. A snapshot of
@@ -65,34 +53,21 @@ export function useLocalMessageSearch(userId: string | undefined) {
 		const timer = setTimeout(() => {
 			void (async () => {
 				try {
-					const [chats, stored] = await Promise.all([
-						chatsRepo.getAll(),
-						messagesRepo.getAll(),
-					]);
-					if (cancelled || getActiveAccountKey() !== ownerId) return;
-					const titles = new Map(
-						chats.map((chat) => [chat.id, chatTitle(chat, ownerId)]),
-					);
-					const key = await getMyKeyPair();
-					if (cancelled || getActiveAccountKey() !== ownerId) return;
-					if ((await hasLocalLock()) && !isLocalLockUnlocked()) return;
-					const out: MessageSearchResult[] = [];
-					for (const row of stored) {
-						if (cancelled || getActiveAccountKey() !== ownerId) return;
-						if (row.status === "deleted") continue;
-						const message = await decryptMessage(row, ownerId, key);
-						if (message.undecryptable === true) continue;
-						if (!message.text.toLowerCase().includes(trimmed)) continue;
-						out.push({
-							chatId: message.chatId,
-							chatTitle: titles.get(message.chatId) ?? message.chatId,
-							message,
-						});
-						if (out.length >= MAX_RESULTS) break;
+					const outcome = await searchLocalMessages(ownerId, query, {
+						titleFor: (chat, ownerIdValue) => chatTitle(chat, ownerIdValue),
+						isCancelled: () => cancelled,
+						minQuery: MIN_QUERY,
+						maxResults: 50,
+					});
+					if (cancelled) return;
+					if (outcome.status === "ok") {
+						setSnapshot({ userId: ownerId, results: outcome.results });
+					} else if (outcome.status === "locked") {
+						setLoading(false);
+					} else if (outcome.status === "skipped") {
+						setSnapshot(EMPTY_SNAPSHOT);
+						setLoading(false);
 					}
-					if (cancelled || getActiveAccountKey() !== ownerId) return;
-					if ((await hasLocalLock()) && !isLocalLockUnlocked()) return;
-					setSnapshot({ userId: ownerId, results: out });
 				} catch {
 					if (!cancelled) setSnapshot(EMPTY_SNAPSHOT);
 				} finally {

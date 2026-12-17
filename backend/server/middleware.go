@@ -69,29 +69,27 @@ func rateLimitMiddleware(rl *ratelimit.RateLimiter, ipExtractor *ratelimit.Clien
 	}
 }
 
-const (
-	// responseWriteTimeout bounds one ordinary response. The server-wide
-	// WriteTimeout has to stay 0 for the SSE stream, so without a per-response
-	// deadline a client that opens a file download and stops reading pins the
-	// goroutine and its descriptor until the process restarts.
-	responseWriteTimeout = 30 * time.Minute
-	// sseStreamPath is exempt from the write deadline: an event stream lives
-	// for hours by design.
-	sseStreamPath = "/api/events"
-)
+// sseStreamPath is exempt from the write deadline: an event stream lives for
+// hours by design.
+const sseStreamPath = "/api/events"
 
 // writeDeadlineMiddleware gives every response except the SSE stream an
-// absolute write deadline (see responseWriteTimeout).
-func writeDeadlineMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, sseStreamPath) {
-			if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(responseWriteTimeout)); err != nil {
-				slog.Debug("cannot set response write deadline", "path", r.URL.Path, "err", err)
+// absolute write deadline derived from the upload limit. The server-wide
+// WriteTimeout has to stay 0 for the SSE stream, so without a per-response
+// deadline a client that opens a file download and stops reading pins the
+// goroutine and its descriptor until the process restarts.
+func writeDeadlineMiddleware(timeout time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, sseStreamPath) {
+				if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+					slog.Debug("cannot set response write deadline", "path", r.URL.Path, "err", err)
+				}
 			}
-		}
 
-		next.ServeHTTP(w, r)
-	})
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // errHijackNotSupported is returned when a handler behind requestLogMiddleware

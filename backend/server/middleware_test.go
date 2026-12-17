@@ -175,10 +175,14 @@ func TestFullMiddlewareChainIntegration(t *testing.T) {
 	}
 
 	cfg := &config.Config{
-		Server:  config.ServerConfig{Domain: "localhost:8080", Port: 8080},
-		CORS:    config.CORSConfig{Origin: "*"},
-		Auth:    config.AuthConfig{TokenExpiry: time.Hour, TokenExpiryWarning: 5 * time.Minute},
-		Uploads: config.UploadsConfig{Dir: t.TempDir()},
+		Server: config.ServerConfig{Domain: "localhost:8080", Port: 8080},
+		CORS:   config.CORSConfig{Origin: "*"},
+		Auth:   config.AuthConfig{TokenExpiry: time.Hour, TokenExpiryWarning: 5 * time.Minute},
+		Uploads: config.UploadsConfig{
+			Dir:                    t.TempDir(),
+			MaxFileBytes:           config.DefaultMaxFileBytes,
+			MaxUnattachedFileBytes: config.DefaultMaxUnattachedFileBytes,
+		},
 	}
 
 	hub := sse.NewHub(time.Minute)
@@ -361,16 +365,17 @@ func (r *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 // An ordinary response gets a finite write deadline; the SSE stream must not,
 // or every event stream would be cut.
 func TestWriteDeadlineMiddlewareSkipsOnlyTheEventStream(t *testing.T) {
+	timeout := time.Hour
 	plain := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
-	handler := writeDeadlineMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	handler := writeDeadlineMiddleware(timeout)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 
 	handler.ServeHTTP(plain, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/chats", http.NoBody))
 
 	if !plain.set {
 		t.Fatal("an ordinary response must get a write deadline")
 	}
-	if until := time.Until(plain.deadline); until <= 0 || until > responseWriteTimeout {
-		t.Fatalf("deadline in %v, want within %v", until, responseWriteTimeout)
+	if until := time.Until(plain.deadline); until <= 0 || until > timeout {
+		t.Fatalf("deadline in %v, want within %v", until, timeout)
 	}
 
 	stream := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}

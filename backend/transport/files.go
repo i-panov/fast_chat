@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,16 +28,21 @@ import (
 
 const (
 	// msgSaveFileMetadata is shared by the upload and dedup failure paths.
-	msgSaveFileMetadata = "failed to save file metadata"
-	// Federated file responses carry the raw ciphertext, so the JSON cap of
-	// the federation client does not apply. Keep a margin above the upload
-	// limit and bound how many copies may be in memory at once.
-	federatedFileMaxBytes = 64 << 20
-	federatedFileWorkers  = 4
-	// A client that stops reading must not pin a proxy slot forever.
-	federatedFileWriteTimeout = 5 * time.Minute
-	// The peer body is cancelled when the stream runs longer than this.
-	federatedFileStreamTimeout = 15 * time.Minute
+	msgSaveFileMetadata     = "failed to save file metadata"
+	msgFileTooLarge         = "file too large"
+	msgInvalidMultipartBody = "invalid multipart body"
+	fieldEncrypted          = "encrypted"
+	fieldHash               = "hash"
+	// Multipart headers/boundaries add a small amount on top of the file
+	// limit. Chunked encryption framing is derived from the configured limit
+	// by encryptedFileOverhead so a file at the limit still fits.
+	uploadMultipartOverhead = 1 << 20
+	// FCFILE01 framing: 8-byte magic plus, per 4 MiB plaintext chunk, a
+	// 4-byte ciphertext length and a 16-byte Poly1305 tag.
+	fileEncryptionChunkSize     = 4 << 20
+	fileEncryptionMagicBytes    = 8
+	fileEncryptionChunkOverhead = 4 + 16
+	federatedFileWorkers        = 4
 	// Waiting for a free proxy slot is bounded, so a burst cannot pile up
 	// goroutines behind a stalled transfer.
 	federatedFileSlotTimeout = 10 * time.Second
@@ -70,9 +77,11 @@ func RegisterFiles(api huma.API, st *store.Store, svc *service.Service, fed *fed
 		Path:        "/api/files/upload",
 		Summary:     "Upload a file (multipart/form-data)",
 		Security:    []map[string][]string{{bearerScheme: {}}},
-		// The upload streams through ParseMultipartForm; its own 50MB
-		// MaxBytesReader applies instead of Huma's 1MB default.
-		MaxBodyBytes: filestage.MaxUploadSize,
+		// The upload streams through MultipartReader directly into staged
+		// storage; the configured uploads.max_file_bytes applies instead of
+		// Huma's 1MB default, plus room for multipart framing and
+		// encrypted-file overhead.
+		MaxBodyBytes: maxUploadBodyBytes(cfg),
 	}, func(ctx context.Context, _ *struct{}) (*uploadFileOutput, error) {
 		user, ok := userFromContext(ctx)
 		if !ok {
@@ -129,6 +138,8 @@ func openFederatedFile(
 	ctx context.Context,
 	fed *federation.Client,
 	remoteServer, fileID string,
+	maxBytes int64,
+	streamTimeout time.Duration,
 ) (*http.Response, func(), error) {
 
 	timer := time.NewTimer(federatedFileSlotTimeout)
@@ -142,7 +153,7 @@ func openFederatedFile(
 		return nil, nil, ErrFederatedFileBusy
 	}
 
-	streamCtx, cancel := context.WithTimeout(ctx, federatedFileStreamTimeout)
+	streamCtx, cancel := context.WithTimeout(ctx, streamTimeout)
 	release := func() {
 		cancel()
 		<-federatedFileSlots
@@ -158,7 +169,7 @@ func openFederatedFile(
 	}
 
 	remoteURL := fed.URL(remoteServer, federation.Path("files", fileID))
-	resp, err := fed.OpenStream(streamCtx, http.MethodGet, remoteURL, nil, federatedFileMaxBytes, headers)
+	resp, err := fed.OpenStream(streamCtx, http.MethodGet, remoteURL, nil, maxBytes, headers)
 	if err != nil {
 		release()
 		return nil, nil, err
@@ -205,14 +216,14 @@ func federatedFileStreamError(err error) (*huma.StreamResponse, error) {
 
 // writeFederatedFile relays a peer's response, including its range status,
 // without buffering the whole file.
-func writeFederatedFile(w http.ResponseWriter, resp *http.Response, release func(), fileID string) {
+func writeFederatedFile(w http.ResponseWriter, resp *http.Response, release func(), fileID string, writeTimeout time.Duration) {
 	body := &releaseReadCloser{ReadCloser: resp.Body, release: release}
 	defer body.Close() //nolint:errcheck // best-effort close
 
 	// A client that stops reading must not hold the slot until the peer
 	// times out: the write deadline aborts the copy.
 	controller := http.NewResponseController(w)
-	if deadlineErr := controller.SetWriteDeadline(time.Now().Add(federatedFileWriteTimeout)); deadlineErr != nil {
+	if deadlineErr := controller.SetWriteDeadline(time.Now().Add(writeTimeout)); deadlineErr != nil {
 		slog.Warn("cannot set federated file write deadline", "fileID", fileID, "err", deadlineErr)
 	}
 
@@ -286,13 +297,14 @@ func registerServeFile(api huma.API, st *store.Store, svc *service.Service, fed 
 			if fed == nil {
 				return nil, &statusError{ErrorMessage: msgFileNotFound, code: http.StatusNotFound}
 			}
-			// The generic federation client caps JSON responses at 10 MiB,
-			// below the 50 MiB upload limit. Stream the bytes with their own
-			// cap so a large attachment never sits in memory whole; the slot
-			// is held until the response body is closed.
+			// The generic federation client caps JSON responses at 10 MiB.
+			// Stream attachment bytes with their own cap so a large file
+			// never sits in memory whole; the slot is held until the response
+			// body is closed.
 			//nolint:bodyclose // writeFederatedFile closes the response
 			resp, release, streamErr := openFederatedFile(
 				ctx, fed, fileRecord.RemoteServer, input.FileID,
+				maxStoredFileBytes(cfg), config.TransferTimeout(cfg.Uploads.MaxFileBytes),
 			)
 			if streamErr != nil {
 				slog.Warn("federated file stream failed", "fileID", input.FileID, "err", streamErr)
@@ -339,7 +351,7 @@ func registerServeFile(api huma.API, st *store.Store, svc *service.Service, fed 
 				w.Header().Set("Cache-Control", "private, max-age="+strconv.Itoa(mimeCacheMaxAge))
 
 				if remoteResp != nil {
-					writeFederatedFile(w, remoteResp, releaseSlot, input.FileID)
+					writeFederatedFile(w, remoteResp, releaseSlot, input.FileID, config.TransferTimeout(cfg.Uploads.MaxFileBytes))
 					return
 				}
 				http.ServeFile(w, r, fullPath)
@@ -351,10 +363,163 @@ func registerServeFile(api huma.API, st *store.Store, svc *service.Service, fed 
 // mimeCacheMaxAge matches the pre-migration file cache duration (one day).
 const mimeCacheMaxAge = 86400
 
-// multipartMaxMemory bounds how much of an upload ParseMultipartForm keeps in
-// RAM; the rest spills to disk. The total body is already capped by
-// MaxBytesReader at MaxUploadSize, so this is only the memory/disk threshold.
-const multipartMaxMemory = 1 << 20
+// maxUploadFieldBytes bounds non-file multipart fields (only the tiny
+// encrypted/hash flags are kept). Unknown fields are discarded without
+// buffering, so a malicious request cannot make the server hold them in RAM.
+const maxUploadFieldBytes = 64 << 10
+
+// encryptedFileOverhead bounds the FCFILE01 framing added to a plaintext file
+// up to maxPlaintext bytes: one chunk per 4 MiB plus the terminal chunk, with
+// one extra chunk of slack.
+func encryptedFileOverhead(maxPlaintext int64) int64 {
+	if maxPlaintext < 0 {
+		maxPlaintext = 0
+	}
+	chunks := maxPlaintext/fileEncryptionChunkSize + 2
+	if chunks > (math.MaxInt64-fileEncryptionMagicBytes)/fileEncryptionChunkOverhead {
+		return math.MaxInt64 - fileEncryptionMagicBytes
+	}
+	return fileEncryptionMagicBytes + chunks*fileEncryptionChunkOverhead
+}
+
+// maxStoredFileBytes bounds one uploaded object on disk: plaintext up to the
+// configured limit, or ciphertext with its chunk framing.
+func maxStoredFileBytes(cfg *config.Config) int64 {
+	return cfg.Uploads.MaxFileBytes + encryptedFileOverhead(cfg.Uploads.MaxFileBytes)
+}
+
+func maxUploadBodyBytes(cfg *config.Config) int64 {
+	return maxStoredFileBytes(cfg) + uploadMultipartOverhead
+}
+
+// multipartUpload is the result of streaming a multipart request into staged
+// storage.
+type multipartUpload struct {
+	staged   filestage.StagedFile
+	filename string
+	fields   map[string]string
+}
+
+func isMaxBytesError(err error) bool {
+	maxErr, ok := errors.AsType[*http.MaxBytesError](err)
+	return ok && maxErr != nil
+}
+
+func closeMultipartPart(part *multipart.Part) {
+	if err := part.Close(); err != nil {
+		slog.Debug("failed to close multipart part", "err", err)
+	}
+}
+
+func multipartReadFailure(err error) *statusError {
+	if isMaxBytesError(err) {
+		return &statusError{ErrorMessage: msgFileTooLarge, code: http.StatusRequestEntityTooLarge}
+	}
+	return &statusError{ErrorMessage: msgInvalidMultipartBody, code: http.StatusBadRequest}
+}
+
+func stageUploadPart(part *multipart.Part, cfg *config.Config) (filestage.StagedFile, *statusError) {
+	staged, err := filestage.StageAndHashFileWithLimit(
+		part, "", false, cfg.Uploads.Dir, maxStoredFileBytes(cfg),
+	)
+	closeMultipartPart(part)
+	if err == nil {
+		return staged, nil
+	}
+	if isMaxBytesError(err) || errors.Is(err, filestage.ErrFileTooLarge) {
+		return staged, &statusError{ErrorMessage: msgFileTooLarge, code: http.StatusRequestEntityTooLarge}
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return staged, &statusError{ErrorMessage: msgInvalidMultipartBody, code: http.StatusBadRequest}
+	}
+	slog.Error("failed to stage file", "err", err)
+	return staged, &statusError{ErrorMessage: "failed to process file", code: http.StatusInternalServerError}
+}
+
+func readUploadField(part *multipart.Part) (string, *statusError) {
+	defer closeMultipartPart(part)
+	data, err := io.ReadAll(io.LimitReader(part, maxUploadFieldBytes+1))
+	if err != nil {
+		return "", multipartReadFailure(err)
+	}
+	if len(data) > maxUploadFieldBytes {
+		return "", &statusError{ErrorMessage: msgInvalidMultipartBody, code: http.StatusBadRequest}
+	}
+	return string(data), nil
+}
+
+func discardMultipartPart(part *multipart.Part) *statusError {
+	defer closeMultipartPart(part)
+	if _, err := io.Copy(io.Discard, part); err != nil {
+		return multipartReadFailure(err)
+	}
+	return nil
+}
+
+// parseUploadMultipart streams a multipart upload straight into staged
+// storage entirely under uploadsDir: unlike ParseMultipartForm it never
+// spools the file part to os.TempDir first and then copies it again. Fields
+// may appear in any order; unknown fields are discarded.
+func parseUploadMultipart(cfg *config.Config, r *http.Request) (*multipartUpload, *statusError) {
+	upload := &multipartUpload{fields: map[string]string{}}
+	reader, err := r.MultipartReader()
+	if err != nil {
+		return nil, &statusError{ErrorMessage: msgInvalidMultipartBody, code: http.StatusBadRequest}
+	}
+
+	var staged filestage.StagedFile
+	hasFile := false
+	success := false
+	defer func() {
+		if !success && staged.TempPath != "" {
+			os.Remove(staged.TempPath) //nolint:errcheck,gosec // best-effort cleanup
+		}
+	}()
+
+	for {
+		part, partErr := reader.NextPart()
+		if errors.Is(partErr, io.EOF) {
+			break
+		}
+		if partErr != nil {
+			return nil, multipartReadFailure(partErr)
+		}
+
+		name := part.FormName()
+		switch {
+		case !hasFile && name == "file" && part.FileName() != "":
+			hasFile = true
+			upload.filename = part.FileName()
+			// The encrypted/hash fields can follow the file part, so stage
+			// with the largest allowed limit and validate plaintext size
+			// after parsing the fields.
+			var status *statusError
+			staged, status = stageUploadPart(part, cfg)
+			if status != nil {
+				return nil, status
+			}
+		case name == fieldEncrypted || name == fieldHash:
+			value, status := readUploadField(part)
+			if status != nil {
+				return nil, status
+			}
+			if _, exists := upload.fields[name]; !exists {
+				upload.fields[name] = value
+			}
+		default:
+			if status := discardMultipartPart(part); status != nil {
+				return nil, status
+			}
+		}
+	}
+
+	if !hasFile {
+		return nil, &statusError{ErrorMessage: "missing file", code: http.StatusBadRequest}
+	}
+	upload.staged = staged
+	success = true
+	return upload, nil
+}
 
 // uploadFile mirrors the pre-migration multipart upload flow: cap, parse, stage,
 // dedup, persist. uploader is the account that owns the resulting file
@@ -369,60 +534,33 @@ func uploadFile(
 	r *http.Request,
 ) (*uploadFileOutput, error) {
 
-	r.Body = http.MaxBytesReader(w, r.Body, filestage.MaxUploadSize)
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBodyBytes(cfg))
 
-	if err := r.ParseMultipartForm(multipartMaxMemory); err != nil {
-		if maxBytesErr, isTooLarge := errors.AsType[*http.MaxBytesError](err); isTooLarge && maxBytesErr != nil {
-			return nil, &statusError{ErrorMessage: "file too large", code: http.StatusRequestEntityTooLarge}
-		}
-		// A broken multipart body, a missing field or a truncated request is
-		// a client error, not "the file is too large".
-		return nil, &statusError{ErrorMessage: "invalid multipart body", code: http.StatusBadRequest}
+	parsed, parseStatus := parseUploadMultipart(cfg, r)
+	if parseStatus != nil {
+		return nil, parseStatus
 	}
+	staged, filename := parsed.staged, parsed.filename
+	defer os.Remove(staged.TempPath) //nolint:errcheck // best-effort: failure is not actionable
 
-	file, header, err := r.FormFile("file")
-	if err != nil {
-		return nil, &statusError{ErrorMessage: "missing file", code: http.StatusBadRequest}
-	}
-
-	defer file.Close() //nolint:errcheck // best-effort: failure is not actionable
-
-	clientHash, encrypted, errKey := filestage.ParseFileHash(r)
+	clientHash, encrypted, errKey := filestage.ParseFileHashValues(parsed.fields[fieldEncrypted], parsed.fields[fieldHash])
 	if errKey != "" {
 		return nil, &statusError{ErrorMessage: errKey, code: http.StatusBadRequest}
 	}
 	if bot, ok := st.GetBot(ctx, uploader); ok && bot.EncryptionMode == "e2ee" && !encrypted {
 		return nil, &statusError{ErrorMessage: "encrypted file required for this bot", code: http.StatusBadRequest}
 	}
-
-	staged, err := filestage.StageAndHashFile(file, clientHash, encrypted, cfg.Uploads.Dir)
-	if err != nil {
-		// The stage limit is defense in depth behind MaxBytesReader: a
-		// client that trips it sends something that can never succeed,
-		// so 413 (not a retriable 500) is the honest status.
-		if errors.Is(err, filestage.ErrFileTooLarge) {
-			return nil, &statusError{ErrorMessage: "file too large", code: http.StatusRequestEntityTooLarge}
-		}
-		slog.Error("failed to stage file", "err", err)
-		return nil, &statusError{ErrorMessage: "failed to process file", code: http.StatusInternalServerError}
-	}
-
-	defer os.Remove(staged.TempPath) //nolint:errcheck // best-effort: failure is not actionable
-
-	if quotaErr := svc.EnsureUploadQuota(ctx, uploader, staged.Size); quotaErr != nil {
-		if errors.Is(quotaErr, service.ErrUploadQuotaExceeded) {
-			return nil, &statusError{ErrorMessage: msgStorageQuotaExceeded, code: http.StatusRequestEntityTooLarge}
-		}
-		slog.Error("failed to check the upload quota", "err", quotaErr)
-
-		return nil, &statusError{ErrorMessage: msgSaveFileMetadata, code: http.StatusInternalServerError}
+	if encrypted {
+		staged.Hash = clientHash
+	} else if staged.Size > cfg.Uploads.MaxFileBytes {
+		return nil, &statusError{ErrorMessage: "file too large", code: http.StatusRequestEntityTooLarge}
 	}
 
 	check, deduped, err := svc.DedupFileByHash(ctx, &service.FileUpload{
 		Hash:         staged.Hash,
 		MimeType:     staged.MimeType,
 		Size:         staged.Size,
-		OriginalName: header.Filename,
+		OriginalName: filename,
 		Uploader:     uploader,
 		Encrypted:    encrypted,
 	})
@@ -453,7 +591,7 @@ func uploadFile(
 		return nil, &statusError{ErrorMessage: "failed to save file", code: http.StatusInternalServerError}
 	}
 
-	saved, err := svc.CreateUploadedFile(ctx, staged.Hash, staged.MimeType, staged.Size, header.Filename, staged.RelativePath, uploader, encrypted)
+	saved, err := svc.CreateUploadedFile(ctx, staged.Hash, staged.MimeType, staged.Size, filename, staged.RelativePath, uploader, encrypted)
 	if err != nil {
 		// The rename already happened, so the deferred TempPath cleanup no
 		// longer applies: remove the renamed file best-effort instead of

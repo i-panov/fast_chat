@@ -25,6 +25,13 @@ vi.mock("../i18n.ts", () => ({
 }));
 
 const i18n = (await import("../i18n.ts")).default;
+const { setWebTranslator, setWebLocaleProvider } = await import(
+	"../i18nBridge.ts"
+);
+setWebTranslator(
+	(key, options) => i18n.t(key, options as never) as unknown as string,
+);
+setWebLocaleProvider(() => "ru");
 const {
 	otherNick,
 	extractCodeText,

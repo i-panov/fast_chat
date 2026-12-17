@@ -4,7 +4,7 @@
 (на любом компьютере) поднимается по нему за один ход: здесь состояние, планы,
 точки входа и грабли. Историю сессий и отчёты ревью не храним — они отработаны.
 
-- Обновлено: 2026-12-15.
+- Обновлено: 2026-12-16.
 - Ветка: `master`, **всё запушено** (`origin/master` = HEAD).
 - Счётчики сборок: `backend/VERSION` = 36, `frontend/VERSION` = 24.
   Оба файла принадлежат pre-commit хуку — руками не править.
@@ -44,14 +44,18 @@ make test    # go test -race + vitest
 | UI аккаунтов: полноэкранный Drawer с тематическими подменю без `@` и без дубля версии; постоянный маркер смены ключа подписи в хронологии | готово | `mod-frontend`, `mod-e2ee` |
 | Общая библиотека `@fastchat/shared` (npm workspaces): типы, утилиты, API, крипто-протокол и жизненный цикл ключей за портами; веб-адаптеры в `frontend/src/platform` | готово | `mod-shared`, `mod-frontend` |
 | Storage + sync core в `@fastchat/shared`: контракты репозиториев и транзакций, optimisticWrites, deltaApplier, syncEngine и outbox-раннеры; IndexedDB-адаптер в `frontend/src/platform` | готово | `mod-shared`, `mod-client-storage` |
+| Message/file pipeline в `@fastchat/shared`: шифрование/расшифровка сообщений и каналов, подготовка вложений за портами translator/notifications/network/crypto | готово | `mod-shared`, `mod-e2ee` |
+| Session-утилиты и SSE-диспетчер в `@fastchat/shared`: active-token/merge/refreshDue за `AuthStoragePort`, headless-контроллер сессии, доменный процессор SSE-событий; веб-хуки остаются обвязкой | готово | `mod-shared`, `mod-frontend` |
+| Доменные контроллеры чатов в `@fastchat/shared`: `useMessageSender`, `useGroupSettings`, `useThreads`, `useMessages`, read statuses, pin/list/submit/editor/search, `useChatPageState`/`useChatLifecycle`/`chatPageAssembly`, `utils/chat.ts` за портами translator/notifications/network/files | готово | `mod-shared`, `mod-frontend` |
+| SSE-транспорт, логика звонков и мелкие контроллеры в `@fastchat/shared`: `SseTransportController` за `SseTransportPort`, `PushNotificationController` за `PushPort`, `TypingController`, `PendingFileUrlTracker`/создание вложений, `locationPicker` reducer, загрузка `serverConfig`; call signaling/state/endings/UI/store, group-call keys/key-exchange/policy и `handleCallEvent` в `shared/calls` | готово | `mod-shared`, `mod-frontend` |
 
 ## Что осталось сделать
 
-- Вынести в `@fastchat/shared` оставшуюся доменную логику: `e2ee/message.ts` и
-  `e2ee/chat-encrypt.ts` (файловый/переводной порты), сессию/refresh, SSE-диспетчер
-  и доменные операции чатов; затем скелет React Native и нативные адаптеры
-  (SQLite-репозитории за `StoragePort`, JSI libsodium, Unified Push через ntfy,
-  CallKeep/WebRTC).
+- Скелет React Native и нативные адаптеры: SQLite-репозитории за
+  `StoragePort`, JSI libsodium, SecureStore, SSE-транспорт через `SseTransportPort`,
+  Unified Push через ntfy (`PushPort`), CallKeep/WebRTC/LiveKit. Веб-часть выноса
+  платформенно-нейтральной логики закрыта; в `frontend` остались платформенные
+  адаптеры и UI-обвязки.
 - Остальное — по новым задачам и результатам ревью.
 
 ## Правила работы

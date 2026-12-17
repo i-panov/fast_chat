@@ -10,7 +10,7 @@ vi.mock("@fastchat/shared/api", () => ({
 	markMessagesRead: vi.fn(),
 }));
 
-vi.mock("../sync/syncEngine.ts", () => ({
+vi.mock("@fastchat/shared/sync/syncEngine", () => ({
 	scheduleSync: vi.fn(),
 }));
 
@@ -26,7 +26,7 @@ vi.mock("./useAuth.tsx", () => ({
 }));
 
 const { markMessagesRead } = await import("@fastchat/shared/api");
-const { scheduleSync } = await import("../sync/syncEngine.ts");
+const { scheduleSync } = await import("@fastchat/shared/sync/syncEngine");
 const { useMessageReadStatuses } = await import("./useMessageReadStatuses.ts");
 
 function chat(unreadCount: number): Chat {
@@ -189,6 +189,29 @@ describe("useMessageReadStatuses", () => {
 			},
 			{ timeout: 3000 },
 		);
+	});
+
+	it("drops pending receipts when the active identity changes", async () => {
+		vi.useFakeTimers();
+		try {
+			const { result, rerender } = renderHook(
+				({ token }: { token: string }) =>
+					useMessageReadStatuses({ token, chatId: "c1" }),
+				{ initialProps: { token: "tok-old" } },
+			);
+
+			act(() => {
+				result.current.markVisibleAsRead(["m1"]);
+			});
+			rerender({ token: "tok-new" });
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1000);
+			});
+
+			expect(mockMark()).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("ignores calls without an identity", () => {

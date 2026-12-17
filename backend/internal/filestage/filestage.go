@@ -29,9 +29,9 @@ const (
 	maxFilenameRunes = 120
 )
 
-// MaxUploadSize caps file upload bodies. A var (not const) so tests can
-// shrink it.
-var MaxUploadSize int64 = 50 << 20
+// DefaultMaxUploadSize caps a staged upload when the caller does not pass an
+// explicit limit. The server passes the configured uploads.max_file_bytes.
+const DefaultMaxUploadSize int64 = 2 << 30
 
 // ErrFileTooLarge is returned when the staged stream exceeds the limit.
 var ErrFileTooLarge = errors.New("file too large")
@@ -64,12 +64,19 @@ func IsHexDigest(s string) bool {
 // The hash is normalized to lowercase so the same content deduplicates
 // regardless of the hex case the client sent.
 func ParseFileHash(r *http.Request) (string, bool, string) {
+	return ParseFileHashValues(r.FormValue("encrypted"), r.FormValue("hash"))
+}
+
+// ParseFileHashValues validates the raw multipart field values. Streaming
+// multipart handlers collect the fields without storing the body in memory
+// and call this directly.
+func ParseFileHashValues(encryptedValue, hashValue string) (string, bool, string) {
 	// The flag is the literal "true"; any other spelling is a plaintext
 	// upload. This is the contract the client SDKs implement (they send
 	// "true" or omit the field), and accepting loose booleans would make the
 	// meaning depend on the client.
-	encrypted := r.FormValue("encrypted") == "true"
-	clientHash := strings.ToLower(strings.TrimSpace(r.FormValue("hash")))
+	encrypted := encryptedValue == "true"
+	clientHash := strings.ToLower(strings.TrimSpace(hashValue))
 
 	if encrypted && clientHash == "" {
 		return "", true, "hash required for encrypted files"
@@ -94,25 +101,13 @@ type StagedFile struct {
 	RelativePath string
 }
 
-// StageAndHashFile writes the uploaded file to a temp location, computes its
-// MIME type and size, and returns the hash (from client or computed). The
-// caller finalizes the upload by renaming TempPath to FullPath.
-//
-// The stream is capped at MaxUploadSize via LimitReader as defense in depth:
-// the caller already caps the body, but the stage must not trust it.
-func StageAndHashFile(
-	file io.Reader,
-	clientHash string,
-	encrypted bool,
-	uploadsDir string,
-) (StagedFile, error) {
-
-	return StageAndHashFileWithLimit(file, clientHash, encrypted, uploadsDir, MaxUploadSize)
-}
-
-// StageAndHashFileWithLimit is StageAndHashFile with an explicit byte limit.
-// A limit <= 0 falls back to MaxUploadSize. A stream longer than the limit
-// fails with ErrFileTooLarge.
+// StageAndHashFileWithLimit writes the uploaded file to a temp location,
+// computes its MIME type and size, and returns the hash (from client or
+// computed). The caller finalizes the upload by renaming TempPath to FullPath.
+// The stream is capped via LimitReader as defense in depth: the caller
+// already caps the body, but the stage must not trust it. A limit <= 0 falls
+// back to DefaultMaxUploadSize. A stream longer than the limit fails with
+// ErrFileTooLarge.
 func StageAndHashFileWithLimit(
 	file io.Reader,
 	clientHash string,
@@ -122,7 +117,7 @@ func StageAndHashFileWithLimit(
 ) (StagedFile, error) {
 
 	if limit <= 0 {
-		limit = MaxUploadSize
+		limit = DefaultMaxUploadSize
 	}
 
 	// Cap the stream even when the caller forgot: limit+1 lets the stage

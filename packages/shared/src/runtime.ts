@@ -2,6 +2,7 @@ import type { CryptoPort } from "./ports/crypto.ts";
 import type { EventsPort } from "./ports/events.ts";
 import type { LocksPort } from "./ports/locks.ts";
 import type {
+	AuthStoragePort,
 	BackgroundSyncPort,
 	FileCachePort,
 	FileLifecyclePort,
@@ -9,6 +10,9 @@ import type {
 	NetworkPort,
 	NotificationsPort,
 	PasskeyPort,
+	PushPort,
+	SseTransportPort,
+	TranslatorPort,
 } from "./ports/platform.ts";
 import type { ChangesPort, SessionPort, StoragePort } from "./ports/storage.ts";
 
@@ -27,9 +31,13 @@ export interface SharedRuntimeConfig {
 	passkey: PasskeyPort;
 	fileLifecycle: FileLifecyclePort;
 	notifications: NotificationsPort;
+	translator: TranslatorPort;
 	files: FilesPort;
 	network: NetworkPort;
+	sse: SseTransportPort;
+	push: PushPort;
 	backgroundSync: BackgroundSyncPort;
+	authStorage: AuthStoragePort;
 }
 
 export type PortName = keyof SharedRuntimeConfig;
@@ -84,6 +92,10 @@ export function getPasskey(): PasskeyPort {
 	return requirePort("passkey");
 }
 
+export function getAuthStorage(): AuthStoragePort {
+	return requirePort("authStorage");
+}
+
 export function getFileLifecycle(): FileLifecyclePort {
 	return requirePort("fileLifecycle");
 }
@@ -92,12 +104,24 @@ export function getNotifications(): NotificationsPort {
 	return requirePort("notifications");
 }
 
+export function getTranslator(): TranslatorPort {
+	return requirePort("translator");
+}
+
 export function getFiles(): FilesPort {
 	return requirePort("files");
 }
 
 export function getNetwork(): NetworkPort {
 	return requirePort("network");
+}
+
+export function getSse(): SseTransportPort {
+	return requirePort("sse");
+}
+
+export function getPush(): PushPort {
+	return requirePort("push");
 }
 
 export function getBackgroundSync(): BackgroundSyncPort {

@@ -1,4 +1,7 @@
-import { decryptedFilesRepo } from "../db/decryptedFilesRepo.ts";
+import {
+	decryptedFilesRepo,
+	MAX_DECRYPTED_BYTES,
+} from "../db/decryptedFilesRepo.ts";
 import { fileCacheRepo } from "../db/fileCacheRepo.ts";
 import { getActiveAccountKey } from "../db/init.ts";
 import { registerBlobUrl, releaseBlobUrl } from "../utils/blobUrlRefs.ts";
@@ -210,6 +213,11 @@ export async function cacheDecryptedFile(
 	// that started the request, not the one that happens to be active after
 	// the decrypt. The caller may already hold the bytes: copying a large
 	// plaintext into a second ArrayBuffer is a needless memory spike.
+	if (bytes === undefined && blob.size > MAX_DECRYPTED_BYTES) {
+		// The repository would reject it anyway; stop before copying a large
+		// Blob into an ArrayBuffer.
+		return;
+	}
 	const data = bytes ?? (await blob.arrayBuffer());
 	await decryptedFilesRepo.put(cacheKey, data, blob.type, accountKey);
 }

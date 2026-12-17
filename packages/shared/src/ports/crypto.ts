@@ -1,6 +1,10 @@
+import type { FileKey } from "../types/api.ts";
+
 // Crypto primitives required by the shared protocol. The web host wraps
 // libsodium-wrappers + WebCrypto; a native host can swap in JSI bindings
-// without changing any protocol code.
+// without changing any protocol code. Optional file operations let a host
+// offload chunked hashing/encryption/decryption to a worker thread; when they
+// are absent the shared code runs the streaming fallback on the caller thread.
 export interface KeyPairBytes {
 	publicKey: Uint8Array;
 	privateKey: Uint8Array;
@@ -52,6 +56,17 @@ export interface CryptoPort {
 	generichash(outLen: number, data: Uint8Array, key?: Uint8Array): Uint8Array;
 	randomBytes(length: number): Uint8Array;
 	sha256(data: Uint8Array): Promise<Uint8Array>;
+	hashBlob?(blob: Blob): Promise<string>;
+	hashAndEncryptFileBlob?(
+		blob: Blob,
+		fileKey: FileKey,
+	): Promise<{ plaintextHash: string; ciphertext: Blob }>;
+	encryptFileBlob?(blob: Blob, fileKey: FileKey): Promise<Blob>;
+	decryptFileBlob?(
+		blob: Blob,
+		fileKey: FileKey,
+		mimeType?: string,
+	): Promise<Blob>;
 	pbkdf2Sha256(
 		password: Uint8Array,
 		salt: Uint8Array,
