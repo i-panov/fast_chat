@@ -3,8 +3,7 @@ import { getNetwork, getNotifications } from "../runtime.ts";
 export const OFFLINE_CALL_MESSAGE_KEY = "call.offlineUnavailable";
 
 export type CallSwitchTarget =
-	| { kind: "group"; chatId: string | null }
-	| { kind: "direct"; chatId: string };
+	{ kind: "group"; chatId: string | null } | { kind: "direct"; chatId: string };
 
 function blockedOffline(): boolean {
 	if (getNetwork().isOnline()) return false;

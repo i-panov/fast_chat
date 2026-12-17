@@ -1,11 +1,7 @@
 import type { CallRole, ICEConfig } from "../types/api.ts";
 
 export type CallLifecyclePhase =
-	| "idle"
-	| "outgoing"
-	| "incoming"
-	| "active"
-	| "ended";
+	"idle" | "outgoing" | "incoming" | "active" | "ended";
 
 export interface CallMediaStreamLike {
 	getTracks(): { stop(): void }[];

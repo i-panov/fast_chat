@@ -38,7 +38,7 @@
 		"lint": "biome check && eslint ."
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.10",
+		"@biomejs/biome": "2.6.11",
 		"@eslint/js": "^9.39.5",
 		"@types/node": "^26.6.11",
 		"eslint": "^9.39.4",

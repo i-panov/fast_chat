@@ -18,11 +18,7 @@ import {
 import type { MediaWarning } from "../types/groupCall.ts";
 
 export type GroupCallPhase =
-	| "idle"
-	| "connecting"
-	| "connected"
-	| "reconnecting"
-	| "disconnected";
+	"idle" | "connecting" | "connected" | "reconnecting" | "disconnected";
 
 export interface GroupCallMediaState {
 	micEnabled: boolean;

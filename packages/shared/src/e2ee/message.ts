@@ -201,9 +201,7 @@ export interface DecryptedContent {
 }
 
 type DecryptContentResult =
-	| { content: DecryptedContent }
-	| { identityChange: IdentityChangeInfo }
-	| null;
+	{ content: DecryptedContent } | { identityChange: IdentityChangeInfo } | null;
 
 // decryptMessageContentDetailed keeps an unconfirmed sender identity separate
 // from a broken ciphertext. The content decrypts either way; only the TOFU pin

@@ -59,12 +59,7 @@ import {
 // --- Server key backup (recovery) ---------------------------------------
 
 export type BackupState =
-	| "none"
-	| "backup"
-	| "legacy"
-	| "stale"
-	| "local-stale"
-	| "unknown";
+	"none" | "backup" | "legacy" | "stale" | "local-stale" | "unknown";
 
 // Used in several state comparisons; a shared literal keeps sonarjs from
 // flagging the repeated string.

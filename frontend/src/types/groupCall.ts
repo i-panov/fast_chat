@@ -2,12 +2,7 @@ import type { Participant } from "livekit-client";
 import type { GroupCall, GroupCallKeyEvent } from "./api.ts";
 
 export type GroupCallPhaseState =
-	| "idle"
-	| "joining"
-	| "active"
-	| "moved"
-	| "ended"
-	| "error";
+	"idle" | "joining" | "active" | "moved" | "ended" | "error";
 
 export type MediaWarning = "microphone" | "camera" | "both" | null;
 
