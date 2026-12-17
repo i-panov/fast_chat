@@ -41,10 +41,11 @@ export function ChatMessageList({
 }: ChatMessageListProps) {
 	const { t } = useI18n();
 	const listRef = useRef<FlatList<ChatMessage>>(null);
-	// Inverted list opens at the newest message without any scroll jump:
-	// initialScrollIndex puts the first frame at the tail, and inversions
-	// keep the tail pinned. No scrollToEnd on content changes — that
-	// caused visible rewinding on large chats as pages arrived.
+	// Inverted list opens at the newest message without any scroll jump
+	// and keeps the tail pinned as pages arrive — no scrollToEnd on
+	// content changes (that caused visible rewinding on large chats). Do
+	// NOT add initialScrollIndex here: without getItemLayout /
+	// onScrollToIndexFailed it crashes on open.
 
 	if (loading && messages.length === 0) {
 		return <ActivityIndicator style={styles.loader} color="#7aa2ff" />;
@@ -53,7 +54,6 @@ export function ChatMessageList({
 		<FlatList
 			ref={listRef}
 			inverted
-			initialScrollIndex={messages.length > 0 ? messages.length - 1 : undefined}
 			data={messages}
 			keyExtractor={(message) => message.id}
 			contentContainerStyle={styles.list}

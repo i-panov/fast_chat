@@ -100,9 +100,6 @@ export function ThreadScreen({
 				<FlatList
 					ref={listRef}
 					inverted
-					initialScrollIndex={
-						messages.length > 0 ? messages.length - 1 : undefined
-					}
 					data={messages}
 					keyExtractor={(message) => message.id}
 					contentContainerStyle={styles.list}
