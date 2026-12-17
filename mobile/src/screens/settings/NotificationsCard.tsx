@@ -71,6 +71,7 @@ export function NotificationsCard() {
 				</Text>
 			))}
 			<Pressable
+				testID="notifications-allow"
 				style={styles.secondaryButton}
 				disabled={busy}
 				onPress={() => {
@@ -82,6 +83,7 @@ export function NotificationsCard() {
 				</Text>
 			</Pressable>
 			<Pressable
+				testID="notifications-refresh"
 				style={styles.secondaryButton}
 				disabled={busy}
 				onPress={() => {

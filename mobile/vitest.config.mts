@@ -1,9 +1,47 @@
+import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+	oxc: {
+		jsx: {
+			runtime: "automatic",
+		},
+	},
+	resolve: {
+		alias: [
+			{
+				find: /^react$/,
+				replacement: resolve(import.meta.dirname, "../node_modules/react"),
+			},
+			{
+				find: /^react-native$/,
+				replacement: resolve(import.meta.dirname, "src/test/reactNativeMock.tsx"),
+			},
+			{
+				find: /^expo-crypto$/,
+				replacement: resolve(import.meta.dirname, "src/test/expoMock.ts"),
+			},
+			{
+				find: /^expo-notifications$/,
+				replacement: resolve(import.meta.dirname, "src/test/expoNotificationsMock.ts"),
+			},
+			{
+				find: /^expo-file-system$/,
+				replacement: resolve(import.meta.dirname, "src/test/expoFileSystemMock.ts"),
+			},
+			{
+				find: /^expo-secure-store$/,
+				replacement: resolve(import.meta.dirname, "src/test/expoSecureStoreMock.ts"),
+			},
+			{
+				find: /^expo$/,
+				replacement: resolve(import.meta.dirname, "src/test/expoMock.ts"),
+			},
+		],
+	},
 	test: {
 		environment: "node",
-		include: ["src/**/*.test.ts"],
+		include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
 		setupFiles: ["./vitest.setup.ts"],
 	},
 });

@@ -119,6 +119,10 @@ cd .. && npx expo start --dev-client --port 8081 --localhost
 `MAESTRO_MOBILE_APK`, устройство — через `MAESTRO_UDID`. Логи упавшего прогона
 остаются в `mobile/maestro/.artifacts/`.
 
+Render-тесты экранов живут рядом с компонентами (`.test.tsx`) и рендерятся
+через `test-renderer` на моках `react-native`/`expo` из `src/test/` — так
+vitest в Node не тянет Flow-исходники RN и нативные модули Expo.
+
 ## Проверки
 
 ```sh

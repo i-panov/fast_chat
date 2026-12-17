@@ -62,9 +62,11 @@ make test    # go test -race + vitest
   - камера/запись аудио/голосовых, thumbnails видео и нативные плееры;
   - проверка permissions UI и доставки push на реальном устройстве с
     дистрибьютором;
-  - компонентные/рендер-тесты экранов (сейчас 29 unit/интеграционных тестов:
-    платформа, SQLite+shared optimistic writes/reactions, валидация, deep-link,
-    реакции, локализация и её полнота, персистентность языка);
+  - расширенные компонентные/рендер-тесты экранов (сейчас 42 теста: платформа,
+    SQLite+shared optimistic writes/reactions, валидация, deep-link, реакции,
+    локализация и её полнота, персистентность языка + render-тесты
+    Login/Lock/NotificationsCard/MobileAvatar на test-renderer с моками
+    react-native/expo в `mobile/src/test/`);
   - сборка и проверка на реальном Android-устройстве и на iOS (`expo run:ios`,
     Xcode); iOS-часть и реальные устройства — ручной/внешний шаг.
   Остальные экраны и сценарии (чаты, сообщения, треды, вложения-просмотр,

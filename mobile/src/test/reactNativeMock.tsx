@@ -1,0 +1,133 @@
+import React from "react";
+
+function host(name: string) {
+	const component = (props: Record<string, unknown>) => {
+		const { children, ...rest } = props as {
+			children?: React.ReactNode;
+		} & Record<string, unknown>;
+		return React.createElement(name, rest, children);
+	};
+	component.displayName = name;
+	return component;
+}
+
+function PressableHost(props: {
+	testID?: string;
+	onPress?: () => void;
+	disabled?: boolean;
+	style?: unknown;
+	children?:
+		| React.ReactNode
+		| ((state: { pressed: boolean }) => React.ReactNode);
+}) {
+	const { children, ...rest } = props;
+	const content =
+		typeof children === "function" ? children({ pressed: false }) : children;
+	return React.createElement("Pressable", rest, content);
+}
+PressableHost.displayName = "Pressable";
+
+function TextInputHost(props: Record<string, unknown>) {
+	const { value, onChangeText, ...rest } = props as {
+		value?: string;
+		onChangeText?: (text: string) => void;
+	} & Record<string, unknown>;
+	return React.createElement("TextInput", {
+		...rest,
+		value: value ?? "",
+		onChangeText: onChangeText ?? (() => undefined),
+	});
+}
+TextInputHost.displayName = "TextInput";
+
+const StyleSheet = {
+	create: <T,>(styles: T): T => styles,
+	flatten: (style: unknown) => style,
+	hairlineWidth: 1,
+	absoluteFill: {},
+	absoluteFillObject: {},
+};
+
+export const ActivityIndicator = host("ActivityIndicator");
+export const Alert = { alert: () => undefined, prompt: () => undefined };
+export const Animated = {
+	View: host("AnimatedView"),
+	Text: host("AnimatedText"),
+	Value: class {
+		setValue(): void {}
+		interpolate() {
+			return this;
+		}
+	},
+	timing: () => ({ start: (cb?: () => void) => cb?.() }),
+	spring: () => ({ start: (cb?: () => void) => cb?.() }),
+	parallel: () => ({ start: (cb?: () => void) => cb?.() }),
+};
+export const AppState = {
+	currentState: "active",
+	addEventListener: () => ({ remove: () => undefined }),
+};
+export const BackHandler = {
+	addEventListener: () => ({ remove: () => undefined }),
+	exitApp: () => undefined,
+};
+export const Button = host("Button");
+export const Dimensions = {
+	get: () => ({ width: 390, height: 844, scale: 2, fontScale: 1 }),
+	addEventListener: () => ({ remove: () => undefined }),
+};
+export const Easing = { linear: (x: number) => x, ease: (x: number) => x };
+export const FlatList = host("FlatList");
+export const I18nManager = {
+	isRTL: false,
+	allowRTL: () => undefined,
+	forceRTL: () => undefined,
+};
+export const Image = host("Image");
+export const Keyboard = {
+	dismiss: () => undefined,
+	addListener: () => ({ remove: () => undefined }),
+};
+export const KeyboardAvoidingView = host("KeyboardAvoidingView");
+export const Linking = {
+	getInitialURL: async () => null,
+	addEventListener: () => ({ remove: () => undefined }),
+	openURL: async () => undefined,
+	canOpenURL: async () => false,
+};
+export const Modal = host("Modal");
+export const NativeEventEmitter = class {
+	addListener() {
+		return { remove: () => undefined };
+	}
+	removeAllListeners(): void {}
+	removeSubscription(): void {}
+};
+export const NativeModules: Record<string, unknown> = {};
+export const PanResponder = { create: () => ({ panHandlers: {} }) };
+export const PixelRatio = {
+	get: () => 2,
+	getFontScale: () => 1,
+	getPixelSizeForLayoutSize: (n: number) => n * 2,
+	roundToNearestPixel: (n: number) => Math.round(n),
+};
+export const Platform = {
+	OS: "android",
+	Version: 34,
+	select: (options: Record<string, unknown>) =>
+		options.android ?? options.default ?? Object.values(options)[0],
+};
+export const Pressable = PressableHost;
+export const RefreshControl = host("RefreshControl");
+export const SafeAreaView = host("SafeAreaView");
+export const ScrollView = host("ScrollView");
+export const SectionList = host("SectionList");
+export const StatusBar = host("StatusBar");
+export const StyleSheetExport = StyleSheet;
+export { StyleSheet };
+export const Switch = host("Switch");
+export const Text = host("Text");
+export const TextInput = TextInputHost;
+export const TouchableOpacity = host("TouchableOpacity");
+export const View = host("View");
+export const VirtualizedList = host("VirtualizedList");

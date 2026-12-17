@@ -59,6 +59,7 @@ export function LockScreen({ onForgot }: LockScreenProps) {
 					{t("Enter your 6-digit PIN to unlock local encryption keys.")}
 				</Text>
 				<TextInput
+					testID="lock-pin"
 					style={styles.input}
 					placeholder={t("PIN")}
 					placeholderTextColor="#6b7280"
@@ -83,7 +84,7 @@ export function LockScreen({ onForgot }: LockScreenProps) {
 					)}
 				</Pressable>
 				{error !== null ? <Text style={styles.error}>{error}</Text> : null}
-				<Pressable onPress={onForgot} disabled={busy}>
+				<Pressable testID="lock-forgot" onPress={onForgot} disabled={busy}>
 					<Text style={styles.link}>{t("Forgot PIN")}</Text>
 				</Pressable>
 			</View>
