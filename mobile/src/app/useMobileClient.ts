@@ -1,0 +1,111 @@
+import { handleTokenExpiringAction } from "@fastchat/shared/chat/lifecycle";
+import { ensureAccountKeys } from "@fastchat/shared/e2ee/keys";
+import { createSseEventProcessor } from "@fastchat/shared/realtime/sseEvents";
+import { SseTransportController } from "@fastchat/shared/realtime/sseTransport";
+import { refreshDue } from "@fastchat/shared/session/refresh";
+import {
+	getSyncState,
+	type SyncState,
+	scheduleSync,
+	setTokenProvider,
+	subscribeSyncState,
+} from "@fastchat/shared/sync/syncEngine";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { AppState } from "react-native";
+import type { MobilePlatform } from "../platform/runtime.ts";
+import { useMobilePushNotifications } from "./hooks/useMobilePushNotifications.ts";
+import { useMobileTyping } from "./hooks/useMobileTyping.ts";
+import { MobileSessionController } from "./MobileSession.ts";
+
+export function useMobileClient(platform: MobilePlatform): {
+	session: MobileSessionController;
+	snapshot: ReturnType<MobileSessionController["getSnapshot"]>;
+	syncState: SyncState;
+	typingUsers: ReturnType<typeof useMobileTyping>["typingUsers"];
+	handleTyping: ReturnType<typeof useMobileTyping>["handleTyping"];
+} {
+	const [session] = useState(() => new MobileSessionController(platform));
+	const snapshot = useSyncExternalStore(
+		session.subscribe,
+		session.getSnapshot,
+		session.getSnapshot,
+	);
+	const syncState = useSyncExternalStore(subscribeSyncState, getSyncState);
+
+	const activeToken = snapshot.activeAccount?.token;
+	const activeUserId = snapshot.activeAccount?.user.id;
+	const typing = useMobileTyping(activeToken);
+	useMobilePushNotifications(activeToken);
+
+	useEffect(() => {
+		platform.storage.setActiveAccountKey(activeUserId ?? null);
+		if (activeToken === undefined || activeUserId === undefined) {
+			platform.storage.setBackgroundSession(null);
+			setTokenProvider(() => null);
+			return;
+		}
+		platform.storage.setBackgroundSession({
+			token: activeToken,
+			accountKey: activeUserId,
+		});
+		setTokenProvider(() => activeToken);
+		void ensureAccountKeys(activeToken).catch((error: unknown) => {
+			console.warn("mobile E2E key setup failed", error);
+		});
+		if (refreshDue(snapshot.activeAccount?.expiresAt ?? "")) {
+			void session
+				.refreshAccountToken(activeUserId, activeToken)
+				.catch(() => undefined);
+		}
+		scheduleSync();
+
+		const processor = createSseEventProcessor({
+			updateAccountUser: (user) => session.updateAccountUser(user),
+			addTypingUser: typing.addTypingUser,
+			clearTyping: typing.clearTyping,
+			onTokenExpiring: async (currentToken) => {
+				await handleTokenExpiringAction({
+					userId: activeUserId,
+					currentToken,
+					refreshAccountToken: (id, old) =>
+						session.refreshAccountToken(id, old),
+					sessionExpired: () => session.sessionExpired(),
+				});
+			},
+			onTokenExpired: () => session.sessionExpired(),
+			showNotice: (notice) => console.warn(notice.message),
+		});
+		const transport = new SseTransportController((event, data) => {
+			void processor.handle(event, data, {
+				token: activeToken,
+				userId: activeUserId,
+			});
+		});
+		transport.start(activeToken);
+
+		const onAppState = (next: string) => {
+			if (next === "active") scheduleSync();
+		};
+		const appStateSub = AppState.addEventListener("change", onAppState);
+		return () => {
+			appStateSub.remove();
+			transport.stop();
+		};
+	}, [
+		platform,
+		session,
+		activeToken,
+		activeUserId,
+		snapshot.activeAccount?.expiresAt,
+		typing.addTypingUser,
+		typing.clearTyping,
+	]);
+
+	return {
+		session,
+		snapshot,
+		syncState,
+		typingUsers: typing.typingUsers,
+		handleTyping: typing.handleTyping,
+	};
+}

@@ -336,6 +336,18 @@ func TestCallPushSkipsOnlineCallee(t *testing.T) {
 	}
 }
 
+func TestIsValidPushEndpointWithNtfy(t *testing.T) {
+	if !IsValidPushEndpointWithNtfy("https://fcm.googleapis.com/wp/x", "https://ntfy.example.com") {
+		t.Fatal("web push endpoint must stay valid")
+	}
+	if !IsValidPushEndpointWithNtfy("https://ntfy.example.com/topic1", "https://ntfy.example.com") {
+		t.Fatal("ntfy endpoint under configured base must be valid")
+	}
+	if IsValidPushEndpointWithNtfy("https://evil.example.com/topic1", "https://ntfy.example.com") {
+		t.Fatal("ntfy endpoint outside configured base must be rejected")
+	}
+}
+
 func TestIsValidPushEndpoint(t *testing.T) {
 	cases := []struct {
 		endpoint string

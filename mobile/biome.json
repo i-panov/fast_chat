@@ -1,0 +1,31 @@
+{
+	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+	"vcs": { "enabled": false, "clientKind": "git", "useIgnoreFile": false },
+	"files": {
+		"ignoreUnknown": false,
+		"includes": [
+			"**/src/**/*",
+			"App.tsx",
+			"index.ts",
+			"!**/node_modules",
+			"!**/android",
+			"!**/ios"
+		]
+	},
+	"formatter": { "enabled": true, "indentStyle": "tab", "lineEnding": "lf" },
+	"linter": {
+		"enabled": true,
+		"rules": {
+			"preset": "recommended",
+			"suspicious": {
+				"noExplicitAny": "error",
+				"noConsole": {
+					"level": "error",
+					"options": { "allow": ["error", "warn"] }
+				}
+			},
+			"style": { "useImportType": "error", "useExportType": "error" }
+		}
+	},
+	"javascript": { "formatter": { "quoteStyle": "double" } }
+}

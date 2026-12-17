@@ -34,6 +34,7 @@ var (
 	ErrInvalidMaxSessions            = errors.New("auth.max_sessions_per_user must be >= 0 (0 means the default 50)")
 	ErrInvalidRateLimit              = errors.New("rate_limits entry must have limit > 0 and window > 0")
 	ErrInvalidVAPIDSubject           = errors.New("push.vapid_subject must be a mailto: or http(s):// URL")
+	ErrInvalidPushNtfyURL            = errors.New("push.ntfy_url must be an http(s) URL")
 	ErrInvalidTURNConfig             = errors.New("ice.turn entry must list at least one non-empty url")
 	ErrIncompleteLiveKitConfig       = errors.New("livekit.enabled requires url, api_key and api_secret")
 	ErrInvalidLiveKitURL             = errors.New("livekit.url must be a ws:// or wss:// URL")
@@ -64,7 +65,11 @@ var (
 
 // federationSchemeHTTPS is the default and only production scheme for
 // federation traffic.
-const federationSchemeHTTPS = "https"
+const (
+	federationSchemeHTTP  = "http"
+	federationSchemeHTTPS = "https"
+	defaultNtfyPushURL    = "https://ntfy.sh"
+)
 
 // maxSecretFileBytes caps a secret file read. The file is read through a
 // limit, so a misconfigured path to a large file fails instead of loading it.
@@ -447,6 +452,7 @@ func Load(configPath string) (*Config, error) {
 		"uploads_max_file_bytes", cfg.Uploads.MaxFileBytes,
 		"uploads_max_unattached_file_bytes", cfg.Uploads.MaxUnattachedFileBytes,
 		"push_key_path", cfg.Push.KeyPath,
+		"push_ntfy_url", cfg.Push.NtfyURL,
 		"federation_key_path", cfg.Federation.KeyPath,
 	)
 
@@ -498,6 +504,10 @@ func applyDefaults(cfg *Config) {
 
 	if cfg.Push.KeyPath == "" {
 		cfg.Push.KeyPath = "./keys"
+	}
+
+	if cfg.Push.NtfyURL == "" {
+		cfg.Push.NtfyURL = defaultNtfyPushURL
 	}
 
 	if cfg.Federation.Scheme == "" {

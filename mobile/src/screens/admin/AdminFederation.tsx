@@ -1,0 +1,209 @@
+import {
+	adminDeletePeerKey,
+	adminGetFederationPolicy,
+	adminListFederationPeers,
+	adminListPeerKeys,
+	adminSetFederationPolicy,
+	type FederationPolicy,
+	type PeerKey,
+} from "@fastchat/shared/api/admin";
+import { useCallback, useEffect, useState } from "react";
+import {
+	ActivityIndicator,
+	Pressable,
+	ScrollView,
+	StyleSheet,
+	Text,
+	TextInput,
+	View,
+} from "react-native";
+import { useI18n } from "../../i18n/store.ts";
+
+const MODES: FederationPolicy["mode"][] = ["open", "allowlist", "blocklist"];
+
+export function AdminFederation({ token }: { token: string }) {
+	const { t } = useI18n();
+	const [policy, setPolicy] = useState<FederationPolicy>({
+		mode: "open",
+		allowlist: "",
+		blocklist: "",
+	});
+	const [peers, setPeers] = useState<string[]>([]);
+	const [keys, setKeys] = useState<PeerKey[]>([]);
+	const [loading, setLoading] = useState(true);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+
+	const load = useCallback(async () => {
+		setLoading(true);
+		setError(null);
+		try {
+			const [policyResult, peersResult, keysResult] = await Promise.all([
+				adminGetFederationPolicy(token),
+				adminListFederationPeers(token),
+				adminListPeerKeys(token),
+			]);
+			setPolicy(policyResult.policy);
+			setPeers(peersResult.peers);
+			setKeys(keysResult.keys);
+		} catch (err) {
+			setError(
+				err instanceof Error ? err.message : t("Could not load federation"),
+			);
+		} finally {
+			setLoading(false);
+		}
+	}, [t, token]);
+
+	useEffect(() => {
+		void load();
+	}, [load]);
+
+	async function savePolicy(): Promise<void> {
+		setBusy(true);
+		setError(null);
+		setNotice(null);
+		try {
+			await adminSetFederationPolicy(token, policy);
+			setNotice(t("Federation policy saved"));
+		} catch (err) {
+			setError(err instanceof Error ? err.message : t("Save failed"));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function deleteKey(key: PeerKey): Promise<void> {
+		setBusy(true);
+		setError(null);
+		try {
+			await adminDeletePeerKey(token, key.domain);
+			setKeys((current) =>
+				current.filter((item) => item.domain !== key.domain),
+			);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : t("Delete failed"));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<ScrollView style={styles.root} contentContainerStyle={styles.content}>
+			{loading ? <ActivityIndicator color="#7aa2ff" /> : null}
+			<Text style={styles.section}>{t("Policy mode")}</Text>
+			<View style={styles.modeRow}>
+				{MODES.map((mode) => (
+					<Pressable
+						key={mode}
+						style={[
+							styles.modeButton,
+							policy.mode === mode && styles.modeActive,
+						]}
+						onPress={() => setPolicy({ ...policy, mode })}
+					>
+						<Text style={styles.buttonText}>{t(mode)}</Text>
+					</Pressable>
+				))}
+			</View>
+			<TextInput
+				style={styles.input}
+				placeholder={t("Allowlist (comma separated)")}
+				placeholderTextColor="#6b7280"
+				value={policy.allowlist}
+				onChangeText={(allowlist) => setPolicy({ ...policy, allowlist })}
+			/>
+			<TextInput
+				style={styles.input}
+				placeholder={t("Blocklist (comma separated)")}
+				placeholderTextColor="#6b7280"
+				value={policy.blocklist}
+				onChangeText={(blocklist) => setPolicy({ ...policy, blocklist })}
+			/>
+			<Pressable
+				style={styles.primaryButton}
+				disabled={busy}
+				onPress={() => {
+					void savePolicy();
+				}}
+			>
+				<Text style={styles.primaryButtonText}>{t("Save policy")}</Text>
+			</Pressable>
+			<Text style={styles.section}>
+				{t("Peers ({{count}})", { count: peers.length })}
+			</Text>
+			{peers.map((peer) => (
+				<Text key={peer} style={styles.meta}>
+					{peer}
+				</Text>
+			))}
+			<Text style={styles.section}>
+				{t("Pinned peer keys ({{count}})", { count: keys.length })}
+			</Text>
+			{keys.map((key) => (
+				<View key={key.domain} style={styles.keyRow}>
+					<Text style={styles.title}>{key.domain}</Text>
+					<Text style={styles.mono} numberOfLines={1}>
+						{key.publicKey}
+					</Text>
+					<Pressable
+						style={styles.smallButton}
+						disabled={busy}
+						onPress={() => {
+							void deleteKey(key);
+						}}
+					>
+						<Text style={styles.removeText}>{t("Delete key")}</Text>
+					</Pressable>
+				</View>
+			))}
+			{error !== null ? <Text style={styles.error}>{error}</Text> : null}
+			{notice !== null ? <Text style={styles.notice}>{notice}</Text> : null}
+		</ScrollView>
+	);
+}
+
+const styles = StyleSheet.create({
+	root: { flex: 1 },
+	content: { padding: 12, gap: 8, paddingBottom: 30 },
+	section: { color: "#f4f6fb", fontSize: 15, fontWeight: "700", marginTop: 6 },
+	modeRow: { flexDirection: "row", gap: 8 },
+	modeButton: {
+		flex: 1,
+		backgroundColor: "#1a1d24",
+		borderRadius: 8,
+		paddingVertical: 9,
+		alignItems: "center",
+	},
+	modeActive: { backgroundColor: "#2b4f8b" },
+	input: {
+		backgroundColor: "#1a1d24",
+		color: "#f4f6fb",
+		borderRadius: 10,
+		paddingHorizontal: 12,
+		paddingVertical: 10,
+		fontSize: 14,
+	},
+	primaryButton: {
+		backgroundColor: "#3b82f6",
+		borderRadius: 10,
+		paddingVertical: 11,
+		alignItems: "center",
+	},
+	primaryButtonText: { color: "#fff", fontSize: 14, fontWeight: "600" },
+	buttonText: { color: "#cdd5e4", fontSize: 12, fontWeight: "600" },
+	keyRow: {
+		backgroundColor: "#1a1d24",
+		borderRadius: 10,
+		padding: 10,
+		gap: 4,
+	},
+	title: { color: "#f4f6fb", fontSize: 13, fontWeight: "600" },
+	meta: { color: "#8f98ab", fontSize: 12 },
+	mono: { color: "#b9c6de", fontSize: 11, fontFamily: "monospace" },
+	smallButton: { alignSelf: "flex-start", paddingVertical: 4 },
+	removeText: { color: "#ff8a8a", fontSize: 12, fontWeight: "600" },
+	error: { color: "#ff8a8a", fontSize: 12 },
+	notice: { color: "#8fd19e", fontSize: 12 },
+});

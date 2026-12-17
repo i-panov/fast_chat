@@ -1,0 +1,1591 @@
+/* eslint-disable max-lines, max-lines-per-function, sonarjs/no-duplicate-string -- SQLite adapter implements the complete StoragePort contract. */
+import type { OptimisticTxPort } from "@fastchat/shared/ports/repositories";
+import type {
+	BackgroundSession,
+	StoragePort,
+} from "@fastchat/shared/ports/storage";
+import { appendReader } from "@fastchat/shared/sync/messageStateMerges";
+import type {
+	Chat,
+	FileInfo,
+	Message,
+	ReactionSummary,
+	Thread,
+} from "@fastchat/shared/types/api";
+import type {
+	OptimisticStoreName,
+	OutboxOp,
+	PendingBlob,
+	StoredChat,
+	StoredMessage,
+	StoredStatus,
+	StoredThread,
+	StoredThreadMessage,
+	StoredThreadStatus,
+} from "@fastchat/shared/types/storage";
+import { compareChats } from "@fastchat/shared/utils/chatOrder";
+import { compareByCreatedAt } from "@fastchat/shared/utils/ordering";
+
+export type SqliteValue = string | number | null | Uint8Array;
+export interface SqliteRunResult {
+	changes: number;
+}
+
+// Minimal SQLite surface shared by expo-sqlite and the node:sqlite test
+// backend. Transactions must route every statement through the transaction
+// executor they hand to the callback.
+export interface SqliteExecutor {
+	execAsync(sql: string): Promise<void>;
+	runAsync(sql: string, params?: SqliteValue[]): Promise<SqliteRunResult>;
+	getAllAsync<T>(sql: string, params?: SqliteValue[]): Promise<T[]>;
+	getFirstAsync<T>(sql: string, params?: SqliteValue[]): Promise<T | null>;
+	withTransaction<T>(task: (tx: SqliteExecutor) => Promise<T>): Promise<T>;
+}
+
+export interface SqliteDatabaseProvider {
+	open(name: string): Promise<SqliteExecutor>;
+	deleteDatabase?(name: string): Promise<void>;
+}
+
+export interface SqliteStorageOptions {
+	onChange?: () => void;
+	releaseFiles?: (files: FileInfo[] | undefined) => void;
+	dropReplacedFiles?: (
+		previous: FileInfo[] | undefined,
+		next: FileInfo[] | undefined,
+	) => void;
+	dropDecryptedFiles?: (files: FileInfo[] | undefined) => Promise<void>;
+}
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS messages_chat_id ON messages (chat_id);
+CREATE TABLE IF NOT EXISTS thread_messages (id TEXT PRIMARY KEY NOT NULL, thread_id TEXT NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS thread_messages_thread_id ON thread_messages (thread_id);
+CREATE INDEX IF NOT EXISTS thread_messages_chat_id ON thread_messages (chat_id);
+CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS threads_chat_id ON threads (chat_id);
+CREATE TABLE IF NOT EXISTS outbox (op_id TEXT PRIMARY KEY NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pending_blobs (id TEXT PRIMARY KEY NOT NULL, meta TEXT NOT NULL, bytes BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS background_session (slot TEXT PRIMARY KEY NOT NULL, token TEXT NOT NULL, account_key TEXT NOT NULL);
+`;
+
+const BACKGROUND_NAME = "fastchat_background";
+
+function accountDatabaseName(key: string | null): string {
+	return `fastchat_${encodeURIComponent(key ?? "anon")}`;
+}
+
+function json(value: unknown): string {
+	const encoded = JSON.stringify(value);
+	return encoded === undefined ? "null" : encoded;
+}
+
+function parseJson<T>(raw: string): T {
+	return JSON.parse(raw) as T;
+}
+
+function stampChat(chat: Chat): StoredChat {
+	return { ...chat, _updatedAt: new Date().toISOString() };
+}
+
+function stampThread(thread: Thread): StoredThread {
+	return { ...thread, _updatedAt: new Date().toISOString() };
+}
+
+function stampMessage(message: Message, status: StoredStatus): StoredMessage {
+	return { ...message, status, _updatedAt: new Date().toISOString() };
+}
+
+function stampThreadMessage(
+	message: Message,
+	threadId: string,
+	status: StoredThreadStatus,
+): StoredThreadMessage {
+	return {
+		...message,
+		threadId,
+		status,
+		_updatedAt: new Date().toISOString(),
+	};
+}
+
+function buildStoredMessage(
+	existing: StoredMessage | undefined,
+	message: Message,
+	status?: StoredStatus,
+): StoredMessage {
+	const createdAt = existing?.createdAt ?? message.createdAt;
+	const resolvedStatus =
+		status ??
+		(existing !== undefined &&
+		(existing.status === "queued" || existing.status === "failed")
+			? existing.status
+			: "sent");
+	const deliveryStatus =
+		existing?.deliveryStatus === "read"
+			? "read"
+			: (message.deliveryStatus ?? existing?.deliveryStatus);
+	const readBy =
+		existing?.readBy && existing.readBy.length > 0
+			? existing.readBy
+			: message.readBy;
+	const viewCount = Math.max(existing?.viewCount ?? 0, message.viewCount ?? 0);
+	return {
+		...stampMessage(message, resolvedStatus),
+		createdAt,
+		deliveryStatus,
+		readBy,
+		viewCount: viewCount > 0 ? viewCount : undefined,
+	};
+}
+
+function unionReadBy(
+	existing: string[] | undefined,
+	incoming: string[] | undefined,
+): string[] | undefined {
+	if (
+		(existing === undefined || existing.length === 0) &&
+		(incoming === undefined || incoming.length === 0)
+	) {
+		return incoming;
+	}
+	return [...new Set([...(existing ?? []), ...(incoming ?? [])])];
+}
+
+function buildStoredThreadMessage(
+	existing: StoredThreadMessage | undefined,
+	message: Message,
+	threadId: string,
+	status?: StoredThreadStatus,
+): StoredThreadMessage {
+	const createdAt = existing?.createdAt ?? message.createdAt;
+	const resolvedStatus =
+		status ??
+		(existing !== undefined &&
+		(existing.status === "queued" || existing.status === "failed")
+			? existing.status
+			: "sent");
+	const deliveryStatus =
+		existing?.deliveryStatus === "read"
+			? "read"
+			: (message.deliveryStatus ?? existing?.deliveryStatus);
+	const readBy = unionReadBy(existing?.readBy, message.readBy);
+	const viewCount = Math.max(existing?.viewCount ?? 0, message.viewCount ?? 0);
+	return {
+		...stampThreadMessage(message, threadId, resolvedStatus),
+		createdAt,
+		deliveryStatus,
+		readBy,
+		viewCount: viewCount > 0 ? viewCount : undefined,
+	};
+}
+
+function mergeServerFields(chat: Chat, existing: StoredChat | undefined): Chat {
+	if (existing === undefined) return chat;
+	return {
+		...chat,
+		unreadCount:
+			chat.unreadCount === undefined || chat.unreadCount === 0
+				? existing.unreadCount
+				: chat.unreadCount,
+		pinnedAt: chat.pinnedAt === undefined ? existing.pinnedAt : chat.pinnedAt,
+	};
+}
+
+function sameReactions(
+	left: ReactionSummary[] | undefined,
+	right: ReactionSummary[] | undefined,
+): boolean {
+	const a = new Map((left ?? []).map((item) => [item.emoji, item]));
+	const b = new Map((right ?? []).map((item) => [item.emoji, item]));
+	if (a.size !== b.size) return false;
+	for (const [emoji, item] of b) {
+		const other = a.get(emoji);
+		if (
+			other === undefined ||
+			other.count !== item.count ||
+			other.me !== item.me
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function pendingFileIds(op: OutboxOp): string[] {
+	return "pendingFileClientIds" in op ? op.pendingFileClientIds : [];
+}
+
+function toBytes(value: unknown): Uint8Array {
+	if (value instanceof Uint8Array) return value;
+	if (value instanceof ArrayBuffer) return new Uint8Array(value);
+	if (ArrayBuffer.isView(value)) {
+		return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+	}
+	return new Uint8Array(0);
+}
+
+async function blobBytes(blob: Blob): Promise<Uint8Array> {
+	return new Uint8Array(await blob.arrayBuffer());
+}
+
+export interface MobileStorage extends StoragePort {
+	setBackgroundSession(session: BackgroundSession | null): void;
+	deleteAccountDatabase(accountKey: string): Promise<void>;
+}
+
+export function createSqliteStorage(
+	provider: SqliteDatabaseProvider,
+	options: SqliteStorageOptions = {},
+): MobileStorage {
+	const notify = options.onChange ?? (() => {});
+	const releaseFiles = options.releaseFiles ?? (() => {});
+	const dropReplaced = options.dropReplacedFiles ?? (() => {});
+	const dropDecrypted = options.dropDecryptedFiles ?? (async () => {});
+
+	let activeKey: string | null = null;
+	const databases = new Map<string, Promise<SqliteExecutor>>();
+	let backgroundDb: Promise<SqliteExecutor> | null = null;
+
+	async function openNamed(
+		name: string,
+		schema: string,
+	): Promise<SqliteExecutor> {
+		const db = await provider.open(name);
+		await db.execAsync(schema);
+		return db;
+	}
+
+	function databaseFor(key: string | null): Promise<SqliteExecutor> {
+		const name = accountDatabaseName(key);
+		let pending = databases.get(name);
+		if (pending === undefined) {
+			pending = openNamed(name, SCHEMA_SQL).catch((error: unknown) => {
+				databases.delete(name);
+				throw error;
+			});
+			databases.set(name, pending);
+		}
+		return pending;
+	}
+
+	function activeDatabase(): Promise<SqliteExecutor> {
+		return databaseFor(activeKey);
+	}
+
+	function backgroundDatabase(): Promise<SqliteExecutor> {
+		if (backgroundDb === null) {
+			backgroundDb = openNamed(
+				BACKGROUND_NAME,
+				"CREATE TABLE IF NOT EXISTS background_session (slot TEXT PRIMARY KEY NOT NULL, token TEXT NOT NULL, account_key TEXT NOT NULL);",
+			).catch((error: unknown) => {
+				backgroundDb = null;
+				throw error;
+			});
+		}
+		return backgroundDb;
+	}
+
+	async function readRow<T>(
+		db: SqliteExecutor,
+		table: "chats" | "messages" | "thread_messages" | "threads" | "outbox",
+		idColumn: string,
+		id: string,
+	): Promise<T | undefined> {
+		const row = await db.getFirstAsync<{ data: string }>(
+			`SELECT data FROM ${table} WHERE ${idColumn} = ?`,
+			[id],
+		);
+		return row === null ? undefined : parseJson<T>(row.data);
+	}
+
+	async function writeChat(
+		db: SqliteExecutor,
+		chat: StoredChat,
+	): Promise<void> {
+		await db.runAsync(
+			"INSERT OR REPLACE INTO chats (id, updated_at, data) VALUES (?, ?, ?)",
+			[chat.id, chat._updatedAt, json(chat)],
+		);
+	}
+
+	async function writeMessage(
+		db: SqliteExecutor,
+		message: StoredMessage,
+	): Promise<void> {
+		await db.runAsync(
+			"INSERT OR REPLACE INTO messages (id, chat_id, updated_at, data) VALUES (?, ?, ?, ?)",
+			[message.id, message.chatId, message._updatedAt, json(message)],
+		);
+	}
+
+	async function writeThreadMessage(
+		db: SqliteExecutor,
+		message: StoredThreadMessage,
+	): Promise<void> {
+		await db.runAsync(
+			"INSERT OR REPLACE INTO thread_messages (id, thread_id, chat_id, updated_at, data) VALUES (?, ?, ?, ?, ?)",
+			[
+				message.id,
+				message.threadId,
+				message.chatId,
+				message._updatedAt,
+				json(message),
+			],
+		);
+	}
+
+	async function writeThread(
+		db: SqliteExecutor,
+		thread: StoredThread,
+	): Promise<void> {
+		await db.runAsync(
+			"INSERT OR REPLACE INTO threads (id, chat_id, updated_at, data) VALUES (?, ?, ?, ?)",
+			[thread.id, thread.chatId, thread._updatedAt, json(thread)],
+		);
+	}
+
+	async function writeOutbox(db: SqliteExecutor, op: OutboxOp): Promise<void> {
+		await db.runAsync(
+			"INSERT OR REPLACE INTO outbox (op_id, created_at, data) VALUES (?, ?, ?)",
+			[op.opId, op.createdAt, json(op)],
+		);
+	}
+
+	async function writePendingBlob(
+		db: SqliteExecutor,
+		pending: PendingBlob,
+	): Promise<void> {
+		const bytes = await blobBytes(pending.blob);
+		const meta = {
+			id: pending.id,
+			name: pending.name,
+			mimeType: pending.mimeType,
+			size: pending.size,
+			plaintextHash: pending.plaintextHash,
+			encrypted: pending.encrypted,
+		};
+		await db.runAsync(
+			"INSERT OR REPLACE INTO pending_blobs (id, meta, bytes) VALUES (?, ?, ?)",
+			[pending.id, json(meta), bytes],
+		);
+	}
+
+	async function readPendingBlob(
+		db: SqliteExecutor,
+		id: string,
+	): Promise<PendingBlob | undefined> {
+		const row = await db.getFirstAsync<{ meta: string; bytes: unknown }>(
+			"SELECT meta, bytes FROM pending_blobs WHERE id = ?",
+			[id],
+		);
+		if (row === null) return undefined;
+		const meta = parseJson<{
+			id: string;
+			name: string;
+			mimeType: string;
+			size: number;
+			plaintextHash?: string;
+			encrypted?: boolean;
+		}>(row.meta);
+		const bytes = toBytes(row.bytes);
+		const blob = new Blob([new Uint8Array(bytes).buffer], {
+			type: meta.mimeType,
+		});
+		return { ...meta, blob };
+	}
+
+	function scopedTx(
+		tx: SqliteExecutor,
+		expectedAccountKey: string | null,
+		stores: OptimisticStoreName[],
+	): OptimisticTxPort {
+		const allowed = new Set<OptimisticStoreName>(stores);
+		const assertScope = (store: OptimisticStoreName) => {
+			if (activeKey !== expectedAccountKey) {
+				throw new Error("sync account changed");
+			}
+			if (!allowed.has(store)) {
+				throw new Error(`store ${store} is not part of the transaction`);
+			}
+		};
+		return {
+			async upsertMessage(message, status) {
+				assertScope("messages");
+				const existing = await readRow<StoredMessage>(
+					tx,
+					"messages",
+					"id",
+					message.id,
+				);
+				await writeMessage(tx, buildStoredMessage(existing, message, status));
+				return existing;
+			},
+			async upsertThreadMessage(message, threadId, status) {
+				assertScope("threadMessages");
+				const existing = await readRow<StoredThreadMessage>(
+					tx,
+					"thread_messages",
+					"id",
+					message.id,
+				);
+				await writeThreadMessage(
+					tx,
+					buildStoredThreadMessage(existing, message, threadId, status),
+				);
+				return existing;
+			},
+			async bumpThreadCount(threadId, delta) {
+				assertScope("threads");
+				const existing = await readRow<StoredThread>(
+					tx,
+					"threads",
+					"id",
+					threadId,
+				);
+				if (existing === undefined) return;
+				await writeThread(tx, {
+					...existing,
+					messageCount: Math.max(0, (existing.messageCount ?? 0) + delta),
+				});
+			},
+			async putPendingBlobs(blobs) {
+				assertScope("pendingBlobs");
+				for (const blob of blobs) await writePendingBlob(tx, blob);
+			},
+			async enqueueOutbox(op) {
+				assertScope("outbox");
+				await writeOutbox(tx, op);
+			},
+			async applyDeleteMessage(chatId, messageId) {
+				assertScope("messages");
+				const existing = await readRow<StoredMessage>(
+					tx,
+					"messages",
+					"id",
+					messageId,
+				);
+				if (existing === undefined || existing.chatId !== chatId) {
+					return undefined;
+				}
+				await writeMessage(tx, {
+					...existing,
+					status: "deleted",
+					files: undefined,
+				});
+				return existing.files;
+			},
+			async applyDeleteThreadMessage(threadId, messageId) {
+				assertScope("threadMessages");
+				const existing = await readRow<StoredThreadMessage>(
+					tx,
+					"thread_messages",
+					"id",
+					messageId,
+				);
+				if (existing === undefined || existing.threadId !== threadId) {
+					return undefined;
+				}
+				await writeThreadMessage(tx, {
+					...existing,
+					status: "deleted",
+					files: undefined,
+				});
+				return existing.files;
+			},
+			async removeMessage(chatId, messageId) {
+				assertScope("messages");
+				const existing = await readRow<StoredMessage>(
+					tx,
+					"messages",
+					"id",
+					messageId,
+				);
+				if (existing === undefined || existing.chatId !== chatId) {
+					return undefined;
+				}
+				await tx.runAsync("DELETE FROM messages WHERE id = ?", [messageId]);
+				return existing.files;
+			},
+			async removeThreadMessage(threadId, messageId) {
+				assertScope("threadMessages");
+				const existing = await readRow<StoredThreadMessage>(
+					tx,
+					"thread_messages",
+					"id",
+					messageId,
+				);
+				if (existing === undefined || existing.threadId !== threadId) {
+					return undefined;
+				}
+				await tx.runAsync("DELETE FROM thread_messages WHERE id = ?", [
+					messageId,
+				]);
+				return existing.files;
+			},
+			async removeOutbox(opId) {
+				assertScope("outbox");
+				await tx.runAsync("DELETE FROM outbox WHERE op_id = ?", [opId]);
+			},
+			async deletePendingBlobs(ids) {
+				assertScope("pendingBlobs");
+				for (const id of ids) {
+					await tx.runAsync("DELETE FROM pending_blobs WHERE id = ?", [id]);
+				}
+			},
+		};
+	}
+
+	const meta: StoragePort["meta"] = {
+		async get(key) {
+			const db = await activeDatabase();
+			const row = await db.getFirstAsync<{ value: string }>(
+				"SELECT value FROM meta WHERE key = ?",
+				[key],
+			);
+			return row === null ? undefined : parseJson<unknown>(row.value);
+		},
+		async getFor(accountKey, key) {
+			const db = await databaseFor(accountKey);
+			const row = await db.getFirstAsync<{ value: string }>(
+				"SELECT value FROM meta WHERE key = ?",
+				[key],
+			);
+			return row === null ? undefined : parseJson<unknown>(row.value);
+		},
+		async set(key, value) {
+			const db = await activeDatabase();
+			await db.runAsync(
+				"INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+				[key, json(value)],
+			);
+			notify();
+		},
+		async setNoNotify(key, value) {
+			const db = await activeDatabase();
+			await db.runAsync(
+				"INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+				[key, json(value)],
+			);
+		},
+		async setNoNotifyFor(accountKey, key, value) {
+			const db = await databaseFor(accountKey);
+			await db.runAsync(
+				"INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+				[key, json(value)],
+			);
+		},
+		async deleteManyFor(accountKey, keys) {
+			if (keys.length === 0) return;
+			const db = await databaseFor(accountKey);
+			await db.withTransaction(async (tx) => {
+				for (const key of keys) {
+					await tx.runAsync("DELETE FROM meta WHERE key = ?", [key]);
+				}
+			});
+		},
+		async getLastSyncedAt() {
+			const db = await activeDatabase();
+			const row = await db.getFirstAsync<{ value: string }>(
+				"SELECT value FROM meta WHERE key = ?",
+				["lastSyncedAt"],
+			);
+			if (row === null) return null;
+			const value = parseJson<unknown>(row.value);
+			return typeof value === "string" ? value : null;
+		},
+		async setLastSyncedAt(value) {
+			const db = await activeDatabase();
+			await db.runAsync(
+				"INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+				["lastSyncedAt", json(value)],
+			);
+			notify();
+		},
+	};
+
+	const chats: StoragePort["chats"] = {
+		async getAll() {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM chats",
+			);
+			return rows
+				.map((row) => parseJson<StoredChat>(row.data))
+				.sort(compareChats);
+		},
+		async getById(id) {
+			return readRow<StoredChat>(await activeDatabase(), "chats", "id", id);
+		},
+		async upsert(chat) {
+			const db = await activeDatabase();
+			await writeChat(db, stampChat(chat));
+			notify();
+		},
+		async upsertMany(list) {
+			if (list.length === 0) return;
+			const db = await activeDatabase();
+			await db.withTransaction(async (tx) => {
+				for (const chat of list) await writeChat(tx, stampChat(chat));
+			});
+			notify();
+		},
+		async mergeServerChat(chat) {
+			const db = await activeDatabase();
+			await db.withTransaction(async (tx) => {
+				const existing = await readRow<StoredChat>(tx, "chats", "id", chat.id);
+				await writeChat(tx, stampChat(mergeServerFields(chat, existing)));
+			});
+			notify();
+		},
+		async setPinnedAt(id, pinnedAt) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				const existing = await readRow<StoredChat>(tx, "chats", "id", id);
+				if (existing === undefined) return;
+				changed = true;
+				await writeChat(tx, {
+					...existing,
+					pinnedAt,
+					_updatedAt: new Date().toISOString(),
+				});
+			});
+			if (changed) notify();
+		},
+		async setUnread(id, unreadCount) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				const existing = await readRow<StoredChat>(tx, "chats", "id", id);
+				if (existing === undefined || existing.unreadCount === unreadCount) {
+					return;
+				}
+				changed = true;
+				await writeChat(tx, {
+					...existing,
+					unreadCount,
+					_updatedAt: new Date().toISOString(),
+				});
+			});
+			if (changed) notify();
+		},
+		async setName(id, name) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				const existing = await readRow<StoredChat>(tx, "chats", "id", id);
+				if (existing === undefined) return;
+				changed = true;
+				await writeChat(tx, {
+					...existing,
+					name,
+					_updatedAt: new Date().toISOString(),
+				});
+			});
+			if (changed) notify();
+		},
+		async setMembers(id, members) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				const existing = await readRow<StoredChat>(tx, "chats", "id", id);
+				if (existing === undefined) return;
+				changed = true;
+				await writeChat(tx, {
+					...existing,
+					members,
+					_updatedAt: new Date().toISOString(),
+				});
+			});
+			if (changed) notify();
+		},
+		async setAvatarUrl(id, avatarUrl) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				const existing = await readRow<StoredChat>(tx, "chats", "id", id);
+				if (existing === undefined) return;
+				changed = true;
+				await writeChat(tx, {
+					...existing,
+					avatarUrl,
+					_updatedAt: new Date().toISOString(),
+				});
+			});
+			if (changed) notify();
+		},
+		async remove(id) {
+			await chats.removeMany([id]);
+		},
+		async removeMany(ids) {
+			if (ids.length === 0) return;
+			const db = await activeDatabase();
+			const chatIDs = new Set(ids);
+			const droppedFiles: FileInfo[][] = [];
+			await db.withTransaction(async (tx) => {
+				for (const id of ids) {
+					await tx.runAsync("DELETE FROM chats WHERE id = ?", [id]);
+				}
+				const messageRows = await tx.getAllAsync<{ data: string }>(
+					"SELECT data FROM messages",
+				);
+				for (const row of messageRows) {
+					const message = parseJson<StoredMessage>(row.data);
+					if (!chatIDs.has(message.chatId)) continue;
+					if (message.files !== undefined) droppedFiles.push(message.files);
+					await tx.runAsync("DELETE FROM messages WHERE id = ?", [message.id]);
+				}
+				const threadMessageRows = await tx.getAllAsync<{ data: string }>(
+					"SELECT data FROM thread_messages",
+				);
+				for (const row of threadMessageRows) {
+					const message = parseJson<StoredThreadMessage>(row.data);
+					if (!chatIDs.has(message.chatId)) continue;
+					if (message.files !== undefined) droppedFiles.push(message.files);
+					await tx.runAsync("DELETE FROM thread_messages WHERE id = ?", [
+						message.id,
+					]);
+				}
+				for (const id of ids) {
+					await tx.runAsync("DELETE FROM threads WHERE chat_id = ?", [id]);
+				}
+				const outboxRows = await tx.getAllAsync<{ data: string }>(
+					"SELECT data FROM outbox",
+				);
+				for (const row of outboxRows) {
+					const op = parseJson<OutboxOp>(row.data);
+					if (!chatIDs.has(op.chatId)) continue;
+					await tx.runAsync("DELETE FROM outbox WHERE op_id = ?", [op.opId]);
+					for (const pendingId of pendingFileIds(op)) {
+						await tx.runAsync("DELETE FROM pending_blobs WHERE id = ?", [
+							pendingId,
+						]);
+					}
+				}
+			});
+			for (const files of droppedFiles) releaseFiles(files);
+			notify();
+		},
+		async updateMemberStatus(userId, online, lastSeenAt) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				const rows = await tx.getAllAsync<{ data: string }>(
+					"SELECT data FROM chats",
+				);
+				for (const row of rows) {
+					const chat = parseJson<StoredChat>(row.data);
+					const memberIndex = chat.members.findIndex((m) => m.id === userId);
+					if (memberIndex === -1) continue;
+					const member = chat.members[memberIndex];
+					let seen: string | undefined;
+					if (chat.type === "private") {
+						seen = online ? undefined : (lastSeenAt ?? member.lastSeenAt);
+					}
+					if (member.online === online && member.lastSeenAt === seen) continue;
+					const members = [...chat.members];
+					members[memberIndex] = { ...member, online, lastSeenAt: seen };
+					await writeChat(tx, {
+						...chat,
+						members,
+						_updatedAt: new Date().toISOString(),
+					});
+					changed = true;
+				}
+			});
+			if (changed) notify();
+		},
+		async updateMemberProfile(userId, displayName) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				const rows = await tx.getAllAsync<{ data: string }>(
+					"SELECT data FROM chats",
+				);
+				for (const row of rows) {
+					const chat = parseJson<StoredChat>(row.data);
+					const memberIndex = chat.members.findIndex((m) => m.id === userId);
+					if (memberIndex === -1) continue;
+					const member = chat.members[memberIndex];
+					if (
+						member.nick === displayName &&
+						member.displayName === displayName
+					) {
+						continue;
+					}
+					const members = [...chat.members];
+					members[memberIndex] = { ...member, nick: displayName, displayName };
+					await writeChat(tx, {
+						...chat,
+						members,
+						_updatedAt: new Date().toISOString(),
+					});
+					changed = true;
+				}
+			});
+			if (changed) notify();
+		},
+	};
+
+	const messages: StoragePort["messages"] = {
+		async getByChat(chatId) {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM messages WHERE chat_id = ?",
+				[chatId],
+			);
+			return rows
+				.map((row) => parseJson<StoredMessage>(row.data))
+				.sort((a, b) =>
+					compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
+				);
+		},
+		async getAll() {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM messages",
+			);
+			return rows.map((row) => parseJson<StoredMessage>(row.data));
+		},
+		async getById(chatId, messageId) {
+			const existing = await readRow<StoredMessage>(
+				await activeDatabase(),
+				"messages",
+				"id",
+				messageId,
+			);
+			return existing !== undefined && existing.chatId === chatId
+				? existing
+				: undefined;
+		},
+		async getByIdAny(messageId) {
+			return readRow<StoredMessage>(
+				await activeDatabase(),
+				"messages",
+				"id",
+				messageId,
+			);
+		},
+		async upsert(message, status) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredMessage>(
+				db,
+				"messages",
+				"id",
+				message.id,
+			);
+			await writeMessage(db, buildStoredMessage(existing, message, status));
+			dropReplaced(existing?.files, message.files);
+			notify();
+		},
+		async updateReactions(chatId, messageId, reactions) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredMessage>(
+				db,
+				"messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined || existing.chatId !== chatId) return;
+			await writeMessage(db, {
+				...existing,
+				reactions,
+				_updatedAt: new Date().toISOString(),
+			});
+			notify();
+		},
+		async upsertMany(list, status = "sent") {
+			if (list.length === 0) return;
+			const db = await activeDatabase();
+			const replaced: Array<{
+				previous: FileInfo[] | undefined;
+				next: FileInfo[] | undefined;
+			}> = [];
+			await db.withTransaction(async (tx) => {
+				for (const message of list) {
+					const existing = await readRow<StoredMessage>(
+						tx,
+						"messages",
+						"id",
+						message.id,
+					);
+					await writeMessage(tx, buildStoredMessage(existing, message, status));
+					replaced.push({
+						previous: existing?.files,
+						next: message.files,
+					});
+				}
+			});
+			for (const row of replaced) dropReplaced(row.previous, row.next);
+			notify();
+		},
+		async applyDelete(chatId, messageId) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredMessage>(
+				db,
+				"messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined || existing.chatId !== chatId) {
+				notify();
+				return;
+			}
+			await writeMessage(db, {
+				...existing,
+				status: "deleted",
+				files: undefined,
+			});
+			releaseFiles(existing.files);
+			await dropDecrypted(existing.files);
+			notify();
+		},
+		async remove(chatId, messageId) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredMessage>(
+				db,
+				"messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined || existing.chatId !== chatId) return;
+			await db.runAsync("DELETE FROM messages WHERE id = ?", [messageId]);
+			releaseFiles(existing.files);
+			await dropDecrypted(existing.files);
+			notify();
+		},
+		async markStatus(chatId, messageId, status) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredMessage>(
+				db,
+				"messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined || existing.chatId !== chatId) return;
+			await writeMessage(db, { ...existing, status });
+			notify();
+		},
+		async removeByChat(chatId) {
+			const db = await activeDatabase();
+			const dropped: FileInfo[][] = [];
+			await db.withTransaction(async (tx) => {
+				const rows = await tx.getAllAsync<{ data: string }>(
+					"SELECT data FROM messages WHERE chat_id = ?",
+					[chatId],
+				);
+				for (const row of rows) {
+					const message = parseJson<StoredMessage>(row.data);
+					if (message.files !== undefined) dropped.push(message.files);
+					await tx.runAsync("DELETE FROM messages WHERE id = ?", [message.id]);
+				}
+			});
+			for (const files of dropped) {
+				releaseFiles(files);
+				await dropDecrypted(files);
+			}
+			notify();
+		},
+		async getPending() {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM messages WHERE json_extract(data, '$.status') = 'queued'",
+			);
+			return rows.map((row) => parseJson<StoredMessage>(row.data));
+		},
+		async updateDeliveryStatus(messageId, deliveryStatus, readBy) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredMessage>(
+				db,
+				"messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined) return;
+			const updated: StoredMessage = {
+				...existing,
+				deliveryStatus,
+				_updatedAt: new Date().toISOString(),
+			};
+			if (readBy !== undefined) updated.readBy = readBy;
+			await writeMessage(db, updated);
+			notify();
+		},
+		async updateViewCount(messageId, viewCount) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredMessage>(
+				db,
+				"messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined) return;
+			if ((existing.viewCount ?? 0) >= viewCount) return;
+			await writeMessage(db, {
+				...existing,
+				viewCount,
+				_updatedAt: new Date().toISOString(),
+			});
+			notify();
+		},
+		async markAsRead(messageIds) {
+			if (messageIds.length === 0) return;
+			const db = await activeDatabase();
+			await db.withTransaction(async (tx) => {
+				for (const id of messageIds) {
+					const existing = await readRow<StoredMessage>(
+						tx,
+						"messages",
+						"id",
+						id,
+					);
+					if (existing === undefined) continue;
+					await writeMessage(tx, {
+						...existing,
+						deliveryStatus: "read",
+						_updatedAt: new Date().toISOString(),
+					});
+				}
+			});
+			notify();
+		},
+		async getReadMessageIds() {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM messages",
+			);
+			return rows
+				.map((row) => parseJson<StoredMessage>(row.data))
+				.filter((message) => message.deliveryStatus === "read")
+				.map((message) => message.id);
+		},
+	};
+
+	const threadMessages: StoragePort["threadMessages"] = {
+		async removeByChat(chatId) {
+			const db = await activeDatabase();
+			const dropped: FileInfo[][] = [];
+			await db.withTransaction(async (tx) => {
+				const rows = await tx.getAllAsync<{ data: string }>(
+					"SELECT data FROM thread_messages WHERE chat_id = ?",
+					[chatId],
+				);
+				for (const row of rows) {
+					const message = parseJson<StoredThreadMessage>(row.data);
+					if (message.files !== undefined) dropped.push(message.files);
+					await tx.runAsync("DELETE FROM thread_messages WHERE id = ?", [
+						message.id,
+					]);
+				}
+			});
+			for (const files of dropped) releaseFiles(files);
+			notify();
+		},
+		async getByThread(threadId) {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM thread_messages WHERE thread_id = ?",
+				[threadId],
+			);
+			return rows
+				.map((row) => parseJson<StoredThreadMessage>(row.data))
+				.sort((a, b) =>
+					compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
+				);
+		},
+		async getById(threadId, messageId) {
+			const existing = await readRow<StoredThreadMessage>(
+				await activeDatabase(),
+				"thread_messages",
+				"id",
+				messageId,
+			);
+			return existing !== undefined && existing.threadId === threadId
+				? existing
+				: undefined;
+		},
+		async getByIdAny(messageId) {
+			return readRow<StoredThreadMessage>(
+				await activeDatabase(),
+				"thread_messages",
+				"id",
+				messageId,
+			);
+		},
+		async upsert(message, threadId, status) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredThreadMessage>(
+				db,
+				"thread_messages",
+				"id",
+				message.id,
+			);
+			await writeThreadMessage(
+				db,
+				buildStoredThreadMessage(existing, message, threadId, status),
+			);
+			dropReplaced(existing?.files, message.files);
+			notify();
+		},
+		async updateReactions(threadId, messageId, reactions) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredThreadMessage>(
+				db,
+				"thread_messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined || existing.threadId !== threadId) return;
+			await writeThreadMessage(db, {
+				...existing,
+				reactions,
+				_updatedAt: new Date().toISOString(),
+			});
+			notify();
+		},
+		async upsertMany(list, threadId, status = "sent") {
+			if (list.length === 0) return;
+			const db = await activeDatabase();
+			const replaced: Array<{
+				previous: FileInfo[] | undefined;
+				next: FileInfo[] | undefined;
+			}> = [];
+			await db.withTransaction(async (tx) => {
+				for (const message of list) {
+					const existing = await readRow<StoredThreadMessage>(
+						tx,
+						"thread_messages",
+						"id",
+						message.id,
+					);
+					await writeThreadMessage(
+						tx,
+						buildStoredThreadMessage(existing, message, threadId, status),
+					);
+					replaced.push({
+						previous: existing?.files,
+						next: message.files,
+					});
+				}
+			});
+			for (const row of replaced) dropReplaced(row.previous, row.next);
+			notify();
+		},
+		async applyDelete(threadId, messageId) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredThreadMessage>(
+				db,
+				"thread_messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined || existing.threadId !== threadId) {
+				notify();
+				return;
+			}
+			await writeThreadMessage(db, {
+				...existing,
+				status: "deleted",
+				files: undefined,
+			});
+			releaseFiles(existing.files);
+			notify();
+		},
+		async remove(threadId, messageId) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredThreadMessage>(
+				db,
+				"thread_messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined || existing.threadId !== threadId) return;
+			await db.runAsync("DELETE FROM thread_messages WHERE id = ?", [
+				messageId,
+			]);
+			releaseFiles(existing.files);
+			notify();
+		},
+		async markStatus(threadId, messageId, status) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredThreadMessage>(
+				db,
+				"thread_messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined || existing.threadId !== threadId) return;
+			await writeThreadMessage(db, { ...existing, status });
+			notify();
+		},
+		async updateDeliveryStatus(messageId, deliveryStatus, readBy) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredThreadMessage>(
+				db,
+				"thread_messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined) return;
+			const updated: StoredThreadMessage = {
+				...existing,
+				deliveryStatus,
+				_updatedAt: new Date().toISOString(),
+			};
+			if (readBy !== undefined) updated.readBy = readBy;
+			await writeThreadMessage(db, updated);
+			notify();
+		},
+		async updateViewCount(messageId, viewCount) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredThreadMessage>(
+				db,
+				"thread_messages",
+				"id",
+				messageId,
+			);
+			if (existing === undefined) return;
+			if ((existing.viewCount ?? 0) >= viewCount) return;
+			await writeThreadMessage(db, {
+				...existing,
+				viewCount,
+				_updatedAt: new Date().toISOString(),
+			});
+			notify();
+		},
+		async markAsRead(messageIds) {
+			if (messageIds.length === 0) return;
+			const db = await activeDatabase();
+			await db.withTransaction(async (tx) => {
+				for (const id of messageIds) {
+					const existing = await readRow<StoredThreadMessage>(
+						tx,
+						"thread_messages",
+						"id",
+						id,
+					);
+					if (existing === undefined) continue;
+					await writeThreadMessage(tx, {
+						...existing,
+						deliveryStatus: "read",
+						_updatedAt: new Date().toISOString(),
+					});
+				}
+			});
+			notify();
+		},
+	};
+
+	const threads: StoragePort["threads"] = {
+		async getAll() {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM threads",
+			);
+			return rows.map((row) => parseJson<StoredThread>(row.data));
+		},
+		async getByChat(chatId) {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM threads WHERE chat_id = ?",
+				[chatId],
+			);
+			return rows.map((row) => parseJson<StoredThread>(row.data));
+		},
+		async getById(id) {
+			return readRow<StoredThread>(await activeDatabase(), "threads", "id", id);
+		},
+		async upsert(thread) {
+			const db = await activeDatabase();
+			await writeThread(db, stampThread(thread));
+			notify();
+		},
+		async upsertMany(list) {
+			if (list.length === 0) return;
+			const db = await activeDatabase();
+			await db.withTransaction(async (tx) => {
+				for (const thread of list) await writeThread(tx, stampThread(thread));
+			});
+			notify();
+		},
+		async bumpMessageCount(id, delta) {
+			const db = await activeDatabase();
+			const existing = await readRow<StoredThread>(db, "threads", "id", id);
+			if (existing === undefined) return;
+			await writeThread(db, {
+				...existing,
+				messageCount: Math.max(0, (existing.messageCount ?? 0) + delta),
+			});
+			notify();
+		},
+		async remove(id) {
+			const db = await activeDatabase();
+			await db.runAsync("DELETE FROM threads WHERE id = ?", [id]);
+			notify();
+		},
+		async removeByChat(chatId) {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM threads WHERE chat_id = ?",
+				[chatId],
+			);
+			if (rows.length === 0) return;
+			await db.withTransaction(async (tx) => {
+				for (const row of rows) {
+					const thread = parseJson<StoredThread>(row.data);
+					await tx.runAsync("DELETE FROM threads WHERE id = ?", [thread.id]);
+				}
+			});
+			notify();
+		},
+	};
+
+	const outbox: StoragePort["outbox"] = {
+		async list() {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM outbox",
+			);
+			return rows
+				.map((row) => parseJson<OutboxOp>(row.data))
+				.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+		},
+		async enqueue(op) {
+			const db = await activeDatabase();
+			await writeOutbox(db, op);
+			notify();
+		},
+		async remove(opId) {
+			const db = await activeDatabase();
+			await db.runAsync("DELETE FROM outbox WHERE op_id = ?", [opId]);
+			notify();
+		},
+		async update(op) {
+			const db = await activeDatabase();
+			await writeOutbox(db, op);
+			notify();
+		},
+		async removeByChat(chatId) {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM outbox",
+			);
+			const ops = rows
+				.map((row) => parseJson<OutboxOp>(row.data))
+				.filter((op) => op.chatId === chatId);
+			if (ops.length === 0) return;
+			await db.withTransaction(async (tx) => {
+				for (const op of ops) {
+					await tx.runAsync("DELETE FROM outbox WHERE op_id = ?", [op.opId]);
+					for (const blobId of pendingFileIds(op)) {
+						await tx.runAsync("DELETE FROM pending_blobs WHERE id = ?", [
+							blobId,
+						]);
+					}
+				}
+			});
+			notify();
+		},
+		async count() {
+			const db = await activeDatabase();
+			const row = await db.getFirstAsync<{ count: number }>(
+				"SELECT COUNT(*) AS count FROM outbox",
+			);
+			return row?.count ?? 0;
+		},
+	};
+
+	const pendingBlobs: StoragePort["pendingBlobs"] = {
+		async put(blob) {
+			const db = await activeDatabase();
+			await writePendingBlob(db, blob);
+		},
+		async get(id) {
+			return readPendingBlob(await activeDatabase(), id);
+		},
+		async delete(id) {
+			const db = await activeDatabase();
+			await db.runAsync("DELETE FROM pending_blobs WHERE id = ?", [id]);
+			notify();
+		},
+		async deleteMany(ids) {
+			if (ids.length === 0) return;
+			const db = await activeDatabase();
+			await db.withTransaction(async (tx) => {
+				for (const id of ids) {
+					await tx.runAsync("DELETE FROM pending_blobs WHERE id = ?", [id]);
+				}
+			});
+			notify();
+		},
+		async listIds() {
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ id: string }>(
+				"SELECT id FROM pending_blobs ORDER BY id",
+			);
+			return rows.map((row) => row.id);
+		},
+	};
+
+	const storage: MobileStorage = {
+		meta,
+		chats,
+		messages,
+		threadMessages,
+		threads,
+		outbox,
+		pendingBlobs,
+		getActiveAccountKey() {
+			return activeKey;
+		},
+		setActiveAccountKey(key) {
+			activeKey = key;
+		},
+		async readBackgroundSession() {
+			const db = await backgroundDatabase();
+			const row = await db.getFirstAsync<{
+				token: string;
+				account_key: string;
+			}>(
+				"SELECT token, account_key FROM background_session WHERE slot = 'active'",
+			);
+			if (row === null) return null;
+			return { token: row.token, accountKey: row.account_key };
+		},
+		async clearBackgroundSession() {
+			const db = await backgroundDatabase();
+			await db.runAsync("DELETE FROM background_session WHERE slot = 'active'");
+		},
+		setBackgroundSession(session) {
+			void (async () => {
+				try {
+					const db = await backgroundDatabase();
+					if (session === null) {
+						await db.runAsync(
+							"DELETE FROM background_session WHERE slot = 'active'",
+						);
+					} else {
+						await db.runAsync(
+							"INSERT OR REPLACE INTO background_session (slot, token, account_key) VALUES ('active', ?, ?)",
+							[session.token, session.accountKey],
+						);
+					}
+				} catch {
+					// Background-session mirror is best-effort, like the web adapter.
+				}
+			})();
+		},
+		async runReadWriteTx(stores, fn) {
+			const expected = activeKey;
+			const db = await databaseFor(expected);
+			return db.withTransaction(async (tx) => {
+				if (activeKey !== expected) throw new Error("sync account changed");
+				const result = await fn(scopedTx(tx, expected, stores));
+				if (activeKey !== expected) throw new Error("sync account changed");
+				return result;
+			});
+		},
+		async applyReadState(messageId, readerId) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				for (const table of ["messages", "thread_messages"] as const) {
+					const existing = await readRow<StoredMessage | StoredThreadMessage>(
+						tx,
+						table,
+						"id",
+						messageId,
+					);
+					if (existing === undefined) continue;
+					if (
+						existing.deliveryStatus === "read" &&
+						existing.readBy?.includes(readerId) === true
+					) {
+						continue;
+					}
+					changed = true;
+					const updated = {
+						...existing,
+						deliveryStatus: "read" as const,
+						readBy: appendReader(existing.readBy, readerId),
+						_updatedAt: new Date().toISOString(),
+					};
+					if (table === "messages") await writeMessage(tx, updated);
+					else await writeThreadMessage(tx, updated as StoredThreadMessage);
+				}
+			});
+			if (changed) notify();
+		},
+		async applyViewCount(messageId, viewCount) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				for (const table of ["messages", "thread_messages"] as const) {
+					const existing = await readRow<StoredMessage | StoredThreadMessage>(
+						tx,
+						table,
+						"id",
+						messageId,
+					);
+					if (existing === undefined) continue;
+					if ((existing.viewCount ?? 0) >= viewCount) continue;
+					changed = true;
+					const updated = {
+						...existing,
+						viewCount,
+						_updatedAt: new Date().toISOString(),
+					};
+					if (table === "messages") await writeMessage(tx, updated);
+					else await writeThreadMessage(tx, updated as StoredThreadMessage);
+				}
+			});
+			if (changed) notify();
+		},
+		async applyReactionsState(messageId, reactions) {
+			const db = await activeDatabase();
+			let changed = false;
+			await db.withTransaction(async (tx) => {
+				for (const table of ["messages", "thread_messages"] as const) {
+					const existing = await readRow<StoredMessage | StoredThreadMessage>(
+						tx,
+						table,
+						"id",
+						messageId,
+					);
+					if (existing === undefined || existing.status === "deleted") continue;
+					if (sameReactions(existing.reactions, reactions)) continue;
+					changed = true;
+					const updated = {
+						...existing,
+						reactions,
+						_updatedAt: new Date().toISOString(),
+					};
+					if (table === "messages") await writeMessage(tx, updated);
+					else await writeThreadMessage(tx, updated as StoredThreadMessage);
+				}
+			});
+			if (changed) notify();
+		},
+		async deleteAccountDatabase(accountKey) {
+			if (provider.deleteDatabase === undefined) return;
+			const name = accountDatabaseName(accountKey);
+			const pending = databases.get(name);
+			databases.delete(name);
+			if (activeKey === accountKey) activeKey = null;
+			if (pending !== undefined) {
+				try {
+					const db = await pending;
+					await db.execAsync("VACUUM");
+				} catch {
+					// A failed open has no connection to release.
+				}
+			}
+			await provider.deleteDatabase(name);
+		},
+	};
+	return storage;
+}

@@ -152,6 +152,9 @@ push:
     vapid_subject: mailto:admin@example.com
     # Directory for VAPID push keys.
     key_path: /var/lib/fastchat/keys
+    # ntfy/Unified Push base URL; standard ntfy.sh is the default.
+    # Subscriptions under this URL use the ntfy POST transport instead of Web Push.
+    ntfy_url: "https://ntfy.sh"
 
 auth:
     # Session token lifetime. A longer value keeps devices signed in across

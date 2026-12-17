@@ -2,7 +2,7 @@
 // fetch implementation and the auth callbacks it can support. The web host
 // keeps same-origin relative URLs and its cross-tab token events; a native
 // host passes its server base URL and its own session hooks.
-export type ApiFetch = typeof fetch;
+export type ApiFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface ApiRuntimeConfig {
 	baseUrl: string | (() => string);
@@ -13,10 +13,7 @@ export interface ApiRuntimeConfig {
 	replacementToken?: (token: string) => string | undefined;
 }
 
-function defaultFetch(
-	input: Parameters<ApiFetch>[0],
-	init?: Parameters<ApiFetch>[1],
-): Promise<Response> {
+function defaultFetch(input: string, init?: RequestInit): Promise<Response> {
 	return globalThis.fetch(input, init);
 }
 

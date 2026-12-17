@@ -317,3 +317,17 @@ protocol v3, иначе join получает `group-call-not-federated`.[^34]
 [^21]: raw/baremetal-readme-2026-11-30.md [synthesis] L1-191 — установка, конфиг, systemd/Caddy, бэкапы и переезд на Docker.
 [^37]: backend/VERSION, frontend/VERSION, .agents/wiki/bin/hooks/pre-commit + .agents/wiki/bin/bump-versions.sh — pre-commit инкрементит счётчик стороны, затронутой застейдженными путями, и добавляет файлы в тот же коммит.
 [^38]: frontend/src/hooks/useAppUpdate.ts, frontend/src/components/ServiceWorkerUpdateBanner.tsx, frontend/src/components/VersionFooter.tsx, frontend/src/refreshAppShell.ts, Dockerfile (ARG VITE_APP_COMMIT), .github/workflows/docker.yml (build-args VERSION/COMMIT/VITE_APP_COMMIT).
+
+## Maestro smoke (Android)
+
+Для нативного Android-клиента тот же Maestro-подход вынесен в отдельный
+раннер: `make e2e:maestro:android` (`scripts/maestro-android-e2e.sh`) поднимает
+одноразовый backend на 8080 и Metro на 8081, ставит debug APK из
+`mobile/android/app/build/outputs/apk/debug/` на уже запущенный эмулятор или
+устройство, пробрасывает `adb reverse` и выполняет
+`mobile/maestro/android/smoke.yaml`. Флоу проходит реальный UI: регистрация по
+debug-коду, подтверждение создания ключа E2EE («Create a new key?»), открытие
+«Избранного», отправку и проверку сообщения. Логи упавшего прогона остаются в
+`mobile/maestro/.artifacts/`. Для сборки APK нужен JDK 17 (toolchain
+React Native Gradle plugin), Android SDK и эмулятор; путь к APK/устройству
+переопределяется через `MAESTRO_MOBILE_APK` и `MAESTRO_UDID`.

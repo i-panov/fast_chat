@@ -115,7 +115,7 @@ func New(deps *Deps) *Transport {
 	RegisterICE(api, cfg)
 	RegisterCalls(api, deps.Svc)
 	RegisterGroupCalls(api, deps.Svc, cfg)
-	RegisterPush(api, deps.Store, deps.PushPublicKey)
+	RegisterPush(api, deps.Store, deps.PushPublicKey, cfg.Push.NtfyURL)
 	RegisterChats(api, deps.Svc, deps.FedClient, cfg)
 	RegisterMessages(api, deps.Svc, deps.Store, deps.FedClient, cfg)
 	RegisterFiles(api, deps.Store, deps.Svc, deps.FedClient, cfg)

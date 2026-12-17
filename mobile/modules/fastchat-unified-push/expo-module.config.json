@@ -1,0 +1,11 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["com.fastchat.unifiedpush.FastChatUnifiedPushModule"],
+    "publication": {
+      "groupId": "com.fastchat.unifiedpush",
+      "artifactId": "fastchat-unified-push",
+      "repository": "local-maven-repo"
+    }
+  }
+}

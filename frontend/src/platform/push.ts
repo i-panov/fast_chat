@@ -5,6 +5,7 @@ function serviceWorkerRegistration() {
 }
 
 export const webPush: PushPort = {
+	mode: "webpush",
 	isAvailable() {
 		return typeof Notification !== "undefined";
 	},

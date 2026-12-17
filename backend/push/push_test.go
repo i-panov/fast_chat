@@ -81,7 +81,7 @@ func TestLoadOrGenerateVAPIDKeys(t *testing.T) {
 func TestPublicKeyService(t *testing.T) {
 	dir := t.TempDir()
 
-	s, err := NewService("mailto:admin@example.com", dir, nil)
+	s, err := NewService(ServiceOptions{Subject: "mailto:admin@example.com", KeysDir: dir})
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}

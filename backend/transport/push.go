@@ -9,6 +9,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"fast_chat/model"
+	"fast_chat/push"
 	"fast_chat/service"
 	"fast_chat/store"
 )
@@ -47,8 +48,38 @@ func validPushKey(key string, decodedLen int) bool {
 	return false
 }
 
-// RegisterPush adds the web-push subscription operations.
-func RegisterPush(api huma.API, st *store.Store, pushPublicKey func() (string, bool)) {
+const invalidPushKeysMessage = "invalid push subscription keys"
+
+// validatePushSubscription checks endpoint trust and key shape for either a
+// Web Push endpoint or an ntfy/Unified Push endpoint under the configured base.
+func validatePushSubscription(endpoint, p256dh, auth, ntfyURL string) string {
+	isNtfy := push.IsNtfyEndpoint(endpoint, ntfyURL)
+	if endpoint == "" {
+		return "endpoint, p256dh, and auth are required"
+	}
+	if len(endpoint) > maxPushEndpointLen || !service.IsValidPushEndpointWithNtfy(endpoint, ntfyURL) {
+		return "invalid push endpoint"
+	}
+	if !isNtfy && (p256dh == "" || auth == "") {
+		return "endpoint, p256dh, and auth are required"
+	}
+	if isNtfy {
+		if p256dh != "" && !validPushKey(p256dh, pushP256DHKeyLen) {
+			return invalidPushKeysMessage
+		}
+		if auth != "" && !validPushKey(auth, pushAuthSecretLen) {
+			return invalidPushKeysMessage
+		}
+		return ""
+	}
+	if !validPushKey(p256dh, pushP256DHKeyLen) || !validPushKey(auth, pushAuthSecretLen) {
+		return invalidPushKeysMessage
+	}
+	return ""
+}
+
+// RegisterPush adds the web-push and Unified Push/ntfy subscription operations.
+func RegisterPush(api huma.API, st *store.Store, pushPublicKey func() (string, bool), ntfyURL string) {
 	huma.Register(api, huma.Operation{
 		OperationID: "vapid-public-key",
 		Method:      http.MethodGet,
@@ -81,16 +112,13 @@ func RegisterPush(api huma.API, st *store.Store, pushPublicKey func() (string, b
 			return nil, errUnauthorized
 		}
 
-		if input.Body.Endpoint == "" || input.Body.P256DH == "" || input.Body.Auth == "" {
-			return nil, &statusError{ErrorMessage: "endpoint, p256dh, and auth are required", code: http.StatusBadRequest}
-		}
-
-		if len(input.Body.Endpoint) > maxPushEndpointLen || !service.IsValidPushEndpoint(input.Body.Endpoint) {
-			return nil, &statusError{ErrorMessage: "invalid push endpoint", code: http.StatusBadRequest}
-		}
-
-		if !validPushKey(input.Body.P256DH, pushP256DHKeyLen) || !validPushKey(input.Body.Auth, pushAuthSecretLen) {
-			return nil, &statusError{ErrorMessage: "invalid push subscription keys", code: http.StatusBadRequest}
+		if validationError := validatePushSubscription(
+			input.Body.Endpoint,
+			input.Body.P256DH,
+			input.Body.Auth,
+			ntfyURL,
+		); validationError != "" {
+			return nil, &statusError{ErrorMessage: validationError, code: http.StatusBadRequest}
 		}
 
 		// Quota: re-subscribing the same endpoint refreshes it, but new

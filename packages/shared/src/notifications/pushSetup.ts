@@ -13,6 +13,7 @@ export interface PushSubscriptionData {
 // and rejects incomplete records before they reach the server.
 export function parsePushSubscription(
 	json: unknown,
+	options: { requireKeys?: boolean } = {},
 ): PushSubscriptionData | null {
 	if (typeof json !== "object" || json === null) return null;
 	const record = json as {
@@ -22,17 +23,23 @@ export function parsePushSubscription(
 	const endpoint = record.endpoint;
 	const p256dh = record.keys?.p256dh;
 	const auth = record.keys?.auth;
-	if (
-		typeof endpoint !== "string" ||
-		endpoint === "" ||
-		typeof p256dh !== "string" ||
-		p256dh === "" ||
-		typeof auth !== "string" ||
-		auth === ""
-	) {
-		return null;
+	if (typeof endpoint !== "string" || endpoint === "") return null;
+	const requireKeys = options.requireKeys !== false;
+	if (requireKeys) {
+		if (
+			typeof p256dh !== "string" ||
+			p256dh === "" ||
+			typeof auth !== "string" ||
+			auth === ""
+		) {
+			return null;
+		}
 	}
-	return { endpoint, p256dh, auth };
+	return {
+		endpoint,
+		p256dh: typeof p256dh === "string" ? p256dh : "",
+		auth: typeof auth === "string" ? auth : "",
+	};
 }
 
 export function decodeVapidPublicKey(publicKey: string): Uint8Array {
@@ -67,6 +74,7 @@ export class PushNotificationController {
 
 	private async setup(token: string, generation: number): Promise<void> {
 		const push = getPush();
+		const unifiedPush = push.mode === "unifiedpush";
 		if (!push.isAvailable()) return;
 		if (push.permission() === "denied") return;
 		if (push.permission() === "default") {
@@ -79,16 +87,22 @@ export class PushNotificationController {
 			if (!this.isCurrent(generation)) return;
 			let data: PushSubscriptionData | null;
 			if (existingJSON === null) {
-				const { publicKey } = await getVapidPublicKey();
+				let applicationServerKey: Uint8Array = new Uint8Array(0);
+				if (!unifiedPush) {
+					const { publicKey } = await getVapidPublicKey();
+					if (!this.isCurrent(generation)) return;
+					applicationServerKey = decodeVapidPublicKey(publicKey);
+				}
+				const subscribedJSON = await push.subscribe(applicationServerKey);
 				if (!this.isCurrent(generation)) return;
-				const subscribedJSON = await push.subscribe(
-					decodeVapidPublicKey(publicKey),
-				);
-				if (!this.isCurrent(generation)) return;
-				data = parsePushSubscription(subscribedJSON);
+				data = parsePushSubscription(subscribedJSON, {
+					requireKeys: !unifiedPush,
+				});
 				if (data === null) return;
 			} else {
-				data = parsePushSubscription(existingJSON);
+				data = parsePushSubscription(existingJSON, {
+					requireKeys: !unifiedPush,
+				});
 				if (data === null) return;
 			}
 			await subscribePush(token, data.endpoint, data.p256dh, data.auth);

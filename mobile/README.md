@@ -1,0 +1,128 @@
+# Fast Chat Mobile (Expo)
+
+Нативный React Native клиент поверх `@fastchat/shared`. Пакет подключён как
+npm workspace `mobile`.
+
+## Запуск
+
+```sh
+npm install
+# нативный dev build (нужны Android SDK / Xcode):
+cd mobile && npx expo run:android
+cd mobile && npx expo run:ios
+# Metro для уже собранного dev build:
+npm run start -w @fastchat/mobile
+```
+
+Адрес сервера задаётся через `EXPO_PUBLIC_API_URL` (по умолчанию
+`http://10.0.2.2:8080` на Android-эмуляторе и `http://localhost:8080` на iOS).
+Postinstall `react-native-libsodium` (распаковка libsodium перед нативной
+сборкой) разрешён через `allowScripts` в корневом `package.json`.
+
+## Что уже реализовано
+
+- каркас Expo dev builds (`app.json`, `App.tsx`, `index.ts`);
+- `StoragePort` на SQLite (`src/platform/sqliteStorage.ts`, `expoSqlite.ts`) с
+  контрактными тестами на `node:sqlite`;
+- `AuthStoragePort` на `expo-secure-store` с синхронным in-memory зеркалом;
+- `CryptoPort` на JSI `react-native-libsodium` + `react-native-quick-crypto` +
+  `expo-crypto`;
+- порты files/object URL registry, file cache/lifecycle, events, locks,
+  notifications, translator, network (`@react-native-community/netinfo`);
+- `SseTransportPort` поверх fetch-стрима с SSE-парсером;
+- `PushPort` — нативный Unified Push мост: локальный Expo-модуль
+  `modules/fastchat-unified-push` (Android, коннектор
+  `org.unifiedpush.android:connector:3.3.5`) с `FastChatUnifiedPushService`
+  (`PUSH_EVENT`), сохранением endpoint в SharedPreferences, каналом
+  `fastchat_messages` и отрисовкой push-payload системным уведомлением даже при
+  убитом процессе; бэкенд принимает такие подписки под `push.ntfy_url`
+  (по умолчанию `https://ntfy.sh`) и отправляет payload HTTP POST-ом на
+  topic-endpoint с заголовком `X-UnifiedPush: 1` (raw body для дистрибьютора,
+  без ntfy JSON-envelope). HTTP-база ntfy отклоняется при валидации конфига. Ротация endpoint при работающем приложении перерегистрируется
+  на бэкенде из `useMobilePushNotifications`; входящее сообщение будит
+  `scheduleSync`, тап по уведомлению открывает чат/tread или invite через
+  `fastchat://chat/<id>` / join-link;
+- локальные уведомления (`src/platform/localNotifications.ts`, `expo-notifications`):
+  handler, Android-канал `fastchat_messages`, разрешение `POST_NOTIFICATIONS`,
+  представление shared-событий локальным уведомлением с fallback в `Alert`;
+  карточка «Notifications» в профиле показывает диагностику UnifiedPush
+  (дистрибьюторы, сохранённый/ack-дистрибьютор, permission, endpoint) и шлёт
+  тестовое уведомление;
+- `BackgroundSyncPort` — `expo-background-task` + `expo-task-manager`:
+  задача `fastchat-outbox` поднимает платформу и вызывает shared
+  `runBackgroundOutbox`;
+- общий `createMobilePlatform()` в `src/platform/runtime.ts`, который
+  настраивает `configureApi`/`configureShared`;
+- `MobileSessionController` + `useMobileClient`: вход по email/коду/нику,
+  хранение сессии, SSE-процессор, `syncEngine`, refresh/unauthorized-политика;
+- экраны чатов и настроек (`src/screens/chat`, `chats`, `settings`, `admin`):
+  - чат: сообщения с пагинацией, ответы, редактирование, удаление, реакции,
+    пересылка, закрепление сообщений, read-receipts, typing-индикатор,
+    отправка геолокации, вложения с превью/расшифровкой, треды с ответами и
+    пагинацией, read-only composer для подписчиков канала;
+  - список чатов: сортировка `compareChats`, закрепление, расшифрованные
+    локальные превью последних сообщений, создание приватных чатов/групп/каналов
+    (публичный и E2EE);
+  - поиск: локальный поиск сообщений и поиск/подписка на каналы;
+  - группы и каналы: настройки, участники/роли, инвайты (создание/шаринг/отзыв),
+    удаление/выход, ключи каналов через shared `channelKeys`;
+  - профиль: display name, аккаунты, добавление/переключение/удаление, logout
+    all, «Security & backup», «Devices & sessions», «Blocked users», админ-панель
+    для админов (пользователи, чаты/сообщения, боты, федерация, audit);
+  - безопасность: fingerprint, локальный 6-значный PIN (enable/disable/lock,
+    авто-lock при уходе в фон по настройке), серверный key backup (save/delete),
+    key rotation (encryption/signing), восстановление из backup/start fresh;
+  - сессии: список устройств, завершение сессии, logout all;
+  - deep links `fastchat://join/<token>` и `.../join/<token>` ведут на экран
+    принятия инвайта;
+- `useMobilePushNotifications` прокидывает токен в shared
+  `PushNotificationController` (подписочный цикл активируется после подключения
+  нативного моста дистрибьютора);
+- вложения: выбор файлов через встроенный `expo-file-system` picker (без новых
+  зависимостей), отправка/редактирование с вложениями через shared pipeline,
+  превью/скачивание/расшифровка, полноэкранный просмотр фото, `Open`/`Share`
+  для файлов; аватары профиля, групп и каналов через тот же picker;
+- локальные уведомления/ошибки из shared `NotificationsPort` показываются
+  системным `Alert` (до подключения нативного модуля уведомлений);
+- расшифрованные локальные превью последних сообщений в списке чатов;
+- локализация ru/en: словари shared-ключей + мобильного UI, выбор языка в
+  профиле (`English` / `Русский`), переключение через динамический
+  `TranslatorPort` без перезапуска и сохранение выбора в SecureStore.
+
+## Сборка и запуск Android
+
+Нужны Android SDK (`ANDROID_HOME`), эмулятор/устройство и JDK 17 (Gradle
+плагин React Native требует toolchain 17; JDK 21 недостаточно):
+
+```sh
+cd mobile
+npx expo prebuild --platform android --no-install
+cd android
+./gradlew :app:assembleDebug -PreactNativeArchitectures=x86_64
+adb reverse tcp:8081 tcp:8081
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+cd .. && npx expo start --dev-client --port 8081 --localhost
+```
+
+Адрес API для Android-эмулятора по умолчанию `http://10.0.2.2:8080`.
+Версии Expo-модулей синхронизированы с Expo SDK 58 (`react-native@0.88.2`,
+`react@19.3.0`, `react-native-safe-area-context`).
+
+## Maestro smoke (Android)
+
+`make e2e:maestro:android` (или `scripts/maestro-android-e2e.sh`) поднимает
+одноразовый backend на 8080 с debug-кодом, стартует Metro на 8081, ставит
+`app-debug.apk` на уже запущенный эмулятор/устройство и прогоняет
+`mobile/maestro/android/smoke.yaml`: регистрация, подтверждение создания
+ключа E2EE, открытие «Избранного», отправка и проверка сообщения. Перед
+запуском нужен собранный debug APK; путь можно переопределить через
+`MAESTRO_MOBILE_APK`, устройство — через `MAESTRO_UDID`. Логи упавшего прогона
+остаются в `mobile/maestro/.artifacts/`.
+
+## Проверки
+
+```sh
+npm run typecheck -w @fastchat/mobile
+npm run lint -w @fastchat/mobile
+npm run test -w @fastchat/mobile
+```

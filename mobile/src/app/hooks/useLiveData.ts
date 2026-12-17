@@ -1,0 +1,273 @@
+import { getMessages } from "@fastchat/shared/api";
+import {
+	getMyKeyPair,
+	hasLocalLock,
+	isLocalLockUnlocked,
+} from "@fastchat/shared/e2ee/keys";
+import { decryptMessage } from "@fastchat/shared/e2ee/message";
+import type {
+	Chat,
+	ChatLastMessageKind,
+	Message,
+	MessageStatus,
+} from "@fastchat/shared/types/api";
+import type { StoredMessage } from "@fastchat/shared/types/storage";
+import { compareChats } from "@fastchat/shared/utils/chatOrder";
+import { stripMeta } from "@fastchat/shared/utils/helpers";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MobilePlatform } from "../../platform/runtime.ts";
+import { useLocalLockRevision } from "./useLocalLockRevision.ts";
+
+export function useChats(
+	platform: MobilePlatform,
+	accountKey: string | null,
+): { chats: Chat[]; loading: boolean } {
+	const [chats, setChats] = useState<Chat[]>([]);
+	const [loading, setLoading] = useState(true);
+	const lockRevision = useLocalLockRevision();
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: lockRevision reloads decrypted content after an unlock/lock transition.
+	useEffect(() => {
+		let alive = true;
+		const load = async () => {
+			if (accountKey === null) {
+				if (alive) {
+					setChats([]);
+					setLoading(false);
+				}
+				return;
+			}
+			try {
+				const rows = await platform.storage.chats.getAll();
+				if (!alive) return;
+				setChats(rows.map((row) => stripMeta(row)).sort(compareChats));
+			} catch {
+				if (alive) setChats([]);
+			} finally {
+				if (alive) setLoading(false);
+			}
+		};
+		setLoading(true);
+		void load();
+		const unsubscribe = platform.subscribeChanges(() => {
+			void load();
+		});
+		return () => {
+			alive = false;
+			unsubscribe();
+		};
+	}, [platform, accountKey, lockRevision]);
+
+	return { chats, loading };
+}
+
+export interface ChatMessage extends Message {
+	status: MessageStatus;
+}
+
+function toClientMessage(
+	stored: StoredMessage,
+	decrypted: Message,
+): ChatMessage {
+	const base = stripMeta(stored);
+	return {
+		...base,
+		...decrypted,
+		status: stored.status === "deleted" ? "sent" : stored.status,
+		deliveryStatus: stored.deliveryStatus,
+		readBy: stored.readBy,
+		viewCount: stored.viewCount,
+	};
+}
+
+export function useChatMessages(params: {
+	platform: MobilePlatform;
+	token: string | undefined;
+	chatId: string | null;
+	userId: string | undefined;
+}): {
+	messages: ChatMessage[];
+	loading: boolean;
+	hasMore: boolean;
+	loadingOlder: boolean;
+	loadOlder: () => Promise<void>;
+} {
+	const { platform, token, chatId, userId } = params;
+	const [messages, setMessages] = useState<ChatMessage[]>([]);
+	const [loading, setLoading] = useState(false);
+	const [hasMore, setHasMore] = useState(false);
+	const [loadingOlder, setLoadingOlder] = useState(false);
+	const cursorRef = useRef<string | null>(null);
+	const lockRevision = useLocalLockRevision();
+
+	const loadFromDb = useCallback(async (): Promise<ChatMessage[]> => {
+		if (chatId === null) return [];
+		const rows = await platform.storage.messages.getByChat(chatId);
+		let locked = false;
+		try {
+			locked = (await hasLocalLock()) && !isLocalLockUnlocked();
+		} catch {
+			locked = false;
+		}
+		const key = locked ? null : await getMyKeyPair();
+		const out: ChatMessage[] = [];
+		for (const stored of rows) {
+			if (stored.status === "deleted") continue;
+			const { _updatedAt: _updated, ...rest } = stored;
+			void _updated;
+			const inputMessage: Message = {
+				...rest,
+				status: stored.status,
+			};
+			const decrypted =
+				userId === undefined || locked
+					? inputMessage
+					: await decryptMessage(inputMessage, userId, key);
+			out.push(toClientMessage(stored, decrypted));
+		}
+		return out;
+	}, [platform, chatId, userId]);
+
+	useEffect(() => {
+		void lockRevision;
+		let alive = true;
+		if (chatId === null) {
+			setMessages([]);
+			setHasMore(false);
+			cursorRef.current = null;
+			return;
+		}
+		setLoading(true);
+		cursorRef.current = null;
+		setHasMore(false);
+		const fetchAndLoad = async () => {
+			if (token !== undefined) {
+				try {
+					const response = await getMessages(token, chatId, { limit: 30 });
+					if (!alive) return;
+					cursorRef.current = response.nextCursor ?? null;
+					setHasMore(Boolean(response.nextCursor));
+					await platform.storage.messages.upsertMany(response.messages);
+				} catch {
+					// Offline: render the local cache.
+				}
+			}
+			const next = await loadFromDb();
+			if (alive) {
+				setMessages(next);
+				setLoading(false);
+			}
+		};
+		void fetchAndLoad();
+		const unsubscribe = platform.subscribeChanges(() => {
+			void loadFromDb().then((next) => {
+				if (alive) setMessages(next);
+			});
+		});
+		return () => {
+			alive = false;
+			unsubscribe();
+		};
+	}, [platform, token, chatId, loadFromDb, lockRevision]);
+
+	const loadOlder = useCallback(async (): Promise<void> => {
+		if (chatId === null || token === undefined || loadingOlder) return;
+		const before = cursorRef.current;
+		if (before === null) return;
+		setLoadingOlder(true);
+		try {
+			const response = await getMessages(token, chatId, {
+				limit: 30,
+				before,
+			});
+			cursorRef.current = response.nextCursor ?? null;
+			setHasMore(Boolean(response.nextCursor));
+			await platform.storage.messages.upsertMany(response.messages);
+		} catch {
+			// Keep the current cursor so a retry can load the same page.
+		} finally {
+			setLoadingOlder(false);
+		}
+	}, [chatId, loadingOlder, platform.storage.messages, token]);
+
+	return { messages, loading, hasMore, loadingOlder, loadOlder };
+}
+
+export interface ChatLocalPreview {
+	id: string;
+	text?: string;
+	kind?: ChatLastMessageKind;
+}
+
+export function useChatPreviews(
+	platform: MobilePlatform,
+	chats: Chat[],
+	userId: string,
+): Map<string, ChatLocalPreview> {
+	const lockRevision = useLocalLockRevision();
+	const idsKey = useMemo(() => {
+		const ids = new Set<string>();
+		for (const chat of chats) {
+			if (chat.lastMessage?.encrypted === true) ids.add(chat.lastMessage.id);
+		}
+		return [...ids].join("\n");
+	}, [chats]);
+	const messageIds = useMemo(
+		() => (idsKey === "" ? [] : idsKey.split("\n")),
+		[idsKey],
+	);
+	const [previews, setPreviews] = useState<Map<string, ChatLocalPreview>>(
+		() => new Map(),
+	);
+
+	useEffect(() => {
+		void lockRevision;
+		let alive = true;
+		const resolve = async () => {
+			if (!alive || messageIds.length === 0) {
+				if (alive) setPreviews(new Map());
+				return;
+			}
+			try {
+				if ((await hasLocalLock()) && !isLocalLockUnlocked()) {
+					if (alive) setPreviews(new Map());
+					return;
+				}
+				const key = await getMyKeyPair();
+				const next = new Map<string, ChatLocalPreview>();
+				for (const id of messageIds) {
+					const stored = await platform.storage.messages.getByIdAny(id);
+					if (stored === undefined || !alive) continue;
+					const decrypted = await decryptMessage(stored, userId, key);
+					if (decrypted.undecryptable === true) continue;
+					const text = decrypted.text.trim();
+					if (text !== "") {
+						next.set(id, { id, text });
+						continue;
+					}
+					const file = decrypted.files?.[0];
+					if (file !== undefined) {
+						next.set(id, { id, kind: file.fileType });
+						continue;
+					}
+					if (decrypted.location !== undefined) {
+						next.set(id, { id, kind: "location" });
+					}
+				}
+				if (alive) setPreviews(next);
+			} catch {
+				// Keep the encrypted placeholder until keys/history arrive.
+			}
+		};
+		void resolve();
+		const unsubscribe = platform.subscribeChanges(() => {
+			void resolve();
+		});
+		return () => {
+			alive = false;
+			unsubscribe();
+		};
+	}, [lockRevision, messageIds, platform, userId]);
+
+	return previews;
+}

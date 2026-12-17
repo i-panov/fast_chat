@@ -77,3 +77,11 @@ shallow-module @fastchat/shared/src/calls
 wide-directory packages/shared/src/chat/
 wide-directory frontend/src/platform/
 wide-directory packages/shared/src/calls/
+
+# Mobile platform adapters are grouped one file per port (SQLite, SecureStore,
+# crypto, files, SSE, push, network, ...); splitting would add indirection.
+wide-directory mobile/src/platform/
+
+# Mobile app hooks are a deliberate surface of React hooks (one per concern);
+# splitting them further would only move the same exported functions around.
+shallow-module @fastchat/mobile/src/app/hooks

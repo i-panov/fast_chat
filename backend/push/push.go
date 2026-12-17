@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -40,6 +41,7 @@ const (
 type Service struct {
 	vapidKeys  VAPIDKeys
 	subject    string
+	ntfyBase   *url.URL
 	httpClient *http.Client
 	onExpired  func(endpoint string)
 
@@ -47,18 +49,40 @@ type Service struct {
 	dropped atomic.Int64
 }
 
+// ServiceOptions carries NewService configuration. NtfyURL is optional; when
+// set, subscriptions under that base use the Unified Push/ntfy POST transport
+// instead of WebPush.
+type ServiceOptions struct {
+	Subject   string
+	KeysDir   string
+	NtfyURL   string
+	OnExpired func(endpoint string)
+}
+
 // NewService creates a Service, loading or generating VAPID keys.
-func NewService(subject, keysDir string, onExpired func(endpoint string)) (*Service, error) {
+func NewService(opts ServiceOptions) (*Service, error) {
+	subject, keysDir, ntfyURL, onExpired := opts.Subject, opts.KeysDir, opts.NtfyURL, opts.OnExpired
 	keys, err := loadOrGenerateVAPIDKeys(keysDir)
 	if err != nil {
 		return nil, err
 	}
+	var ntfyBase *url.URL
+	if ntfyURL != "" {
+		ntfyBase, err = normalizeNtfyBase(ntfyURL)
+		if err != nil {
+			return nil, fmt.Errorf("configure ntfy push transport: %w", err)
+		}
+	}
 
 	slog.Info("VAPID keys loaded", "public_key", keys.PublicKey)
+	if ntfyBase != nil {
+		slog.Info("ntfy push transport configured", "base_url", ntfyBase.String())
+	}
 
 	return &Service{
 		vapidKeys: keys,
 		subject:   subject,
+		ntfyBase:  ntfyBase,
 		// Endpoints are validated against a strict allowlist of push
 		// services (service.IsValidPushEndpoint), so a safe dialer is
 		// not required here. The timeout is: a push service that stops
@@ -105,7 +129,7 @@ func (s *Service) SendToUser(ctx context.Context, payload []byte, subscriptions 
 				return
 			}
 
-			if err := s.sendOne(payload, sub.Endpoint, sub.P256DH, sub.Auth); err != nil {
+			if err := s.sendOne(ctx, payload, sub.Endpoint, sub.P256DH, sub.Auth); err != nil {
 				slog.Warn("push send failed", "endpoint", hashEndpoint(sub.Endpoint), "err", err)
 			}
 		}
@@ -134,7 +158,7 @@ func (s *Service) SendToUser(ctx context.Context, payload []byte, subscriptions 
 			defer wg.Done()
 			defer func() { <-s.sem }()
 
-			err := s.sendOne(payload, sub.Endpoint, sub.P256DH, sub.Auth)
+			err := s.sendOne(ctx, payload, sub.Endpoint, sub.P256DH, sub.Auth)
 			if err != nil {
 				if errors.Is(err, errSubscriptionExpired) {
 					slog.Info("push subscription expired, removing", "endpoint", hashEndpoint(sub.Endpoint))
@@ -177,7 +201,10 @@ var (
 	errPushService         = errors.New("push service returned an error")
 )
 
-func (s *Service) sendOne(payload []byte, endpoint, p256dh, auth string) error {
+func (s *Service) sendOne(ctx context.Context, payload []byte, endpoint, p256dh, auth string) error {
+	if s.isNtfyEndpoint(endpoint) {
+		return s.sendNtfy(ctx, payload, endpoint)
+	}
 	sub := &webpush.Subscription{
 		Endpoint: endpoint,
 		Keys: webpush.Keys{

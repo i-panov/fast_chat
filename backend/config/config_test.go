@@ -199,6 +199,7 @@ database:
 		"bad cors":                header + "cors:\n  origin: 'ftp://evil'\n",
 		"bad turn urls":           header + "ice:\n  turn:\n    - urls: []\n",
 		"bad vapid":               header + "push:\n  vapid_subject: not-a-url\n",
+		"bad ntfy url":            header + "push:\n  ntfy_url: ftp://ntfy.example.com\n",
 		"negative ttl":            header + "message_edit_ttl: -1\n",
 		"negative upload":         header + "uploads:\n  max_file_bytes: -1\n",
 		"upload quota below file": header + "uploads:\n  max_file_bytes: 1000\n  max_unattached_file_bytes: 500\n",
@@ -686,5 +687,32 @@ func TestTransferTimeoutScalesWithUploadLimit(t *testing.T) {
 	}
 	if largeTimeout <= defaultTimeout {
 		t.Fatalf("timeout did not scale: max=%v default=%v", largeTimeout, defaultTimeout)
+	}
+}
+
+func TestLoadNtfyURLDefaultAndOverride(t *testing.T) {
+	base := `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+`
+	cfg, err := Load(writeTestConfig(t, base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Push.NtfyURL != "https://ntfy.sh" {
+		t.Fatalf("default ntfy_url = %q, want https://ntfy.sh", cfg.Push.NtfyURL)
+	}
+
+	cfg, err = Load(writeTestConfig(t, base+`push:
+  ntfy_url: https://ntfy.internal.example
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Push.NtfyURL != "https://ntfy.internal.example" {
+		t.Fatalf("override ntfy_url = %q", cfg.Push.NtfyURL)
 	}
 }

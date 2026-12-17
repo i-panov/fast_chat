@@ -62,6 +62,8 @@ export interface SseTransportPort {
 export type PushPermission = "default" | "denied" | "granted";
 
 export interface PushPort {
+	/** Subscription protocol; defaults to standard Web Push. */
+	readonly mode?: "webpush" | "unifiedpush";
 	isAvailable(): boolean;
 	permission(): PushPermission;
 	requestPermission(): Promise<PushPermission>;

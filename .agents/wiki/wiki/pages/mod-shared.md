@@ -122,7 +122,11 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
   `PushNotificationController`) закрывают оставшиеся мелкие хуки; порты
   расширены `NetworkPort.onStatusChange` и `PushPort`. Веб-адаптер
   `platform/push.ts` и `platform/network.ts` — тонкие обёртки над браузерными
-  API.
+  API. `PushPort` поддерживает режим `unifiedpush` (endpoint без WebPush-ключей);
+  бэкенд принимает такие подписки под `push.ntfy_url` (по умолчанию
+  стандартный `https://ntfy.sh`) и доставляет payload HTTP POST-ом на
+  ntfy/Unified Push topic-endpoint (`backend/push/ntfy.go`,
+  `backend/config/config_push.go`).
 - **Хранилище и синк.** Контракты репозиториев (`ChatsRepoPort`,
   `MessagesRepoPort`, `ThreadMessagesRepoPort`, `ThreadsRepoPort`,
   `OutboxRepoPort`, `PendingBlobsRepoPort`), `OptimisticTxPort` и
@@ -149,8 +153,10 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
 (`callPeer.ts`, медиа-часть `callManager.ts`), LiveKit room
 (`groupCallManager.ts`), Web Audio (`ringtone.ts`), UI-маппинг
 `callParticipants.ts`, браузерный tab-reconcile `useCall.ts`, IndexedDB,
-Workbox, passkey и browser service worker. Следующий этап — React Native
-каркас и нативные адаптеры за уже готовыми портами.
+Workbox, passkey и browser service worker. Каркас React Native заведён в
+`mobile/` (Expo dev builds, SQLite `StoragePort`, SecureStore `AuthStoragePort`,
+JSI `CryptoPort`, fetch-SSE); дальше — экраны, Unified Push/ntfy-мост и
+адаптеры звонков, см. `mobile/README.md`.
 
 ## Build & tooling
 
@@ -181,3 +187,77 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 [^9]: packages/shared/src/chat/messageSender.ts; packages/shared/src/chat/groupSettingsActions.ts; packages/shared/src/chat/threadActions.ts; packages/shared/src/chat/threads.ts; packages/shared/src/chat/messages.ts; packages/shared/src/chat/readStatuses.ts; packages/shared/src/chat/pin.ts; packages/shared/src/chat/pins.ts; packages/shared/src/chat/list.ts; packages/shared/src/chat/editor.ts; packages/shared/src/chat/submit.ts; packages/shared/src/chat/composerState.ts; packages/shared/src/chat/forward.ts; packages/shared/src/chat/chatPageActions.ts; packages/shared/src/chat/lifecycle.ts; packages/shared/src/search/messageSearch.ts; packages/shared/src/utils/chat.ts; packages/shared/src/calls/callAvailability.ts; packages/shared/src/calls/callSwitch.ts; packages/shared/src/ports/platform.ts; frontend/src/platform/runtime.ts; frontend/src/platform/files.ts; frontend/src/platform/notifications.ts; frontend/src/i18nBridge.ts; frontend/src/hooks/useMessages.ts; frontend/src/hooks/useThreads.ts; frontend/src/hooks/useChatPageState.ts; frontend/src/hooks/useChatLifecycle.ts; frontend/src/hooks/useChatInteraction.ts — доменные контроллеры чатов, расширенные порты и тонкие веб-обёртки.
 
 [^10]: packages/shared/src/e2ee/file-crypto.ts §FILE_MAGIC/FILE_CHUNK_SIZE, §hashAndEncryptFileBlob, §encryptFileBlob, §decryptFileBlob; packages/shared/src/e2ee/chat-encrypt.ts §prepareFilePayloads; packages/shared/src/e2ee/fileMaps.ts §buildFileMaps, §dropPreparedBlobs; packages/shared/src/ports/crypto.ts §CryptoPort; packages/shared/src/chat/forward.ts; packages/shared/src/chat/forward.test.ts; frontend/src/platform/cryptoOffload.ts; frontend/src/platform/cryptoWorker.ts — потоковый файловый AEAD, worker-offload порт, дедупликация по режиму и лимит пересылки.
+
+## Mobile UI (профиль, новые чаты, группы)
+
+- `mobile/src/screens/ProfileScreen.tsx` — активный профиль (display name через
+  `getMyProfile`/`updateProfile`), список аккаунтов с переключением/удалением,
+  добавление аккаунта и logout all.
+- `mobile/src/screens/NewChatScreen.tsx` — поиск пользователей
+  (`searchUsers` + debounce), приватный чат (`createChat` или offline intent
+  `createPrivate`) и создание группы (`createGroupOrQueue`).
+- `mobile/src/screens/GroupSettingsScreen.tsx` +
+  `mobile/src/app/useMobileGroupSettings.ts` — переименование, участники,
+  leave/delete с онлайн-путём и офлайн-очередью shared
+  `groupSettingsActions`.
+- Валидация имён вынесена в `mobile/src/app/formValidation.ts` и покрыта
+  vitest-тестами.
+
+## Мобильный паритет (chat actions, channels, security, admin)
+
+- Чат (`mobile/src/screens/chat/`): `MessageBubble`, `MessageActionSheet`,
+  `SelectedMessageActions`, `ChatComposer`, `ChatMessageList`,
+  `ForwardModal`, `LocationModal`; действия reply/edit/delete/reactions/
+  forward/pin/retry/cancel поверх shared `messageSender`/`forward`/`pins`,
+  read-receipts (`ReadStatusController`), typing (`TypingController`),
+  пагинация сообщений и тредов, геолокация, отправка вложений через
+  `File.pickFileAsync`, превью/открытие/шаринг вложений и аватары.
+- Каналы/группы/поиск (`mobile/src/screens/chats/`, `settings/`):
+  создание каналов с `rotateChannelKeyForChat`, поиск и подписка
+  (`searchChannels`/`subscribeChannelByHandle`), настройки канала (роли,
+  инвайты, бот-админы), группы, deep links `join/<token>`.
+- Безопасность (`settings/security/`): fingerprint, локальный PIN/авто-lock,
+  серверный бэкап, восстановление, ротация ключей; сессии/устройства и
+  blocked users; `PushNotificationController` подключён к сессии.
+- Админка (`screens/admin/`): пользователи, чаты/сообщения, боты,
+  федерация, audit.
+
+## Мобильные runtime-фиксы после запуска на эмуляторе
+
+- `KeySetupModal` показывает запрос shared-контроллера на подтверждение
+  создания первого ключа/замены identity и вызывает `createNewKey`.
+- `mobile/App.tsx` обёрнут в `SafeAreaProvider`/`SafeAreaView` из
+  `react-native-safe-area-context`, иначе edge-to-edge Android перекрывает
+  композер системной навигационной панелью.
+- `platform/crypto.ts` переводит AAD из `Uint8Array` в UTF-8-строку для
+  `react-native-libsodium` JSI (binding принимает только string AAD).
+
+## Unified Push и нативные уведомления (mobile)
+
+- `mobile/modules/fastchat-unified-push` — локальный Expo-модуль (Android):
+  Kotlin `FastChatUnifiedPushModule` + `FastChatUnifiedPushService` на
+  `org.unifiedpush.android.connector.PushService`. Endpoint сохраняется в
+  SharedPreferences `fastchat_unifiedpush`, события идут в JS через
+  `Events("endpoint", "message", "registrationFailed", "unregistered")`.
+- `FastChatNotice` рисует push-payload (`{title, body, tag, data}`) системным
+  уведомлением в канале `fastchat_messages` из PushService, поэтому уведомление
+  работает и при убитом процессе; PendingIntent открывает
+  `fastchat://chat/<chatId>` с extras.
+- `mobile/src/platform/push.ts` — адаптер к shared `PushPort` (режим
+  `unifiedpush`): permission через `expo-notifications`, `subscribe` через
+  нативную регистрацию, `getSubscriptionJSON` из сохранённого endpoint,
+  `unsubscribe` чистит кэш и дистрибьютора. Диагностика —
+  `getUnifiedPushDiagnostics()`.
+- `useMobilePushNotifications` перерегистрирует новый endpoint на бэкенде при
+  ротации и будит `scheduleSync()` на входящем сообщении; тап по локальному
+  уведомлению (`notificationTapTarget`) открывает чат/тред или invite.
+- `expo-notifications` подключён через конфиг-плагин; `POST_NOTIFICATIONS`
+  объявляется в `app.json` и плагином `withFastChatUnifiedPush`.
+
+Ограничение проверки: на эмуляторе Pixel_4 в dev build тап по кнопке Profile
+перехватывает Expo dev menu, поэтому карточку уведомлений вручную через UI
+эмулятора открыть не удалось; манифест, канал и Maestro smoke проверены.
+
+- Доставка ntfy: backend шлёт `X-UnifiedPush: 1` и raw Fast Chat JSON-тело на
+  topic endpoint; ntfy не интерпретирует тело как обычный текст и не требует
+  своего `{topic, message}` envelope. HTTP `push.ntfy_url` запрещён валидацией.

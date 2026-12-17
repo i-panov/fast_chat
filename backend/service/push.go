@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"fast_chat/model"
+	"fast_chat/push"
 )
 
 // maxConcurrentPushes bounds the push fan-out: every SendToUser walks its
@@ -101,6 +102,15 @@ var pushEndpointHosts = []string{
 // Windows push service (wns2-pn1p.notify.windows.com).
 var pushEndpointHostSuffixes = []string{
 	".notify.windows.com",
+}
+
+// IsValidPushEndpointWithNtfy reports whether endpoint belongs to a trusted
+// Web Push service or to the configured ntfy/Unified Push base URL.
+func IsValidPushEndpointWithNtfy(endpoint, ntfyURL string) bool {
+	if IsValidPushEndpoint(endpoint) {
+		return true
+	}
+	return push.IsNtfyEndpoint(endpoint, ntfyURL)
 }
 
 // IsValidPushEndpoint reports whether the endpoint belongs to a trusted push

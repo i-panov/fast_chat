@@ -1,0 +1,47 @@
+{
+  "name": "@fastchat/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "biome check && eslint ."
+  },
+  "dependencies": {
+    "@fastchat/shared": "0.1.0",
+    "@react-native-community/netinfo": "12.0.1",
+    "expo": "~58.1.4",
+    "expo-background-task": "~58.0.15",
+    "expo-crypto": "^58.0.9",
+    "expo-dev-client": "^58.0.23",
+    "expo-file-system": "^58.0.18",
+    "expo-notifications": "~58.1.12",
+    "expo-secure-store": "^58.0.4",
+    "expo-sqlite": "^58.0.19",
+    "expo-task-manager": "~58.0.16",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-libsodium": "^1.7.0",
+    "react-native-nitro-modules": "^0.37.2",
+    "react-native-quick-base64": "^3.0.3",
+    "react-native-quick-crypto": "^1.1.11",
+    "react-native-safe-area-context": "~5.11.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.4",
+    "eslint": "^9.39.4",
+    "eslint-plugin-sonarjs": "^4.0.0",
+    "globals": "^17.11.0",
+    "typescript": "^6.0.2",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^4.1.12"
+  }
+}

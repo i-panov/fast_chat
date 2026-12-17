@@ -117,6 +117,10 @@ frontend\:e2e\:federated:
 e2e\:maestro:
 	scripts/maestro-e2e.sh
 
+# Maestro smoke for the native Android dev build (emulator/device must be running).
+e2e\:maestro\:android:
+	scripts/maestro-android-e2e.sh
+
 shared\:lint:
 	cd packages/shared && npx biome check && npx eslint .
 
@@ -128,6 +132,15 @@ shared\:typecheck:
 
 frontend\:run:
 	cd frontend && VITE_API_PROXY=$(API_PROXY) npx vite --host --port $(FRONTEND_PORT)
+
+mobile\:lint:
+	cd mobile && npx biome check && npx eslint .
+
+mobile\:typecheck:
+	cd mobile && npx tsc --noEmit
+
+mobile\:test:
+	cd mobile && npx vitest run
 
 frontend\:lint:
 	cd frontend && npx biome check && npx eslint .
@@ -197,6 +210,8 @@ lint:
 	make shared:lint
 	make shared:typecheck
 	make frontend:lint
+	make mobile:lint
+	make mobile:typecheck
 	make sdk:lint
 	make python:lint
 	make python:typecheck
@@ -216,6 +231,7 @@ test:
 	make backend:test
 	make shared:test
 	make frontend:test
+	make mobile:test
 	make sdk:test
 	make hermes:test
 

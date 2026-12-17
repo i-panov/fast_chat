@@ -22,7 +22,7 @@ func isValidCORSOrigin(origin string) bool {
 		return false
 	}
 
-	if parsed.Scheme != "http" && parsed.Scheme != federationSchemeHTTPS {
+	if parsed.Scheme != federationSchemeHTTP && parsed.Scheme != federationSchemeHTTPS {
 		return false
 	}
 

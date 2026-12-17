@@ -22,6 +22,19 @@ describe("pushSetup helpers", () => {
 		).toBeNull();
 	});
 
+	it("parses an endpoint-only Unified Push subscription", () => {
+		expect(
+			parsePushSubscription(
+				{ endpoint: "https://ntfy.example.com/topic1" },
+				{ requireKeys: false },
+			),
+		).toEqual({
+			endpoint: "https://ntfy.example.com/topic1",
+			p256dh: "",
+			auth: "",
+		});
+	});
+
 	it("decodes URL-safe VAPID keys", () => {
 		expect([...decodeVapidPublicKey("AQID")]).toEqual([1, 2, 3]);
 	});

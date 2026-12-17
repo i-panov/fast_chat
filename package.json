@@ -4,11 +4,15 @@
 	"license": "MIT",
 	"workspaces": [
 		"frontend",
-		"packages/shared"
+		"packages/shared",
+		"mobile"
 	],
 	"scripts": {
 		"test:shared": "npm run test -w @fastchat/shared",
 		"lint:shared": "npm run lint -w @fastchat/shared",
 		"typecheck:shared": "npm run typecheck -w @fastchat/shared"
+	},
+	"allowScripts": {
+		"react-native-libsodium@1.7.0": true
 	}
 }

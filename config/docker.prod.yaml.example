@@ -94,6 +94,8 @@ federation:
 push:
     key_path: /data/push
     vapid_subject: "mailto:admin@example.com"
+    # ntfy/Unified Push base URL; standard ntfy.sh is the default.
+    ntfy_url: "https://ntfy.sh"
 
 auth:
     # Session token lifetime. A longer value keeps devices signed in across

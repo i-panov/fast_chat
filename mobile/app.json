@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "Fast Chat",
+    "slug": "fast-chat",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "scheme": "fastchat",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.fastchat.mobile"
+    },
+    "android": {
+      "package": "com.fastchat.mobile",
+      "permissions": [
+        "INTERNET"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-sqlite",
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#3b82f6",
+          "defaultChannel": "fastchat_messages"
+        }
+      ],
+      "./plugins/withFastChatUnifiedPush.js",
+      "./plugins/withAndroidNotifications.js"
+    ]
+  }
+}

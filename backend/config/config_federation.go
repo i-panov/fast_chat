@@ -24,7 +24,7 @@ type FederationConfig struct {
 // the same way email.debug_mode is refused: both are loopback-only tools.
 func validateFederation(fed *FederationConfig, publicDomain string) error {
 	switch fed.Scheme {
-	case "http", federationSchemeHTTPS:
+	case federationSchemeHTTP, federationSchemeHTTPS:
 	default:
 		return fmt.Errorf("%w: got %q", ErrInvalidFedScheme, fed.Scheme)
 	}

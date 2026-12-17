@@ -139,7 +139,12 @@ func Run(cfg *config.Config, version, commit, buildNumber, webClientVersion stri
 		}
 	}
 
-	pushService, err := push.NewService(cfg.Push.VAPIDSubject, cfg.Push.KeyPath, onPushExpired)
+	pushService, err := push.NewService(push.ServiceOptions{
+		Subject:   cfg.Push.VAPIDSubject,
+		KeysDir:   cfg.Push.KeyPath,
+		NtfyURL:   cfg.Push.NtfyURL,
+		OnExpired: onPushExpired,
+	})
 	if err != nil {
 		return fmt.Errorf("initialize push service: %w", err)
 	}

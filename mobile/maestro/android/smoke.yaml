@@ -1,0 +1,76 @@
+appId: com.fastchat.mobile
+name: registration and first message (Android)
+tags:
+  - smoke
+  - android
+---
+# Android smoke for the React Native dev build. The runner boots an isolated
+# backend (debug verification code) and Metro, installs the debug APK and
+# passes EMAIL + DEV_URL. The flow drives the app only through visible text,
+# so it stays aligned with the web Maestro smoke.
+- launchApp:
+    clearState: true
+- openLink: ${DEV_URL}
+# Expo dev-client onboarding/dev menu appears on a fresh install (clearState).
+- extendedWaitUntil:
+    visible: "Continue"
+    timeout: 120000
+- tapOn: "Continue"
+- tapOn:
+    text: "Close"
+    optional: true
+- extendedWaitUntil:
+    visible: "Sign in with your email"
+    timeout: 30000
+
+# --- registration ---------------------------------------------------------
+- tapOn:
+    id: "login-email"
+- inputText: ${EMAIL}
+- hideKeyboard
+- tapOn:
+    id: "login-send-code"
+- extendedWaitUntil:
+    visible: "Dev code: .*"
+    timeout: 30000
+- copyTextFrom: "Dev code: .*"
+- tapOn:
+    id: "login-code"
+# The input keeps digits only, so pasting the whole debug line is safe.
+- inputText: ${maestro.copiedText}
+- hideKeyboard
+- tapOn:
+    id: "login-verify"
+- extendedWaitUntil:
+    visible: "Choose a username"
+    timeout: 30000
+- tapOn:
+    id: "login-nick"
+- inputText: "maestro"
+- hideKeyboard
+- tapOn:
+    id: "login-create-account"
+
+# --- first key + self chat ------------------------------------------------
+- extendedWaitUntil:
+    visible: "Create a new key?"
+    timeout: 30000
+- tapOn:
+    id: "key-create"
+- extendedWaitUntil:
+    visible: "Favorites"
+    timeout: 60000
+- tapOn: "Favorites"
+- extendedWaitUntil:
+    visible:
+      id: "chat-input"
+    timeout: 30000
+- tapOn:
+    id: "chat-input"
+- inputText: "hello from maestro"
+- hideKeyboard
+- tapOn:
+    id: "chat-send"
+- extendedWaitUntil:
+    visible: "hello from maestro"
+    timeout: 30000

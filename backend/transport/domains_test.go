@@ -40,6 +40,7 @@ func newDomainTestServer(t *testing.T) *domainTestServer {
 	st := newTestStore(t)
 	hub := newTestHub()
 	cfg := testAPIConfig()
+	cfg.Push.NtfyURL = "https://ntfy.example.com"
 	cfg.Uploads = config.UploadsConfig{
 		Dir:                    t.TempDir(),
 		MaxFileBytes:           config.DefaultMaxFileBytes,
@@ -710,4 +711,36 @@ func uploadViaAPI(t *testing.T, h http.Handler, token, filename, body string) st
 	}
 
 	return id
+}
+
+func TestNtfyPushSubscriptionValidation(t *testing.T) {
+	ts := newDomainTestServer(t)
+	user := createTestUser(t, ts.Store)
+
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/push/subscribe", user.Token,
+		`{"endpoint":"https://ntfy.example.com/topic1","p256dh":"","auth":""}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ntfy subscribe: expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/push/subscribe", user.Token,
+		`{"endpoint":"https://ntfy.example.com.evil.test/topic1","p256dh":"","auth":""}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("lookalike ntfy endpoint: expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if resp := decodeBody(t, rec); resp["error"] != "invalid push endpoint" {
+		t.Errorf("error = %v, want invalid push endpoint", resp["error"])
+	}
+
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/push/subscribe", user.Token,
+		`{"endpoint":"https://ntfy.example.com/topic2","p256dh":"bad","auth":""}`))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed ntfy key: expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if resp := decodeBody(t, rec); resp["error"] != "invalid push subscription keys" {
+		t.Errorf("error = %v, want invalid push subscription keys", resp["error"])
+	}
 }

@@ -47,15 +47,29 @@ make test    # go test -race + vitest
 | Message/file pipeline в `@fastchat/shared`: шифрование/расшифровка сообщений и каналов, подготовка вложений за портами translator/notifications/network/crypto | готово | `mod-shared`, `mod-e2ee` |
 | Session-утилиты и SSE-диспетчер в `@fastchat/shared`: active-token/merge/refreshDue за `AuthStoragePort`, headless-контроллер сессии, доменный процессор SSE-событий; веб-хуки остаются обвязкой | готово | `mod-shared`, `mod-frontend` |
 | Доменные контроллеры чатов в `@fastchat/shared`: `useMessageSender`, `useGroupSettings`, `useThreads`, `useMessages`, read statuses, pin/list/submit/editor/search, `useChatPageState`/`useChatLifecycle`/`chatPageAssembly`, `utils/chat.ts` за портами translator/notifications/network/files | готово | `mod-shared`, `mod-frontend` |
+| Backend push transport ntfy/Unified Push: `push.ntfy_url` в конфиге (по умолчанию стандартный `https://ntfy.sh`), allowlist endpoint'ов под этим URL, HTTP POST payload'а на topic-endpoint, API подписки без WebPush-ключей для ntfy; shared `PushPort` поддерживает режим `unifiedpush` | готово | `mod-shared`, `mod-build-deploy` |
 | SSE-транспорт, логика звонков и мелкие контроллеры в `@fastchat/shared`: `SseTransportController` за `SseTransportPort`, `PushNotificationController` за `PushPort`, `TypingController`, `PendingFileUrlTracker`/создание вложений, `locationPicker` reducer, загрузка `serverConfig`; call signaling/state/endings/UI/store, group-call keys/key-exchange/policy и `handleCallEvent` в `shared/calls` | готово | `mod-shared`, `mod-frontend` |
-
+| Каркас React Native `mobile/`: Expo dev builds, SQLite `StoragePort` (контрактные тесты на `node:sqlite`), SecureStore `AuthStoragePort`, JSI libsodium + quick-crypto `CryptoPort`, files/fileCache/fileLifecycle/events/locks/network/translator, fetch-SSE транспорт, `createMobilePlatform()`, `MobileSessionController`/`useMobileClient`, фоновая задача outbox (`expo-background-task`) | готово | `mod-shared`, `mobile/README.md` |
+| Мобильный паритет: чат с действиями над сообщениями (reply/edit/delete/reactions/forward/pin/retry/cancel), read-receipts, typing, пагинация сообщений/тредов, геолокация, отправка вложений через `File.pickFileAsync`, превью/Open/Share вложений, аватары профиля/групп/каналов; каналы (создание, поиск/подписка, настройки, роли, инвайты, deep links); группы; превью чатов; профиль, аккаунты, сессии, blocked users, админка; локальный PIN/авто-lock, key backup/recovery, key rotation, fingerprint; локализация ru/en с выбором языка; wiring `PushNotificationController`, уведомления через `Alert` | готово | `mod-shared`, `mobile/README.md` |
+| Мобильный Android: `expo prebuild`, debug APK на эмуляторе Pixel_4 (API 31), синхронизация версий Expo SDK 58 (`react-native@0.88.2`, `react-native-safe-area-context`), экран подтверждения создания ключа E2EE, исправлены safe-area/edge-to-edge и AES AAD-строка для libsodium JSI, Maestro smoke `make e2e:maestro:android` (регистрация → ключ → «Избранное» → сообщение) | готово | `mod-build-deploy`, `mobile/README.md` |
+| Мобильный Unified Push + нативные уведомления: локальный Expo-модуль `modules/fastchat-unified-push`, `PushService`, endpoint-кэш, `expo-notifications` канал/permission/handler, карточка диагностики в профиле, тап по уведомлению → чат/invite, ротация endpoint → backend resubscribe | готово (Android; iOS/distributor на реальном устройстве — вручную) | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
 ## Что осталось сделать
 
-- Скелет React Native и нативные адаптеры: SQLite-репозитории за
-  `StoragePort`, JSI libsodium, SecureStore, SSE-транспорт через `SseTransportPort`,
-  Unified Push через ntfy (`PushPort`), CallKeep/WebRTC/LiveKit. Веб-часть выноса
-  платформенно-нейтральной логики закрыта; в `frontend` остались платформенные
-  адаптеры и UI-обвязки.
+- Мобильный клиент (`mobile/`): осталось для полного паритета с вебом:
+  - Unified Push на реальном Android-устройстве с установленным дистрибьютором
+    (ntfy/UnifiedPush) и iOS-APNs путь (Unified Push на iOS не стандарт);
+  - звонки 1-1 и групповые (CallKeep/WebRTC/LiveKit + нативные зависимости);
+  - камера/запись аудио/голосовых, thumbnails видео и нативные плееры;
+  - проверка permissions UI и доставки push на реальном устройстве с
+    дистрибьютором;
+  - компонентные/рендер-тесты экранов (сейчас 29 unit/интеграционных тестов:
+    платформа, SQLite+shared optimistic writes/reactions, валидация, deep-link,
+    реакции, локализация и её полнота, персистентность языка);
+  - сборка и проверка на реальном Android-устройстве и на iOS (`expo run:ios`,
+    Xcode); iOS-часть и реальные устройства — ручной/внешний шаг.
+  Остальные экраны и сценарии (чаты, сообщения, треды, вложения-просмотр,
+  каналы, группы, профиль/секьюрити/бэкап/ротация, сессии, блокировки, инвайты,
+  админка) реализованы.
 - Остальное — по новым задачам и результатам ревью.
 
 ## Правила работы

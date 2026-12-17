@@ -50,6 +50,7 @@ federation:
 
 push:
     key_path: /data/push
+    ntfy_url: "https://ntfy.sh"
     vapid_subject: "mailto:admin@example.com"
 
 auth:
