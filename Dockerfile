@@ -22,7 +22,7 @@ ARG VITE_APP_COMMIT=dev
 WORKDIR /src/frontend
 RUN npm run build
 
-FROM golang:1.27.4-bookworm AS api
+FROM golang:1.27.5-bookworm AS api
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
