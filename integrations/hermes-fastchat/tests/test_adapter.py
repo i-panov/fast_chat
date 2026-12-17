@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import mimetypes
 import os
 import sys
 import tempfile
@@ -237,7 +238,13 @@ class AdapterHelpersTest(unittest.TestCase):
 
         class FakeClient:
             def download_file(self, file_id: str, max_bytes: int = 0) -> bytes:
-                return ciphertext
+                raise AssertionError("large-file path must use download_file_to")
+
+            def download_file_to(
+                self, file_id: str, destination: str, *, max_bytes: int | None = None
+            ) -> int:
+                Path(destination).write_bytes(ciphertext)
+                return len(ciphertext)
 
         adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
         adapter._client = FakeClient()
@@ -286,6 +293,83 @@ class AdapterHelpersTest(unittest.TestCase):
         self.assertEqual(Path(event.media_urls[0]).read_bytes(), plaintext)
         for path in adapter._temp_files:
             os.unlink(path)
+
+    def test_send_document_streams_path_without_50mb_cap(self) -> None:
+        path = self.home / "build.tar.gz"
+        with open(path, "wb") as handle:
+            handle.truncate(60 * 1024 * 1024)  # sparse file > old 50 MiB cap
+
+        class FakeClient:
+            def __init__(self) -> None:
+                self.files: list[dict[str, object]] = []
+
+            def send(
+                self, chat_id: str, text: str, *, files: list[dict[str, object]]
+            ) -> SimpleNamespace:
+                self.files = files
+                return SimpleNamespace(message_id="m1")
+
+        client = FakeClient()
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._client = client
+        result = asyncio.run(
+            adapter.send_document(
+                "c1", str(path), caption="build", file_name="build.tar.gz"
+            )
+        )
+        self.assertTrue(result.success, result.error)
+        self.assertEqual(
+            client.files,
+            [
+                {
+                    "path": str(path),
+                    "name": "build.tar.gz",
+                    "mime_type": mimetypes.guess_type("build.tar.gz")[0]
+                    or "application/octet-stream",
+                }
+            ],
+        )
+
+    def test_encrypted_dispatch_cleans_temp_file_on_decryption_error(self) -> None:
+        class FakeClient:
+            def download_file_to(self, file_id: str, destination: str) -> int:
+                Path(destination).write_bytes(b"not-ciphertext")
+                return 14
+
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._client = FakeClient()
+        adapter._bot_id = "test_bot:test.example"
+        adapter._message_handler = object()
+        events: list[object] = []
+
+        async def handle_message(event: object) -> None:
+            events.append(event)
+
+        adapter.handle_message = handle_message
+        message = BotMessage(
+            message_id="m1",
+            chat_id="c1",
+            from_user=BotUser("user:test", "user", "User", False, "e2ee"),
+            text="hello",
+            date="2026-01-01",
+            encrypted=True,
+            files=[BotFile("f1", "bad.bin", "application/octet-stream", 14, "hash")],
+            file_keys={"hash": generate_file_key()},
+            file_meta={
+                "hash": {
+                    "name": "bad.bin",
+                    "mimeType": "application/octet-stream",
+                    "size": 14,
+                }
+            },
+        )
+        with patch.object(tempfile, "tempdir", str(self.home)):
+            asyncio.run(adapter._dispatch_message(message))
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].media_urls, [])
+        self.assertIn("[file: bad.bin]", events[0].text)
+        self.assertEqual(adapter._temp_files, [])
+        self.assertEqual(list(self.home.glob("fastchat-*")), [])
 
     def test_location_tool_reuses_e2ee_keys_and_recipient(self) -> None:
         encryption_key, identity_key = self._keys()

@@ -13,6 +13,7 @@ import hashlib
 import logging
 import mimetypes
 import os
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any, Optional
@@ -330,9 +331,6 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
             return SendResult(success=False, error="Fast Chat is not connected")
         path = Path(file_path)
         try:
-            if path.stat().st_size > 50 * 1024 * 1024:
-                return SendResult(success=False, error="file is too large")
-            data = await asyncio.to_thread(path.read_bytes)
             name = file_name or path.name
             message = await asyncio.to_thread(
                 self._client.send,
@@ -340,7 +338,7 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
                 caption or "",
                 files=[
                     {
-                        "data": data,
+                        "path": str(path),
                         "name": name,
                         "mime_type": mimetypes.guess_type(name)[0]
                         or "application/octet-stream",
@@ -376,35 +374,43 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
             return SendResult(success=False, error="only http(s) images are supported")
         if self._client is None:
             return SendResult(success=False, error="Fast Chat is not connected")
+        tmp_path: str | None = None
         try:
             if not await asyncio.to_thread(_is_safe_public_url, image_url):
                 return SendResult(success=False, error="image URL is not publicly routable")
-
-            def _fetch() -> bytes:
-                with _NO_REDIRECT_OPENER.open(image_url, timeout=30) as response:
-                    data = response.read(50 * 1024 * 1024 + 1)
-                    if len(data) > 50 * 1024 * 1024:
-                        raise ValueError("image is too large")
-                    return data
-
-            data = await asyncio.to_thread(_fetch)
             name = Path(parsed.path).name or "image"
-            message = await asyncio.to_thread(
-                self._client.send,
+            suffix = Path(name).suffix or ".img"
+
+            def _fetch_to_temp() -> str:
+                fd, path = tempfile.mkstemp(prefix="fastchat-image-", suffix=suffix)
+                try:
+                    with _NO_REDIRECT_OPENER.open(image_url, timeout=60) as response, \
+                            os.fdopen(fd, "wb") as target:
+                        while True:
+                            chunk = response.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            target.write(chunk)
+                except BaseException:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
+                    raise
+                return path
+
+            tmp_path = await asyncio.to_thread(_fetch_to_temp)
+            return await self.send_document(
                 chat_id,
-                caption or "",
-                files=[
-                    {
-                        "data": data,
-                        "name": name,
-                        "mime_type": mimetypes.guess_type(name)[0]
-                        or "application/octet-stream",
-                    }
-                ],
+                tmp_path,
+                caption=caption,
+                file_name=name,
+                reply_to=reply_to,
             )
         except Exception as exc:  # noqa: BLE001 - remote image failure
             return SendResult(success=False, error=str(exc))
-        return SendResult(success=True, message_id=message.message_id)
+        finally:
+            if tmp_path is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp_path)
 
     async def send_voice(
         self,

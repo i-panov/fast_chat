@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 import logging
 import os
@@ -15,7 +16,8 @@ try:
 except ImportError:  # pragma: no cover - top-level loading (py-modules = ["adapter"])
     from _sdk import _SDK_PATH  # noqa: F401 - imported for the sys.path side effect
 
-from fastchat_bot import BotCallbackQuery, BotMessage, decrypt_file_bytes
+from fastchat_bot import BotCallbackQuery, BotMessage
+from fastchat_bot.crypto import iter_decrypt_file
 from gateway.platforms.base import ExecApprovalPrompt, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 
@@ -42,6 +44,12 @@ except ImportError:  # pragma: no cover - top-level loading (py-modules = ["adap
     from storage import _CURRENT_CHAT, _remember_chat_credentials
 
 logger = logging.getLogger(__name__)
+
+
+def _decrypt_file_to(source_path: str, target_path: str, file_key) -> None:
+    with open(source_path, "rb") as source, open(target_path, "wb") as target:
+        for chunk in iter_decrypt_file(source, file_key):
+            target.write(chunk)
 
 
 class DispatchMixin:
@@ -239,17 +247,12 @@ class DispatchMixin:
         media_types: list[str] = []
         for file in message.files:
             parts.append(f"[file: {file.original_name or file.id}]")
+            path: str | None = None
+            encrypted_path: str | None = None
             try:
-                # AEAD adds a small tag; leave room for it so a plaintext just
-                # under the limit is not rejected on the ciphertext length.
-                download_limit = 50 * 1024 * 1024
-                if message.encrypted:
-                    download_limit += 1024
-                data = await asyncio.to_thread(
-                    self._client.download_file,
-                    file.id,
-                    max_bytes=download_limit,
-                )
+                suffix = Path(file.original_name or "").suffix or ".bin"
+                fd, path = tempfile.mkstemp(prefix="fastchat-", suffix=suffix)
+                os.close(fd)
                 if message.encrypted:
                     file_key = message.file_keys.get(file.hash) or message.file_keys.get(
                         file.id
@@ -259,18 +262,33 @@ class DispatchMixin:
                             "Fast Chat encrypted file %s has no matching key", file.id
                         )
                         continue
-                    data = await asyncio.to_thread(
-                        decrypt_file_bytes, data, file_key
+                    enc_fd, encrypted_path = tempfile.mkstemp(
+                        prefix="fastchat-", suffix=".enc"
                     )
-                suffix = Path(file.original_name or "").suffix or ".bin"
-                fd, path = tempfile.mkstemp(prefix="fastchat-", suffix=suffix)
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(data)
+                    os.close(enc_fd)
+                    await asyncio.to_thread(
+                        self._client.download_file_to, file.id, encrypted_path
+                    )
+                    await asyncio.to_thread(
+                        _decrypt_file_to, encrypted_path, path, file_key
+                    )
+                else:
+                    await asyncio.to_thread(
+                        self._client.download_file_to, file.id, path
+                    )
                 self._temp_files.append(path)
                 media_urls.append(path)
                 media_types.append(file.mime_type or "application/octet-stream")
+                path = None  # owned by media_urls/_temp_files now
             except Exception as exc:  # noqa: BLE001 - attachment is best-effort
                 logger.warning("Fast Chat attachment download failed: %s", exc)
+            finally:
+                if path is not None:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
+                if encrypted_path is not None:
+                    with contextlib.suppress(OSError):
+                        os.unlink(encrypted_path)
         if message.location is not None:
             parts.append(
                 f"[location: {message.location.lat},{message.location.lng}]"
