@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
@@ -41,20 +41,10 @@ export function ChatMessageList({
 }: ChatMessageListProps) {
 	const { t } = useI18n();
 	const listRef = useRef<FlatList<ChatMessage>>(null);
-	const lastCountRef = useRef(0);
-
-	// Open at the newest message, and follow new arrivals only while the
-	// user is already at the bottom (don't yank scroll while reading up).
-	useEffect(() => {
-		const grew = messages.length > lastCountRef.current;
-		const firstLoad = lastCountRef.current === 0 && messages.length > 0;
-		lastCountRef.current = messages.length;
-		if (!firstLoad && !grew) return;
-		const timer = setTimeout(() => {
-			listRef.current?.scrollToEnd({ animated: false });
-		}, 50);
-		return () => clearTimeout(timer);
-	}, [messages.length]);
+	// Inverted list opens at the newest message without any scroll jump:
+	// initialScrollIndex puts the first frame at the tail, and inversions
+	// keep the tail pinned. No scrollToEnd on content changes — that
+	// caused visible rewinding on large chats as pages arrived.
 
 	if (loading && messages.length === 0) {
 		return <ActivityIndicator style={styles.loader} color="#7aa2ff" />;
@@ -62,18 +52,15 @@ export function ChatMessageList({
 	return (
 		<FlatList
 			ref={listRef}
+			inverted
+			initialScrollIndex={messages.length > 0 ? messages.length - 1 : undefined}
 			data={messages}
-			onContentSizeChange={() => {
-				if (lastCountRef.current > 0) {
-					listRef.current?.scrollToEnd({ animated: false });
-				}
-			}}
 			keyExtractor={(message) => message.id}
 			contentContainerStyle={styles.list}
 			ListEmptyComponent={
 				<Text style={styles.empty}>{t("No messages yet")}</Text>
 			}
-			ListHeaderComponent={
+			ListFooterComponent={
 				hasMore ? (
 					<Pressable
 						style={styles.loadOlder}
@@ -88,6 +75,10 @@ export function ChatMessageList({
 					</Pressable>
 				) : undefined
 			}
+			onEndReached={() => {
+				if (hasMore && !loadingOlder) void loadOlder();
+			}}
+			onEndReachedThreshold={0.1}
 			renderItem={({ item }) => (
 				<MessageBubble
 					item={item}

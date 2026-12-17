@@ -1,5 +1,5 @@
 import { formatTime } from "@fastchat/shared/utils/chat";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
@@ -72,17 +72,6 @@ export function ThreadScreen({
 	const composer = useChatComposerState({ platform, actions, chatId });
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const listRef = useRef<FlatList<ChatMessage>>(null);
-	const lastCountRef = useRef(0);
-	useEffect(() => {
-		const firstLoad = lastCountRef.current === 0 && messages.length > 0;
-		const grew = messages.length > lastCountRef.current;
-		lastCountRef.current = messages.length;
-		if (!firstLoad && !grew) return;
-		const timer = setTimeout(() => {
-			listRef.current?.scrollToEnd({ animated: false });
-		}, 50);
-		return () => clearTimeout(timer);
-	}, [messages.length]);
 	const selectedMessage =
 		selectedId === null
 			? null
@@ -110,18 +99,17 @@ export function ThreadScreen({
 			) : (
 				<FlatList
 					ref={listRef}
+					inverted
+					initialScrollIndex={
+						messages.length > 0 ? messages.length - 1 : undefined
+					}
 					data={messages}
-					onContentSizeChange={() => {
-						if (lastCountRef.current > 0) {
-							listRef.current?.scrollToEnd({ animated: false });
-						}
-					}}
 					keyExtractor={(message) => message.id}
 					contentContainerStyle={styles.list}
 					ListEmptyComponent={
 						<Text style={styles.empty}>{t("No replies yet")}</Text>
 					}
-					ListHeaderComponent={
+					ListFooterComponent={
 						hasMore ? (
 							<Pressable
 								style={styles.loadOlder}
@@ -136,6 +124,10 @@ export function ThreadScreen({
 							</Pressable>
 						) : undefined
 					}
+					onEndReached={() => {
+						if (hasMore && !loadingOlder) void loadOlder();
+					}}
+					onEndReachedThreshold={0.1}
 					renderItem={({ item }) => (
 						<MessageBubble
 							item={item}

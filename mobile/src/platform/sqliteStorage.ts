@@ -252,10 +252,28 @@ export function createSqliteStorage(
 
 	// expo-sqlite in delete-journal mode fails concurrent writers with
 	// SQLITE_BUSY ("database is locked"): sync writes chat history while
-	// recovery writes key meta in the same account DB. Serialize every
-	// statement through one queue per database and retry on busy with
-	// backoff, mirroring the backend store policy.
+	// recovery writes key meta in the same account DB.
+	//
+	// Write-only serialization: only mutating statements (runAsync /
+	// execAsync with DML/DDL and whole transactions) go through the
+	// per-DB queue; reads go direct so a long sync write can never block
+	// the chat list read (which previously deadlocked cold starts into
+	// an eternal "syncing" + empty list). Busy errors retry with backoff.
 	const dbQueues = new Map<string, Promise<void>>();
+
+	function isWriteSql(sql: string): boolean {
+		const trimmed = sql.trim().toUpperCase();
+		return (
+			trimmed.startsWith("INSERT") ||
+			trimmed.startsWith("UPDATE") ||
+			trimmed.startsWith("DELETE") ||
+			trimmed.startsWith("REPLACE") ||
+			trimmed.startsWith("CREATE") ||
+			trimmed.startsWith("DROP") ||
+			trimmed.startsWith("ALTER") ||
+			trimmed.startsWith("VACUUM")
+		);
+	}
 
 	function isLockedError(error: unknown): boolean {
 		if (!(error instanceof Error)) return false;
@@ -316,22 +334,27 @@ export function createSqliteStorage(
 		};
 	}
 
-	// Wrap every executor so all statements go through the per-DB queue.
+	// Wrap every executor: writes are queued, reads go direct. Whole
+	// transactions are queued as one unit (their tx handle bypasses the
+	// queue, already exclusive) so multi-statement writes stay atomic
+	// without blocking reads.
 	function serializeExecutor(db: SqliteExecutor, name: string): SqliteExecutor {
-		const wrap = <T>(task: () => Promise<T>): Promise<T> =>
-			enqueueDb(name, task);
 		const wrapped: SqliteExecutor = {
-			execAsync: (sql) => wrap(() => db.execAsync(sql)),
-			runAsync: (sql, params) => wrap(() => db.runAsync(sql, params)),
+			// Schema init etc. are writes; PRAGMA reads stay direct.
+			execAsync: (sql) =>
+				isWriteSql(sql)
+					? enqueueDb(name, () => db.execAsync(sql))
+					: db.execAsync(sql),
+			runAsync: (sql, params) =>
+				enqueueDb(name, () => db.runAsync(sql, params)),
 			getAllAsync: <T>(sql: string, params?: SqliteValue[]) =>
-				wrap(() => db.getAllAsync<T>(sql, params)),
+				withBusyRetry(() => db.getAllAsync<T>(sql, params)),
 			getFirstAsync: <T>(sql: string, params?: SqliteValue[]) =>
-				wrap(() => db.getFirstAsync<T>(sql, params)),
+				withBusyRetry(() => db.getFirstAsync<T>(sql, params)),
 			withTransaction: <T>(task: (tx: SqliteExecutor) => Promise<T>) =>
-				// The exclusive transaction already serializes writers on
-				// its connection; re-entering the queue from inside the
-				// callback would deadlock, so tx statements go direct.
-				db.withTransaction((tx) => task(serializeTx(tx))),
+				enqueueDb(name, () =>
+					db.withTransaction((tx) => task(serializeTx(tx))),
+				),
 		};
 		return wrapped;
 	}
