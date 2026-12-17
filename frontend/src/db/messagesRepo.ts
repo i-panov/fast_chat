@@ -78,6 +78,30 @@ export const messagesRepo = {
 		);
 	},
 
+	async getWindowByChat(
+		chatId: string,
+		limit: number,
+	): Promise<StoredMessage[]> {
+		if (limit <= 0) return [];
+		const all = await this.getByChat(chatId);
+		return all.slice(-limit);
+	},
+
+	async getOlderByChat(
+		chatId: string,
+		beforeCreatedAt: string,
+		beforeId: string,
+		limit: number,
+	): Promise<StoredMessage[]> {
+		if (limit <= 0) return [];
+		const older = (await this.getByChat(chatId)).filter(
+			(m) =>
+				m.createdAt < beforeCreatedAt ||
+				(m.createdAt === beforeCreatedAt && m.id < beforeId),
+		);
+		return older.slice(-limit);
+	},
+
 	async getAll(): Promise<StoredMessage[]> {
 		const db = await getDB();
 		return db.getAll("messages");

@@ -329,5 +329,9 @@
 	"Could not reach server": "Не удалось подключиться к серверу",
 	"Server": "Сервер",
 	"Change server": "Сменить сервер",
-	"Continue": "Продолжить"
+	"Continue": "Продолжить",
+	"Tap the map to pick a location": "Нажмите на карту, чтобы выбрать местоположение",
+	"Current location": "Текущее местоположение",
+	"Location permission denied": "Нет разрешения на доступ к геолокации",
+	"Could not get current location": "Не удалось определить текущее местоположение"
 }

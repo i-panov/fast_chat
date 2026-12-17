@@ -101,33 +101,49 @@ export function useChatMessages(params: {
 	const cursorRef = useRef<string | null>(null);
 	const lockRevision = useLocalLockRevision();
 
-	const loadFromDb = useCallback(async (): Promise<ChatMessage[]> => {
-		if (chatId === null) return [];
-		const rows = await platform.storage.messages.getByChat(chatId);
-		let locked = false;
-		try {
-			locked = (await hasLocalLock()) && !isLocalLockUnlocked();
-		} catch {
-			locked = false;
-		}
-		const key = locked ? null : await getMyKeyPair();
-		const out: ChatMessage[] = [];
-		for (const stored of rows) {
-			if (stored.status === "deleted") continue;
-			const { _updatedAt: _updated, ...rest } = stored;
-			void _updated;
-			const inputMessage: Message = {
-				...rest,
-				status: stored.status,
-			};
-			const decrypted =
-				userId === undefined || locked
-					? inputMessage
-					: await decryptMessage(inputMessage, userId, key);
-			out.push(toClientMessage(stored, decrypted));
-		}
-		return out;
-	}, [platform, chatId, userId]);
+	const INITIAL_WINDOW = 30;
+	const loadFromDb = useCallback(
+		async (windowLimit: number = INITIAL_WINDOW): Promise<ChatMessage[]> => {
+			if (chatId === null) return [];
+			const rows = await platform.storage.messages.getWindowByChat(
+				chatId,
+				windowLimit,
+			);
+			let locked = false;
+			try {
+				locked = (await hasLocalLock()) && !isLocalLockUnlocked();
+			} catch {
+				locked = false;
+			}
+			const key = locked ? null : await getMyKeyPair();
+			const visible = rows.filter((stored) => stored.status !== "deleted");
+			// Decrypt in small parallel batches: sequential awaits over a
+			// large window were the 1-2s first-paint cost.
+			const out: ChatMessage[] = [];
+			const BATCH = 8;
+			for (let i = 0; i < visible.length; i += BATCH) {
+				const chunk = visible.slice(i, i + BATCH);
+				const decrypted = await Promise.all(
+					chunk.map(async (stored) => {
+						const { _updatedAt: _updated, ...rest } = stored;
+						void _updated;
+						const inputMessage: Message = {
+							...rest,
+							status: stored.status === "deleted" ? "sent" : stored.status,
+						};
+						const plain =
+							userId === undefined || locked
+								? inputMessage
+								: await decryptMessage(inputMessage, userId, key);
+						return toClientMessage(stored, plain);
+					}),
+				);
+				out.push(...decrypted);
+			}
+			return out;
+		},
+		[platform, chatId, userId],
+	);
 
 	useEffect(() => {
 		void lockRevision;
@@ -180,23 +196,51 @@ export function useChatMessages(params: {
 
 	const loadOlder = useCallback(async (): Promise<void> => {
 		if (chatId === null || token === undefined || loadingOlder) return;
-		const before = cursorRef.current;
-		if (before === null) return;
 		setLoadingOlder(true);
 		try {
-			const response = await getMessages(token, chatId, {
-				limit: 30,
-				before,
+			// Local window first: everything already in SQLite renders
+			// instantly; the network only fills gaps beyond the cache.
+			setMessages((current) => {
+				if (current.length === 0) return current;
+				void (async () => {
+					const first = current[0];
+					if (first === undefined) return;
+					const rows = await platform.storage.messages.getOlderByChat(
+						chatId,
+						first.createdAt,
+						first.id,
+						INITIAL_WINDOW,
+					);
+					if (rows.length > 0) {
+						const merged = await loadFromDb(current.length + rows.length).catch(
+							() => current,
+						);
+						setMessages(merged);
+						return;
+					}
+					const before = cursorRef.current;
+					if (before === null) {
+						setHasMore(false);
+						return;
+					}
+					const response = await getMessages(token, chatId, {
+						limit: 30,
+						before,
+					});
+					cursorRef.current = response.nextCursor ?? null;
+					setHasMore(Boolean(response.nextCursor));
+					await platform.storage.messages.upsertMany(response.messages);
+					const next = await loadFromDb(
+						current.length + response.messages.length,
+					).catch(() => current);
+					setMessages(next);
+				})().catch(() => undefined);
+				return current;
 			});
-			cursorRef.current = response.nextCursor ?? null;
-			setHasMore(Boolean(response.nextCursor));
-			await platform.storage.messages.upsertMany(response.messages);
-		} catch {
-			// Keep the current cursor so a retry can load the same page.
 		} finally {
 			setLoadingOlder(false);
 		}
-	}, [chatId, loadingOlder, platform.storage.messages, token]);
+	}, [chatId, loadFromDb, loadingOlder, platform.storage.messages, token]);
 
 	return { messages, loading, hasMore, loadingOlder, loadOlder };
 }

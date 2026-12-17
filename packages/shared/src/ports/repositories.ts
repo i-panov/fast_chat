@@ -34,6 +34,15 @@ export interface ChatsRepoPort {
 
 export interface MessagesRepoPort {
 	getByChat(chatId: string): Promise<StoredMessage[]>;
+	/** Newest `limit` messages of a chat, ascending (for first paint). */
+	getWindowByChat(chatId: string, limit: number): Promise<StoredMessage[]>;
+	/** Messages strictly older than the cursor, ascending. */
+	getOlderByChat(
+		chatId: string,
+		beforeCreatedAt: string,
+		beforeId: string,
+		limit: number,
+	): Promise<StoredMessage[]>;
 	getAll(): Promise<StoredMessage[]>;
 	getById(
 		chatId: string,

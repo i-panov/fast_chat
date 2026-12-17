@@ -43,6 +43,13 @@ async function materializeAttachment(params: {
 		Paths.cache,
 		`fastchat-${cacheKey.replace(/[^A-Za-z0-9_.-]/g, "_")}${safeSuffix(file.originalName)}`,
 	);
+	// expo-file-system@58: a File only references a path; it must be
+	// created (overwrite) before write() — writing to a non-existent
+	// file is what produced "undefined is not a function"-style failures
+	// via the old uncreated-file path.
+	if (!target.exists) {
+		target.create({ overwrite: true });
+	}
 	await target.write(new Uint8Array(await blob.arrayBuffer()));
 	return target.uri;
 }
@@ -100,15 +107,15 @@ function fileUriCacheKey(url: string, token: string): string {
 
 async function downloadToCache(url: string, token: string): Promise<string> {
 	const absolute = /^https?:\/\//.test(url) ? url : apiUrl(url);
-	const response = await fetch(absolute, {
-		headers: { Authorization: `Bearer ${token}` },
-	});
-	if (!response.ok) throw new Error(`download failed ${response.status}`);
-	const blob = await response.blob();
 	const safe = url.replace(/[^A-Za-z0-9_.-]/g, "_").slice(-80);
 	const target = new ExpoFile(Paths.cache, `fastchat-file-${safe}`);
-	await target.write(new Uint8Array(await blob.arrayBuffer()));
-	return target.uri;
+	// Native download streams straight to disk (no Blob round-trip) and
+	// carries the bearer header; idempotent overwrites an existing copy.
+	const downloaded = await ExpoFile.downloadFileAsync(absolute, target, {
+		headers: { Authorization: `Bearer ${token}` },
+		idempotent: true,
+	});
+	return downloaded.uri;
 }
 
 export function useMobileFileUri(

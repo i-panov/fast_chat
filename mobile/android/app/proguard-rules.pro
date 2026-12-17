@@ -11,12 +11,4 @@
 -keep class com.swmansion.reanimated.** { *; }
 -keep class com.facebook.react.turbomodule.** { *; }
 
-# WorkManager/Room: WorkDatabase_Impl is instantiated reflectively via its
-# no-arg constructor (RoomDatabase.Builder). Without these rules R8 strips
-# the constructor and the app crashes at startup in InitializationProvider.
--keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }
--keep class androidx.work.** { *; }
--keep class androidx.room.** { *; }
--keepclassmembers class androidx.work.impl.WorkDatabase_Impl { *; }
-
 # Add any project specific keep options here:

@@ -34,6 +34,10 @@ interface ChatScreenProps {
 	onTyping?: (chatId: string, active: boolean) => void;
 }
 
+function avatarByMemberId(chat: Chat): Map<string, string | undefined> {
+	return new Map(chat.members.map((m) => [m.id, m.avatarUrl]));
+}
+
 export function ChatScreen({
 	platform,
 	chat,
@@ -48,12 +52,7 @@ export function ChatScreen({
 }: ChatScreenProps) {
 	const { t } = useI18n();
 	const { messages, loading, hasMore, loadingOlder, loadOlder } =
-		useChatMessages({
-			platform,
-			token,
-			chatId: chat.id,
-			userId,
-		});
+		useChatMessages({ platform, token, chatId: chat.id, userId });
 	const actions = useMobileMessageActions({
 		platform,
 		token,
@@ -163,6 +162,7 @@ export function ChatScreen({
 				) : null}
 			</View>
 			<ChatMessageList
+				authorAvatarById={avatarByMemberId(chat)}
 				messages={messages}
 				loading={loading}
 				hasMore={hasMore}
@@ -211,6 +211,11 @@ export function ChatScreen({
 					onAttachLocation={() => setLocationOpen(true)}
 					pendingLocation={composer.pendingLocation}
 					onClearLocation={() => composer.setPendingLocation(null)}
+					pendingFiles={composer.pendingFiles}
+					onPickFiles={() => {
+						void composer.pickFiles();
+					}}
+					onRemoveFile={composer.removePendingFile}
 				/>
 			) : (
 				<Text style={styles.readOnly}>

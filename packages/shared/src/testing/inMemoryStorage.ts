@@ -367,6 +367,18 @@ export function createInMemoryStorage(
 				)
 				.map((m) => cloneValue(m));
 		},
+		async getWindowByChat(chatId, limit) {
+			const all = await this.getByChat(chatId);
+			return limit <= 0 ? [] : all.slice(-limit);
+		},
+		async getOlderByChat(chatId, beforeCreatedAt, beforeId, limit) {
+			const older = (await this.getByChat(chatId)).filter(
+				(m) =>
+					m.createdAt < beforeCreatedAt ||
+					(m.createdAt === beforeCreatedAt && m.id < beforeId),
+			);
+			return limit <= 0 ? [] : older.slice(-limit);
+		},
 		async getAll() {
 			return [...active().messages.values()].map((m) => cloneValue(m));
 		},

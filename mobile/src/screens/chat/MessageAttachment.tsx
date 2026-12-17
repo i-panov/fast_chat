@@ -51,10 +51,10 @@ export function MessageAttachment({
 				return;
 			}
 			const local = new ExpoFile(uri);
-			await local.preview({
-				mimeType: file.mimeType,
-				title: file.originalName,
-			});
+			if (!local.exists) {
+				throw new Error(t("Could not open attachment"));
+			}
+			await local.preview();
 		} catch (err) {
 			setActionError(
 				err instanceof Error ? err.message : t("Could not open attachment"),

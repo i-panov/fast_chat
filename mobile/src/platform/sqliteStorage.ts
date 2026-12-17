@@ -964,6 +964,42 @@ export function createSqliteStorage(
 					compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
 				);
 		},
+		async getWindowByChat(chatId, limit) {
+			if (limit <= 0) return [];
+			const db = await activeDatabase();
+			// created_at lives inside the JSON blob, so the window must
+			// be selected in JS — but only parse the newest `limit`
+			// rows by rowid creation order is wrong for backfilled
+			// history. Parse newest-first by _updatedAt is also wrong.
+			// Compromise: fetch ids+created_at via JSON extract in SQL
+			// so SQLite does the ordering/limit without shipping the
+			// whole chat history to JS.
+			const rows = await db.getAllAsync<{ data: string }>(
+				"SELECT data FROM messages WHERE chat_id = ? ORDER BY json_extract(data, '$.createdAt') DESC, id DESC LIMIT ?",
+				[chatId, limit],
+			);
+			return rows
+				.map((row) => parseJson<StoredMessage>(row.data))
+				.sort((a, b) =>
+					compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
+				);
+		},
+		async getOlderByChat(chatId, beforeCreatedAt, beforeId, limit) {
+			if (limit <= 0) return [];
+			const db = await activeDatabase();
+			const rows = await db.getAllAsync<{ data: string }>(
+				`SELECT data FROM messages WHERE chat_id = ?
+				 AND (json_extract(data, '$.createdAt') < ?
+				      OR (json_extract(data, '$.createdAt') = ? AND id < ?))
+				 ORDER BY json_extract(data, '$.createdAt') DESC, id DESC LIMIT ?`,
+				[chatId, beforeCreatedAt, beforeCreatedAt, beforeId, limit],
+			);
+			return rows
+				.map((row) => parseJson<StoredMessage>(row.data))
+				.sort((a, b) =>
+					compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
+				);
+		},
 		async getAll() {
 			const db = await activeDatabase();
 			const rows = await db.getAllAsync<{ data: string }>(

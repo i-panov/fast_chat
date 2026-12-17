@@ -32,6 +32,15 @@ export const chatsRepo: ChatsRepoPort = {
 
 export const messagesRepo: MessagesRepoPort = {
 	getByChat: (chatId) => getStorage().messages.getByChat(chatId),
+	getWindowByChat: (chatId, limit) =>
+		getStorage().messages.getWindowByChat(chatId, limit),
+	getOlderByChat: (chatId, beforeCreatedAt, beforeId, limit) =>
+		getStorage().messages.getOlderByChat(
+			chatId,
+			beforeCreatedAt,
+			beforeId,
+			limit,
+		),
 	getAll: () => getStorage().messages.getAll(),
 	getById: (chatId, messageId) =>
 		getStorage().messages.getById(chatId, messageId),
