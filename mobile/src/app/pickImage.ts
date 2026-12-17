@@ -1,4 +1,5 @@
 import { File as ExpoFile } from "expo-file-system";
+import { MobileFileBlob } from "../platform/mobileFile.ts";
 import type { MobilePlatform } from "../platform/runtime.ts";
 
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
@@ -21,7 +22,10 @@ export async function pickImageFile(
 	if (picked.size > MAX_AVATAR_BYTES) {
 		throw new Error("Image is too large (max 5 MB)");
 	}
-	const buffer = await picked.arrayBuffer();
-	const blob = new Blob([buffer], { type: mimeType });
-	return platform.files.createFile(blob, picked.name, mimeType);
+	void platform;
+	return new MobileFileBlob(
+		picked,
+		picked.name || "avatar.jpg",
+		mimeType,
+	) as unknown as File;
 }

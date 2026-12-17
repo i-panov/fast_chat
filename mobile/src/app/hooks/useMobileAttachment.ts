@@ -1,15 +1,48 @@
 import { apiUrl } from "@fastchat/shared/api/runtime";
-import { decryptFileBlob } from "@fastchat/shared/e2ee/file-crypto";
 import type { FileInfo, Message } from "@fastchat/shared/types/api";
 import { File as ExpoFile, Paths } from "expo-file-system";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { resolveMobileObjectUrl } from "../../platform/files.ts";
+import { decryptFileToFile } from "../../platform/streamingFileCrypto.ts";
 
 const attachmentCache = new Map<string, Promise<string>>();
 
 function safeSuffix(name: string): string {
 	const match = /\.([A-Za-z0-9]{1,8})$/.exec(name);
 	return match === null ? "" : `.${match[1]}`;
+}
+
+function cacheName(
+	userId: string,
+	file: FileInfo,
+	keyPresent: boolean,
+): string {
+	const cacheKey = `${userId}:${file.id}:${file.url}:${keyPresent ? "enc" : "plain"}`;
+	return `fastchat-${cacheKey.replace(/[^A-Za-z0-9_.-]/g, "_")}${safeSuffix(file.originalName)}`;
+}
+
+// Bounds concurrent attachment downloads/decryptions while scrolling so a
+// chat with many photos does not start N native downloads and N 4 MiB
+// chunk buffers at once.
+const MAX_CONCURRENT_ATTACHMENTS = 2;
+let activeDownloads = 0;
+const downloadQueue: Array<() => void> = [];
+
+function scheduleAttachment<T>(task: () => Promise<T>): Promise<T> {
+	return new Promise((resolve, reject) => {
+		const run = () => {
+			activeDownloads += 1;
+			void task()
+				.then(resolve, reject)
+				.finally(() => {
+					activeDownloads -= 1;
+					const next = downloadQueue.shift();
+					if (next !== undefined) next();
+				});
+		};
+		if (activeDownloads < MAX_CONCURRENT_ATTACHMENTS) run();
+		else downloadQueue.push(run);
+	});
 }
 
 async function materializeAttachment(params: {
@@ -22,36 +55,72 @@ async function materializeAttachment(params: {
 	const key =
 		(file.hash === undefined ? undefined : message.fileKeys?.[file.hash]) ??
 		message.fileKeys?.[file.id];
-	let blob: Blob;
-	if (file.url.startsWith("blob:")) {
-		const local = resolveMobileObjectUrl(file.url);
-		if (local === undefined) throw new Error("local attachment is gone");
-		blob = local;
-	} else {
-		const url = /^https?:\/\//.test(file.url) ? file.url : apiUrl(file.url);
-		const response = await fetch(url, {
-			headers: { Authorization: `Bearer ${token}` },
-		});
-		if (!response.ok) throw new Error(`download failed ${response.status}`);
-		blob = await response.blob();
-	}
-	if (key !== undefined) {
-		blob = await decryptFileBlob(blob, key, file.mimeType);
-	}
-	const cacheKey = `${userId}:${file.id}:${file.url}:${key?.key ?? "plain"}`;
 	const target = new ExpoFile(
 		Paths.cache,
-		`fastchat-${cacheKey.replace(/[^A-Za-z0-9_.-]/g, "_")}${safeSuffix(file.originalName)}`,
+		cacheName(userId, file, key !== undefined),
 	);
-	// expo-file-system@58: a File only references a path; it must be
-	// created (overwrite) before write() — writing to a non-existent
-	// file is what produced "undefined is not a function"-style failures
-	// via the old uncreated-file path.
-	if (!target.exists) {
-		target.create({ overwrite: true });
+	if (target.exists) return target.uri;
+
+	if (file.url.startsWith("blob:")) {
+		// Locally-created (still-uploading) file: the registered blob is the
+		// plaintext original, so copy it without trying to decrypt it.
+		const local = resolveMobileObjectUrl(file.url);
+		if (local === undefined) throw new Error("local attachment is gone");
+		if (!target.exists) target.create({ overwrite: true });
+		await target.write(new Uint8Array(await local.arrayBuffer()));
+		return target.uri;
 	}
-	await target.write(new Uint8Array(await blob.arrayBuffer()));
-	return target.uri;
+
+	const absolute = /^https?:\/\//.test(file.url) ? file.url : apiUrl(file.url);
+	// Stream directly to disk through native OkHttp instead of
+	// fetch().blob(): the latter buffered the whole response in the JS
+	// heap and OOM'ed on large photos/videos while scrolling.
+	if (key === undefined) {
+		const downloaded = await ExpoFile.downloadFileAsync(absolute, target, {
+			headers: { Authorization: `Bearer ${token}` },
+			idempotent: true,
+		});
+		return downloaded.uri;
+	}
+	const encrypted = new ExpoFile(
+		Paths.cache,
+		`fastchat-enc-${cacheName(userId, file, true)}`,
+	);
+	await ExpoFile.downloadFileAsync(absolute, encrypted, {
+		headers: { Authorization: `Bearer ${token}` },
+		idempotent: true,
+	});
+	try {
+		if (!target.exists) target.create({ overwrite: true });
+		await decryptFileToFile(encrypted.uri, target, key);
+		return target.uri;
+	} finally {
+		try {
+			if (encrypted.exists) encrypted.delete();
+		} catch {
+			// Best-effort temp cleanup.
+		}
+	}
+}
+
+function materializeOnce(params: {
+	token: string;
+	userId: string;
+	message: Message;
+	file: FileInfo;
+}): Promise<string> {
+	const { userId, message, file } = params;
+	const key =
+		(file.hash === undefined ? undefined : message.fileKeys?.[file.hash]) ??
+		message.fileKeys?.[file.id];
+	const cacheKey = `${userId}:${file.id}:${file.url}:${key?.key ?? "plain"}`;
+	let pending = attachmentCache.get(cacheKey);
+	if (pending === undefined) {
+		pending = scheduleAttachment(() => materializeAttachment(params));
+		attachmentCache.set(cacheKey, pending);
+		void pending.catch(() => attachmentCache.delete(cacheKey));
+	}
+	return pending;
 }
 
 export function useMobileAttachment(params: {
@@ -59,40 +128,49 @@ export function useMobileAttachment(params: {
 	userId: string;
 	message: Message;
 	file: FileInfo;
-}): { uri: string | null; error: string | null } {
-	const { token, userId, message, file } = params;
+	/** Images load automatically; other files only on explicit action. */
+	autoLoad?: boolean;
+}): {
+	uri: string | null;
+	error: string | null;
+	loading: boolean;
+	load: () => Promise<string | null>;
+} {
+	const { token, userId, message, file, autoLoad = true } = params;
 	const [uri, setUri] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [loading, setLoading] = useState(false);
+	const aliveRef = useRef(true);
+	useEffect(() => {
+		aliveRef.current = true;
+		return () => {
+			aliveRef.current = false;
+		};
+	}, []);
+
+	const load = useCallback(async (): Promise<string | null> => {
+		setLoading(true);
+		setError(null);
+		try {
+			const next = await materializeOnce({ token, userId, message, file });
+			if (aliveRef.current) setUri(next);
+			return next;
+		} catch (err) {
+			if (aliveRef.current) {
+				setError(err instanceof Error ? err.message : "download failed");
+			}
+			return null;
+		} finally {
+			if (aliveRef.current) setLoading(false);
+		}
+	}, [file, message, token, userId]);
 
 	useEffect(() => {
-		let alive = true;
-		const key = `${userId}:${file.id}:${file.url}:${
-			(file.hash === undefined ? undefined : message.fileKeys?.[file.hash])
-				?.key ??
-			message.fileKeys?.[file.id]?.key ??
-			"plain"
-		}`;
-		let pending = attachmentCache.get(key);
-		if (pending === undefined) {
-			pending = materializeAttachment({ token, userId, message, file });
-			attachmentCache.set(key, pending);
-			void pending.catch(() => attachmentCache.delete(key));
-		}
-		void pending
-			.then((next) => {
-				if (alive) setUri(next);
-			})
-			.catch((err: unknown) => {
-				if (alive) {
-					setError(err instanceof Error ? err.message : "download failed");
-				}
-			});
-		return () => {
-			alive = false;
-		};
-	}, [token, userId, message, file]);
+		if (!autoLoad) return;
+		void load();
+	}, [autoLoad, load]);
 
-	return { uri, error };
+	return { uri, error, loading, load };
 }
 
 export function clearAttachmentCache(): void {
@@ -109,8 +187,6 @@ async function downloadToCache(url: string, token: string): Promise<string> {
 	const absolute = /^https?:\/\//.test(url) ? url : apiUrl(url);
 	const safe = url.replace(/[^A-Za-z0-9_.-]/g, "_").slice(-80);
 	const target = new ExpoFile(Paths.cache, `fastchat-file-${safe}`);
-	// Native download streams straight to disk (no Blob round-trip) and
-	// carries the bearer header; idempotent overwrites an existing copy.
 	const downloaded = await ExpoFile.downloadFileAsync(absolute, target, {
 		headers: { Authorization: `Bearer ${token}` },
 		idempotent: true,

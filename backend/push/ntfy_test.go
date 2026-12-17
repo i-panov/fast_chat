@@ -30,7 +30,8 @@ func TestIsNtfyEndpoint(t *testing.T) {
 		{"http base rejected", "http://127.0.0.1:8080/topic1", "http://127.0.0.1:8080", false},
 		{"empty topic", "https://ntfy.example.com/", "https://ntfy.example.com", false},
 		{"nested path", "https://ntfy.example.com/a/b", "https://ntfy.example.com", false},
-		{"query rejected", "https://ntfy.example.com/topic1?x=1", "https://ntfy.example.com", false},
+		{"unifiedpush query allowed", "https://ntfy.sh/upxie4ASIu77Cs?up=1", "https://ntfy.sh", true},
+		{"userinfo rejected", "https://user:pass@ntfy.example.com/topic1", "https://ntfy.example.com", false},
 		{"fragment rejected", "https://ntfy.example.com/topic1#x", "https://ntfy.example.com", false},
 		{"empty base", "https://ntfy.example.com/topic1", "", false},
 		{"invalid base", "https://ntfy.example.com/topic1", "ftp://ntfy.example.com", false},
@@ -97,6 +98,32 @@ func TestNtfyDeliveryPostsPayload(t *testing.T) {
 		t.Fatal("ntfy request did not arrive")
 	}
 	<-done
+}
+
+func TestNtfyDeliveryKeepsUnifiedPushQuery(t *testing.T) {
+	queryCh := make(chan string, 1)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		queryCh <- r.URL.RawQuery
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	svc, err := NewService(ServiceOptions{Subject: "mailto:admin@example.com", KeysDir: t.TempDir(), NtfyURL: server.URL})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	svc.httpClient = server.Client()
+	if err := svc.sendOne(context.Background(), []byte(`{}`), server.URL+"/upTop?up=1", "", ""); err != nil {
+		t.Fatalf("sendOne: %v", err)
+	}
+	select {
+	case query := <-queryCh:
+		if query != "up=1" {
+			t.Fatalf("query = %q, want up=1", query)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ntfy request did not arrive")
+	}
 }
 
 func TestNtfyExpiredSubscription(t *testing.T) {

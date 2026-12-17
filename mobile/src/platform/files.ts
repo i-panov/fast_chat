@@ -1,4 +1,6 @@
 import type { FilesPort } from "@fastchat/shared/ports/platform";
+import { File as ExpoFile } from "expo-file-system";
+import { fileUriOf, MobileFileBlob } from "./mobileFile.ts";
 
 class MobileFile extends Blob {
 	readonly name: string;
@@ -17,6 +19,16 @@ let objectUrlCounter = 0;
 // resolveMobileObjectUrl(url) and render the Blob directly.
 export const mobileFiles: FilesPort = {
 	createFile(blob, name, mimeType) {
+		const uri = fileUriOf(blob);
+		if (uri !== null) {
+			// File-backed blob (Expo File / MobileFileBlob): keep the uri so
+			// React Native FormData can upload it from disk.
+			return new MobileFileBlob(
+				new ExpoFile(uri),
+				name,
+				mimeType,
+			) as unknown as File;
+		}
 		return new MobileFile(blob, name, mimeType) as File;
 	},
 	createObjectUrl(blob) {

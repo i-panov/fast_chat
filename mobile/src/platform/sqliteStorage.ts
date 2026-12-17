@@ -25,6 +25,7 @@ import type {
 } from "@fastchat/shared/types/storage";
 import { compareChats } from "@fastchat/shared/utils/chatOrder";
 import { compareByCreatedAt } from "@fastchat/shared/utils/ordering";
+import { writeBytesToCacheFile } from "./mobileFile.ts";
 
 export type SqliteValue = string | number | null | Uint8Array;
 export interface SqliteRunResult {
@@ -512,9 +513,11 @@ export function createSqliteStorage(
 			encrypted?: boolean;
 		}>(row.meta);
 		const bytes = toBytes(row.bytes);
-		const blob = new Blob([new Uint8Array(bytes).buffer], {
-			type: meta.mimeType,
-		});
+		const blob = writeBytesToCacheFile(
+			bytes,
+			`fastchat-pending-${id}`,
+			meta.mimeType,
+		) as unknown as Blob;
 		return { ...meta, blob };
 	}
 
@@ -975,7 +978,7 @@ export function createSqliteStorage(
 			// so SQLite does the ordering/limit without shipping the
 			// whole chat history to JS.
 			const rows = await db.getAllAsync<{ data: string }>(
-				"SELECT data FROM messages WHERE chat_id = ? ORDER BY json_extract(data, '$.createdAt') DESC, id DESC LIMIT ?",
+				"SELECT data FROM messages WHERE chat_id = ? ORDER BY julianday(json_extract(data, '$.createdAt')) DESC, id DESC LIMIT ?",
 				[chatId, limit],
 			);
 			return rows
@@ -989,9 +992,9 @@ export function createSqliteStorage(
 			const db = await activeDatabase();
 			const rows = await db.getAllAsync<{ data: string }>(
 				`SELECT data FROM messages WHERE chat_id = ?
-				 AND (json_extract(data, '$.createdAt') < ?
-				      OR (json_extract(data, '$.createdAt') = ? AND id < ?))
-				 ORDER BY json_extract(data, '$.createdAt') DESC, id DESC LIMIT ?`,
+				 AND (julianday(json_extract(data, '$.createdAt')) < julianday(?)
+				      OR (julianday(json_extract(data, '$.createdAt')) = julianday(?) AND id < ?))
+				 ORDER BY julianday(json_extract(data, '$.createdAt')) DESC, id DESC LIMIT ?`,
 				[chatId, beforeCreatedAt, beforeCreatedAt, beforeId, limit],
 			);
 			return rows

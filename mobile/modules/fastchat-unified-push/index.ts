@@ -18,6 +18,7 @@ export const FastChatUnifiedPushNative = requireOptionalNativeModule<{
 	getAckDistributor(): string | null;
 	getStoredEndpoint(): NativePushEndpoint | null;
 	register(distributor?: string | null, vapid?: string | null): Promise<void>;
+	openDistributor(distributor?: string | null): Promise<boolean>;
 	unregister(): Promise<void>;
 	addListener(
 		eventName: string,

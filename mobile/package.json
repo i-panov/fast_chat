@@ -13,6 +13,7 @@
     "lint": "biome check && eslint ."
   },
   "dependencies": {
+    "@expo/vector-icons": "^15.1.1",
     "@fastchat/shared": "0.1.0",
     "@react-native-community/netinfo": "12.0.1",
     "expo": "~58.1.4",
@@ -20,6 +21,7 @@
     "expo-crypto": "^58.0.9",
     "expo-dev-client": "^58.0.23",
     "expo-file-system": "^58.0.18",
+    "expo-image-picker": "^58.0.10",
     "expo-location": "^58.0.24",
     "expo-notifications": "~58.1.12",
     "expo-secure-store": "^58.0.4",

@@ -201,7 +201,7 @@ export function ChatScreen({
 						void composer.send();
 					}}
 					sending={composer.sending}
-					placeholder={t("Message")}
+					placeholder={t("input.placeholder")}
 					editing={composer.editing !== null}
 					onCancelEdit={composer.cancelEdit}
 					replyTo={composer.replyTo}
@@ -212,10 +212,11 @@ export function ChatScreen({
 					pendingLocation={composer.pendingLocation}
 					onClearLocation={() => composer.setPendingLocation(null)}
 					pendingFiles={composer.pendingFiles}
-					onPickFiles={() => {
-						void composer.pickFiles();
+					onPickFiles={(kind) => {
+						void composer.pickFiles(kind);
 					}}
 					onRemoveFile={composer.removePendingFile}
+					canSend={composer.canSend}
 				/>
 			) : (
 				<Text style={styles.readOnly}>

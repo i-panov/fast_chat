@@ -24,6 +24,7 @@ export interface UnifiedPushDiagnostics {
 	distributors: string[];
 	savedDistributor: string | null;
 	ackDistributor: string | null;
+	storedDistributor: string | null;
 	permission: PushPermission;
 	storedEndpoint: string | null;
 }
@@ -212,9 +213,17 @@ export function createUnifiedPushPort(
 			return cachedPermission;
 		},
 		async getSubscriptionJSON() {
-			const stored = FastChatUnifiedPushNative?.getStoredEndpoint() ?? null;
+			const native = FastChatUnifiedPushNative;
+			const stored = native?.getStoredEndpoint() ?? null;
 			if (stored !== null && stored.url !== "") {
 				cacheNativeEndpoint(stored);
+				// Re-assert the registration with the distributor on every
+				// session start: if ntfy was reinstalled or cleared its data,
+				// this creates a fresh topic and emits a new endpoint event.
+				ensureEndpointSubscription(onEndpoint);
+				void native
+					?.register(native.getSavedDistributor())
+					.catch(() => undefined);
 				return subscriptionJSON({
 					endpoint: stored.url,
 					p256dh: stored.pubKey ?? "",
@@ -232,25 +241,24 @@ export function createUnifiedPushPort(
 				throw new Error("Unified Push native bridge is not available");
 			}
 			ensureEndpointSubscription(onEndpoint);
+			const vapid =
+				applicationServerKey.length > 0
+					? encodeBase64Url(applicationServerKey)
+					: undefined;
 			const existing = await waitForEndpoint(0);
 			if (existing !== null) {
-				// Already registered with this distributor: re-register is
-				// harmless and keeps the endpoint fresh, but don't wait
-				// again if it is already stored.
-				const saved = native.getSavedDistributor();
-				if (saved !== null) {
-					void native.register(saved).catch(() => undefined);
-				}
+				// Already registered: refresh the registration in the background
+				// (ntfy may have re-created the topic) without blocking the
+				// stored endpoint that is about to be sent to the backend.
+				void native
+					.register(native.getSavedDistributor(), vapid)
+					.catch(() => undefined);
 				return subscriptionJSON({
 					endpoint: existing.url,
 					p256dh: existing.pubKey ?? "",
 					auth: existing.auth ?? "",
 				});
 			}
-			const vapid =
-				applicationServerKey.length > 0
-					? encodeBase64Url(applicationServerKey)
-					: undefined;
 			const saved = native.getSavedDistributor();
 			await native.register(saved, vapid);
 			const endpoint = await waitForEndpoint(ENDPOINT_WAIT_MS);
@@ -296,6 +304,7 @@ export async function getUnifiedPushDiagnostics(): Promise<UnifiedPushDiagnostic
 			savedDistributor: null,
 			ackDistributor: null,
 			permission,
+			storedDistributor: null,
 			storedEndpoint: null,
 		};
 	}
@@ -305,9 +314,42 @@ export async function getUnifiedPushDiagnostics(): Promise<UnifiedPushDiagnostic
 		distributors: native.getDistributors(),
 		savedDistributor: native.getSavedDistributor(),
 		ackDistributor: native.getAckDistributor(),
+		storedDistributor: stored?.distributor ?? null,
 		permission,
 		storedEndpoint: stored?.url ?? null,
 	};
+}
+
+export function subscribeUnifiedPushEndpointEvents(
+	listener: (endpoint: NativePushEndpoint) => void,
+): () => void {
+	return subscribeUnifiedPushEndpoint(listener);
+}
+
+export function openUnifiedPushDistributor(
+	distributor?: string | null,
+): Promise<boolean> {
+	const native = FastChatUnifiedPushNative;
+	if (native === null) {
+		return Promise.reject(new Error("Unified Push is not available"));
+	}
+	return native.openDistributor(distributor ?? null);
+}
+
+export function getStoredUnifiedPushEndpoint(): NativePushEndpoint | null {
+	const stored = FastChatUnifiedPushNative?.getStoredEndpoint() ?? null;
+	return stored !== null && stored.url !== "" ? stored : null;
+}
+
+export async function refreshUnifiedPushRegistration(): Promise<void> {
+	const native = FastChatUnifiedPushNative;
+	if (native === null) return;
+	try {
+		await native.register(native.getSavedDistributor());
+	} catch {
+		// No distributor installed (or it is being reinstalled): the card
+		// and the next resume retry registration.
+	}
 }
 
 export function __resetUnifiedPushEndpointCacheForTests(): void {

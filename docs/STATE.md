@@ -4,7 +4,7 @@
 (на любом компьютере) поднимается по нему за один ход: здесь состояние, планы,
 точки входа и грабли. Историю сессий и отчёты ревью не храним — они отработаны.
 
-- Обновлено: 2026-12-16.
+- Обновлено: 2026-12-17.
 - Ветка: `master`, **всё запушено** (`origin/master` = HEAD).
 - Счётчики сборок: `backend/VERSION` = 36, `frontend/VERSION` = 24.
   Оба файла принадлежат pre-commit хуку — руками не править.
@@ -54,7 +54,8 @@ make test    # go test -race + vitest
 | Мобильный Android: `expo prebuild`, debug APK на эмуляторе Pixel_4 (API 31), синхронизация версий Expo SDK 58 (`react-native@0.88.2`, `react-native-safe-area-context`), экран подтверждения создания ключа E2EE, исправлены safe-area/edge-to-edge и AES AAD-строка для libsodium JSI, Maestro smoke `make e2e:maestro:android` (регистрация → ключ → «Избранное» → сообщение) | готово | `mod-build-deploy`, `mobile/README.md` |
 | Мобильный recovery ключей: shared pending-replay recovery-needed, мобильный RecoveryScreen при первом входе без локального ключа и вход из Security | готово |
 | Мобильный адрес сервера без хардкода: экран ввода адреса при первом запуске, адрес в SecureStore, проверка `/api/config`, смена адреса в профиле, версии клиент/сервер в UI | готово | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
-| Мобильный Unified Push + нативные уведомления: локальный Expo-модуль `modules/fastchat-unified-push`, `PushService`, endpoint-кэш, `expo-notifications` канал/permission/handler, карточка диагностики в профиле, тап по уведомлению → чат/invite, ротация endpoint → backend resubscribe | готово (Android; iOS/distributor на реальном устройстве — вручную) | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
+| Мобильные вложения и композер: `MobileFileBlob` (uri-backed вместо `new Blob`), потоковые hash/encrypt/decrypt и нативное скачивание без OOM, лимит 2 загрузок, lazy-превью, окна сообщений SQLite по `julianday` и инвертированный список, композер с Ionicons/меню вложений/галереей фото и видео/Mic-заглушкой | готово (проверено на эмуляторе: выбор и отправка фото, пузырь без ошибок расшифровки) | `mod-shared`, `mobile/README.md` |
+| Мобильный Unified Push + нативные уведомления: локальный Expo-модуль `modules/fastchat-unified-push` (Gradle-файл в `android/`, autolinking работает), `PushService`, авторегистрация у ntfy/дистрибьютора без Activity, endpoint-кэш и перерегистрация при старте/возврате, прием `?up=1` на бэкенде, `expo-notifications` канал/permission/handler, карточка в профиле (Install/Open ntfy, Connect/Disconnect, статус), тап по уведомлению → чат/invite, logout cleanup | готово (проверено на эмуляторе с реальным ntfy 1.25.2 в release: тема, подписка, доставка в foreground/убитом процессе, тап, disconnect/reconnect; реальное устройство и iOS — вручную) | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
 ## Что осталось сделать
 
 - Мобильный клиент (`mobile/`): осталось для полного паритета с вебом:

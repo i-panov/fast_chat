@@ -8,6 +8,10 @@ import {
 	subscribeUnifiedPushMessages,
 } from "../../../modules/fastchat-unified-push/index.ts";
 import { ensureMessageChannel } from "../../platform/localNotifications.ts";
+import {
+	getStoredUnifiedPushEndpoint,
+	refreshUnifiedPushRegistration,
+} from "../../platform/push.ts";
 
 // Drives the shared push subscription lifecycle once a native PushPort bridge
 // is injected into createMobilePlatform. Endpoint rotation while the app is
@@ -21,19 +25,6 @@ export function useMobilePushNotifications(token: string | undefined): void {
 	}
 	useEffect(() => {
 		controllerRef.current?.updateSession(token ?? "");
-		if (token !== undefined && token !== "") {
-			// If an endpoint was already stored before this session, make
-			// sure the backend has it for the new token even if the shared
-			// controller's getSubscriptionJSON raced the native cache.
-			subscribeUnifiedPushEndpoint((endpoint) => {
-				void subscribePush(
-					token,
-					endpoint.url,
-					endpoint.pubKey ?? "",
-					endpoint.auth ?? "",
-				).catch(() => undefined);
-			});
-		}
 	}, [token]);
 	useEffect(() => {
 		const controller = controllerRef.current;
@@ -57,7 +48,19 @@ export function useMobilePushNotifications(token: string | undefined): void {
 			scheduleSync();
 		});
 		const appStateSubscription = AppState.addEventListener("change", (next) => {
-			if (next === "active") scheduleSync();
+			if (next !== "active") return;
+			scheduleSync();
+			// The user may have installed or re-enabled an ntfy distributor while
+			// the app was in the background; retry registration when there is
+			// no stored endpoint yet.
+			const activeToken = tokenRef.current;
+			if (activeToken) {
+				if (getStoredUnifiedPushEndpoint() === null) {
+					controllerRef.current?.updateSession(activeToken);
+				} else {
+					void refreshUnifiedPushRegistration();
+				}
+			}
 		});
 		return () => {
 			unsubscribeEndpoint();

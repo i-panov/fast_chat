@@ -18,6 +18,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
 
+const INITIAL_WINDOW = 30;
+
 export function useChats(
 	platform: MobilePlatform,
 	accountKey: string | null,
@@ -99,16 +101,14 @@ export function useChatMessages(params: {
 	const [hasMore, setHasMore] = useState(false);
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const cursorRef = useRef<string | null>(null);
+	const windowLimitRef = useRef(INITIAL_WINDOW);
+	const loadingOlderRef = useRef(false);
+	const messagesRef = useRef<ChatMessage[]>([]);
+	messagesRef.current = messages;
 	const lockRevision = useLocalLockRevision();
 
-	const INITIAL_WINDOW = 30;
-	const loadFromDb = useCallback(
-		async (windowLimit: number = INITIAL_WINDOW): Promise<ChatMessage[]> => {
-			if (chatId === null) return [];
-			const rows = await platform.storage.messages.getWindowByChat(
-				chatId,
-				windowLimit,
-			);
+	const decryptRows = useCallback(
+		async (rows: StoredMessage[]): Promise<ChatMessage[]> => {
 			let locked = false;
 			try {
 				locked = (await hasLocalLock()) && !isLocalLockUnlocked();
@@ -117,8 +117,6 @@ export function useChatMessages(params: {
 			}
 			const key = locked ? null : await getMyKeyPair();
 			const visible = rows.filter((stored) => stored.status !== "deleted");
-			// Decrypt in small parallel batches: sequential awaits over a
-			// large window were the 1-2s first-paint cost.
 			const out: ChatMessage[] = [];
 			const BATCH = 8;
 			for (let i = 0; i < visible.length; i += BATCH) {
@@ -142,7 +140,21 @@ export function useChatMessages(params: {
 			}
 			return out;
 		},
-		[platform, chatId, userId],
+		[userId],
+	);
+
+	const loadFromDb = useCallback(
+		async (
+			windowLimit: number = windowLimitRef.current,
+		): Promise<ChatMessage[]> => {
+			if (chatId === null) return [];
+			const rows = await platform.storage.messages.getWindowByChat(
+				chatId,
+				windowLimit,
+			);
+			return decryptRows(rows);
+		},
+		[platform, chatId, decryptRows],
 	);
 
 	useEffect(() => {
@@ -152,15 +164,17 @@ export function useChatMessages(params: {
 			setMessages([]);
 			setHasMore(false);
 			cursorRef.current = null;
+			windowLimitRef.current = INITIAL_WINDOW;
 			return;
 		}
 		setLoading(true);
 		cursorRef.current = null;
+		windowLimitRef.current = INITIAL_WINDOW;
 		setHasMore(false);
 		const fetchAndLoad = async () => {
 			// Offline-first: render the local cache immediately, then
 			// refresh from the network in the background.
-			const cached = await loadFromDb().catch(() => []);
+			const cached = await loadFromDb(INITIAL_WINDOW).catch(() => []);
 			if (alive && cached.length > 0) {
 				setMessages(cached);
 				setLoading(false);
@@ -176,7 +190,7 @@ export function useChatMessages(params: {
 					// Offline: keep rendering the local cache.
 				}
 			}
-			const next = await loadFromDb().catch(() => cached);
+			const next = await loadFromDb(windowLimitRef.current).catch(() => cached);
 			if (alive) {
 				setMessages(next);
 				setLoading(false);
@@ -184,7 +198,7 @@ export function useChatMessages(params: {
 		};
 		void fetchAndLoad();
 		const unsubscribe = platform.subscribeChanges(() => {
-			void loadFromDb().then((next) => {
+			void loadFromDb(windowLimitRef.current).then((next) => {
 				if (alive) setMessages(next);
 			});
 		});
@@ -195,52 +209,58 @@ export function useChatMessages(params: {
 	}, [platform, token, chatId, loadFromDb, lockRevision]);
 
 	const loadOlder = useCallback(async (): Promise<void> => {
-		if (chatId === null || token === undefined || loadingOlder) return;
+		if (chatId === null || token === undefined || loadingOlderRef.current)
+			return;
+		const current = messagesRef.current;
+		const first = current[0];
+		if (first === undefined) return;
+		loadingOlderRef.current = true;
 		setLoadingOlder(true);
 		try {
-			// Local window first: everything already in SQLite renders
-			// instantly; the network only fills gaps beyond the cache.
-			setMessages((current) => {
-				if (current.length === 0) return current;
-				void (async () => {
-					const first = current[0];
-					if (first === undefined) return;
-					const rows = await platform.storage.messages.getOlderByChat(
-						chatId,
-						first.createdAt,
-						first.id,
-						INITIAL_WINDOW,
-					);
-					if (rows.length > 0) {
-						const merged = await loadFromDb(current.length + rows.length).catch(
-							() => current,
-						);
-						setMessages(merged);
-						return;
-					}
-					const before = cursorRef.current;
-					if (before === null) {
-						setHasMore(false);
-						return;
-					}
-					const response = await getMessages(token, chatId, {
-						limit: 30,
-						before,
-					});
-					cursorRef.current = response.nextCursor ?? null;
-					setHasMore(Boolean(response.nextCursor));
-					await platform.storage.messages.upsertMany(response.messages);
-					const next = await loadFromDb(
-						current.length + response.messages.length,
-					).catch(() => current);
-					setMessages(next);
-				})().catch(() => undefined);
-				return current;
-			});
+			// Local rows older than the current first message render
+			// instantly; only fall back to the network when SQLite has no
+			// older page left.
+			let rows = await platform.storage.messages.getOlderByChat(
+				chatId,
+				first.createdAt,
+				first.id,
+				INITIAL_WINDOW,
+			);
+			if (rows.length === 0) {
+				const before = cursorRef.current;
+				if (before === null) {
+					setHasMore(false);
+					return;
+				}
+				const response = await getMessages(token, chatId, {
+					limit: 30,
+					before,
+				});
+				cursorRef.current = response.nextCursor ?? null;
+				setHasMore(Boolean(response.nextCursor));
+				await platform.storage.messages.upsertMany(response.messages);
+				rows = await platform.storage.messages.getOlderByChat(
+					chatId,
+					first.createdAt,
+					first.id,
+					INITIAL_WINDOW,
+				);
+			}
+			if (rows.length === 0) return;
+			const older = await decryptRows(rows);
+			// Keep chronological ascending order; dedupe by id in case the
+			// network page overlapped a local row.
+			const seen = new Set(current.map((m) => m.id));
+			const merged = [...older.filter((m) => !seen.has(m.id)), ...current];
+			windowLimitRef.current = merged.length;
+			setMessages(merged);
+		} catch {
+			// Keep the current window so a retry can load the same page.
 		} finally {
+			loadingOlderRef.current = false;
 			setLoadingOlder(false);
 		}
-	}, [chatId, loadFromDb, loadingOlder, platform.storage.messages, token]);
+	}, [chatId, decryptRows, platform.storage.messages, token]);
 
 	return { messages, loading, hasMore, loadingOlder, loadOlder };
 }

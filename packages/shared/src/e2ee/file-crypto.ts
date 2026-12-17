@@ -484,6 +484,21 @@ export async function decryptFileBlob(
 	return decryptFileBlobLocal(blob, fileKey, mimeType);
 }
 
+// Streaming helpers for hosts that decrypt a file chunk-by-chunk on disk
+// instead of buffering the whole ciphertext in memory.
+export const FILE_TAG_BYTES = 16;
+export const FILE_LENGTH_BYTES = 4;
+export const FILE_MAX_CHUNK_CIPHERTEXT = FILE_CHUNK_SIZE + TAG_BYTES;
+export function fileChunkNonce(
+	baseNonce: Uint8Array,
+	index: number,
+): Uint8Array {
+	return chunkNonce(baseNonce, index);
+}
+export function fileChunkAAD(index: number): Uint8Array {
+	return chunkAAD(index);
+}
+
 export async function decryptFileBlobLocal(
 	blob: Blob,
 	fileKey: FileKey,

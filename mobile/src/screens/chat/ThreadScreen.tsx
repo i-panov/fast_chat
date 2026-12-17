@@ -1,5 +1,5 @@
 import { formatTime } from "@fastchat/shared/utils/chat";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
@@ -72,6 +72,7 @@ export function ThreadScreen({
 	const composer = useChatComposerState({ platform, actions, chatId });
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const listRef = useRef<FlatList<ChatMessage>>(null);
+	const ordered = useMemo(() => [...messages].reverse(), [messages]);
 	const selectedMessage =
 		selectedId === null
 			? null
@@ -100,7 +101,7 @@ export function ThreadScreen({
 				<FlatList
 					ref={listRef}
 					inverted
-					data={messages}
+					data={ordered}
 					keyExtractor={(message) => message.id}
 					contentContainerStyle={styles.list}
 					ListEmptyComponent={
@@ -179,8 +180,8 @@ export function ThreadScreen({
 				replyTo={composer.replyTo}
 				onCancelReply={composer.cancelReply}
 				pendingFiles={composer.pendingFiles}
-				onPickFiles={() => {
-					void composer.pickFiles();
+				onPickFiles={(kind) => {
+					void composer.pickFiles(kind);
 				}}
 				onRemoveFile={composer.removePendingFile}
 				canSend={composer.canSend}

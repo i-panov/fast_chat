@@ -114,6 +114,7 @@ export {
 	setKeyBackup,
 	subscribePush,
 	unblockUser,
+	unsubscribePush,
 	updateProfile,
 	uploadPublicKey,
 	uploadUserAvatar,

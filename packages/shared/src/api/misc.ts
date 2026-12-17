@@ -157,3 +157,10 @@ export function subscribePush(
 		},
 	);
 }
+
+export function unsubscribePush(token: string, endpoint: string) {
+	return request<{ status: string }>("/api/push/subscribe", token, {
+		method: "DELETE",
+		body: JSON.stringify({ endpoint }),
+	});
+}

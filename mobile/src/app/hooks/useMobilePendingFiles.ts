@@ -2,11 +2,29 @@ import type { PendingFileForSend } from "@fastchat/shared/chat/messageSender";
 import { DEFAULT_MAX_FILE_BYTES } from "@fastchat/shared/config/serverConfig";
 import { getFileType } from "@fastchat/shared/utils/files";
 import { File as ExpoFile } from "expo-file-system";
+import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { translate } from "../../i18n/store.ts";
+import { MobileFileBlob } from "../../platform/mobileFile.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 
 const MAX_PENDING_FILES = 10;
+
+export type AttachmentPickKind = "file" | "photo" | "video" | "audio";
+
+function mimeForName(name: string, fallback: string): string {
+	const lower = name.toLowerCase();
+	if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+	if (lower.endsWith(".png")) return "image/png";
+	if (lower.endsWith(".gif")) return "image/gif";
+	if (lower.endsWith(".webp")) return "image/webp";
+	if (lower.endsWith(".mp4")) return "video/mp4";
+	if (lower.endsWith(".mov")) return "video/quicktime";
+	if (lower.endsWith(".mp3")) return "audio/mpeg";
+	if (lower.endsWith(".m4a")) return "audio/mp4";
+	if (lower.endsWith(".ogg")) return "audio/ogg";
+	return fallback;
+}
 
 export function useMobilePendingFiles(
 	platform: MobilePlatform,
@@ -18,60 +36,110 @@ export function useMobilePendingFiles(
 		filesRef.current = pendingFiles;
 	}, [pendingFiles]);
 
-	const pickFiles = useCallback(async (): Promise<void> => {
-		try {
-			const result = await ExpoFile.pickFileAsync({
-				multipleFiles: true,
-				mimeTypes: "*/*",
-			});
-			if (result.canceled) return;
-			const remaining = MAX_PENDING_FILES - filesRef.current.length;
-			if (remaining <= 0) {
-				onError?.(
-					translate("You can attach up to {{count}} files", {
-						count: MAX_PENDING_FILES,
-					}),
-				);
-				return;
-			}
-			const added: PendingFileForSend[] = [];
-			for (const expoFile of result.result.slice(0, remaining)) {
-				const size = expoFile.size;
-				if (size > DEFAULT_MAX_FILE_BYTES) {
+	const pickFiles = useCallback(
+		async (kind: AttachmentPickKind = "file"): Promise<void> => {
+			try {
+				const remaining = MAX_PENDING_FILES - filesRef.current.length;
+				if (remaining <= 0) {
 					onError?.(
-						translate("File is too large: {{name}}", { name: expoFile.name }),
+						translate("You can attach up to {{count}} files", {
+							count: MAX_PENDING_FILES,
+						}),
 					);
-					continue;
+					return;
 				}
-				const mimeType = expoFile.type || "application/octet-stream";
-				const buffer = await expoFile.arrayBuffer();
-				const blob = new Blob([buffer], { type: mimeType });
-				const localFile = platform.files.createFile(
-					blob,
-					expoFile.name,
-					mimeType,
+				const picked: Array<{
+					file: ExpoFile;
+					name: string;
+					type: string;
+				}> = [];
+				if (kind === "photo" || kind === "video") {
+					// System gallery/photo picker (ACTION_PICK_IMAGES on
+					// Android), not the generic document picker.
+					const result = await ImagePicker.launchImageLibraryAsync({
+						mediaTypes: [kind === "photo" ? "images" : "videos"],
+						allowsMultipleSelection: true,
+						selectionLimit: remaining,
+						quality: 1,
+					});
+					if (result.canceled) return;
+					for (const asset of result.assets.slice(0, remaining)) {
+						const name =
+							asset.fileName ??
+							`${kind === "photo" ? "photo" : "video"}-${Date.now()}.${
+								kind === "photo" ? "jpg" : "mp4"
+							}`;
+						const mimeType =
+							asset.mimeType ??
+							mimeForName(name, kind === "photo" ? "image/jpeg" : "video/mp4");
+						picked.push({
+							file: new ExpoFile(asset.uri),
+							name,
+							type: mimeType,
+						});
+					}
+				} else {
+					const mimeTypes = kind === "audio" ? "audio/*" : "*/*";
+					const result = await ExpoFile.pickFileAsync({
+						multipleFiles: true,
+						mimeTypes,
+					});
+					if (result.canceled) return;
+					for (const expoFile of result.result.slice(0, remaining)) {
+						const name = expoFile.name || `file-${Date.now()}`;
+						picked.push({
+							file: expoFile,
+							name,
+							type:
+								expoFile.type || mimeForName(name, "application/octet-stream"),
+						});
+					}
+				}
+
+				const added: PendingFileForSend[] = [];
+				for (const item of picked) {
+					const size = item.file.size;
+					if (size > DEFAULT_MAX_FILE_BYTES) {
+						onError?.(
+							translate("File is too large: {{name}}", { name: item.name }),
+						);
+						continue;
+					}
+					const mimeType = item.type || "application/octet-stream";
+					// React Native's Blob cannot be built from ArrayBuffer;
+					// keep the picked file backed by its URI so encryption
+					// streams from disk and FormData uploads the uri directly.
+					const blob = new MobileFileBlob(
+						item.file,
+						item.name,
+						mimeType,
+					) as unknown as Blob;
+					added.push({
+						id: platform.crypto.randomUUID(),
+						file: blob,
+						blobUrl: platform.files.createObjectUrl(blob),
+						originalName: item.name,
+						size: item.file.size,
+						mimeType,
+						fileType: getFileType(mimeType),
+						encrypted: true,
+						localUri: item.file.uri,
+					} as PendingFileForSend);
+				}
+				if (added.length > 0) {
+					setPendingFiles((current) => [...current, ...added]);
+					filesRef.current = [...filesRef.current, ...added];
+				}
+			} catch (err) {
+				onError?.(
+					err instanceof Error
+						? err.message
+						: translate("Could not pick files"),
 				);
-				added.push({
-					id: platform.crypto.randomUUID(),
-					file: localFile,
-					blobUrl: platform.files.createObjectUrl(blob),
-					originalName: expoFile.name,
-					size: blob.size,
-					mimeType,
-					fileType: getFileType(mimeType),
-					encrypted: true,
-				});
 			}
-			if (added.length > 0) {
-				setPendingFiles((current) => [...current, ...added]);
-				filesRef.current = [...filesRef.current, ...added];
-			}
-		} catch (err) {
-			onError?.(
-				err instanceof Error ? err.message : translate("Could not pick files"),
-			);
-		}
-	}, [onError, platform.crypto, platform.files]);
+		},
+		[onError, platform.crypto, platform.files],
+	);
 
 	const removeFile = useCallback(
 		(id: string): void => {

@@ -2,6 +2,7 @@ export type NativePushEndpoint = {
 	url: string;
 	pubKey: string | null;
 	auth: string | null;
+	distributor?: string | null;
 };
 
 export type MessagePayload = {

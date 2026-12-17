@@ -38,19 +38,29 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
   `org.unifiedpush.android:connector:3.3.5`) с `FastChatUnifiedPushService`
   (`PUSH_EVENT`), сохранением endpoint в SharedPreferences, каналом
   `fastchat_messages` и отрисовкой push-payload системным уведомлением даже при
-  убитом процессе; бэкенд принимает такие подписки под `push.ntfy_url`
-  (по умолчанию `https://ntfy.sh`) и отправляет payload HTTP POST-ом на
-  topic-endpoint с заголовком `X-UnifiedPush: 1` (raw body для дистрибьютора,
-  без ntfy JSON-envelope). HTTP-база ntfy отклоняется при валидации конфига. Ротация endpoint при работающем приложении перерегистрируется
-  на бэкенде из `useMobilePushNotifications`; входящее сообщение будит
-  `scheduleSync`, тап по уведомлению открывает чат/tread или invite через
-  `fastchat://chat/<id>` / join-link;
+  убитом процессе. `build.gradle` модуля лежит в `android/build.gradle` —
+  иначе Expo autolinking молча исключает локальный модуль из сборки.
+  Приложение само находит установленный дистрибьютор (приоритет ntfy
+  `io.heckel.ntfy`), вызывает connector `register` без требования foreground
+  Activity, получает тему вида `https://ntfy.sh/<topic>?up=1` и отправляет её
+  на бэкенд (`/api/push/subscribe`). Регистрация повторяется при старте и
+  возврате из фона, поэтому после открытия/переустановки ntfy тема
+  пересоздаётся и переподписывается автоматически. Бэкенд принимает endpoint
+  под `push.ntfy_url` (по умолчанию `https://ntfy.sh`, query `?up=1` сохраняется
+  при отправке) и шлёт payload HTTP POST-ом с заголовком `X-UnifiedPush: 1`
+  (raw body для дистрибьютора, без ntfy JSON-envelope). HTTP-база ntfy
+  отклоняется при валидации конфига. Ротация endpoint при работающем
+  приложении перерегистрируется на бэкенде из `useMobilePushNotifications`;
+  входящее сообщение будит `scheduleSync`, тап по уведомлению открывает
+  чат/тред или invite через `fastchat://chat/<id>` / join-link;
 - локальные уведомления (`src/platform/localNotifications.ts`, `expo-notifications`):
   handler, Android-канал `fastchat_messages`, разрешение `POST_NOTIFICATIONS`,
   представление shared-событий локальным уведомлением с fallback в `Alert`;
-  карточка «Notifications» в профиле показывает диагностику UnifiedPush
-  (дистрибьюторы, сохранённый/ack-дистрибьютор, permission, endpoint) и шлёт
-  тестовое уведомление;
+  карточка «Notifications» в профиле показывает permission, дистрибьютора,
+  тему/endpoint и статус подключения; умеет предложить установить ntfy
+  (F-Droid), открыть установленный дистрибьютор (чтобы Android перестал держать
+  его в stopped state), подключить/переподключить и отключить подписку,
+  обновляется автоматически при появлении endpoint/возврате в приложение;
 - `BackgroundSyncPort` — `expo-background-task` + `expo-task-manager`:
   задача `fastchat-outbox` поднимает платформу и вызывает shared
   `runBackgroundOutbox`;
@@ -81,10 +91,20 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
 - `useMobilePushNotifications` прокидывает токен в shared
   `PushNotificationController` (подписочный цикл активируется после подключения
   нативного моста дистрибьютора);
-- вложения: выбор файлов через встроенный `expo-file-system` picker (без новых
-  зависимостей), отправка/редактирование с вложениями через shared pipeline,
-  превью/скачивание/расшифровка, полноэкранный просмотр фото, `Open`/`Share`
-  для файлов; аватары профиля, групп и каналов через тот же picker;
+- композер в стиле веба: Ionicons, кнопка-скрепка с меню File/Photo/Video/Audio/
+  Location, поле ввода 1–6 строк, синяя Send/Check при `canSend`, неактивная
+  Mic-заглушка (`chat-mic`) при пустом поле, баннеры reply/edit, чипы вложений
+  с превью/иконкой, именем, размером и удалением;
+- вложения: «Фото»/«Видео» открывают системную галерею (`expo-image-picker`),
+  «Файл»/«Аудио» — `expo-file-system` picker; React Native не умеет `new Blob`
+  из `ArrayBuffer`, поэтому `MobileFileBlob` (`platform/mobileFile.ts`) оборачивает
+  файл на диске (uri-backed) и отдаётся в FormData как `{ uri, name, type }`.
+  Hash/шифрование/расшифровка вложений идут потоково чанками по диску
+  (`platform/crypto.ts`, `platform/streamingFileCrypto.ts`), скачивание — нативно
+  через `File.downloadFileAsync` с Authorization, лимит 2 параллельных загрузки,
+  автозагрузка только картинок ≤20 МБ, остальные — по кнопке «Load preview»;
+  полноэкранный просмотр фото, `Open`/`Share` для файлов; аватары профиля,
+  групп и каналов через тот же выбор изображений;
 - локальные уведомления/ошибки из shared `NotificationsPort` показываются
   системным `Alert` (до подключения нативного модуля уведомлений);
 - расшифрованные локальные превью последних сообщений в списке чатов;

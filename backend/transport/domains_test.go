@@ -726,6 +726,13 @@ func TestNtfyPushSubscriptionValidation(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/push/subscribe", user.Token,
+		`{"endpoint":"https://ntfy.example.com/upTopic?up=1","p256dh":"","auth":""}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ntfy unifiedpush query endpoint: expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/push/subscribe", user.Token,
 		`{"endpoint":"https://ntfy.example.com.evil.test/topic1","p256dh":"","auth":""}`))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("lookalike ntfy endpoint: expected 400, got %d: %s", rec.Code, rec.Body.String())

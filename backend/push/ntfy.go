@@ -74,7 +74,9 @@ func endpointMatchesBase(base, endpoint *url.URL) bool {
 	if effectivePort(base) != effectivePort(endpoint) {
 		return false
 	}
-	if endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
+	// ntfy UnifiedPush endpoints carry the `?up=1` marker in the query;
+	// keep it on the publish URL but still reject credentials and fragments.
+	if endpoint.User != nil || endpoint.Fragment != "" {
 		return false
 	}
 	if base.Path == "" {
@@ -92,6 +94,7 @@ func endpointMatchesBase(base, endpoint *url.URL) bool {
 // IsNtfyEndpoint reports whether endpoint is an HTTPS (or configured local
 // HTTP) ntfy/Unified Push topic URL under the configured base. The base host
 // is the SSRF boundary; only one non-empty topic segment is accepted below it.
+// A query marker such as ntfy's `?up=1` is allowed.
 func IsNtfyEndpoint(endpoint, ntfyURL string) bool {
 	if endpoint == "" || ntfyURL == "" {
 		return false

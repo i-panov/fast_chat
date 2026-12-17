@@ -374,7 +374,7 @@ export function ProfileScreen(props: ProfileScreenProps) {
 					onBlocked={onBlocked}
 					onAdmin={onAdmin}
 				/>
-				<NotificationsCard />
+				<NotificationsCard token={activeAccount.token} />
 				<ServerInfoCard />
 				<LanguageCard />
 

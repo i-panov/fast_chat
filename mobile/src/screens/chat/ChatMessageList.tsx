@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
@@ -44,6 +44,9 @@ export function ChatMessageList({
 }: ChatMessageListProps) {
 	const { t } = useI18n();
 	const listRef = useRef<FlatList<ChatMessage>>(null);
+	// Inverted list renders index 0 at the bottom, so feed it newest first;
+	// the hook keeps messages in chronological ascending order.
+	const ordered = useMemo(() => [...messages].reverse(), [messages]);
 	// Inverted list opens at the newest message without any scroll jump
 	// and keeps the tail pinned as pages arrive — no scrollToEnd on
 	// content changes (that caused visible rewinding on large chats). Do
@@ -63,7 +66,7 @@ export function ChatMessageList({
 			<FlatList
 				ref={listRef}
 				inverted
-				data={messages}
+				data={ordered}
 				keyExtractor={(message) => message.id}
 				contentContainerStyle={styles.list}
 				ListEmptyComponent={

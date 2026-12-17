@@ -5,7 +5,7 @@ summary: Платформенно-нейтральная библиотека д
 tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox, session, realtime, chat, calls, push]
 sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, packages/shared/src/realtime/sseEvents.ts, packages/shared/src/session/activeToken.ts, packages/shared/src/session/controller.ts, packages/shared/src/chat/, packages/shared/src/search/messageSearch.ts, packages/shared/src/utils/chat.ts, packages/shared/src/calls/callAvailability.ts, packages/shared/src/calls/callSwitch.ts, packages/shared/src/calls/callSignaling.ts, packages/shared/src/calls/groupCallKeyExchange.ts, packages/shared/src/realtime/sseTransport.ts, packages/shared/src/notifications/pushSetup.ts, packages/shared/src/e2ee/file-crypto.ts, packages/shared/src/e2ee/fileMaps.ts, packages/shared/src/chat/forward.ts, packages/shared/src/ports/crypto.ts, frontend/src/platform/runtime.ts, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts]
 created: 2026-12-15
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Shared core (`@fastchat/shared`)
@@ -222,6 +222,33 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 - Админка (`screens/admin/`): пользователи, чаты/сообщения, боты,
   федерация, audit.
 
+## Мобильный композер и потоковые вложения
+
+- `mobile/src/screens/chat/ChatComposer.tsx`: Ionicons, кнопка-скрепка с меню
+  File/Photo/Video/Audio/Location, TextInput 1–6 строк, Send/Check при
+  `canSend`, неактивная Mic-заглушка при пустом поле, баннеры reply/edit, чипы
+  вложений с превью/размером.
+- `useMobilePendingFiles` открывает «Фото»/«Видео» через
+  `ImagePicker.launchImageLibraryAsync`, «Файл»/«Аудио» — через
+  `File.pickFileAsync`; аватары — `mobile/src/app/pickImage.ts`.
+- React Native не поддерживает `new Blob([ArrayBuffer])`, поэтому вложения
+  передаются как `MobileFileBlob` (`mobile/src/platform/mobileFile.ts`) —
+  uri-backed обёртка над `ExpoFile`, которую RN FormData загружает с диска.
+- `platform/crypto.ts` реализует `hashBlob`/`hashAndEncryptFileBlob`/
+  `encryptFileBlob`/`decryptFileBlob` потоково через `FileHandle` (чанки
+  `FILE_CHUNK_SIZE`, magic/длина/теги как в shared `file-crypto`), временные
+  файлы — в `Paths.cache`; `platform/streamingFileCrypto.ts` (`decryptFileToFile`)
+  расшифровывает скачанный зашифрованный файл на диск без загрузки в JS heap.
+- `useMobileAttachment` качает файлы нативно (`File.downloadFileAsync` с
+  Authorization), расшифровывает потоково, ограничивает параллельность двумя
+  загрузками; `MessageAttachment` автогрузит только картинки ≤20 МБ, остальные —
+  по «Load preview».
+- Окна сообщений (`getWindowByChat`/`getOlderByChat`, последние 30) и
+  инвертированный FlatList: `loadOlder` с ref-guard и префиксом старых строк
+  без повторной расшифровки всего окна; SQLite сортирует по
+  `julianday(json_extract(data,'$.createdAt'))`, поэтому порядок старых сверху,
+  новых снизу.
+
 ## Мобильные runtime-фиксы после запуска на эмуляторе
 
 - `KeySetupModal` показывает запрос shared-контроллера на подтверждение
@@ -236,8 +263,11 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 
 - `mobile/modules/fastchat-unified-push` — локальный Expo-модуль (Android):
   Kotlin `FastChatUnifiedPushModule` + `FastChatUnifiedPushService` на
-  `org.unifiedpush.android.connector.PushService`. Endpoint сохраняется в
-  SharedPreferences `fastchat_unifiedpush`, события идут в JS через
+  `org.unifiedpush.android.connector.PushService`. `android/build.gradle` —
+  обязательное место для Gradle-файла: при корневом `build.gradle` Expo
+  autolinking молча пропускал модуль, и `requireOptionalNativeModule` возвращал
+  `null`. Endpoint сохраняется в SharedPreferences `fastchat_unifiedpush`
+  (`endpoint_url/pubkey/auth/distributor`), события идут в JS через
   `Events("endpoint", "message", "registrationFailed", "unregistered")`.
 - `FastChatNotice` рисует push-payload (`{title, body, tag, data}`) системным
   уведомлением в канале `fastchat_messages` из PushService, поэтому уведомление
@@ -245,22 +275,43 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `fastchat://chat/<chatId>` с extras.
 - `mobile/src/platform/push.ts` — адаптер к shared `PushPort` (режим
   `unifiedpush`): permission через `expo-notifications`, `subscribe` через
-  нативную регистрацию, `getSubscriptionJSON` из сохранённого endpoint,
-  `unsubscribe` чистит кэш и дистрибьютора. Диагностика —
-  `getUnifiedPushDiagnostics()`.
-- `useMobilePushNotifications` перерегистрирует новый endpoint на бэкенде при
-  ротации и будит `scheduleSync()` на входящем сообщении; тап по локальному
-  уведомлению (`notificationTapTarget`) открывает чат/тред или invite.
+  нативную регистрацию, `getSubscriptionJSON` из сохранённого endpoint (с
+  фоновой перерегистрацией у дистрибьютора), `unsubscribe` чистит кэш и
+  дистрибьютора, `openUnifiedPushDistributor` запускает приложение
+  дистрибьютора. Диагностика — `getUnifiedPushDiagnostics()` (permission,
+  дистрибьюторы, saved/ack/stored distributor, endpoint).
+- Нативный `register` не требует foreground Activity; выбирает дистрибьютор
+  (явный → сохранённый → `io.heckel.ntfy` → первый установленный), сохраняет
+  его и вызывает connector `register`. `getStoredEndpoint` не зависит от
+  `getSavedDistributor`. При старте/возврате в приложение
+  `useMobilePushNotifications` перерегистрирует тему у дистрибьютора (если
+  ntfy переустановлен или его данные очищены — придёт новый endpoint), а
+  подписка на бэкенде обновляется по событию endpoint; входящее сообщение
+  будит `scheduleSync()`. Тап по локальному уведомлению
+  (`notificationTapTarget`) открывает чат/тред или invite.
+- Карточка «Notifications» в профиле (`NotificationsCard`): строки permission/
+  дистрибьютор/тема/статус; при отсутствии дистрибьютора — кнопка Install ntfy
+  (F-Droid), при установленном без темы — подсказка открыть ntfy один раз
+  (Android не доставляет явные broadcast'ы остановленному приложению) и кнопка
+  Open ntfy; кнопки Allow notifications (permission + subscribe + локальный
+  тест), Disconnect (DELETE подписки на бэкенде + unregister), Refresh.
+  Слушает событие endpoint и `AppState`, поэтому статус обновляется после
+  возврата из ntfy.
 - `expo-notifications` подключён через конфиг-плагин; `POST_NOTIFICATIONS`
   объявляется в `app.json` и плагином `withFastChatUnifiedPush`.
-
-Ограничение проверки: на эмуляторе Pixel_4 в dev build тап по кнопке Profile
-перехватывает Expo dev menu, поэтому карточку уведомлений вручную через UI
-эмулятора открыть не удалось; манифест, канал и Maestro smoke проверены.
-
 - Доставка ntfy: backend шлёт `X-UnifiedPush: 1` и raw Fast Chat JSON-тело на
   topic endpoint; ntfy не интерпретирует тело как обычный текст и не требует
-  своего `{topic, message}` envelope. HTTP `push.ntfy_url` запрещён валидацией.
+  своего `{topic, message}` envelope. Endpoint ntfy несёт query `?up=1`
+  (`https://ntfy.sh/<topic>?up=1`), бэкенд принимает его и сохраняет query при
+  POST; HTTP `push.ntfy_url` запрещён валидацией. Logout удаляет подписку на
+  бэкенде (транзакция revoke сессии) и вызывает локальный unregister.
+
+Проверено на эмуляторе Pixel_4 (API 31) с реальным ntfy 1.25.2 и release
+сборкой: автосоздание темы `https://ntfy.sh/up...?up=1`, подписка на бэкенде,
+доставка системного уведомления в foreground и при убитом процессе, тап
+открывает чат, disconnect → Open ntfy → авто-переподключение и обновление
+карточки, logout чистит подписку и prefs. Реальное устройство и iOS-APNs —
+ручная проверка.
 
 ## Адрес сервера в мобильном клиенте
 

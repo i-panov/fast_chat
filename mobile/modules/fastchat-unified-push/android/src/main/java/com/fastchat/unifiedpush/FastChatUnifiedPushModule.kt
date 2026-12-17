@@ -5,7 +5,10 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import org.unifiedpush.android.connector.FailedReason
+import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import org.unifiedpush.android.connector.PushService
+import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 
@@ -38,67 +41,97 @@ class FastChatUnifiedPushModule : Module() {
 
     Function("getDistributors") {
       val context = appContext.reactContext?.applicationContext ?: return@Function emptyList<String>()
-      org.unifiedpush.android.connector.UnifiedPush.getDistributors(context)
+      UnifiedPush.getDistributors(context)
     }
 
     Function("getSavedDistributor") {
       val context = appContext.reactContext?.applicationContext ?: return@Function null as String?
-      org.unifiedpush.android.connector.UnifiedPush.getSavedDistributor(context)
+      UnifiedPush.getSavedDistributor(context)?.takeIf { it.isNotBlank() }
     }
 
     Function("getAckDistributor") {
       val context = appContext.reactContext?.applicationContext ?: return@Function null as String?
-      org.unifiedpush.android.connector.UnifiedPush.getAckDistributor(context)
+      UnifiedPush.getAckDistributor(context)?.takeIf { it.isNotBlank() }
     }
 
     Function("getStoredEndpoint") {
       val context = appContext.reactContext?.applicationContext ?: return@Function null
-      val distributor = org.unifiedpush.android.connector.UnifiedPush.getSavedDistributor(context)
-      if (distributor == null) {
-        return@Function null
-      }
+      // The endpoint belongs to the saved subscription, not to whether a
+      // distributor is currently selected: after a process restart or a
+      // distributor restore the connector may still deliver this endpoint.
       val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-      val url = prefs.getString(KEY_URL, null) ?: return@Function null
+      val url = prefs.getString(KEY_URL, null)?.takeIf { it.isNotBlank() } ?: return@Function null
       mapOf(
         "url" to url,
         "pubKey" to prefs.getString(KEY_PUBKEY, null),
         "auth" to prefs.getString(KEY_AUTH, null),
+        "distributor" to prefs.getString(KEY_DISTRIBUTOR, null),
       )
     }
 
     AsyncFunction("register") { distributor: String?, vapid: String?, promise: Promise ->
       val context = appContext.reactContext?.applicationContext
-      val activity = appContext.currentActivity
       if (context == null) {
         promise.reject(CodedException("RN_CONTEXT_MISSING", "React context is not available", null))
         return@AsyncFunction
       }
-      if (activity == null) {
-        promise.reject(CodedException("NO_ACTIVITY", "UnifiedPush registration needs a foreground activity", null))
-        return@AsyncFunction
-      }
+      val installed = UnifiedPush.getDistributors(context)
+      val requested = distributor?.takeIf { it.isNotBlank() && it in installed }
+      val saved = UnifiedPush.getSavedDistributor(context)?.takeIf { it.isNotBlank() && it in installed }
+      // Prefer an explicit choice, then the saved distributor, then ntfy
+      // (the reference UnifiedPush distributor), then any installed one.
       val distributorToUse =
-        distributor?.takeIf { it.isNotBlank() }
-          ?: org.unifiedpush.android.connector.UnifiedPush.getSavedDistributor(context)
-          ?: org.unifiedpush.android.connector.UnifiedPush.getDistributors(context).firstOrNull()
+        requested
+          ?: saved
+          ?: installed.firstOrNull { it == NTFY_PACKAGE }
+          ?: installed.firstOrNull()
       if (distributorToUse == null) {
         promise.reject(CodedException("NO_DISTRIBUTOR", "No UnifiedPush distributor is installed", null))
         return@AsyncFunction
       }
-      org.unifiedpush.android.connector.UnifiedPush.saveDistributor(context, distributorToUse)
+      UnifiedPush.saveDistributor(context, distributorToUse)
+      context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_DISTRIBUTOR, distributorToUse)
+        .apply()
       val vapidToUse = vapid?.takeIf { it.isNotBlank() }
       try {
-        org.unifiedpush.android.connector.UnifiedPush.register(
+        UnifiedPush.register(
           context,
-          org.unifiedpush.android.connector.ConstantsKt.INSTANCE_DEFAULT,
+          INSTANCE_DEFAULT,
           null,
           vapidToUse,
         )
-      } catch (e: org.unifiedpush.android.connector.UnifiedPush.VapidNotValidException) {
+      } catch (e: UnifiedPush.VapidNotValidException) {
         promise.reject(CodedException("VAPID_INVALID", "VAPID public key must be 87-char base64url", e))
         return@AsyncFunction
       }
       promise.resolve(null)
+    }
+
+    AsyncFunction("openDistributor") { distributor: String?, promise: Promise ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        promise.reject(CodedException("RN_CONTEXT_MISSING", "React context is not available", null))
+        return@AsyncFunction
+      }
+      val installed = UnifiedPush.getDistributors(context)
+      val target = distributor?.takeIf { it.isNotBlank() && it in installed }
+        ?: UnifiedPush.getSavedDistributor(context)?.takeIf { it.isNotBlank() && it in installed }
+        ?: installed.firstOrNull { it == NTFY_PACKAGE }
+        ?: installed.firstOrNull()
+      if (target == null) {
+        promise.reject(CodedException("NO_DISTRIBUTOR", "No UnifiedPush distributor is installed", null))
+        return@AsyncFunction
+      }
+      val launchIntent = context.packageManager.getLaunchIntentForPackage(target)
+      if (launchIntent == null) {
+        promise.reject(CodedException("NO_LAUNCH_INTENT", "Distributor has no launchable activity", null))
+        return@AsyncFunction
+      }
+      launchIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+      context.startActivity(launchIntent)
+      promise.resolve(true)
     }
 
     AsyncFunction("unregister") { promise: Promise ->
@@ -107,7 +140,7 @@ class FastChatUnifiedPushModule : Module() {
         promise.resolve(null)
         return@AsyncFunction
       }
-      org.unifiedpush.android.connector.UnifiedPush.unregister(context)
+      UnifiedPush.unregister(context, INSTANCE_DEFAULT)
       context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
       promise.resolve(null)
     }
@@ -118,18 +151,26 @@ class FastChatUnifiedPushModule : Module() {
     internal const val KEY_URL = "endpoint_url"
     internal const val KEY_PUBKEY = "endpoint_pubkey"
     internal const val KEY_AUTH = "endpoint_auth"
+    internal const val KEY_DISTRIBUTOR = "endpoint_distributor"
+    private const val NTFY_PACKAGE = "io.heckel.ntfy"
   }
 }
 
 class FastChatUnifiedPushService : PushService() {
   override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
-    getSharedPreferences(FastChatUnifiedPushModule.PREFS, Context.MODE_PRIVATE)
+    val context = applicationContext
+    val distributor = UnifiedPush.getAckDistributor(context)?.takeIf { it.isNotBlank() }
+      ?: UnifiedPush.getSavedDistributor(context)?.takeIf { it.isNotBlank() }
+    context.getSharedPreferences(FastChatUnifiedPushModule.PREFS, Context.MODE_PRIVATE)
       .edit()
       .putString(FastChatUnifiedPushModule.KEY_URL, endpoint.url)
       .putString(FastChatUnifiedPushModule.KEY_PUBKEY, endpoint.pubKeySet?.pubKey)
       .putString(FastChatUnifiedPushModule.KEY_AUTH, endpoint.pubKeySet?.auth)
+      .apply {
+        if (distributor != null) putString(FastChatUnifiedPushModule.KEY_DISTRIBUTOR, distributor)
+      }
       .apply()
-    FastChatUnifiedPushBus.emit("endpoint", endpointEvent(endpoint))
+    FastChatUnifiedPushBus.emit("endpoint", endpointEvent(endpoint, distributor))
   }
 
   override fun onMessage(message: PushMessage, instance: String) {
@@ -141,7 +182,7 @@ class FastChatUnifiedPushService : PushService() {
     FastChatUnifiedPushBus.emit("message", payload ?: mapOf("raw" to text))
   }
 
-  override fun onRegistrationFailed(reason: org.unifiedpush.android.connector.FailedReason, instance: String) {
+  override fun onRegistrationFailed(reason: FailedReason, instance: String) {
     FastChatUnifiedPushBus.emit(
       "registrationFailed",
       mapOf("reason" to reason.name),
@@ -157,10 +198,11 @@ class FastChatUnifiedPushService : PushService() {
   }
 
   companion object {
-    private fun endpointEvent(endpoint: PushEndpoint): Map<String, Any?> = mapOf(
+    private fun endpointEvent(endpoint: PushEndpoint, distributor: String?): Map<String, Any?> = mapOf(
       "url" to endpoint.url,
       "pubKey" to endpoint.pubKeySet?.pubKey,
       "auth" to endpoint.pubKeySet?.auth,
+      "distributor" to distributor,
     )
 
     private fun parsePayload(text: String): Map<String, String>? {
