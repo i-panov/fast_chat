@@ -262,8 +262,4 @@ export interface PendingBlob {
 }
 
 export type OptimisticStoreName =
-	| "messages"
-	| "threadMessages"
-	| "threads"
-	| "pendingBlobs"
-	| "outbox";
+	"messages" | "threadMessages" | "threads" | "pendingBlobs" | "outbox";

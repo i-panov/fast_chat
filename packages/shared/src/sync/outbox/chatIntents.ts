@@ -38,9 +38,7 @@ export interface AvatarIntent {
 }
 
 export type PendingChatIntent =
-	| CreateGroupIntent
-	| CreatePrivateIntent
-	| AvatarIntent;
+	CreateGroupIntent | CreatePrivateIntent | AvatarIntent;
 
 // NewPendingChatIntent is what call sites queue: the store assigns intentId
 // (Omit does not distribute over the union, so the union is spelled out).

@@ -77,13 +77,7 @@ export interface MemberInfo {
 }
 
 export type ChatLastMessageKind =
-	| "text"
-	| "photo"
-	| "video"
-	| "audio"
-	| "file"
-	| "location"
-	| "unknown";
+	"text" | "photo" | "video" | "audio" | "file" | "location" | "unknown";
 
 // ChatLastMessage is the preview the server puts on a chat row. The text is
 // absent for E2EE chats: the client resolves it from the local decrypted
