@@ -16,6 +16,7 @@ import {
 	View,
 } from "react-native";
 import { useI18n } from "../../i18n/store.ts";
+import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 
 interface BlockedUsersScreenProps {
 	token: string;
@@ -102,58 +103,33 @@ export function BlockedUsersScreen({
 	}
 
 	return (
-		<ScrollView style={styles.root} contentContainerStyle={styles.content}>
-			<View style={styles.header}>
-				<Pressable style={styles.backButton} onPress={onBack}>
-					<Text style={styles.backText}>{t("‹ Profile")}</Text>
-				</Pressable>
-				<Text style={styles.title}>{t("Blocked users")}</Text>
-			</View>
-			<View style={styles.card}>
-				<Text style={styles.cardTitle}>{t("Block a user")}</Text>
-				<TextInput
-					style={styles.input}
-					placeholder={t("Search users by nick or email…")}
-					placeholderTextColor="#6b7280"
-					autoCapitalize="none"
-					value={query}
-					onChangeText={setQuery}
-					editable={busyId === null}
-				/>
-				{results.map((user) => (
-					<View key={user.id} style={styles.row}>
-						<View style={styles.rowBody}>
-							<Text style={styles.name}>{user.displayName ?? user.nick}</Text>
-							<Text style={styles.meta}>{user.id}</Text>
-						</View>
-						<Pressable
-							style={styles.smallButton}
-							disabled={busyId !== null}
-							onPress={() => {
-								void run(
-									user.id,
-									async () => (await blockUser(token, user.id)).users,
-								);
-							}}
-						>
-							<Text style={styles.removeText}>{t("Block")}</Text>
-						</Pressable>
-					</View>
-				))}
-			</View>
-			<View style={styles.card}>
-				<Text style={styles.cardTitle}>
-					{t("Blocked ({{count}})", { count: blocked.length })}
-				</Text>
-				{loading ? (
-					<ActivityIndicator color="#7aa2ff" />
-				) : blocked.length === 0 ? (
-					<Text style={styles.meta}>{t("No blocked users.")}</Text>
-				) : (
-					blocked.map((user) => (
+		<KeyboardScreen>
+			<ScrollView
+				style={styles.root}
+				contentContainerStyle={styles.content}
+				keyboardShouldPersistTaps="handled"
+			>
+				<View style={styles.header}>
+					<Pressable style={styles.backButton} onPress={onBack}>
+						<Text style={styles.backText}>{t("‹ Profile")}</Text>
+					</Pressable>
+					<Text style={styles.title}>{t("Blocked users")}</Text>
+				</View>
+				<View style={styles.card}>
+					<Text style={styles.cardTitle}>{t("Block a user")}</Text>
+					<TextInput
+						style={styles.input}
+						placeholder={t("Search users by nick or email…")}
+						placeholderTextColor="#6b7280"
+						autoCapitalize="none"
+						value={query}
+						onChangeText={setQuery}
+						editable={busyId === null}
+					/>
+					{results.map((user) => (
 						<View key={user.id} style={styles.row}>
 							<View style={styles.rowBody}>
-								<Text style={styles.name}>{user.nick}</Text>
+								<Text style={styles.name}>{user.displayName ?? user.nick}</Text>
 								<Text style={styles.meta}>{user.id}</Text>
 							</View>
 							<Pressable
@@ -162,18 +138,49 @@ export function BlockedUsersScreen({
 								onPress={() => {
 									void run(
 										user.id,
-										async () => (await unblockUser(token, user.id)).users,
+										async () => (await blockUser(token, user.id)).users,
 									);
 								}}
 							>
-								<Text style={styles.unblockText}>{t("Unblock")}</Text>
+								<Text style={styles.removeText}>{t("Block")}</Text>
 							</Pressable>
 						</View>
-					))
-				)}
-				{error !== null ? <Text style={styles.error}>{error}</Text> : null}
-			</View>
-		</ScrollView>
+					))}
+				</View>
+				<View style={styles.card}>
+					<Text style={styles.cardTitle}>
+						{t("Blocked ({{count}})", { count: blocked.length })}
+					</Text>
+					{loading ? (
+						<ActivityIndicator color="#7aa2ff" />
+					) : blocked.length === 0 ? (
+						<Text style={styles.meta}>{t("No blocked users.")}</Text>
+					) : (
+						blocked.map((user) => (
+							<View key={user.id} style={styles.row}>
+								<View style={styles.rowBody}>
+									<Text style={styles.name}>{user.nick}</Text>
+									<Text style={styles.meta}>{user.id}</Text>
+								</View>
+								<Pressable
+									style={styles.smallButton}
+									disabled={busyId !== null}
+									onPress={() => {
+										void run(
+											user.id,
+											async () => (await unblockUser(token, user.id)).users,
+										);
+									}}
+								>
+									<Text style={styles.unblockText}>{t("Unblock")}</Text>
+								</Pressable>
+							</View>
+						))
+					)}
+					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
+				</View>
+			</ScrollView>
+		</KeyboardScreen>
 	);
 }
 

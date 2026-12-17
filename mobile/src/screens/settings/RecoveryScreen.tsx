@@ -23,6 +23,7 @@ import {
 	View,
 } from "react-native";
 import { translate, useI18n } from "../../i18n/store.ts";
+import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 
 interface RecoveryScreenProps {
 	token: string;
@@ -122,60 +123,66 @@ export function RecoveryScreen({ token, onBack, onDone }: RecoveryScreenProps) {
 	const hasBackup = backupState === "backup" || backupState === "local-stale";
 
 	return (
-		<ScrollView style={styles.root} contentContainerStyle={styles.content}>
-			<View style={styles.card}>
-				<Text style={styles.title}>{t("Recover encryption keys")}</Text>
-				<Text style={styles.hint}>
-					{backupState === "loading"
-						? t("Checking server backup…")
-						: hasBackup
-							? t(
-									"Enter your server backup password to restore the master key.",
-								)
-							: t(
-									"No usable backup found. You can start fresh with a new key.",
-								)}
-				</Text>
-				<TextInput
-					style={styles.input}
-					placeholder={t("Backup password")}
-					placeholderTextColor="#6b7280"
-					secureTextEntry
-					autoCapitalize="none"
-					value={password}
-					onChangeText={setPassword}
-					editable={busy === null}
-				/>
-				<Pressable
-					style={styles.primaryButton}
-					disabled={busy !== null || password === "" || !hasBackup}
-					onPress={() => {
-						void restore();
-					}}
-				>
-					{busy === "restore" ? (
-						<ActivityIndicator color="#fff" />
-					) : (
-						<Text style={styles.primaryButtonText}>
-							{t("Restore from backup")}
-						</Text>
-					)}
-				</Pressable>
-				<Pressable
-					style={styles.dangerButton}
-					disabled={busy !== null}
-					onPress={startFresh}
-				>
-					<Text style={styles.dangerButtonText}>
-						{busy === "fresh" ? t("Starting fresh…") : t("Start fresh")}
+		<KeyboardScreen>
+			<ScrollView
+				style={styles.root}
+				contentContainerStyle={styles.content}
+				keyboardShouldPersistTaps="handled"
+			>
+				<View style={styles.card}>
+					<Text style={styles.title}>{t("Recover encryption keys")}</Text>
+					<Text style={styles.hint}>
+						{backupState === "loading"
+							? t("Checking server backup…")
+							: hasBackup
+								? t(
+										"Enter your server backup password to restore the master key.",
+									)
+								: t(
+										"No usable backup found. You can start fresh with a new key.",
+									)}
 					</Text>
-				</Pressable>
-				<Pressable disabled={busy !== null} onPress={onBack}>
-					<Text style={styles.link}>{t("Back to lock screen")}</Text>
-				</Pressable>
-				{error !== null ? <Text style={styles.error}>{error}</Text> : null}
-			</View>
-		</ScrollView>
+					<TextInput
+						style={styles.input}
+						placeholder={t("Backup password")}
+						placeholderTextColor="#6b7280"
+						secureTextEntry
+						autoCapitalize="none"
+						value={password}
+						onChangeText={setPassword}
+						editable={busy === null}
+					/>
+					<Pressable
+						style={styles.primaryButton}
+						disabled={busy !== null || password === "" || !hasBackup}
+						onPress={() => {
+							void restore();
+						}}
+					>
+						{busy === "restore" ? (
+							<ActivityIndicator color="#fff" />
+						) : (
+							<Text style={styles.primaryButtonText}>
+								{t("Restore from backup")}
+							</Text>
+						)}
+					</Pressable>
+					<Pressable
+						style={styles.dangerButton}
+						disabled={busy !== null}
+						onPress={startFresh}
+					>
+						<Text style={styles.dangerButtonText}>
+							{busy === "fresh" ? t("Starting fresh…") : t("Start fresh")}
+						</Text>
+					</Pressable>
+					<Pressable disabled={busy !== null} onPress={onBack}>
+						<Text style={styles.link}>{t("Back to lock screen")}</Text>
+					</Pressable>
+					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
+				</View>
+			</ScrollView>
+		</KeyboardScreen>
 	);
 }
 

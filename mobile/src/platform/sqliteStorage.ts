@@ -250,13 +250,110 @@ export function createSqliteStorage(
 	const databases = new Map<string, Promise<SqliteExecutor>>();
 	let backgroundDb: Promise<SqliteExecutor> | null = null;
 
+	// expo-sqlite in delete-journal mode fails concurrent writers with
+	// SQLITE_BUSY ("database is locked"): sync writes chat history while
+	// recovery writes key meta in the same account DB. Serialize every
+	// statement through one queue per database and retry on busy with
+	// backoff, mirroring the backend store policy.
+	const dbQueues = new Map<string, Promise<void>>();
+
+	function isLockedError(error: unknown): boolean {
+		if (!(error instanceof Error)) return false;
+		const message = error.message.toLowerCase();
+		return (
+			message.includes("database is locked") ||
+			message.includes("database table is locked") ||
+			message.includes("sqlite_busy") ||
+			message.includes("error code 5")
+		);
+	}
+
+	async function withBusyRetry<T>(task: () => Promise<T>): Promise<T> {
+		let lastError: unknown = null;
+		for (let attempt = 0; attempt < 6; attempt += 1) {
+			try {
+				return await task();
+			} catch (error) {
+				if (!isLockedError(error)) throw error;
+				lastError = error;
+				await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
+			}
+		}
+		throw lastError instanceof Error
+			? lastError
+			: new Error("database is locked");
+	}
+
+	function enqueueDb<T>(name: string, task: () => Promise<T>): Promise<T> {
+		const previous = dbQueues.get(name) ?? Promise.resolve();
+		const run = previous.then(
+			() => withBusyRetry(task),
+			() => withBusyRetry(task),
+		);
+		dbQueues.set(
+			name,
+			run.then(
+				() => undefined,
+				() => undefined,
+			),
+		);
+		return run;
+	}
+
+	// Transaction executors bypass the queue (already exclusive) but keep
+	// the busy-retry on statements.
+	function serializeTx(tx: SqliteExecutor): SqliteExecutor {
+		return {
+			execAsync: (sql) => withBusyRetry(() => tx.execAsync(sql)),
+			runAsync: (sql, params) => withBusyRetry(() => tx.runAsync(sql, params)),
+			getAllAsync: <T>(sql: string, params?: SqliteValue[]) =>
+				withBusyRetry(() => tx.getAllAsync<T>(sql, params)),
+			getFirstAsync: <T>(sql: string, params?: SqliteValue[]) =>
+				withBusyRetry(() => tx.getFirstAsync<T>(sql, params)),
+			withTransaction: () => {
+				throw new Error("nested sqlite transaction is not supported");
+			},
+		};
+	}
+
+	// Wrap every executor so all statements go through the per-DB queue.
+	function serializeExecutor(db: SqliteExecutor, name: string): SqliteExecutor {
+		const wrap = <T>(task: () => Promise<T>): Promise<T> =>
+			enqueueDb(name, task);
+		const wrapped: SqliteExecutor = {
+			execAsync: (sql) => wrap(() => db.execAsync(sql)),
+			runAsync: (sql, params) => wrap(() => db.runAsync(sql, params)),
+			getAllAsync: <T>(sql: string, params?: SqliteValue[]) =>
+				wrap(() => db.getAllAsync<T>(sql, params)),
+			getFirstAsync: <T>(sql: string, params?: SqliteValue[]) =>
+				wrap(() => db.getFirstAsync<T>(sql, params)),
+			withTransaction: <T>(task: (tx: SqliteExecutor) => Promise<T>) =>
+				// The exclusive transaction already serializes writers on
+				// its connection; re-entering the queue from inside the
+				// callback would deadlock, so tx statements go direct.
+				db.withTransaction((tx) => task(serializeTx(tx))),
+		};
+		return wrapped;
+	}
+
 	async function openNamed(
 		name: string,
 		schema: string,
 	): Promise<SqliteExecutor> {
-		const db = await provider.open(name);
-		await db.execAsync(schema);
-		return db;
+		const raw = await provider.open(name);
+		try {
+			await raw.execAsync("PRAGMA journal_mode=WAL;");
+		} catch {
+			// WAL is best-effort; busy_timeout + serialization are the
+			// actual lock guarantee.
+		}
+		try {
+			await raw.execAsync("PRAGMA busy_timeout=5000;");
+		} catch {
+			// Older backends may not support it; retry loop still applies.
+		}
+		await raw.execAsync(schema);
+		return serializeExecutor(raw, name);
 	}
 
 	function databaseFor(key: string | null): Promise<SqliteExecutor> {

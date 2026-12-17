@@ -13,6 +13,10 @@ import { useInviteLink } from "./src/app/useInviteLink.ts";
 import { useKeyRecovery } from "./src/app/useKeyRecovery.ts";
 import { useMobileClient } from "./src/app/useMobileClient.ts";
 import { useNotificationDeepLinks } from "./src/app/useNotificationDeepLinks.ts";
+import {
+	installSystemBackHandler,
+	useMobileBackStack,
+} from "./src/app/useSystemBack.ts";
 import { loadLocalePreference } from "./src/i18n/persistence.ts";
 import { useI18n } from "./src/i18n/store.ts";
 import { expoSecureValueStore } from "./src/platform/expoSecureStore.ts";
@@ -57,7 +61,6 @@ function ProfilePanelView({
 	isAdmin,
 	onAddAccount,
 	onPanel,
-	onChangeServer,
 }: {
 	panel: ProfilePanel;
 	platform: MobilePlatform;
@@ -68,7 +71,6 @@ function ProfilePanelView({
 	isAdmin: boolean;
 	onAddAccount: () => void;
 	onPanel: (panel: ProfilePanel | null) => void;
-	onChangeServer?: () => void;
 }) {
 	if (panel === "security") {
 		return <SecurityScreen token={token} onBack={() => onPanel(null)} />;
@@ -105,7 +107,6 @@ function ProfilePanelView({
 			onSessions={() => onPanel("sessions")}
 			onBlocked={() => onPanel("blocked")}
 			onAdmin={isAdmin ? () => onPanel("admin") : undefined}
-			onChangeServer={onChangeServer}
 		/>
 	);
 }
@@ -120,13 +121,7 @@ function KeyRecoveryGate({
 	return <RecoveryScreen token={token} onBack={onDone} onDone={onDone} />;
 }
 
-function MobileApp({
-	platform,
-	onChangeServer,
-}: {
-	platform: MobilePlatform;
-	onChangeServer?: () => void;
-}) {
+function MobileApp({ platform }: { platform: MobilePlatform }) {
 	const { session, snapshot, syncState, typingUsers, handleTyping } =
 		useMobileClient(platform);
 	const [activeChat, setActiveChat] = useState<Chat | null>(null);
@@ -142,6 +137,24 @@ function MobileApp({
 
 	const activeUserId = activeAccount?.user.id;
 	const accountKey = activeUserId ?? null;
+
+	// System back walks the state-machine stack instead of exiting.
+	useMobileBackStack(activeAccount !== null, {
+		panel,
+		addAccountOpen,
+		inviteToken,
+		searchOpen,
+		newChatOpen,
+		recoveryOpen,
+		activeChat,
+		setPanel,
+		setAddAccountOpen,
+		setInviteToken,
+		setSearchOpen,
+		setNewChatOpen,
+		setRecoveryOpen,
+		setActiveChat,
+	});
 
 	const openChatById = (chatId: string) => {
 		void platform.storage.chats.getById(chatId).then((stored) => {
@@ -230,7 +243,6 @@ function MobileApp({
 				isAdmin={activeAccount.user.isAdmin === true}
 				onAddAccount={() => setAddAccountOpen(true)}
 				onPanel={setPanel}
-				onChangeServer={onChangeServer}
 			/>
 		);
 	}
@@ -325,6 +337,8 @@ export default function App() {
 	const { t } = useI18n();
 	const [state, setState] = useState<BootState>({ kind: "loading" });
 
+	useEffect(() => installSystemBackHandler(), []);
+
 	useEffect(() => {
 		let cancelled = false;
 		void (async () => {
@@ -348,11 +362,6 @@ export default function App() {
 			cancelled = true;
 		};
 	}, []);
-
-	function handleChangeServer(): void {
-		resetMobilePlatformForTests();
-		setState(NEEDS_SERVER);
-	}
 
 	function handleServerSaved(): void {
 		resetMobilePlatformForTests();
@@ -392,10 +401,7 @@ export default function App() {
 					/>
 				) : null}
 				{state.kind === "ready" ? (
-					<MobileApp
-						platform={state.platform}
-						onChangeServer={handleChangeServer}
-					/>
+					<MobileApp platform={state.platform} />
 				) : null}
 			</SafeAreaView>
 		</SafeAreaProvider>

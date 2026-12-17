@@ -1,13 +1,6 @@
 import type { Chat, TypingPayload } from "@fastchat/shared/types/api";
 import { useState } from "react";
-import {
-	KeyboardAvoidingView,
-	Platform,
-	Pressable,
-	StyleSheet,
-	Text,
-	View,
-} from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useChatComposerState } from "../../app/hooks/useChatComposerState.ts";
 import { useChatMessages } from "../../app/hooks/useLiveData.ts";
 import { useMobileMessageActions } from "../../app/hooks/useMobileMessageActions.ts";
@@ -18,6 +11,7 @@ import {
 import { useMobileThreadOpener } from "../../app/hooks/useMobileThreadOpener.ts";
 import { useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 import { ChannelSettingsScreen } from "../settings/ChannelSettingsScreen.tsx";
 import { GroupSettingsScreen } from "../settings/GroupSettingsScreen.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
@@ -151,10 +145,7 @@ export function ChatScreen({
 	}
 
 	return (
-		<KeyboardAvoidingView
-			style={styles.root}
-			behavior={Platform.OS === "ios" ? "padding" : undefined}
-		>
+		<KeyboardScreen>
 			<View style={styles.header}>
 				<Pressable style={styles.backButton} onPress={onBack}>
 					<Text style={styles.backText}>{t("‹ Back")}</Text>
@@ -242,7 +233,7 @@ export function ChatScreen({
 					return actions.forward(target, targetChatId);
 				}}
 			/>
-		</KeyboardAvoidingView>
+		</KeyboardScreen>
 	);
 }
 

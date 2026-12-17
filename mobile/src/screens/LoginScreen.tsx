@@ -1,8 +1,6 @@
 import { useState } from "react";
 import {
 	ActivityIndicator,
-	KeyboardAvoidingView,
-	Platform,
 	Pressable,
 	ScrollView,
 	StyleSheet,
@@ -16,6 +14,7 @@ import type {
 } from "../app/MobileSession.ts";
 import { useI18n } from "../i18n/store.ts";
 import { getMobileDeviceInfo } from "../platform/device.ts";
+import { KeyboardScreen } from "./common/KeyboardScreen.tsx";
 
 type Step = "email" | "code" | "nick";
 
@@ -132,11 +131,11 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 	}
 
 	return (
-		<KeyboardAvoidingView
-			style={styles.flex}
-			behavior={Platform.OS === "ios" ? "padding" : undefined}
-		>
-			<ScrollView contentContainerStyle={styles.scroll}>
+		<KeyboardScreen>
+			<ScrollView
+				contentContainerStyle={styles.scroll}
+				keyboardShouldPersistTaps="handled"
+			>
 				<View style={styles.card}>
 					{onBack !== undefined ? (
 						<Pressable style={styles.backButton} onPress={onBack}>
@@ -253,7 +252,7 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
 				</View>
 			</ScrollView>
-		</KeyboardAvoidingView>
+		</KeyboardScreen>
 	);
 }
 

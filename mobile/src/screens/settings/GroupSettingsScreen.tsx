@@ -15,6 +15,7 @@ import {
 import { useMobileGroupSettings } from "../../app/settings/useMobileGroupSettings.ts";
 import { useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { MemberSearchBox } from "./MemberSearchBox.tsx";
 
@@ -95,122 +96,130 @@ export function GroupSettingsScreen({
 	}
 
 	return (
-		<ScrollView style={styles.root} contentContainerStyle={styles.content}>
-			<View style={styles.header}>
-				<Pressable style={styles.backButton} onPress={onBack}>
-					<Text style={styles.backText}>{t("‹ Chat")}</Text>
-				</Pressable>
-				<Text style={styles.title}>{t("Group settings")}</Text>
-			</View>
+		<KeyboardScreen>
+			<ScrollView
+				style={styles.root}
+				contentContainerStyle={styles.content}
+				keyboardShouldPersistTaps="handled"
+			>
+				<View style={styles.header}>
+					<Pressable style={styles.backButton} onPress={onBack}>
+						<Text style={styles.backText}>{t("‹ Chat")}</Text>
+					</Pressable>
+					<Text style={styles.title}>{t("Group settings")}</Text>
+				</View>
 
-			<View style={styles.card}>
-				<View style={styles.avatarRow}>
-					<MobileAvatar
-						avatarUrl={chatData.avatarUrl}
-						token={token}
-						label={chatData.name}
-						size={64}
+				<View style={styles.card}>
+					<View style={styles.avatarRow}>
+						<MobileAvatar
+							avatarUrl={chatData.avatarUrl}
+							token={token}
+							label={chatData.name}
+							size={64}
+						/>
+						{canManage ? (
+							<Pressable
+								style={styles.secondaryButton}
+								disabled={settings.busy !== null}
+								onPress={() => {
+									void settings.uploadAvatar();
+								}}
+							>
+								<Text style={styles.secondaryButtonText}>
+									{settings.busy === "avatar"
+										? t("Uploading…")
+										: t("Upload avatar")}
+								</Text>
+							</Pressable>
+						) : null}
+					</View>
+					<Text style={styles.cardTitle}>{t("Name")}</Text>
+					<TextInput
+						style={styles.input}
+						placeholder={t("Group name")}
+						placeholderTextColor="#6b7280"
+						value={name}
+						onChangeText={(next) =>
+							settings.setNameDraft(stripControlChars(next))
+						}
+						editable={settings.busy === null}
 					/>
-					{canManage ? (
+					<Pressable
+						style={styles.primaryButton}
+						disabled={
+							settings.busy !== null || validateGroupName(name) !== null
+						}
+						onPress={saveName}
+					>
+						{settings.busy === "rename" ? (
+							<ActivityIndicator color="#fff" />
+						) : (
+							<Text style={styles.primaryButtonText}>{t("Save name")}</Text>
+						)}
+					</Pressable>
+				</View>
+
+				<View style={styles.card}>
+					<Text style={styles.cardTitle}>
+						{t("Members ({{count}})", { count: chatData.members.length })}
+					</Text>
+					{chatData.members.map((member) => (
+						<MemberRow
+							key={member.id}
+							member={member}
+							canRemove={
+								member.id !== userId &&
+								canManage &&
+								member.id !== chatData.ownerId
+							}
+							busy={settings.busy !== null}
+							onRemove={() => {
+								void settings.removeMember(member.id);
+							}}
+						/>
+					))}
+					<MemberSearchBox
+						token={token}
+						userId={userId}
+						existingIds={chatData.members.map((member) => member.id)}
+						busy={settings.busy !== null}
+						placeholder={t("Add member by nick or email…")}
+						onPick={(id) => {
+							void settings.addMember(id);
+						}}
+					/>
+				</View>
+
+				<View style={styles.card}>
+					{settings.error !== null ? (
+						<Text style={styles.error}>{settings.error}</Text>
+					) : null}
+					{settings.notice !== null ? (
+						<Text style={styles.notice}>{settings.notice}</Text>
+					) : null}
+					<Pressable
+						style={styles.secondaryButton}
+						disabled={settings.busy !== null}
+						onPress={() => {
+							void settings.removeMember(userId);
+						}}
+					>
+						<Text style={styles.secondaryButtonText}>{t("Leave group")}</Text>
+					</Pressable>
+					{isOwner ? (
 						<Pressable
-							style={styles.secondaryButton}
+							style={styles.dangerButton}
 							disabled={settings.busy !== null}
 							onPress={() => {
-								void settings.uploadAvatar();
+								void settings.deleteGroup();
 							}}
 						>
-							<Text style={styles.secondaryButtonText}>
-								{settings.busy === "avatar"
-									? t("Uploading…")
-									: t("Upload avatar")}
-							</Text>
+							<Text style={styles.dangerButtonText}>{t("Delete group")}</Text>
 						</Pressable>
 					) : null}
 				</View>
-				<Text style={styles.cardTitle}>{t("Name")}</Text>
-				<TextInput
-					style={styles.input}
-					placeholder={t("Group name")}
-					placeholderTextColor="#6b7280"
-					value={name}
-					onChangeText={(next) =>
-						settings.setNameDraft(stripControlChars(next))
-					}
-					editable={settings.busy === null}
-				/>
-				<Pressable
-					style={styles.primaryButton}
-					disabled={settings.busy !== null || validateGroupName(name) !== null}
-					onPress={saveName}
-				>
-					{settings.busy === "rename" ? (
-						<ActivityIndicator color="#fff" />
-					) : (
-						<Text style={styles.primaryButtonText}>{t("Save name")}</Text>
-					)}
-				</Pressable>
-			</View>
-
-			<View style={styles.card}>
-				<Text style={styles.cardTitle}>
-					{t("Members ({{count}})", { count: chatData.members.length })}
-				</Text>
-				{chatData.members.map((member) => (
-					<MemberRow
-						key={member.id}
-						member={member}
-						canRemove={
-							member.id !== userId &&
-							canManage &&
-							member.id !== chatData.ownerId
-						}
-						busy={settings.busy !== null}
-						onRemove={() => {
-							void settings.removeMember(member.id);
-						}}
-					/>
-				))}
-				<MemberSearchBox
-					token={token}
-					userId={userId}
-					existingIds={chatData.members.map((member) => member.id)}
-					busy={settings.busy !== null}
-					placeholder={t("Add member by nick or email…")}
-					onPick={(id) => {
-						void settings.addMember(id);
-					}}
-				/>
-			</View>
-
-			<View style={styles.card}>
-				{settings.error !== null ? (
-					<Text style={styles.error}>{settings.error}</Text>
-				) : null}
-				{settings.notice !== null ? (
-					<Text style={styles.notice}>{settings.notice}</Text>
-				) : null}
-				<Pressable
-					style={styles.secondaryButton}
-					disabled={settings.busy !== null}
-					onPress={() => {
-						void settings.removeMember(userId);
-					}}
-				>
-					<Text style={styles.secondaryButtonText}>{t("Leave group")}</Text>
-				</Pressable>
-				{isOwner ? (
-					<Pressable
-						style={styles.dangerButton}
-						disabled={settings.busy !== null}
-						onPress={() => {
-							void settings.deleteGroup();
-						}}
-					>
-						<Text style={styles.dangerButtonText}>{t("Delete group")}</Text>
-					</Pressable>
-				) : null}
-			</View>
-		</ScrollView>
+			</ScrollView>
+		</KeyboardScreen>
 	);
 }
 

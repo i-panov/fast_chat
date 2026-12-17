@@ -1,8 +1,6 @@
 import { useState } from "react";
 import {
 	ActivityIndicator,
-	KeyboardAvoidingView,
-	Platform,
 	Pressable,
 	ScrollView,
 	StyleSheet,
@@ -20,6 +18,7 @@ import {
 	type ServerAddressStore,
 	saveServerAddress,
 } from "../platform/serverAddress.ts";
+import { KeyboardScreen } from "./common/KeyboardScreen.tsx";
 
 interface ServerAddressScreenProps {
 	store: ServerAddressStore;
@@ -84,11 +83,11 @@ export function ServerAddressScreen({
 	}
 
 	return (
-		<KeyboardAvoidingView
-			style={styles.flex}
-			behavior={Platform.OS === "ios" ? "padding" : undefined}
-		>
-			<ScrollView contentContainerStyle={styles.scroll}>
+		<KeyboardScreen>
+			<ScrollView
+				contentContainerStyle={styles.scroll}
+				keyboardShouldPersistTaps="handled"
+			>
 				<View style={styles.card}>
 					<Text style={styles.title}>Fast Chat</Text>
 					<Text style={styles.hint}>{t("Server address")}</Text>
@@ -130,7 +129,7 @@ export function ServerAddressScreen({
 					</Text>
 				</View>
 			</ScrollView>
-		</KeyboardAvoidingView>
+		</KeyboardScreen>
 	);
 }
 

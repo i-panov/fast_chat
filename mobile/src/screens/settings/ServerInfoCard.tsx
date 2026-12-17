@@ -1,24 +1,19 @@
 import { getConfig } from "@fastchat/shared/api/misc";
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import { useI18n } from "../../i18n/store.ts";
 import {
 	formatVersionFooter,
 	mobileClientVersion,
 	mobilePlatformLabel,
 } from "../../platform/appVersion.ts";
-import { expoSecureValueStore } from "../../platform/expoSecureStore.ts";
-import {
-	clearServerAddress,
-	getCachedServerAddress,
-} from "../../platform/serverAddress.ts";
+import { getCachedServerAddress } from "../../platform/serverAddress.ts";
 
-interface ServerInfoCardProps {
-	// Called after the saved address is cleared; App shows ServerAddressScreen.
-	onChangeServer?: () => void;
-}
-
-export function ServerInfoCard({ onChangeServer }: ServerInfoCardProps) {
+// A signed-in session is bound to the server it authenticated against:
+// switching servers here would point the stored session/keys at a backend
+// that has never seen this account. Address entry/change only happens on
+// the logged-out server-address screen.
+export function ServerInfoCard() {
 	const { t } = useI18n();
 	const [serverBuild, setServerBuild] = useState<string | null>(null);
 	const [address, setAddress] = useState<string | null>(
@@ -43,12 +38,6 @@ export function ServerInfoCard({ onChangeServer }: ServerInfoCardProps) {
 		void refresh();
 	}, [refresh]);
 
-	async function changeServer(): Promise<void> {
-		await clearServerAddress(expoSecureValueStore);
-		setAddress(null);
-		onChangeServer?.();
-	}
-
 	return (
 		<View style={styles.card}>
 			<Text style={styles.cardTitle}>{t("Server")}</Text>
@@ -57,15 +46,6 @@ export function ServerInfoCard({ onChangeServer }: ServerInfoCardProps) {
 				{formatVersionFooter(mobileClientVersion(), serverBuild)}
 			</Text>
 			<Text style={styles.meta}>{mobilePlatformLabel()}</Text>
-			<Pressable
-				testID="server-change"
-				style={styles.secondaryButton}
-				onPress={() => {
-					void changeServer();
-				}}
-			>
-				<Text style={styles.secondaryButtonText}>{t("Change server")}</Text>
-			</Pressable>
 		</View>
 	);
 }
@@ -80,11 +60,4 @@ const styles = StyleSheet.create({
 	},
 	cardTitle: { color: "#f4f6fb", fontSize: 16, fontWeight: "700" },
 	meta: { color: "#8f98ab", fontSize: 12 },
-	secondaryButton: {
-		backgroundColor: "#1f2430",
-		borderRadius: 10,
-		paddingVertical: 11,
-		alignItems: "center",
-	},
-	secondaryButtonText: { color: "#cdd5e4", fontSize: 14, fontWeight: "600" },
 });

@@ -28,6 +28,7 @@ import { persistLocalePreference } from "../../i18n/persistence.ts";
 import { useI18n } from "../../i18n/store.ts";
 import { expoSecureValueStore } from "../../platform/expoSecureStore.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { NotificationsCard } from "./NotificationsCard.tsx";
 import { ServerInfoCard } from "./ServerInfoCard.tsx";
@@ -44,7 +45,6 @@ interface ProfileScreenProps {
 	onSessions: () => void;
 	onBlocked: () => void;
 	onAdmin?: () => void;
-	onChangeServer?: () => void;
 }
 
 function ProfileAvatarBlock({
@@ -200,7 +200,7 @@ function AccountRow({
 
 export function ProfileScreen(props: ProfileScreenProps) {
 	const { platform, session, snapshot, onBack, onAddAccount } = props;
-	const { onSecurity, onSessions, onBlocked, onAdmin, onChangeServer } = props;
+	const { onSecurity, onSessions, onBlocked, onAdmin } = props;
 	const { t } = useI18n();
 	const activeAccount = snapshot.activeAccount;
 	const [draft, setDraft] = useState<string | null>(null);
@@ -307,98 +307,104 @@ export function ProfileScreen(props: ProfileScreenProps) {
 	if (activeAccount === null) return null;
 
 	return (
-		<ScrollView style={styles.root} contentContainerStyle={styles.content}>
-			<View style={styles.header}>
-				<Pressable style={styles.backButton} onPress={onBack}>
-					<Text style={styles.backText}>{t("‹ Chats")}</Text>
-				</Pressable>
-				<Text style={styles.title}>{t("Profile & accounts")}</Text>
-			</View>
+		<KeyboardScreen>
+			<ScrollView
+				style={styles.root}
+				contentContainerStyle={styles.content}
+				keyboardShouldPersistTaps="handled"
+			>
+				<View style={styles.header}>
+					<Pressable style={styles.backButton} onPress={onBack}>
+						<Text style={styles.backText}>{t("‹ Chats")}</Text>
+					</Pressable>
+					<Text style={styles.title}>{t("Profile & accounts")}</Text>
+				</View>
 
-			<View style={styles.card}>
-				<Text style={styles.cardTitle}>{t("Active profile")}</Text>
-				<ProfileAvatarBlock
-					avatarUrl={activeAccount.user.avatarUrl}
-					token={token ?? undefined}
-					label={activeAccount.user.nick}
-					busy={busy === "avatar"}
-					onUpload={() => {
-						void uploadAvatar();
-					}}
-					onRemove={() => {
-						void removeAvatar();
-					}}
-				/>
-				<Text style={styles.meta}>
-					{activeAccount.user.nick} · {activeAccount.email}
-				</Text>
-				<Text style={styles.meta}>{activeAccount.user.id}</Text>
-				<TextInput
-					style={styles.input}
-					placeholder={t("Display name")}
-					placeholderTextColor="#6b7280"
-					value={value}
-					onChangeText={(next) => {
-						setDraft(stripControlChars(next));
-						setNotice(null);
-					}}
-					editable={busy === null}
-				/>
-				<Pressable
-					style={styles.primaryButton}
-					disabled={busy !== null || value.trim() === ""}
-					onPress={() => {
-						void saveDisplayName();
-					}}
-				>
-					{busy === "save" ? (
-						<ActivityIndicator color="#fff" />
-					) : (
-						<Text style={styles.primaryButtonText}>
-							{t("Save display name")}
-						</Text>
-					)}
-				</Pressable>
-				{error !== null ? <Text style={styles.error}>{error}</Text> : null}
-				{notice !== null ? <Text style={styles.notice}>{notice}</Text> : null}
-			</View>
-
-			<SecurityLinksCard
-				onSecurity={onSecurity}
-				onSessions={onSessions}
-				onBlocked={onBlocked}
-				onAdmin={onAdmin}
-			/>
-			<NotificationsCard />
-			<ServerInfoCard onChangeServer={onChangeServer} />
-			<LanguageCard />
-
-			<View style={styles.card}>
-				<Text style={styles.cardTitle}>{t("Accounts")}</Text>
-				{snapshot.accounts.map((account) => (
-					<AccountRow
-						key={account.token}
-						account={account}
-						active={account.token === activeAccount.token}
-						onSwitch={() => session.switchAccount(account.token)}
-						onRemove={() => session.removeAccount(account.token)}
+				<View style={styles.card}>
+					<Text style={styles.cardTitle}>{t("Active profile")}</Text>
+					<ProfileAvatarBlock
+						avatarUrl={activeAccount.user.avatarUrl}
+						token={token ?? undefined}
+						label={activeAccount.user.nick}
+						busy={busy === "avatar"}
+						onUpload={() => {
+							void uploadAvatar();
+						}}
+						onRemove={() => {
+							void removeAvatar();
+						}}
 					/>
-				))}
-				<Pressable style={styles.secondaryButton} onPress={onAddAccount}>
-					<Text style={styles.secondaryButtonText}>{t("Add account")}</Text>
-				</Pressable>
-				<Pressable
-					style={styles.dangerButton}
-					onPress={() => {
-						void session.logoutAll();
-					}}
-				>
-					<Text style={styles.dangerButtonText}>
-						{t("Log out all accounts")}
+					<Text style={styles.meta}>
+						{activeAccount.user.nick} · {activeAccount.email}
 					</Text>
-				</Pressable>
-			</View>
-		</ScrollView>
+					<Text style={styles.meta}>{activeAccount.user.id}</Text>
+					<TextInput
+						style={styles.input}
+						placeholder={t("Display name")}
+						placeholderTextColor="#6b7280"
+						value={value}
+						onChangeText={(next) => {
+							setDraft(stripControlChars(next));
+							setNotice(null);
+						}}
+						editable={busy === null}
+					/>
+					<Pressable
+						style={styles.primaryButton}
+						disabled={busy !== null || value.trim() === ""}
+						onPress={() => {
+							void saveDisplayName();
+						}}
+					>
+						{busy === "save" ? (
+							<ActivityIndicator color="#fff" />
+						) : (
+							<Text style={styles.primaryButtonText}>
+								{t("Save display name")}
+							</Text>
+						)}
+					</Pressable>
+					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
+					{notice !== null ? <Text style={styles.notice}>{notice}</Text> : null}
+				</View>
+
+				<SecurityLinksCard
+					onSecurity={onSecurity}
+					onSessions={onSessions}
+					onBlocked={onBlocked}
+					onAdmin={onAdmin}
+				/>
+				<NotificationsCard />
+				<ServerInfoCard />
+				<LanguageCard />
+
+				<View style={styles.card}>
+					<Text style={styles.cardTitle}>{t("Accounts")}</Text>
+					{snapshot.accounts.map((account) => (
+						<AccountRow
+							key={account.token}
+							account={account}
+							active={account.token === activeAccount.token}
+							onSwitch={() => session.switchAccount(account.token)}
+							onRemove={() => session.removeAccount(account.token)}
+						/>
+					))}
+					<Pressable style={styles.secondaryButton} onPress={onAddAccount}>
+						<Text style={styles.secondaryButtonText}>{t("Add account")}</Text>
+					</Pressable>
+					<Pressable
+						style={styles.dangerButton}
+						onPress={() => {
+							void session.logoutAll();
+						}}
+					>
+						<Text style={styles.dangerButtonText}>
+							{t("Log out all accounts")}
+						</Text>
+					</Pressable>
+				</View>
+			</ScrollView>
+		</KeyboardScreen>
 	);
 }
 

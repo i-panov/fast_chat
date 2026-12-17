@@ -42,7 +42,8 @@ export function useChats(
 				if (!alive) return;
 				setChats(rows.map((row) => stripMeta(row)).sort(compareChats));
 			} catch {
-				if (alive) setChats([]);
+				// Offline-first: keep the last known list instead of
+				// flashing an empty state on a transient DB lock/error.
 			} finally {
 				if (alive) setLoading(false);
 			}
@@ -141,6 +142,13 @@ export function useChatMessages(params: {
 		cursorRef.current = null;
 		setHasMore(false);
 		const fetchAndLoad = async () => {
+			// Offline-first: render the local cache immediately, then
+			// refresh from the network in the background.
+			const cached = await loadFromDb().catch(() => []);
+			if (alive && cached.length > 0) {
+				setMessages(cached);
+				setLoading(false);
+			}
 			if (token !== undefined) {
 				try {
 					const response = await getMessages(token, chatId, { limit: 30 });
@@ -149,10 +157,10 @@ export function useChatMessages(params: {
 					setHasMore(Boolean(response.nextCursor));
 					await platform.storage.messages.upsertMany(response.messages);
 				} catch {
-					// Offline: render the local cache.
+					// Offline: keep rendering the local cache.
 				}
 			}
-			const next = await loadFromDb();
+			const next = await loadFromDb().catch(() => cached);
 			if (alive) {
 				setMessages(next);
 				setLoading(false);

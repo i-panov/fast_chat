@@ -14,6 +14,7 @@ import { stripControlChars } from "../../app/formValidation.ts";
 import { useMobileChannelSettings } from "../../app/settings/useMobileChannelSettings.ts";
 import { useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { MemberSearchBox } from "./MemberSearchBox.tsx";
 
@@ -193,165 +194,173 @@ export function ChannelSettingsScreen({
 	}
 
 	return (
-		<ScrollView style={styles.root} contentContainerStyle={styles.content}>
-			<View style={styles.header}>
-				<Pressable style={styles.backButton} onPress={onBack}>
-					<Text style={styles.backText}>{t("‹ Chat")}</Text>
-				</Pressable>
-				<Text style={styles.title}>{t("Channel settings")}</Text>
-			</View>
+		<KeyboardScreen>
+			<ScrollView
+				style={styles.root}
+				contentContainerStyle={styles.content}
+				keyboardShouldPersistTaps="handled"
+			>
+				<View style={styles.header}>
+					<Pressable style={styles.backButton} onPress={onBack}>
+						<Text style={styles.backText}>{t("‹ Chat")}</Text>
+					</Pressable>
+					<Text style={styles.title}>{t("Channel settings")}</Text>
+				</View>
 
-			<ChannelProfileCard
-				chatData={chatData}
-				canManage={settings.canManage}
-				name={name}
-				description={description}
-				handle={handle}
-				busy={settings.busy !== null}
-				onName={(next) => setName(stripControlChars(next))}
-				onDescription={(next) => setDescription(stripControlChars(next))}
-				onHandle={(next) => setHandle(stripControlChars(next))}
-				onSave={save}
-			/>
+				<ChannelProfileCard
+					chatData={chatData}
+					canManage={settings.canManage}
+					name={name}
+					description={description}
+					handle={handle}
+					busy={settings.busy !== null}
+					onName={(next) => setName(stripControlChars(next))}
+					onDescription={(next) => setDescription(stripControlChars(next))}
+					onHandle={(next) => setHandle(stripControlChars(next))}
+					onSave={save}
+				/>
 
-			<View style={styles.card}>
-				<View style={styles.avatarRow}>
-					<MobileAvatar
-						avatarUrl={chatData.avatarUrl}
-						token={token}
-						label={chatData.name}
-						size={64}
-					/>
+				<View style={styles.card}>
+					<View style={styles.avatarRow}>
+						<MobileAvatar
+							avatarUrl={chatData.avatarUrl}
+							token={token}
+							label={chatData.name}
+							size={64}
+						/>
+						{settings.canManage ? (
+							<Pressable
+								style={styles.secondaryButton}
+								disabled={settings.busy !== null}
+								onPress={() => {
+									void settings.uploadAvatar();
+								}}
+							>
+								<Text style={styles.secondaryButtonText}>
+									{settings.busy === "avatar"
+										? t("Uploading…")
+										: t("Upload avatar")}
+								</Text>
+							</Pressable>
+						) : null}
+					</View>
+					<Text style={styles.cardTitle}>{t("Channel ID")}</Text>
+					<Text style={styles.mono}>{chatData.id}</Text>
+				</View>
+
+				<View style={styles.card}>
+					<Text style={styles.cardTitle}>
+						{t("Members ({{count}})", { count: chatData.members.length })}
+					</Text>
+					{chatData.members.map((member) => (
+						<ChannelMemberRow
+							key={member.id}
+							member={member}
+							ownerId={chatData.ownerId}
+							isOwner={isOwner}
+							isAdmin={isAdmin}
+							userId={userId}
+							busy={settings.busy !== null}
+							onToggleRole={(promote) => {
+								void settings.toggleRole(member.id, promote);
+							}}
+							onRemove={() => {
+								void settings.removeMember(member.id);
+							}}
+						/>
+					))}
 					{settings.canManage ? (
+						<MemberSearchBox
+							token={token}
+							userId={userId}
+							existingIds={chatData.members.map((member) => member.id)}
+							busy={settings.busy !== null}
+							placeholder={t("Add member or bot admin…")}
+							onPick={(id) => {
+								void settings.addMember(id);
+							}}
+						/>
+					) : null}
+				</View>
+
+				{settings.canManage ? (
+					<View style={styles.card}>
+						<Text style={styles.cardTitle}>{t("Invites")}</Text>
 						<Pressable
 							style={styles.secondaryButton}
 							disabled={settings.busy !== null}
 							onPress={() => {
-								void settings.uploadAvatar();
+								void settings.createInviteLink();
 							}}
 						>
 							<Text style={styles.secondaryButtonText}>
-								{settings.busy === "avatar"
-									? t("Uploading…")
-									: t("Upload avatar")}
+								{t("Create invite link")}
 							</Text>
 						</Pressable>
-					) : null}
-				</View>
-				<Text style={styles.cardTitle}>{t("Channel ID")}</Text>
-				<Text style={styles.mono}>{chatData.id}</Text>
-			</View>
-
-			<View style={styles.card}>
-				<Text style={styles.cardTitle}>
-					{t("Members ({{count}})", { count: chatData.members.length })}
-				</Text>
-				{chatData.members.map((member) => (
-					<ChannelMemberRow
-						key={member.id}
-						member={member}
-						ownerId={chatData.ownerId}
-						isOwner={isOwner}
-						isAdmin={isAdmin}
-						userId={userId}
-						busy={settings.busy !== null}
-						onToggleRole={(promote) => {
-							void settings.toggleRole(member.id, promote);
-						}}
-						onRemove={() => {
-							void settings.removeMember(member.id);
-						}}
-					/>
-				))}
-				{settings.canManage ? (
-					<MemberSearchBox
-						token={token}
-						userId={userId}
-						existingIds={chatData.members.map((member) => member.id)}
-						busy={settings.busy !== null}
-						placeholder={t("Add member or bot admin…")}
-						onPick={(id) => {
-							void settings.addMember(id);
-						}}
-					/>
-				) : null}
-			</View>
-
-			{settings.canManage ? (
-				<View style={styles.card}>
-					<Text style={styles.cardTitle}>{t("Invites")}</Text>
-					<Pressable
-						style={styles.secondaryButton}
-						disabled={settings.busy !== null}
-						onPress={() => {
-							void settings.createInviteLink();
-						}}
-					>
-						<Text style={styles.secondaryButtonText}>
-							{t("Create invite link")}
-						</Text>
-					</Pressable>
-					{settings.invites.map((invite) => (
-						<View key={invite.token} style={styles.inviteRow}>
-							<Text style={styles.mono} numberOfLines={1}>
-								{inviteLink(invite.token)}
-							</Text>
-							<View style={styles.memberActions}>
-								<Pressable
-									style={styles.smallButton}
-									onPress={() => {
-										void Share.share({
-											message: inviteLink(invite.token),
-										});
-									}}
-								>
-									<Text style={styles.smallButtonText}>{t("Share")}</Text>
-								</Pressable>
-								<Pressable
-									style={styles.smallButton}
-									disabled={settings.busy !== null}
-									onPress={() => {
-										void settings.revokeInviteLink(invite.token);
-									}}
-								>
-									<Text style={styles.removeText}>{t("Revoke")}</Text>
-								</Pressable>
+						{settings.invites.map((invite) => (
+							<View key={invite.token} style={styles.inviteRow}>
+								<Text style={styles.mono} numberOfLines={1}>
+									{inviteLink(invite.token)}
+								</Text>
+								<View style={styles.memberActions}>
+									<Pressable
+										style={styles.smallButton}
+										onPress={() => {
+											void Share.share({
+												message: inviteLink(invite.token),
+											});
+										}}
+									>
+										<Text style={styles.smallButtonText}>{t("Share")}</Text>
+									</Pressable>
+									<Pressable
+										style={styles.smallButton}
+										disabled={settings.busy !== null}
+										onPress={() => {
+											void settings.revokeInviteLink(invite.token);
+										}}
+									>
+										<Text style={styles.removeText}>{t("Revoke")}</Text>
+									</Pressable>
+								</View>
 							</View>
-						</View>
-					))}
-				</View>
-			) : null}
+						))}
+					</View>
+				) : null}
 
-			<View style={styles.card}>
-				{settings.error !== null ? (
-					<Text style={styles.error}>{settings.error}</Text>
-				) : null}
-				{settings.notice !== null ? (
-					<Text style={styles.notice}>{settings.notice}</Text>
-				) : null}
-				{!isOwner ? (
-					<Pressable
-						style={styles.secondaryButton}
-						disabled={settings.busy !== null}
-						onPress={() => {
-							void settings.removeMember(userId);
-						}}
-					>
-						<Text style={styles.secondaryButtonText}>{t("Leave channel")}</Text>
-					</Pressable>
-				) : (
-					<Pressable
-						style={styles.dangerButton}
-						disabled={settings.busy !== null}
-						onPress={() => {
-							void settings.deleteChannel();
-						}}
-					>
-						<Text style={styles.dangerButtonText}>{t("Delete channel")}</Text>
-					</Pressable>
-				)}
-			</View>
-		</ScrollView>
+				<View style={styles.card}>
+					{settings.error !== null ? (
+						<Text style={styles.error}>{settings.error}</Text>
+					) : null}
+					{settings.notice !== null ? (
+						<Text style={styles.notice}>{settings.notice}</Text>
+					) : null}
+					{!isOwner ? (
+						<Pressable
+							style={styles.secondaryButton}
+							disabled={settings.busy !== null}
+							onPress={() => {
+								void settings.removeMember(userId);
+							}}
+						>
+							<Text style={styles.secondaryButtonText}>
+								{t("Leave channel")}
+							</Text>
+						</Pressable>
+					) : (
+						<Pressable
+							style={styles.dangerButton}
+							disabled={settings.busy !== null}
+							onPress={() => {
+								void settings.deleteChannel();
+							}}
+						>
+							<Text style={styles.dangerButtonText}>{t("Delete channel")}</Text>
+						</Pressable>
+					)}
+				</View>
+			</ScrollView>
+		</KeyboardScreen>
 	);
 }
 

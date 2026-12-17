@@ -158,7 +158,11 @@ export function ChatListScreen({
 					renderItem={({ item }) => (
 						<Pressable style={styles.row} onPress={() => onOpenChat(item)}>
 							<MobileAvatar
-								avatarUrl={item.avatarUrl}
+								avatarUrl={
+									item.type === "private"
+										? item.members.find((m) => m.id !== userId)?.avatarUrl
+										: item.avatarUrl
+								}
 								token={token}
 								label={chatTitle(item, userId)}
 								size={44}

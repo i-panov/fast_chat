@@ -1,10 +1,8 @@
 import { formatTime } from "@fastchat/shared/utils/chat";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
-	KeyboardAvoidingView,
-	Platform,
 	Pressable,
 	StyleSheet,
 	Text,
@@ -20,6 +18,7 @@ import {
 import { useThreadMessages } from "../../app/hooks/useThreadMessages.ts";
 import { useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
 import { ForwardModal } from "./ForwardModal.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
@@ -72,16 +71,25 @@ export function ThreadScreen({
 	useMarkLoadedAsRead(messages, userId, markVisibleAsRead);
 	const composer = useChatComposerState({ platform, actions, chatId });
 	const [selectedId, setSelectedId] = useState<string | null>(null);
+	const listRef = useRef<FlatList<ChatMessage>>(null);
+	const lastCountRef = useRef(0);
+	useEffect(() => {
+		const firstLoad = lastCountRef.current === 0 && messages.length > 0;
+		const grew = messages.length > lastCountRef.current;
+		lastCountRef.current = messages.length;
+		if (!firstLoad && !grew) return;
+		const timer = setTimeout(() => {
+			listRef.current?.scrollToEnd({ animated: false });
+		}, 50);
+		return () => clearTimeout(timer);
+	}, [messages.length]);
 	const selectedMessage =
 		selectedId === null
 			? null
 			: (messages.find((message) => message.id === selectedId) ?? null);
 
 	return (
-		<KeyboardAvoidingView
-			style={styles.root}
-			behavior={Platform.OS === "ios" ? "padding" : undefined}
-		>
+		<KeyboardScreen>
 			<View style={styles.header}>
 				<Pressable style={styles.backButton} onPress={onBack}>
 					<Text style={styles.backText}>{t("‹ Chat")}</Text>
@@ -101,7 +109,13 @@ export function ThreadScreen({
 				<ActivityIndicator style={styles.loader} color="#7aa2ff" />
 			) : (
 				<FlatList
+					ref={listRef}
 					data={messages}
+					onContentSizeChange={() => {
+						if (lastCountRef.current > 0) {
+							listRef.current?.scrollToEnd({ animated: false });
+						}
+					}}
 					keyExtractor={(message) => message.id}
 					contentContainerStyle={styles.list}
 					ListEmptyComponent={
@@ -193,7 +207,7 @@ export function ThreadScreen({
 					return actions.forward(target, targetChatId);
 				}}
 			/>
-		</KeyboardAvoidingView>
+		</KeyboardScreen>
 	);
 }
 

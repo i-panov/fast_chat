@@ -114,9 +114,10 @@ async function downloadToCache(url: string, token: string): Promise<string> {
 export function useMobileFileUri(
 	url: string | undefined,
 	token: string | undefined,
-): { uri: string | null; error: string | null } {
+): { uri: string | null; error: string | null; retry: () => void } {
 	const [uri, setUri] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
 
 	useEffect(() => {
 		if (url === undefined || url === "" || token === undefined) {
@@ -127,7 +128,8 @@ export function useMobileFileUri(
 		let alive = true;
 		const key = fileUriCacheKey(url, token);
 		let pending = fileUriCache.get(key);
-		if (pending === undefined) {
+		if (pending === undefined || attempt > 0) {
+			fileUriCache.delete(key);
 			pending = downloadToCache(url, token);
 			fileUriCache.set(key, pending);
 			void pending.catch(() => fileUriCache.delete(key));
@@ -147,7 +149,13 @@ export function useMobileFileUri(
 		return () => {
 			alive = false;
 		};
-	}, [token, url]);
+	}, [token, url, attempt]);
 
-	return { uri, error };
+	const retry = () => {
+		if (url === undefined || url === "" || token === undefined) return;
+		fileUriCache.delete(fileUriCacheKey(url, token));
+		setAttempt((n) => n + 1);
+	};
+
+	return { uri, error, retry };
 }

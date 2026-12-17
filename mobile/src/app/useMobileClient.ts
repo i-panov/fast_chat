@@ -1,3 +1,4 @@
+import { getMyProfile } from "@fastchat/shared/api/misc";
 import { handleTokenExpiringAction } from "@fastchat/shared/chat/lifecycle";
 import {
 	ensureAccountKeys,
@@ -52,6 +53,19 @@ export function useMobileClient(platform: MobilePlatform): {
 			accountKey: activeUserId,
 		});
 		setTokenProvider(() => activeToken);
+		// Refresh the stored profile (nick/avatar) from the server so a
+		// web-set avatar shows on first launch without re-login.
+		void getMyProfile(activeToken)
+			.then(({ user }) => {
+				session.updateAccountUser({
+					id: activeUserId,
+					nick: user.displayName ?? user.nick,
+					...(user.avatarUrl === undefined
+						? {}
+						: { avatarUrl: user.avatarUrl }),
+				});
+			})
+			.catch(() => undefined);
 		void ensureAccountKeys(activeToken).catch((error: unknown) => {
 			if (error instanceof RecoveryRequiredError) {
 				// Shared already emitted recovery-needed; useKeyRecovery in

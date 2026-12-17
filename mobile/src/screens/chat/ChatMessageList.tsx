@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
@@ -39,12 +40,34 @@ export function ChatMessageList({
 	onOpenThread,
 }: ChatMessageListProps) {
 	const { t } = useI18n();
+	const listRef = useRef<FlatList<ChatMessage>>(null);
+	const lastCountRef = useRef(0);
+
+	// Open at the newest message, and follow new arrivals only while the
+	// user is already at the bottom (don't yank scroll while reading up).
+	useEffect(() => {
+		const grew = messages.length > lastCountRef.current;
+		const firstLoad = lastCountRef.current === 0 && messages.length > 0;
+		lastCountRef.current = messages.length;
+		if (!firstLoad && !grew) return;
+		const timer = setTimeout(() => {
+			listRef.current?.scrollToEnd({ animated: false });
+		}, 50);
+		return () => clearTimeout(timer);
+	}, [messages.length]);
+
 	if (loading && messages.length === 0) {
 		return <ActivityIndicator style={styles.loader} color="#7aa2ff" />;
 	}
 	return (
 		<FlatList
+			ref={listRef}
 			data={messages}
+			onContentSizeChange={() => {
+				if (lastCountRef.current > 0) {
+					listRef.current?.scrollToEnd({ animated: false });
+				}
+			}}
 			keyExtractor={(message) => message.id}
 			contentContainerStyle={styles.list}
 			ListEmptyComponent={
