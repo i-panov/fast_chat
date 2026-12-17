@@ -1,45 +1,68 @@
-import { subscribePush, unsubscribePush } from "@fastchat/shared/api/misc";
-import { parsePushSubscription } from "@fastchat/shared/notifications/pushSetup";
-import { useCallback, useEffect, useState } from "react";
-import {
-	AppState,
-	Linking,
-	Pressable,
-	StyleSheet,
-	Text,
-	View,
-} from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useI18n } from "../../i18n/store.ts";
-import { presentLocalNotification } from "../../platform/localNotifications.ts";
+import type { UnifiedPushDiagnostics } from "../../platform/push.ts";
 import {
-	createUnifiedPushPort,
-	getUnifiedPushDiagnostics,
-	openUnifiedPushDistributor,
-	refreshPushPermission,
-	subscribeUnifiedPushEndpointEvents,
-	type UnifiedPushDiagnostics,
-} from "../../platform/push.ts";
+	distributorOf,
+	NO_DISTRIBUTOR_KEY,
+	type PushServerStatus,
+	REQUEST_FAILED_KEY,
+	usePushNotificationsCard,
+} from "./usePushNotificationsCard.ts";
 
-const REQUEST_FAILED_KEY = "Request failed";
-const NO_DISTRIBUTOR_KEY = "No distributor installed";
-const DISTRIBUTOR_INSTALL_URL = "https://f-droid.org/packages/io.heckel.ntfy/";
+type Translate = (key: string) => string;
+
+interface DiagnosticRow {
+	text: string;
+	error?: boolean;
+}
+
+function diagnosticRows(
+	diagnostics: UnifiedPushDiagnostics | null,
+	distributor: string | null,
+	serverStatus: PushServerStatus,
+	serverError: string | null,
+	t: Translate,
+): DiagnosticRow[] {
+	if (diagnostics === null) return [];
+	const rows: DiagnosticRow[] = [
+		{ text: `${t("Notification permission")}: ${diagnostics.permission}` },
+		{ text: `${t("Distributor")}: ${distributor ?? t(NO_DISTRIBUTOR_KEY)}` },
+		{
+			text: `${t("Topic")}: ${diagnostics.storedEndpoint ?? t("Not connected")}`,
+		},
+	];
+	if (diagnostics.storedEndpoint !== null) {
+		if (serverStatus === "checking") {
+			rows.push({ text: `${t("Server")}: ${t("Checking...")}` });
+		} else if (serverStatus === "error") {
+			rows.push({
+				text: `${t("Server")}: ${serverError ?? t(REQUEST_FAILED_KEY)}`,
+				error: true,
+			});
+		} else if (serverStatus === "synced") {
+			rows.push({ text: `${t("Server")}: ${t("Subscription confirmed")}` });
+			rows.push({ text: `${t("Push notifications")}: ${t("connected")}` });
+		}
+	}
+	return rows;
+}
 
 function CardButton({
 	testID,
 	label,
-	busy,
+	disabled,
 	onPress,
 }: {
 	testID: string;
 	label: string;
-	busy: boolean;
+	disabled: boolean;
 	onPress: () => void;
 }) {
 	return (
 		<Pressable
 			testID={testID}
 			style={styles.secondaryButton}
-			disabled={busy}
+			disabled={disabled}
 			onPress={onPress}
 		>
 			<Text style={styles.secondaryButtonText}>{label}</Text>
@@ -47,149 +70,36 @@ function CardButton({
 	);
 }
 
-function diagnosticRows(
-	diagnostics: UnifiedPushDiagnostics | null,
-	distributor: string | null,
-	t: (key: string) => string,
-): string[] {
-	if (diagnostics === null) return [];
-	const rows = [
-		`${t("Notification permission")}: ${diagnostics.permission}`,
-		`${t("Distributor")}: ${distributor ?? t(NO_DISTRIBUTOR_KEY)}`,
-		`${t("Topic")}: ${diagnostics.storedEndpoint ?? t("Not connected")}`,
-	];
-	if (diagnostics.storedEndpoint !== null) {
-		rows.push(`${t("Push notifications")}: ${t("connected")}`);
-	}
-	return rows;
-}
-
 export function NotificationsCard({ token }: { token?: string }) {
 	const { t } = useI18n();
-	const [diagnostics, setDiagnostics] = useState<UnifiedPushDiagnostics | null>(
-		null,
+	const card = usePushNotificationsCard(token);
+	const distributor = distributorOf(card.diagnostics);
+	const rows = diagnosticRows(
+		card.diagnostics,
+		distributor,
+		card.serverStatus,
+		card.serverError,
+		t,
 	);
-	const [busy, setBusy] = useState(false);
-	const [notice, setNotice] = useState<string | null>(null);
-
-	const refresh = useCallback(async (): Promise<void> => {
-		setBusy(true);
-		try {
-			setDiagnostics(await getUnifiedPushDiagnostics());
-		} finally {
-			setBusy(false);
-		}
-	}, []);
-
-	useEffect(() => {
-		void refresh();
-		// The endpoint can arrive after the user returns from the ntfy app;
-		// refresh automatically so the card does not stay on "Not connected".
-		const unsubscribeEndpoint = subscribeUnifiedPushEndpointEvents(() => {
-			void refresh();
-		});
-		const appStateSubscription = AppState.addEventListener("change", (next) => {
-			if (next === "active") void refresh();
-		});
-		return () => {
-			unsubscribeEndpoint();
-			appStateSubscription.remove();
-		};
-	}, [refresh]);
-
-	const distributor =
-		diagnostics?.savedDistributor ??
-		diagnostics?.ackDistributor ??
-		diagnostics?.storedDistributor ??
-		diagnostics?.distributors[0] ??
-		null;
-	const rows = diagnosticRows(diagnostics, distributor, t);
-
-	async function allowAndTest(): Promise<void> {
-		setBusy(true);
-		setNotice(null);
-		try {
-			const port = createUnifiedPushPort();
-			const permission = await port.requestPermission();
-			if (permission !== "granted") {
-				setNotice(t(REQUEST_FAILED_KEY));
-				return;
-			}
-			const current = await getUnifiedPushDiagnostics();
-			if (current.distributors.length === 0) {
-				setDiagnostics(current);
-				setNotice(t(NO_DISTRIBUTOR_KEY));
-				return;
-			}
-			const subscribed = await port.subscribe(new Uint8Array(0));
-			const parsed = parsePushSubscription(subscribed, {
-				requireKeys: false,
-			});
-			if (parsed === null) {
-				setNotice(t(REQUEST_FAILED_KEY));
-				return;
-			}
-			if (token !== undefined && token !== "") {
-				await subscribePush(token, parsed.endpoint, parsed.p256dh, parsed.auth);
-			}
-			setDiagnostics(await getUnifiedPushDiagnostics());
-			const id = await presentLocalNotification({
-				title: t("Notifications"),
-				body: t("Notifications are working"),
-			});
-			setNotice(
-				id === null
-					? t("Push notifications connected")
-					: t("Test notification sent"),
-			);
-		} catch (err) {
-			const message = err instanceof Error ? err.message : "";
-			if (message.includes("NO_DISTRIBUTOR")) {
-				setNotice(t(NO_DISTRIBUTOR_KEY));
-			} else if (message.includes("endpoint not yet available")) {
-				setNotice(
-					distributorIsNtfy
-						? t("Open ntfy and try again")
-						: t("Open the distributor and try again"),
-				);
-			} else {
-				setNotice(t(REQUEST_FAILED_KEY));
-			}
-		} finally {
-			await refresh();
-		}
-	}
-
-	async function disconnect(): Promise<void> {
-		setBusy(true);
-		setNotice(null);
-		try {
-			const endpoint = diagnostics?.storedEndpoint ?? null;
-			if (token !== undefined && token !== "" && endpoint !== null) {
-				await unsubscribePush(token, endpoint).catch(() => undefined);
-			}
-			await createUnifiedPushPort().unsubscribe();
-			setNotice(t("Disconnected"));
-		} catch {
-			setNotice(t(REQUEST_FAILED_KEY));
-		} finally {
-			await refresh();
-		}
-	}
-
-	const hasDistributor = (diagnostics?.distributors.length ?? 0) > 0;
-	const hasEndpoint = diagnostics?.storedEndpoint != null;
-	const distributorIsNtfy = distributor === "io.heckel.ntfy";
+	const connected = card.hasEndpoint && card.serverStatus === "synced";
+	const showConnect =
+		card.permissionGranted &&
+		card.hasDistributor &&
+		(!card.hasEndpoint || card.serverStatus !== "synced");
 
 	return (
 		<View style={styles.card}>
 			<Text style={styles.cardTitle}>{t("Notifications")}</Text>
 			{rows.map((row) => (
-				<Text key={row} style={styles.meta}>
-					{row}
+				<Text
+					key={row.text}
+					style={row.error === true ? styles.metaError : styles.meta}
+				>
+					{row.text}
 				</Text>
 			))}
-			{diagnostics?.available === true && !hasDistributor ? (
+			{card.busy ? <Text style={styles.hint}>{t("Checking...")}</Text> : null}
+			{card.diagnostics?.available === true && !card.hasDistributor ? (
 				<>
 					<Text style={styles.hint}>
 						{t("Install ntfy to receive push notifications")}
@@ -197,61 +107,77 @@ export function NotificationsCard({ token }: { token?: string }) {
 					<CardButton
 						testID="notifications-install"
 						label={t("Install ntfy")}
-						busy={busy}
-						onPress={() => {
-							void Linking.openURL(DISTRIBUTOR_INSTALL_URL).catch(() => {
-								setNotice(t(REQUEST_FAILED_KEY));
-							});
-						}}
+						disabled={card.busy}
+						onPress={card.installNtfy}
 					/>
 				</>
 			) : null}
-			{diagnostics?.available === true && hasDistributor && !hasEndpoint ? (
+			{card.diagnostics?.available === true &&
+			card.hasDistributor &&
+			!card.hasEndpoint ? (
 				<>
 					<Text style={styles.hint}>
-						{distributorIsNtfy
+						{card.distributorIsNtfy
 							? t("Open ntfy once to activate push notifications")
 							: t("Open the distributor once to activate push notifications")}
 					</Text>
 					<CardButton
 						testID="notifications-open-distributor"
-						label={distributorIsNtfy ? t("Open ntfy") : t("Open distributor")}
-						busy={busy}
-						onPress={() => {
-							void openUnifiedPushDistributor(distributor).catch(() => {
-								setNotice(t(REQUEST_FAILED_KEY));
-							});
-						}}
+						label={
+							card.distributorIsNtfy ? t("Open ntfy") : t("Open distributor")
+						}
+						disabled={card.busy}
+						onPress={card.openDistributor}
 					/>
 				</>
 			) : null}
-			<CardButton
-				testID="notifications-allow"
-				label={t("Allow notifications")}
-				busy={busy}
-				onPress={() => {
-					void allowAndTest();
-				}}
-			/>
-			{hasEndpoint ? (
+			{!card.permissionGranted ? (
+				<CardButton
+					testID="notifications-allow"
+					label={t("Allow notifications")}
+					disabled={card.busy}
+					onPress={card.allowNotifications}
+				/>
+			) : null}
+			{showConnect ? (
+				<CardButton
+					testID="notifications-connect"
+					label={card.serverStatus === "error" ? t("Retry") : t("Connect")}
+					disabled={card.busy}
+					onPress={card.connect}
+				/>
+			) : null}
+			{connected ? (
+				<CardButton
+					testID="notifications-test"
+					label={t("Send test notification")}
+					disabled={card.busy}
+					onPress={card.sendTest}
+				/>
+			) : null}
+			{card.hasEndpoint ? (
 				<CardButton
 					testID="notifications-disconnect"
 					label={t("Disconnect")}
-					busy={busy}
-					onPress={() => {
-						void disconnect();
-					}}
+					disabled={card.busy}
+					onPress={card.disconnect}
 				/>
 			) : null}
 			<CardButton
 				testID="notifications-refresh"
 				label={t("Refresh")}
-				busy={busy}
-				onPress={() => {
-					void refreshPushPermission().then(() => refresh());
-				}}
+				disabled={card.busy}
+				onPress={card.refresh}
 			/>
-			{notice !== null ? <Text style={styles.notice}>{notice}</Text> : null}
+			{card.notice !== null ? (
+				<Text
+					style={
+						card.notice.kind === "error" ? styles.errorNotice : styles.notice
+					}
+				>
+					{card.notice.text}
+				</Text>
+			) : null}
 		</View>
 	);
 }
@@ -266,6 +192,7 @@ const styles = StyleSheet.create({
 	},
 	cardTitle: { color: "#f4f6fb", fontSize: 16, fontWeight: "700" },
 	meta: { color: "#8f98ab", fontSize: 12 },
+	metaError: { color: "#fca5a5", fontSize: 12 },
 	hint: { color: "#8f98ab", fontSize: 13 },
 	secondaryButton: {
 		backgroundColor: "#1f2430",
@@ -275,4 +202,5 @@ const styles = StyleSheet.create({
 	},
 	secondaryButtonText: { color: "#cdd5e4", fontSize: 14, fontWeight: "600" },
 	notice: { color: "#8fd19e", fontSize: 13 },
+	errorNotice: { color: "#fca5a5", fontSize: 13 },
 });

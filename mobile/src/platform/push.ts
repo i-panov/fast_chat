@@ -27,6 +27,8 @@ export interface UnifiedPushDiagnostics {
 	storedDistributor: string | null;
 	permission: PushPermission;
 	storedEndpoint: string | null;
+	storedPubKey: string | null;
+	storedAuth: string | null;
 }
 
 function expoPermissionStatus(status: string): PushPermission {
@@ -306,6 +308,8 @@ export async function getUnifiedPushDiagnostics(): Promise<UnifiedPushDiagnostic
 			permission,
 			storedDistributor: null,
 			storedEndpoint: null,
+			storedPubKey: null,
+			storedAuth: null,
 		};
 	}
 	const stored = native.getStoredEndpoint();
@@ -317,6 +321,8 @@ export async function getUnifiedPushDiagnostics(): Promise<UnifiedPushDiagnostic
 		storedDistributor: stored?.distributor ?? null,
 		permission,
 		storedEndpoint: stored?.url ?? null,
+		storedPubKey: stored?.pubKey ?? null,
+		storedAuth: stored?.auth ?? null,
 	};
 }
 

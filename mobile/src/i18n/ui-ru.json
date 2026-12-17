@@ -349,5 +349,13 @@
 	"Location permission denied": "Нет разрешения на доступ к геолокации",
 	"Could not get current location": "Не удалось определить текущее местоположение",
 	"Record voice message": "Записать голосовое сообщение",
-	"Load preview": "Загрузить превью"
+	"Load preview": "Загрузить превью",
+	"Checking...": "Проверка...",
+	"Subscription confirmed": "Подписка подтверждена",
+	"Server rejected the push subscription. Update the server or check push.ntfy_url.": "Сервер отклонил подписку на push. Обновите сервер или проверьте push.ntfy_url.",
+	"Session expired. Sign in again.": "Сессия истекла. Войдите снова.",
+	"Status updated": "Статус обновлён",
+	"Connect": "Подключить",
+	"Send test notification": "Отправить тестовое уведомление",
+	"Notification permission denied": "Разрешение на уведомления не выдано"
 }

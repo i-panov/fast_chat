@@ -289,14 +289,22 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   подписка на бэкенде обновляется по событию endpoint; входящее сообщение
   будит `scheduleSync()`. Тап по локальному уведомлению
   (`notificationTapTarget`) открывает чат/тред или invite.
-- Карточка «Notifications» в профиле (`NotificationsCard`): строки permission/
-  дистрибьютор/тема/статус; при отсутствии дистрибьютора — кнопка Install ntfy
-  (F-Droid), при установленном без темы — подсказка открыть ntfy один раз
-  (Android не доставляет явные broadcast'ы остановленному приложению) и кнопка
-  Open ntfy; кнопки Allow notifications (permission + subscribe + локальный
-  тест), Disconnect (DELETE подписки на бэкенде + unregister), Refresh.
-  Слушает событие endpoint и `AppState`, поэтому статус обновляется после
-  возврата из ntfy.
+- Карточка «Notifications» в профиле (`NotificationsCard` +
+  `usePushNotificationsCard`): строки permission/дистрибьютор/тема и отдельный
+  статус сервера (`Checking...`/`Subscription confirmed`/ошибка). Сервер
+  проверяется идемпотентным `POST /api/push/subscribe`; пока он не подтвердил
+  подписку, строка «connected» не показывается. 400 (старый сервер без
+  поддержки `?up=1` или несовпадение `push.ntfy_url`) выводится красным с
+  подсказкой обновить сервер/проверить `push.ntfy_url`; ошибки — красные,
+  успех — зелёный. Кнопки по состоянию: Allow notifications только без
+  permission; Connect/Retry при разрешённых уведомлениях без подтверждённой
+  подписки; Send test notification без повторного `subscribePush`; Disconnect
+  (DELETE подписки + unregister); Refresh реально перепроверяет permission и
+  сервер (переподписывает существующий endpoint или запускает регистрацию у
+  ntfy). При отсутствии дистрибьютора — Install ntfy (F-Droid), при
+  установленном без темы — подсказка открыть ntfy один раз (Android не
+  доставляет broadcast'ы stopped-приложению) и Open ntfy. Слушает событие
+  endpoint и `AppState`.
 - `expo-notifications` подключён через конфиг-плагин; `POST_NOTIFICATIONS`
   объявляется в `app.json` и плагином `withFastChatUnifiedPush`.
 - Доставка ntfy: backend шлёт `X-UnifiedPush: 1` и raw Fast Chat JSON-тело на
@@ -310,8 +318,10 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 сборкой: автосоздание темы `https://ntfy.sh/up...?up=1`, подписка на бэкенде,
 доставка системного уведомления в foreground и при убитом процессе, тап
 открывает чат, disconnect → Open ntfy → авто-переподключение и обновление
-карточки, logout чистит подписку и prefs. Реальное устройство и iOS-APNs —
-ручная проверка.
+карточки, старый сервер (v38) даёт красную ошибку 400 и Retry, после обновления
+сервера Refresh переводит в Subscription confirmed, Refresh без темы заново
+создаёт тему, тест-уведомление не вызывает subscribePush, logout чистит
+подписку и prefs. Реальное устройство и iOS-APNs — ручная проверка.
 
 ## Адрес сервера в мобильном клиенте
 

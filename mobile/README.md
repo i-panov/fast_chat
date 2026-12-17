@@ -57,9 +57,16 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
   handler, Android-канал `fastchat_messages`, разрешение `POST_NOTIFICATIONS`,
   представление shared-событий локальным уведомлением с fallback в `Alert`;
   карточка «Notifications» в профиле показывает permission, дистрибьютора,
-  тему/endpoint и статус подключения; умеет предложить установить ntfy
-  (F-Droid), открыть установленный дистрибьютор (чтобы Android перестал держать
-  его в stopped state), подключить/переподключить и отключить подписку,
+  тему/endpoint и отдельно статус подписки на сервере (проверяется повторным
+  идемпотентным POST `/api/push/subscribe`; пока сервер не подтвердил — не
+  пишет «connected»); кнопки зависят от состояния (Allow notifications только
+  без permission, Connect/Retry, Send test notification без повторной
+  подписки, Disconnect, Refresh), «Refresh» реально перепроверяет permission,
+  переподписывает endpoint на сервере или запускает регистрацию у ntfy;
+  ошибки показываются красным с причиной (400 от старого сервера/чужой
+  `push.ntfy_url`, таймаут ntfy, нет сети, нет дистрибьютора), успех — зелёным;
+  карточка предлагает установить ntfy (F-Droid), открыть установленный
+  дистрибьютор (чтобы Android перестал держать его в stopped state) и
   обновляется автоматически при появлении endpoint/возврате в приложение;
 - `BackgroundSyncPort` — `expo-background-task` + `expo-task-manager`:
   задача `fastchat-outbox` поднимает платформу и вызывает shared
