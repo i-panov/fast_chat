@@ -1,5 +1,8 @@
 import { handleTokenExpiringAction } from "@fastchat/shared/chat/lifecycle";
-import { ensureAccountKeys } from "@fastchat/shared/e2ee/keys";
+import {
+	ensureAccountKeys,
+	RecoveryRequiredError,
+} from "@fastchat/shared/e2ee/keys";
 import { createSseEventProcessor } from "@fastchat/shared/realtime/sseEvents";
 import { SseTransportController } from "@fastchat/shared/realtime/sseTransport";
 import { refreshDue } from "@fastchat/shared/session/refresh";
@@ -50,6 +53,12 @@ export function useMobileClient(platform: MobilePlatform): {
 		});
 		setTokenProvider(() => activeToken);
 		void ensureAccountKeys(activeToken).catch((error: unknown) => {
+			if (error instanceof RecoveryRequiredError) {
+				// Shared already emitted recovery-needed; useKeyRecovery in
+				// App shows the password prompt. Do not warn as a generic
+				// failure — the user action is recovery, not a bug.
+				return;
+			}
 			console.warn("mobile E2E key setup failed", error);
 		});
 		if (refreshDue(snapshot.activeAccount?.expiresAt ?? "")) {

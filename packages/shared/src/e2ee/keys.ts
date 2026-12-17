@@ -25,6 +25,7 @@ export type { RecipientDeviceKey, RecipientKeyChange } from "./keyLocks.ts";
 export {
 	clearLocalKeys,
 	clearPendingKeyConfirmations,
+	clearPendingRecovery,
 	confirmIdentityReplacement,
 	confirmNewKey,
 	getAccountScope,

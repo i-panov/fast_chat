@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useLocalLockRevision } from "../../app/hooks/useLocalLockRevision.ts";
 import { useMobileLocalLock } from "../../app/hooks/useMobileLocalLock.ts";
 import { useI18n } from "../../i18n/store.ts";
+import { RecoveryScreen } from "./RecoveryScreen.tsx";
 import { BackupSection } from "./security/BackupSection.tsx";
 import { IdentitySection } from "./security/IdentitySection.tsx";
 import { LocalPinSection } from "./security/LocalPinSection.tsx";
@@ -16,6 +17,7 @@ interface SecurityScreenProps {
 
 export function SecurityScreen({ token, onBack }: SecurityScreenProps) {
 	const { t } = useI18n();
+	const [recoveryOpen, setRecoveryOpen] = useState(false);
 	const lock = useMobileLocalLock(token);
 	const lockRevision = useLocalLockRevision();
 	const [pinEnabled, setPinEnabled] = useState(false);
@@ -32,6 +34,16 @@ export function SecurityScreen({ token, onBack }: SecurityScreenProps) {
 		};
 	}, [lockRevision]);
 
+	if (recoveryOpen) {
+		return (
+			<RecoveryScreen
+				token={token}
+				onBack={() => setRecoveryOpen(false)}
+				onDone={() => setRecoveryOpen(false)}
+			/>
+		);
+	}
+
 	return (
 		<ScrollView style={styles.root} contentContainerStyle={styles.content}>
 			<View style={styles.header}>
@@ -40,6 +52,14 @@ export function SecurityScreen({ token, onBack }: SecurityScreenProps) {
 				</Pressable>
 				<Text style={styles.title}>{t("Security & backup")}</Text>
 			</View>
+			<Pressable
+				style={styles.recoveryButton}
+				onPress={() => setRecoveryOpen(true)}
+			>
+				<Text style={styles.recoveryButtonText}>
+					{t("Restore from backup")}
+				</Text>
+			</Pressable>
 			<IdentitySection />
 			<LocalPinSection locked={lock.locked} />
 			<BackupSection token={token} />
@@ -63,4 +83,12 @@ const styles = StyleSheet.create({
 	backButton: { paddingVertical: 4, paddingRight: 6 },
 	backText: { color: "#7aa2ff", fontSize: 16 },
 	title: { color: "#f4f6fb", fontSize: 18, fontWeight: "700" },
+	recoveryButton: {
+		marginHorizontal: 12,
+		backgroundColor: "#1f2430",
+		borderRadius: 10,
+		paddingVertical: 11,
+		alignItems: "center",
+	},
+	recoveryButtonText: { color: "#cdd5e4", fontSize: 14, fontWeight: "600" },
 });

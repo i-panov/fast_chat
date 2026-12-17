@@ -2,20 +2,20 @@ import type { Chat } from "@fastchat/shared/types/api";
 import { chatTitle } from "@fastchat/shared/utils/chat";
 import { stripMeta } from "@fastchat/shared/utils/helpers";
 import { useEffect, useState } from "react";
-import { Linking, StatusBar, StyleSheet, Text, View } from "react-native";
+import { StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { useMobileLocalLock } from "./src/app/hooks/useMobileLocalLock.ts";
-import { chatIdFromUrl } from "./src/app/links.ts";
 import type {
 	MobileSessionController,
 	MobileSessionSnapshot,
 } from "./src/app/MobileSession.ts";
 import { useInviteLink } from "./src/app/useInviteLink.ts";
+import { useKeyRecovery } from "./src/app/useKeyRecovery.ts";
 import { useMobileClient } from "./src/app/useMobileClient.ts";
+import { useNotificationDeepLinks } from "./src/app/useNotificationDeepLinks.ts";
 import { loadLocalePreference } from "./src/i18n/persistence.ts";
 import { useI18n } from "./src/i18n/store.ts";
 import { expoSecureValueStore } from "./src/platform/expoSecureStore.ts";
-import { subscribeNotificationTaps } from "./src/platform/localNotifications.ts";
 import {
 	getMobilePlatform,
 	type MobilePlatform,
@@ -110,6 +110,16 @@ function ProfilePanelView({
 	);
 }
 
+function KeyRecoveryGate({
+	token,
+	onDone,
+}: {
+	token: string;
+	onDone: () => void;
+}) {
+	return <RecoveryScreen token={token} onBack={onDone} onDone={onDone} />;
+}
+
 function MobileApp({
 	platform,
 	onChangeServer,
@@ -126,48 +136,30 @@ function MobileApp({
 	const [addAccountOpen, setAddAccountOpen] = useState(false);
 	const [recoveryOpen, setRecoveryOpen] = useState(false);
 	const activeAccount = snapshot.activeAccount;
+	const recovery = useKeyRecovery(activeAccount?.token);
 	const localLock = useMobileLocalLock(activeAccount?.token ?? null);
 	const { inviteToken, setInviteToken } = useInviteLink(activeAccount !== null);
 
 	const activeUserId = activeAccount?.user.id;
 	const accountKey = activeUserId ?? null;
 
-	useEffect(() => {
-		if (activeAccount === null) return;
-		let alive = true;
-		const openChatById = (chatId: string) => {
-			void platform.storage.chats.getById(chatId).then((stored) => {
-				if (!alive || stored === undefined) return;
-				setSearchOpen(false);
-				setNewChatOpen(false);
-				setPanel(null);
-				setAddAccountOpen(false);
-				setRecoveryOpen(false);
-				setInviteToken(null);
-				setActiveChat(stripMeta(stored));
-			});
-		};
-		const unsubscribeTaps = subscribeNotificationTaps((target) => {
-			if (target.kind === "chat") openChatById(target.chatId);
-			if (target.kind === "invite") setInviteToken(target.token);
+	const openChatById = (chatId: string) => {
+		void platform.storage.chats.getById(chatId).then((stored) => {
+			if (stored === undefined) return;
+			setSearchOpen(false);
+			setNewChatOpen(false);
+			setPanel(null);
+			setAddAccountOpen(false);
+			setRecoveryOpen(false);
+			setInviteToken(null);
+			setActiveChat(stripMeta(stored));
 		});
-		const handleUrl = (url: string | null | undefined) => {
-			if (!alive || url === null || url === undefined) return;
-			const chatId = chatIdFromUrl(url);
-			if (chatId !== null) openChatById(chatId);
-		};
-		void Linking.getInitialURL()
-			.then(handleUrl)
-			.catch(() => undefined);
-		const subscription = Linking.addEventListener("url", (event) => {
-			handleUrl(event.url);
-		});
-		return () => {
-			alive = false;
-			unsubscribeTaps();
-			subscription.remove();
-		};
-	}, [activeAccount, platform, setInviteToken]);
+	};
+	useNotificationDeepLinks({
+		enabled: activeAccount !== null,
+		onOpenChat: openChatById,
+		onInvite: setInviteToken,
+	});
 	const [lastAccountKey, setLastAccountKey] = useState<string | null>(
 		accountKey,
 	);
@@ -200,6 +192,15 @@ function MobileApp({
 					setAddAccountOpen(false);
 				}}
 				onBack={() => setAddAccountOpen(false)}
+			/>
+		);
+	}
+
+	if (recovery.recoveryNeeded && activeAccount !== null) {
+		return (
+			<KeyRecoveryGate
+				token={activeAccount.token}
+				onDone={recovery.markRecoveryHandled}
 			/>
 		);
 	}

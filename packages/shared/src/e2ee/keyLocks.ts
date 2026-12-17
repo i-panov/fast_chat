@@ -296,15 +296,30 @@ const confirmedIdentityReplacement = new Set<string>();
 const discardingRecovery = new Set<string>();
 
 // Emitted when the active account has no local keys but a backup exists on
-// the server. The UI listens and shows a recovery prompt.
+// the server. The UI listens and shows a recovery prompt. Like the new-key
+// confirmations, keep the last request replayable: ensureAccountKeys can
+// fire before the recovery UI subscribes (mobile mounts the listener from a
+// hook after the session effect already ran), and losing it leaves the
+// user staring at undecryptable history with no prompt.
+let pendingRecoveryToken: string | null = null;
+
 function emitRecoveryNeeded(token: string) {
+	pendingRecoveryToken = token;
 	getEvents().emit(RECOVERY_NEEDED_EVENT, token);
 }
 
 export function onRecoveryNeeded(fn: (token: string) => void): () => void {
-	return getEvents().on(RECOVERY_NEEDED_EVENT, (detail) => {
+	const off = getEvents().on(RECOVERY_NEEDED_EVENT, (detail) => {
 		fn(detail as string);
 	});
+	if (pendingRecoveryToken !== null) fn(pendingRecoveryToken);
+	return off;
+}
+
+export function clearPendingRecovery(token?: string): void {
+	if (token === undefined || pendingRecoveryToken === token) {
+		pendingRecoveryToken = null;
+	}
 }
 
 // The confirmation can be requested before the modal mounts (the key check
