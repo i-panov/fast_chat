@@ -261,3 +261,15 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 - Доставка ntfy: backend шлёт `X-UnifiedPush: 1` и raw Fast Chat JSON-тело на
   topic endpoint; ntfy не интерпретирует тело как обычный текст и не требует
   своего `{topic, message}` envelope. HTTP `push.ntfy_url` запрещён валидацией.
+
+## Адрес сервера в мобильном клиенте
+
+- Адрес backend не зашивается в APK: `mobile/src/platform/serverAddress.ts`
+  хранит пользовательский адрес в SecureStore (`fastchat.serverAddress`),
+  нормализует и валидирует URL (http/https, без userinfo/query/fragment).
+- Без сохранённого адреса `App.tsx` показывает `ServerAddressScreen` до
+  загрузки платформы; после сохранения платформа пересоздаётся с новым
+  baseUrl. Смена адреса — карточка Server в профиле.
+- Версии: клиент — `app.json` version (`mobileClientVersion`), сервер —
+  `buildNumber` из `/api/config`; выводятся в профиле и на экране адреса
+  (`formatVersionFooter`, аналог web VersionFooter).

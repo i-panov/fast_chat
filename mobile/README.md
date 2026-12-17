@@ -14,8 +14,11 @@ cd mobile && npx expo run:ios
 npm run start -w @fastchat/mobile
 ```
 
-Адрес сервера задаётся через `EXPO_PUBLIC_API_URL` (по умолчанию
-`http://10.0.2.2:8080` на Android-эмуляторе и `http://localhost:8080` на iOS).
+Адрес сервера в APK не зашит: при первом запуске (нет сохранённого адреса
+в SecureStore) приложение показывает экран ввода адреса сервера, проверяет
+`/api/config` и сохраняет адрес локально. Сменить адрес можно в профиле
+(карточка Server). Для локальной разработки на эмуляторе введите
+`http://10.0.2.2:8080` вручную.
 Postinstall `react-native-libsodium` (распаковка libsodium перед нативной
 сборкой) разрешён через `allowScripts` в корневом `package.json`.
 
@@ -104,7 +107,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 cd .. && npx expo start --dev-client --port 8081 --localhost
 ```
 
-Адрес API для Android-эмулятора по умолчанию `http://10.0.2.2:8080`.
+Адрес API задаётся пользователем на экране первого запуска (для эмулятора
+это обычно `http://10.0.2.2:8080`).
 Версии Expo-модулей синхронизированы с Expo SDK 58 (`react-native@0.88.2`,
 `react@19.3.0`, `react-native-safe-area-context`).
 

@@ -19,7 +19,9 @@ import { subscribeNotificationTaps } from "./src/platform/localNotifications.ts"
 import {
 	getMobilePlatform,
 	type MobilePlatform,
+	resetMobilePlatformForTests,
 } from "./src/platform/runtime.ts";
+import { loadServerAddress } from "./src/platform/serverAddress.ts";
 import { AdminScreen } from "./src/screens/admin/AdminScreen.tsx";
 import { ChatScreen } from "./src/screens/chat/ChatScreen.tsx";
 import { ChatListScreen } from "./src/screens/chats/ChatListScreen.tsx";
@@ -28,6 +30,7 @@ import { SearchScreen } from "./src/screens/chats/SearchScreen.tsx";
 import { InviteJoinScreen } from "./src/screens/InviteJoinScreen.tsx";
 import { LockScreen } from "./src/screens/LockScreen.tsx";
 import { LoginScreen } from "./src/screens/LoginScreen.tsx";
+import { ServerAddressScreen } from "./src/screens/ServerAddressScreen.tsx";
 import { BlockedUsersScreen } from "./src/screens/settings/BlockedUsersScreen.tsx";
 import { ProfileScreen } from "./src/screens/settings/ProfileScreen.tsx";
 import { RecoveryScreen } from "./src/screens/settings/RecoveryScreen.tsx";
@@ -36,8 +39,11 @@ import { SessionsScreen } from "./src/screens/settings/SessionsScreen.tsx";
 
 type BootState =
 	| { kind: "loading" }
+	| { kind: "needs-server" }
 	| { kind: "ready"; platform: MobilePlatform }
 	| { kind: "error"; message: string };
+
+const NEEDS_SERVER: BootState = { kind: "needs-server" };
 
 type ProfilePanel = "profile" | "security" | "sessions" | "admin" | "blocked";
 
@@ -51,6 +57,7 @@ function ProfilePanelView({
 	isAdmin,
 	onAddAccount,
 	onPanel,
+	onChangeServer,
 }: {
 	panel: ProfilePanel;
 	platform: MobilePlatform;
@@ -61,6 +68,7 @@ function ProfilePanelView({
 	isAdmin: boolean;
 	onAddAccount: () => void;
 	onPanel: (panel: ProfilePanel | null) => void;
+	onChangeServer?: () => void;
 }) {
 	if (panel === "security") {
 		return <SecurityScreen token={token} onBack={() => onPanel(null)} />;
@@ -97,11 +105,18 @@ function ProfilePanelView({
 			onSessions={() => onPanel("sessions")}
 			onBlocked={() => onPanel("blocked")}
 			onAdmin={isAdmin ? () => onPanel("admin") : undefined}
+			onChangeServer={onChangeServer}
 		/>
 	);
 }
 
-function MobileApp({ platform }: { platform: MobilePlatform }) {
+function MobileApp({
+	platform,
+	onChangeServer,
+}: {
+	platform: MobilePlatform;
+	onChangeServer?: () => void;
+}) {
 	const { session, snapshot, syncState, typingUsers, handleTyping } =
 		useMobileClient(platform);
 	const [activeChat, setActiveChat] = useState<Chat | null>(null);
@@ -214,6 +229,7 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 				isAdmin={activeAccount.user.isAdmin === true}
 				onAddAccount={() => setAddAccountOpen(true)}
 				onPanel={setPanel}
+				onChangeServer={onChangeServer}
 			/>
 		);
 	}
@@ -310,23 +326,45 @@ export default function App() {
 
 	useEffect(() => {
 		let cancelled = false;
-		void loadLocalePreference(expoSecureValueStore)
-			.catch(() => undefined)
-			.then(() => getMobilePlatform())
-			.then((platform) => {
-				if (!cancelled) setState({ kind: "ready", platform });
-			})
+		void (async () => {
+			await loadLocalePreference(expoSecureValueStore).catch(() => undefined);
+			const address = await loadServerAddress(expoSecureValueStore);
+			if (cancelled) return;
+			if (address === null) {
+				setState(NEEDS_SERVER);
+				return;
+			}
+			const platform = await getMobilePlatform();
+			if (!cancelled) setState({ kind: "ready", platform });
+		})().catch((error: unknown) => {
+			if (cancelled) return;
+			setState({
+				kind: "error",
+				message: error instanceof Error ? error.message : String(error),
+			});
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+
+	function handleChangeServer(): void {
+		resetMobilePlatformForTests();
+		setState(NEEDS_SERVER);
+	}
+
+	function handleServerSaved(): void {
+		resetMobilePlatformForTests();
+		setState({ kind: "loading" });
+		void getMobilePlatform()
+			.then((platform) => setState({ kind: "ready", platform }))
 			.catch((error: unknown) => {
-				if (cancelled) return;
 				setState({
 					kind: "error",
 					message: error instanceof Error ? error.message : String(error),
 				});
 			});
-		return () => {
-			cancelled = true;
-		};
-	}, []);
+	}
 
 	return (
 		<SafeAreaProvider>
@@ -346,8 +384,17 @@ export default function App() {
 						</Text>
 					</View>
 				) : null}
+				{state.kind === "needs-server" ? (
+					<ServerAddressScreen
+						store={expoSecureValueStore}
+						onSaved={handleServerSaved}
+					/>
+				) : null}
 				{state.kind === "ready" ? (
-					<MobileApp platform={state.platform} />
+					<MobileApp
+						platform={state.platform}
+						onChangeServer={handleChangeServer}
+					/>
 				) : null}
 			</SafeAreaView>
 		</SafeAreaProvider>

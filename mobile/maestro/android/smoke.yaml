@@ -20,6 +20,16 @@ tags:
     text: "Close"
     optional: true
 - extendedWaitUntil:
+    visible:
+      id: "server-address"
+    timeout: 60000
+- tapOn:
+    id: "server-address"
+- inputText: "http://10.0.2.2:8080"
+- hideKeyboard
+- tapOn:
+    id: "server-address-save"
+- extendedWaitUntil:
     visible: "Sign in with your email"
     timeout: 30000
 

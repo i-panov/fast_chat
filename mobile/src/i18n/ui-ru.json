@@ -322,5 +322,12 @@
 	"Distributor": "Дистрибьютор",
 	"No distributor installed": "Дистрибьютор не установлен",
 	"Notifications are working": "Уведомления работают",
-	"Test notification sent": "Тестовое уведомление отправлено"
+	"Test notification sent": "Тестовое уведомление отправлено",
+	"Server address": "Адрес сервера",
+	"Enter the address of your Fast Chat server": "Введите адрес вашего сервера Fast Chat",
+	"Invalid server address": "Некорректный адрес сервера",
+	"Could not reach server": "Не удалось подключиться к серверу",
+	"Server": "Сервер",
+	"Change server": "Сменить сервер",
+	"Continue": "Продолжить"
 }

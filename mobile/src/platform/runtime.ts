@@ -13,7 +13,7 @@ import type {
 } from "@fastchat/shared/ports/platform";
 import type { ChangesPort, SessionPort } from "@fastchat/shared/ports/storage";
 import { configureShared } from "@fastchat/shared/runtime";
-import { Alert, Platform } from "react-native";
+import { Alert } from "react-native";
 import {
 	createNativeAuthStorage,
 	type NativeAuthStorage,
@@ -40,6 +40,7 @@ import {
 	setMobileNotificationPresenter,
 } from "./notifications.ts";
 import { createUnifiedPushPort, refreshPushPermission } from "./push.ts";
+import { getCachedServerAddress } from "./serverAddress.ts";
 import {
 	createSqliteStorage,
 	type MobileStorage,
@@ -74,23 +75,19 @@ export interface MobilePlatform {
 	locks: LocksPort;
 	translator: TranslatorPort;
 	changes: ChangesPort;
+	baseUrl: string;
 	subscribeChanges(listener: () => void): () => void;
 }
 
-function expoPublicApiUrl(): string | undefined {
-	const runtime = globalThis as {
-		process?: { env?: Record<string, string | undefined> };
-	};
-	const value = runtime.process?.env?.EXPO_PUBLIC_API_URL;
-	return typeof value === "string" && value !== "" ? value : undefined;
-}
-
-export function defaultMobileBaseUrl(): string {
-	const configured = expoPublicApiUrl();
-	if (configured !== undefined) return configured;
-	return Platform.OS === "android"
-		? "http://10.0.2.2:8080"
-		: "http://localhost:8080";
+export function resolveMobileBaseUrl(
+	options: MobilePlatformOptions = {},
+): string {
+	// No baked-in default: the user enters the server address on first
+	// launch (see serverAddress.ts). Tests inject baseUrl explicitly.
+	if (options.baseUrl !== undefined && options.baseUrl !== "") {
+		return options.baseUrl;
+	}
+	return getCachedServerAddress() ?? "";
 }
 
 // One entry point wires every native port into @fastchat/shared. It mirrors
@@ -164,7 +161,8 @@ export async function createMobilePlatform(
 	};
 	const backgroundSync = mobileBackgroundSync;
 
-	configureApi({ baseUrl: options.baseUrl ?? defaultMobileBaseUrl() });
+	const baseUrl = resolveMobileBaseUrl(options);
+	configureApi({ baseUrl });
 	configureShared({
 		crypto,
 		events,
@@ -190,6 +188,7 @@ export async function createMobilePlatform(
 	return {
 		storage,
 		authStorage,
+		baseUrl,
 		files,
 		fileCache,
 		network,
@@ -216,4 +215,15 @@ export function getMobilePlatform(
 ): Promise<MobilePlatform> {
 	if (cachedPlatform === null) cachedPlatform = createMobilePlatform(options);
 	return cachedPlatform;
+}
+
+// After the user saves a (new) server address the cached platform must be
+// rebuilt so configureApi picks up the new baseUrl.
+export function resetMobilePlatformCache(): void {
+	cachedPlatform = null;
+}
+
+// Test hook: forget the singleton without touching the real cache in prod paths.
+export function resetMobilePlatformForTests(): void {
+	resetMobilePlatformCache();
 }

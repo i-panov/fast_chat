@@ -30,6 +30,7 @@ import { expoSecureValueStore } from "../../platform/expoSecureStore.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { NotificationsCard } from "./NotificationsCard.tsx";
+import { ServerInfoCard } from "./ServerInfoCard.tsx";
 
 const REQUEST_FAILED_KEY = "Request failed";
 
@@ -43,6 +44,7 @@ interface ProfileScreenProps {
 	onSessions: () => void;
 	onBlocked: () => void;
 	onAdmin?: () => void;
+	onChangeServer?: () => void;
 }
 
 function ProfileAvatarBlock({
@@ -198,7 +200,7 @@ function AccountRow({
 
 export function ProfileScreen(props: ProfileScreenProps) {
 	const { platform, session, snapshot, onBack, onAddAccount } = props;
-	const { onSecurity, onSessions, onBlocked, onAdmin } = props;
+	const { onSecurity, onSessions, onBlocked, onAdmin, onChangeServer } = props;
 	const { t } = useI18n();
 	const activeAccount = snapshot.activeAccount;
 	const [draft, setDraft] = useState<string | null>(null);
@@ -368,6 +370,7 @@ export function ProfileScreen(props: ProfileScreenProps) {
 				onAdmin={onAdmin}
 			/>
 			<NotificationsCard />
+			<ServerInfoCard onChangeServer={onChangeServer} />
 			<LanguageCard />
 
 			<View style={styles.card}>
