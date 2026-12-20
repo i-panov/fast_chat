@@ -14,5 +14,10 @@
 	},
 	"allowScripts": {
 		"react-native-libsodium@1.7.0": true
+	},
+	"overrides": {
+		"@expo/fingerprint": {
+			"minimatch": "11.0.12"
+		}
 	}
 }
