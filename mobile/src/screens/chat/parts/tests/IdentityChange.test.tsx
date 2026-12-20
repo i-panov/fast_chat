@@ -4,12 +4,12 @@ import {
 	findAllByText,
 	pressByTestId,
 	renderScreen,
-} from "../../../test/renderScreen.tsx";
+} from "../../../../test/renderScreen.tsx";
 import {
 	collectIdentityChanges,
 	IdentityChangeBanner,
 	IdentityChangeNotice,
-} from "./IdentityChange.tsx";
+} from "../IdentityChange.tsx";
 
 function message(partial: Partial<Message>): Message {
 	return {

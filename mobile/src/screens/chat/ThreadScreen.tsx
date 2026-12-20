@@ -163,6 +163,7 @@ export function ThreadScreen({
 					} as never
 				}
 				userId={userId}
+				token={token}
 				composer={composer}
 				actions={actions}
 				onClose={() => setSelectedId(null)}

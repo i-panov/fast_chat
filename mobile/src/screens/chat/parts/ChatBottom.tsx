@@ -78,6 +78,7 @@ export interface ChatBottomProps {
 		{ id: string; parentMessageId: string; messageCount: number }
 	>;
 	onOpenThread: (message: ChatMessage) => void;
+	onStartSelection?: (messageId?: string) => void;
 	onCloseSelected: () => void;
 	onChatUpdated?: (chat: Chat) => void;
 	call?: MobileCall;
@@ -108,6 +109,7 @@ export function ChatBottom(props: ChatBottomProps) {
 				message={selectedMessage}
 				chat={chat}
 				userId={props.userId}
+				token={props.token}
 				composer={composer}
 				actions={actions}
 				canCreateThread={canCreateThread}
@@ -116,6 +118,7 @@ export function ChatBottom(props: ChatBottomProps) {
 					props.onCloseSelected();
 					props.onOpenThread(selectedMessage);
 				}}
+				onStartSelection={props.onStartSelection}
 				onClose={props.onCloseSelected}
 				onChatUpdated={props.onChatUpdated}
 			/>

@@ -39,6 +39,9 @@ interface ChatMessageListProps {
 	>;
 	focusMessageId?: string | null;
 	onFocusConsumed?: () => void;
+	selectionMode?: boolean;
+	selectedIds?: Set<string>;
+	onToggleSelect?: (message: ChatMessage) => void;
 }
 
 export function ChatMessageList({
@@ -59,6 +62,9 @@ export function ChatMessageList({
 	threadsByParent,
 	focusMessageId = null,
 	onFocusConsumed,
+	selectionMode = false,
+	selectedIds,
+	onToggleSelect,
 }: ChatMessageListProps) {
 	const { t } = useI18n();
 	const listRef = useRef<FlatList<ChatMessage>>(null);
@@ -172,13 +178,19 @@ export function ChatMessageList({
 								token={token}
 								chatId={chatId}
 								userId={userId}
-								selected={selectedId === item.id}
+								selected={
+									selectionMode
+										? (selectedIds?.has(item.id) ?? false)
+										: selectedId === item.id
+								}
+								selectionMode={selectionMode}
 								pinned={pinnedIds.has(item.id)}
 								focused={highlightId === item.id}
 								authorAvatarUrl={authorAvatarById?.get(item.fromId)}
-								onPress={() =>
-									onSelect(selectedId === item.id ? null : item.id)
-								}
+								onPress={() => {
+									if (selectionMode) onToggleSelect?.(item);
+									else onSelect(selectedId === item.id ? null : item.id);
+								}}
 								onToggleReaction={(emoji) => onToggleReaction(item, emoji)}
 								threadId={threadsByParent?.get(item.id)?.id}
 								threadMessageCount={threadsByParent?.get(item.id)?.messageCount}

@@ -45,7 +45,7 @@ function scheduleAttachment<T>(task: () => Promise<T>): Promise<T> {
 	});
 }
 
-async function materializeAttachment(params: {
+export async function materializeAttachment(params: {
 	token: string;
 	userId: string;
 	message: Message;

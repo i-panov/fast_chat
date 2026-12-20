@@ -42,6 +42,13 @@ export default defineConfig({
 				replacement: resolve(import.meta.dirname, "src/test/expoImageMock.ts"),
 			},
 			{
+				find: /^expo-clipboard$/,
+				replacement: resolve(
+					import.meta.dirname,
+					"src/test/expoClipboardMock.ts",
+				),
+			},
+			{
 				find: /^expo-camera$/,
 				replacement: resolve(import.meta.dirname, "src/test/expoCameraMock.ts"),
 			},

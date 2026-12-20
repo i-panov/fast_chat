@@ -1,5 +1,11 @@
-import type { Chat } from "@fastchat/shared/types/api";
+import { blockUser } from "@fastchat/shared/api";
+import { fetchServerConfig } from "@fastchat/shared/config/serverConfig";
+import type { Chat, FileInfo } from "@fastchat/shared/types/api";
+import * as Clipboard from "expo-clipboard";
+import { File as ExpoFile } from "expo-file-system";
+import { useEffect, useState } from "react";
 import { Alert } from "react-native";
+import { materializeAttachment } from "../../app/hooks/media/useMobileAttachment.ts";
 import type { ChatComposerState } from "../../app/hooks/useChatComposerState.ts";
 import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import type { useMobileMessageActions } from "../../app/hooks/useMobileMessageActions.ts";
@@ -11,25 +17,90 @@ interface SelectedMessageActionsProps {
 	chat?: Chat;
 	userId: string;
 	composer: ChatComposerState;
+	token: string;
 	actions: ReturnType<typeof useMobileMessageActions>;
 	canCreateThread?: boolean;
 	onCreateThread?: () => void;
+	onStartSelection?: (messageId: string) => void;
 	onClose: () => void;
 	onChatUpdated?: (chat: Chat) => void;
+}
+
+function isWithinTTL(
+	createdAt: string,
+	ttlSeconds: number,
+	nowMs: number,
+): boolean {
+	if (ttlSeconds <= 0) return true;
+	const created = Date.parse(createdAt);
+	if (Number.isNaN(created)) return true;
+	return nowMs - created <= ttlSeconds * 1000;
+}
+
+function imageFileOf(message: ChatMessage | null): FileInfo | undefined {
+	return message?.files?.find(
+		(file) => file.fileType === "photo" || file.mimeType.startsWith("image/"),
+	);
+}
+
+async function copyImageToClipboard(params: {
+	token: string;
+	userId: string;
+	message: ChatMessage;
+	file: FileInfo;
+}): Promise<void> {
+	const uri = await materializeAttachment(params);
+	const base64 = await new ExpoFile(uri).base64();
+	await Clipboard.setImageAsync(base64);
 }
 
 export function SelectedMessageActions({
 	message,
 	chat,
 	userId,
+	token,
 	composer,
 	actions,
 	canCreateThread = false,
 	onCreateThread,
+	onStartSelection,
 	onClose,
 	onChatUpdated,
 }: SelectedMessageActionsProps) {
 	const { t } = useI18n();
+	const [editTTL, setEditTTL] = useState(0);
+	const [deleteTTL, setDeleteTTL] = useState(0);
+	useEffect(() => {
+		let alive = true;
+		void fetchServerConfig().then((config) => {
+			if (!alive || config === null) return;
+			setEditTTL(config.messageEditTTL ?? 0);
+			setDeleteTTL(config.messageDeleteTTL ?? 0);
+		});
+		return () => {
+			alive = false;
+		};
+	}, []);
+	const nowMs = Date.now();
+	const own = message?.fromId === userId;
+	const settled = message !== null && message.status === "sent";
+	const canEdit =
+		message !== null &&
+		own &&
+		settled &&
+		isWithinTTL(message.createdAt, editTTL, nowMs);
+	const canDelete =
+		message !== null &&
+		own &&
+		(message.status === "queued" ||
+			message.status === "failed" ||
+			isWithinTTL(message.createdAt, deleteTTL, nowMs));
+	const canBlock =
+		message !== null &&
+		!own &&
+		message.fromId !== "" &&
+		message.status === "sent";
+	const imageFile = imageFileOf(message);
 	const pinned =
 		message !== null && chat?.pinnedMessageIds?.includes(message.id) === true;
 	const setError = composer.setError;
@@ -61,23 +132,59 @@ export function SelectedMessageActions({
 	return (
 		<MessageActionSheet
 			message={message}
-			own={message?.fromId === userId}
+			own={own === true}
 			pinned={pinned}
 			canPin={chat !== undefined}
 			canCreateThread={canCreateThread}
 			onCreateThread={onCreateThread}
+			canCopy={
+				message !== null && (message.text !== "" || imageFile !== undefined)
+			}
+			canBlock={canBlock}
+			canSelect={
+				message !== null && own === true && onStartSelection !== undefined
+			}
+			onCopy={() => {
+				if (message === null) return;
+				if (imageFile !== undefined) {
+					void copyImageToClipboard({
+						token,
+						userId,
+						message,
+						file: imageFile,
+					})
+						.catch(() => setError(t("message.copyImageFailed")))
+						.finally(onClose);
+					return;
+				}
+				void Clipboard.setStringAsync(message.text)
+					.catch(() => setError(t("message.copyTextFailed")))
+					.finally(onClose);
+			}}
+			onBlock={() => {
+				if (message === null || !canBlock) return;
+				void blockUser(token, message.fromId)
+					.catch((err: unknown) =>
+						setError(err instanceof Error ? err.message : t("Request failed")),
+					)
+					.finally(onClose);
+			}}
+			onSelect={() => {
+				if (message !== null) onStartSelection?.(message.id);
+				onClose();
+			}}
 			onReply={() => {
 				if (message === null) return;
 				composer.startReply(message);
 				onClose();
 			}}
 			onEdit={() => {
-				if (message === null) return;
+				if (message === null || !canEdit) return;
 				composer.startEdit(message);
 				onClose();
 			}}
 			onDelete={() => {
-				if (message !== null) confirmDelete(message);
+				if (message !== null && canDelete) confirmDelete(message);
 			}}
 			onPin={() => {
 				if (message === null || chat === undefined) return;

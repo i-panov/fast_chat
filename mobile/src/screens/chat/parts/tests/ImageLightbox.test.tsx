@@ -3,8 +3,8 @@ import {
 	findAllByText,
 	pressByTestId,
 	renderScreen,
-} from "../../../test/renderScreen.tsx";
-import { ImageLightbox } from "./ImageLightbox.tsx";
+} from "../../../../test/renderScreen.tsx";
+import { ImageLightbox } from "../ImageLightbox.tsx";
 
 describe("ImageLightbox", () => {
 	it("shows the photo counter and closes", async () => {

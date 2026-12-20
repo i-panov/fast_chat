@@ -4,8 +4,8 @@ import {
 	findAllByText,
 	pressByTestId,
 	renderScreen,
-} from "../../../test/renderScreen.tsx";
-import { PinnedMessagesModal } from "./PinnedMessagesModal.tsx";
+} from "../../../../test/renderScreen.tsx";
+import { PinnedMessagesModal } from "../PinnedMessagesModal.tsx";
 
 const mocks = vi.hoisted(() => ({
 	loadPinnedMessages: vi.fn(),

@@ -328,13 +328,27 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 
 ## Мобильный паритет: второй проход (чат, медиа, звонки)
 
-- Текст сообщений: `parts/MessageText.tsx` — облегчённый GFM-рендер без новых
-  зависимостей: fenced code blocks (сворачивание длинных), inline code,
+- Текст сообщений: `parts/markdown/MessageText.tsx` + `MessageMarkdown.tsx` +
+  `messageText.styles.ts` — GFM-рендер без новых зависимостей: fenced code
+  blocks (сворачивание длинных), заголовки h1–h6, маркированные/нумерованные
+  списки, цитаты, таблицы, горизонтальные правила, inline code,
   bold/strikethrough, markdown-ссылки и голые http(s)/mailto-ссылки через
-  `Linking.openURL` (небезопасные схемы не кликабельны); для больших кодовых
-  блоков — сворачивание. Вместо `[encrypted message]` показываются причины
+  `Linking.openURL` (небезопасные схемы не кликабельны), markdown-картинки
+  (block-level `![alt](url)`: remote `http(s)` грузятся только по тапу
+  «Load external image» — защита read-receipt как в вебе, `data:` до 200 КБ
+  рендерится сразу). Вместо `[encrypted message]` показываются причины
   `message.undecryptable`/`identityPending`/`ownIdentityChanged` и индикатор
   незашифрованного сообщения.
+- Действия над сообщением: в `MessageActionSheet` добавлены `Copy`
+  (`expo-clipboard` → `Clipboard.setStringAsync`, ошибка →
+  `message.copyTextFailed`), `Block user` (`blockUser` из shared API для
+  не-своих sent-сообщений) и `Select` (старт мультивыбора с выделенного
+  сообщения); `SelectedMessageActions` читает `messageEditTTL`/
+  `messageDeleteTTL` через `fetchServerConfig` и показывает Edit/Delete по TTL.
+- Мультивыбор и массовое удаление: `useMessageSelection` (режим выбора,
+  переключение только своих сообщений, `deleteSelectedMessages` из shared,
+  подтверждение через Alert) + `ChatSelectionBar` в заголовке чата, кнопка
+  выбора в `ChatHeaderBar`, чекбоксы в `MessageBubble` в режиме выбора.
 - Подтверждение смены identity: `parts/IdentityChange.tsx` —
   `collectIdentityChanges` (группировка по отправителю), `IdentityChangeBanner`
   с Confirm-модалкой (fingerprints через `identityFingerprint`,
@@ -370,10 +384,11 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   остаются Accept/Decline.
 - Админка: в `AdminChats` сообщения чата листаются курсором («Load older
   messages») с prepend старой страницы.
-- Тесты mobile: 84 (добавлены `MessageText`, `IdentityChange`,
-  `PinnedMessagesModal`, `ImageLightbox`, `ChatComposer` editing, snooze/
-  minimize в `CallScreen`, join-action в `links`, waveform/fallback в
-  `AudioAttachment`). Waveform проверен на эмуляторе Pixel_7: нативное
+- Тесты mobile: 91 (добавлены `MessageText` (GFM-блоки/таблицы/картинки),
+  `MessageActionSheet` (Copy/Block/Select), `SelectedMessageActions`, `useMessageSelection`,
+  `IdentityChange`, `PinnedMessagesModal`, `ImageLightbox`, `ChatComposer`
+  editing, snooze/minimize в `CallScreen`, join-action в `links`,
+  waveform/fallback в `AudioAttachment`). Waveform проверен на эмуляторе Pixel_7: нативное
   декодирование AAC через MediaCodec даёт разно-высотные синие полосы, без
   fallback-иконки.
 

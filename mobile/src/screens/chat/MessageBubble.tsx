@@ -8,7 +8,7 @@ import { InlineKeyboard } from "./InlineKeyboard.tsx";
 import { MessageAttachment } from "./MessageAttachment.tsx";
 import { OsmMiniMap } from "./OsmMap.tsx";
 import { ImageLightbox } from "./parts/ImageLightbox.tsx";
-import { MessageText } from "./parts/MessageText.tsx";
+import { MessageText } from "./parts/markdown/MessageText.tsx";
 
 interface MessageBubbleProps {
 	item: ChatMessage;
@@ -18,6 +18,7 @@ interface MessageBubbleProps {
 	userId: string;
 	selected: boolean;
 	pinned: boolean;
+	selectionMode?: boolean;
 	focused?: boolean;
 	threadId?: string;
 	threadMessageCount?: number;
@@ -91,6 +92,73 @@ function ReplyPreview({
 	);
 }
 
+function DeliveryStatus({
+	item,
+	own,
+}: {
+	item: ChatMessage;
+	own: boolean;
+}): string {
+	if (item.status !== "sent") return item.status;
+	if (!own) return "";
+	if (item.deliveryStatus === "read") return "✓✓";
+	if (item.deliveryStatus === "delivered") return "✓";
+	return "";
+}
+
+function MessageReactions({
+	reactions,
+	onToggleReaction,
+}: {
+	reactions: NonNullable<ChatMessage["reactions"]>;
+	onToggleReaction: (emoji: string) => void;
+}) {
+	return (
+		<View style={styles.reactions}>
+			{reactions.map((reaction) => (
+				<Pressable
+					key={reaction.emoji}
+					style={[
+						styles.reactionChip,
+						reaction.me === true ? styles.reactionMine : null,
+					]}
+					onPress={() => onToggleReaction(reaction.emoji)}
+				>
+					<Text style={styles.reactionText}>
+						{reaction.emoji} {reaction.count}
+					</Text>
+				</Pressable>
+			))}
+		</View>
+	);
+}
+
+function MessageLocation({
+	location,
+	t,
+}: {
+	location: NonNullable<ChatMessage["location"]>;
+	t: ReturnType<typeof useI18n>["t"];
+}) {
+	return (
+		<Pressable
+			onPress={() => {
+				void Linking.openURL(
+					`https://www.openstreetmap.org/?mlat=${location.lat}&mlon=${location.lng}#map=14/${location.lat}/${location.lng}`,
+				);
+			}}
+		>
+			<OsmMiniMap location={location} />
+			<Text style={styles.attachment}>
+				{t("Location: {{lat}}, {{lng}}", {
+					lat: location.lat.toFixed(5),
+					lng: location.lng.toFixed(5),
+				})}
+			</Text>
+		</Pressable>
+	);
+}
+
 export function MessageBubble({
 	item,
 	own,
@@ -99,6 +167,7 @@ export function MessageBubble({
 	userId,
 	selected,
 	pinned,
+	selectionMode = false,
 	focused = false,
 	threadId,
 	threadMessageCount,
@@ -130,6 +199,9 @@ export function MessageBubble({
 				]}
 				onPress={onPress}
 			>
+				{selectionMode ? (
+					<Text style={styles.selectionMark}>{selected ? "✓" : "○"}</Text>
+				) : null}
 				{!own ? <Text style={styles.author}>{item.fromNick}</Text> : null}
 				{item.replyTo !== undefined ? (
 					<ReplyPreview replyTo={item.replyTo} />
@@ -160,39 +232,13 @@ export function MessageBubble({
 					/>
 				))}
 				{item.location !== undefined ? (
-					<Pressable
-						onPress={() => {
-							void Linking.openURL(
-								`https://www.openstreetmap.org/?mlat=${item.location?.lat}&mlon=${item.location?.lng}#map=14/${item.location?.lat}/${item.location?.lng}`,
-							);
-						}}
-					>
-						<OsmMiniMap location={item.location} />
-						<Text style={styles.attachment}>
-							{t("Location: {{lat}}, {{lng}}", {
-								lat: item.location.lat.toFixed(5),
-								lng: item.location.lng.toFixed(5),
-							})}
-						</Text>
-					</Pressable>
+					<MessageLocation location={item.location} t={t} />
 				) : null}
 				{item.reactions !== undefined && item.reactions.length > 0 ? (
-					<View style={styles.reactions}>
-						{item.reactions.map((reaction) => (
-							<Pressable
-								key={reaction.emoji}
-								style={[
-									styles.reactionChip,
-									reaction.me === true ? styles.reactionMine : null,
-								]}
-								onPress={() => onToggleReaction(reaction.emoji)}
-							>
-								<Text style={styles.reactionText}>
-									{reaction.emoji} {reaction.count}
-								</Text>
-							</Pressable>
-						))}
-					</View>
+					<MessageReactions
+						reactions={item.reactions}
+						onToggleReaction={onToggleReaction}
+					/>
 				) : null}
 				{item.replyMarkup !== undefined ? (
 					<InlineKeyboard
@@ -226,15 +272,7 @@ export function MessageBubble({
 					) : null}
 					<Text style={styles.time}>{formatTime(item.createdAt)}</Text>
 					<Text style={styles.status}>
-						{item.status === "sent"
-							? own
-								? item.deliveryStatus === "read"
-									? "✓✓"
-									: item.deliveryStatus === "delivered"
-										? "✓"
-										: ""
-								: ""
-							: item.status}
+						<DeliveryStatus item={item} own={own} />
 					</Text>
 				</View>
 			</Pressable>
@@ -270,6 +308,7 @@ const styles = StyleSheet.create({
 	selected: { borderColor: "#7aa2ff" },
 	focused: { borderColor: "#f3b562" },
 	author: { color: "#9fc0ff", fontSize: 12, fontWeight: "600" },
+	selectionMark: { color: "#9fc0ff", fontSize: 12, fontWeight: "700" },
 	reply: {
 		borderLeftWidth: 2,
 		borderLeftColor: "#7aa2ff",

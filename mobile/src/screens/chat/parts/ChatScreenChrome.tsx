@@ -5,7 +5,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { MobileCall } from "../../../app/hooks/call/useMobileCall.ts";
 import type { useMobileGroupCall } from "../../../app/hooks/call/useMobileGroupCall.ts";
 import type { useMobileThreadOpener } from "../../../app/hooks/useMobileThreadOpener.ts";
-import type { useI18n } from "../../../i18n/store.ts";
+import { useI18n } from "../../../i18n/store.ts";
 import type { MobilePlatform } from "../../../platform/runtime.ts";
 import { GroupCallScreen } from "../../call/GroupCallScreen.tsx";
 import { ChannelSettingsScreen } from "../../settings/ChannelSettingsScreen.tsx";
@@ -35,6 +35,7 @@ export function ChatHeaderBar({
 	pinnedCount,
 	onGroupCall,
 	onOpenPins,
+	onStartSelection,
 	onBack,
 	onSettings,
 	t,
@@ -49,6 +50,7 @@ export function ChatHeaderBar({
 	pinnedCount: number;
 	onGroupCall: () => void;
 	onOpenPins: () => void;
+	onStartSelection?: () => void;
 	onBack: () => void;
 	onSettings: () => void;
 	t: ReturnType<typeof useI18n>["t"];
@@ -104,6 +106,16 @@ export function ChatHeaderBar({
 					/>
 				</Pressable>
 			) : null}
+			{onStartSelection !== undefined ? (
+				<Pressable
+					testID="selection-start"
+					style={styles.headerButton}
+					accessibilityLabel={t("message.select")}
+					onPress={onStartSelection}
+				>
+					<Ionicons name="checkmark-circle-outline" size={18} color="#9aa5b8" />
+				</Pressable>
+			) : null}
 			<Pressable
 				testID="pinned-open"
 				style={styles.headerButton}
@@ -157,6 +169,44 @@ function ChatSettingsSubscreen(props: {
 			onRemoved={props.onRemoved}
 			onChatUpdated={props.onChatUpdated}
 		/>
+	);
+}
+
+export function ChatSelectionBar({
+	count,
+	onCancel,
+	onDelete,
+}: {
+	count: number;
+	onCancel: () => void;
+	onDelete: () => void;
+}) {
+	const { t } = useI18n();
+	return (
+		<View style={styles.selectionBar}>
+			<Pressable
+				testID="selection-cancel"
+				style={styles.selectionCancel}
+				accessibilityLabel={t("message.cancelSelection")}
+				onPress={onCancel}
+			>
+				<Ionicons name="close" size={20} color="#ced4da" />
+			</Pressable>
+			<Text style={styles.selectionCount}>
+				{t("message.selectedCount", { count })}
+			</Text>
+			<Pressable
+				testID="selection-delete"
+				style={styles.selectionDelete}
+				disabled={count === 0}
+				accessibilityLabel={t("message.deleteSelected")}
+				onPress={onDelete}
+			>
+				<Text style={styles.selectionDeleteText}>
+					{t("message.deleteSelected")}
+				</Text>
+			</Pressable>
+		</View>
 	);
 }
 
@@ -240,4 +290,28 @@ const styles = StyleSheet.create({
 		paddingVertical: 7,
 	},
 	headerButtonText: { color: "#cdd5e4", fontSize: 12, fontWeight: "600" },
+	selectionBar: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: 10,
+		paddingHorizontal: 12,
+		paddingVertical: 10,
+		backgroundColor: "#1a1b1e",
+		borderBottomWidth: 1,
+		borderBottomColor: "#222632",
+	},
+	selectionCancel: { padding: 4 },
+	selectionCount: {
+		color: "#f1f3f5",
+		fontSize: 14,
+		fontWeight: "600",
+		flex: 1,
+	},
+	selectionDelete: {
+		backgroundColor: "#e03131",
+		borderRadius: 8,
+		paddingHorizontal: 10,
+		paddingVertical: 6,
+	},
+	selectionDeleteText: { color: "#fff", fontSize: 12, fontWeight: "600" },
 });

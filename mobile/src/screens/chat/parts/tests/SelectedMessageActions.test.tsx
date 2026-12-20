@@ -1,0 +1,99 @@
+import { blockUser } from "@fastchat/shared/api";
+import * as Clipboard from "expo-clipboard";
+import { describe, expect, it, vi } from "vitest";
+import type { ChatMessage } from "../../../../app/hooks/useLiveData.ts";
+import { findAllByText, renderScreen } from "../../../../test/renderScreen.tsx";
+import { SelectedMessageActions } from "../../SelectedMessageActions.tsx";
+
+vi.mock("@fastchat/shared/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
+	return { ...actual, blockUser: vi.fn(async () => ({ users: [] })) };
+});
+
+const message = {
+	id: "m1",
+	chatId: "c1",
+	fromId: "u2",
+	fromNick: "bob",
+	text: "hello",
+	createdAt: "2026-01-01T00:00:00Z",
+	status: "sent",
+	encrypted: true,
+} as unknown as ChatMessage;
+
+function pressLabel(container: unknown, label: string) {
+	const nodes = findAllByText(container, label);
+	let current = nodes[0]?.parent ?? null;
+	while (current !== null) {
+		const onPress = current.props.onPress;
+		if (typeof onPress === "function") {
+			(onPress as () => void)();
+			return;
+		}
+		current = current.parent;
+	}
+	throw new Error(`No pressable for ${label}`);
+}
+
+const ownMessage: ChatMessage = {
+	...message,
+	fromId: "u1",
+	fromNick: "alice",
+};
+
+function renderActions(
+	msg: ChatMessage,
+	handlers: {
+		onClose?: () => void;
+		onStartSelection?: (id: string) => void;
+		setError?: (message: string) => void;
+	},
+) {
+	return renderScreen(
+		<SelectedMessageActions
+			message={msg}
+			userId="u1"
+			token="tok"
+			composer={{ setError: handlers.setError ?? vi.fn() } as never}
+			actions={
+				{
+					remove: vi.fn(async () => undefined),
+					togglePin: vi.fn(async () => null),
+					toggleReaction: vi.fn(async () => undefined),
+					retry: vi.fn(async () => undefined),
+					cancel: vi.fn(async () => undefined),
+				} as never
+			}
+			onStartSelection={handlers.onStartSelection}
+			onClose={handlers.onClose ?? vi.fn()}
+		/>,
+	);
+}
+
+describe("SelectedMessageActions parity actions", () => {
+	it("copies text and blocks the sender on someone else's message", async () => {
+		const copySpy = vi.spyOn(Clipboard, "setStringAsync");
+		const rendered = await renderActions(message, {});
+		try {
+			pressLabel(rendered.container, "Copy");
+			expect(copySpy).toHaveBeenCalledWith("hello");
+			pressLabel(rendered.container, "Block user");
+			await Promise.resolve();
+			expect(blockUser).toHaveBeenCalledWith("tok", "u2");
+		} finally {
+			copySpy.mockRestore();
+			await rendered.unmount();
+		}
+	});
+
+	it("starts multiselection from an own message", async () => {
+		const onStartSelection = vi.fn();
+		const rendered = await renderActions(ownMessage, { onStartSelection });
+		try {
+			pressLabel(rendered.container, "Select");
+			expect(onStartSelection).toHaveBeenCalledWith("m1");
+		} finally {
+			await rendered.unmount();
+		}
+	});
+});

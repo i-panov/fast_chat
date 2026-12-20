@@ -10,6 +10,12 @@ interface MessageActionSheetProps {
 	pinned: boolean;
 	canPin?: boolean;
 	canCreateThread?: boolean;
+	canCopy?: boolean;
+	canBlock?: boolean;
+	canSelect?: boolean;
+	onCopy?: () => void;
+	onBlock?: () => void;
+	onSelect?: () => void;
 	onReply: () => void;
 	onCreateThread?: () => void;
 	onEdit: () => void;
@@ -42,6 +48,12 @@ export function MessageActionSheet({
 	pinned,
 	canPin = true,
 	canCreateThread = false,
+	canCopy = false,
+	canBlock = false,
+	canSelect = false,
+	onCopy,
+	onBlock,
+	onSelect,
 	onReply,
 	onCreateThread,
 	onEdit,
@@ -59,6 +71,9 @@ export function MessageActionSheet({
 		<View style={styles.root}>
 			<ScrollView horizontal showsHorizontalScrollIndicator={false}>
 				<View style={styles.row}>
+					{canCopy && onCopy !== undefined ? (
+						<ActionButton label={t("message.copy")} onPress={onCopy} />
+					) : null}
 					<ActionButton label={t("Reply")} onPress={onReply} />
 					{canCreateThread && onCreateThread !== undefined ? (
 						<ActionButton
@@ -81,6 +96,12 @@ export function MessageActionSheet({
 						<ActionButton label={t("Cancel")} onPress={onCancel} />
 					) : null}
 					{own ? <ActionButton label={t("Delete")} onPress={onDelete} /> : null}
+					{canBlock && onBlock !== undefined ? (
+						<ActionButton label={t("message.block")} onPress={onBlock} />
+					) : null}
+					{canSelect && onSelect !== undefined ? (
+						<ActionButton label={t("message.select")} onPress={onSelect} />
+					) : null}
 					<ActionButton label={t("Close")} onPress={onClose} />
 				</View>
 			</ScrollView>

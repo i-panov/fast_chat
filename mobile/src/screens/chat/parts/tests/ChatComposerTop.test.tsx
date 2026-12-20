@@ -3,8 +3,8 @@ import {
 	findAllByText,
 	pressByTestId,
 	renderScreen,
-} from "../../../test/renderScreen.tsx";
-import { ChatComposer } from "../ChatComposer.tsx";
+} from "../../../../test/renderScreen.tsx";
+import { ChatComposer } from "../../ChatComposer.tsx";
 
 describe("ChatComposer editing attachments", () => {
 	it("shows existing files and location and lets the user remove them", async () => {

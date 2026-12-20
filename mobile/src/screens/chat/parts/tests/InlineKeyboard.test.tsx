@@ -4,8 +4,8 @@ import {
 	findAllByText,
 	pressByTestId,
 	renderScreen,
-} from "../../test/renderScreen.tsx";
-import { InlineKeyboard } from "./InlineKeyboard.tsx";
+} from "../../../../test/renderScreen.tsx";
+import { InlineKeyboard } from "../../InlineKeyboard.tsx";
 
 const mocks = vi.hoisted(() => ({
 	pressBotCallback: vi.fn(async () => ({
