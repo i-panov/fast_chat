@@ -1,7 +1,7 @@
 import type { FileInfo, Message } from "@fastchat/shared/types/api";
 import { formatSize } from "@fastchat/shared/utils/files";
 import { File as ExpoFile } from "expo-file-system";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
 	ActivityIndicator,
 	Image,
@@ -22,17 +22,85 @@ interface MessageAttachmentProps {
 	userId: string;
 	message: Message;
 	file: FileInfo;
+	onPhotoLoaded?: (uri: string) => void;
+	onOpenPhoto?: (uri: string) => void;
 }
 
 // Media above this size waits for an explicit tap instead of decoding a
 // huge bitmap / loading a long video while the list scrolls.
 const MAX_AUTO_PREVIEW_BYTES = 20 * 1024 * 1024;
 
+function PhotoPreview({ uri, onPress }: { uri: string; onPress: () => void }) {
+	return (
+		<Pressable onPress={onPress}>
+			<Image
+				source={{ uri }}
+				style={styles.image}
+				resizeMode="cover"
+				resizeMethod="resize"
+			/>
+		</Pressable>
+	);
+}
+
+function MediaModals(props: {
+	uri: string | null;
+	file: FileInfo;
+	lightbox: boolean;
+	videoOpen: boolean;
+	onCloseLightbox: () => void;
+	onCloseVideo: () => void;
+}) {
+	const { t } = useI18n();
+	return (
+		<>
+			<Modal
+				visible={props.lightbox && props.uri !== null}
+				transparent
+				animationType="fade"
+				onRequestClose={props.onCloseLightbox}
+			>
+				<Pressable style={styles.lightbox} onPress={props.onCloseLightbox}>
+					{props.uri !== null ? (
+						<Image
+							source={{ uri: props.uri }}
+							style={styles.lightboxImage}
+							resizeMode="contain"
+							resizeMethod="resize"
+						/>
+					) : null}
+				</Pressable>
+			</Modal>
+			<Modal
+				visible={props.videoOpen && props.uri !== null}
+				transparent
+				animationType="fade"
+				onRequestClose={props.onCloseVideo}
+			>
+				<View style={styles.videoModal}>
+					<Pressable
+						testID="video-modal-close"
+						style={styles.videoCloseButton}
+						onPress={props.onCloseVideo}
+					>
+						<Text style={styles.buttonText}>{t("Close")}</Text>
+					</Pressable>
+					{props.uri !== null ? (
+						<VideoAttachment uri={props.uri} style={styles.videoModalPlayer} />
+					) : null}
+				</View>
+			</Modal>
+		</>
+	);
+}
+
 export function MessageAttachment({
 	token,
 	userId,
 	message,
 	file,
+	onPhotoLoaded,
+	onOpenPhoto,
 }: MessageAttachmentProps) {
 	const { t } = useI18n();
 	const isImage =
@@ -54,6 +122,10 @@ export function MessageAttachment({
 	const [videoOpen, setVideoOpen] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [actionError, setActionError] = useState<string | null>(null);
+
+	useEffect(() => {
+		if (isImage && uri !== null) onPhotoLoaded?.(uri);
+	}, [isImage, onPhotoLoaded, uri]);
 
 	async function openFile(share: boolean): Promise<void> {
 		if (busy) return;
@@ -83,14 +155,13 @@ export function MessageAttachment({
 	return (
 		<View style={styles.container}>
 			{isImage && uri !== null ? (
-				<Pressable onPress={() => setLightbox(true)}>
-					<Image
-						source={{ uri }}
-						style={styles.image}
-						resizeMode="cover"
-						resizeMethod="resize"
-					/>
-				</Pressable>
+				<PhotoPreview
+					uri={uri}
+					onPress={() => {
+						if (onOpenPhoto !== undefined) onOpenPhoto(uri);
+						else setLightbox(true);
+					}}
+				/>
 			) : null}
 			{(isImage || isVideo) && uri === null && loading ? (
 				<View style={styles.imagePlaceholder}>
@@ -114,6 +185,20 @@ export function MessageAttachment({
 				</Text>
 			) : null}
 			<View style={styles.actions}>
+				{uri === null && !loading ? (
+					<Pressable
+						style={styles.button}
+						disabled={busy}
+						onPress={() => {
+							void load();
+						}}
+					>
+						<Text style={styles.buttonText}>{t("media.saveOffline")}</Text>
+					</Pressable>
+				) : null}
+				{uri !== null ? (
+					<Text style={styles.saved}>{t("media.savedOffline")}</Text>
+				) : null}
 				{isMedia && uri === null && !loading ? (
 					<Pressable
 						style={styles.button}
@@ -152,42 +237,14 @@ export function MessageAttachment({
 			{actionError !== null ? (
 				<Text style={styles.error}>{actionError}</Text>
 			) : null}
-			<Modal
-				visible={lightbox && uri !== null}
-				transparent
-				animationType="fade"
-				onRequestClose={() => setLightbox(false)}
-			>
-				<Pressable style={styles.lightbox} onPress={() => setLightbox(false)}>
-					{uri !== null ? (
-						<Image
-							source={{ uri }}
-							style={styles.lightboxImage}
-							resizeMode="contain"
-							resizeMethod="resize"
-						/>
-					) : null}
-				</Pressable>
-			</Modal>
-			<Modal
-				visible={videoOpen && uri !== null}
-				transparent
-				animationType="fade"
-				onRequestClose={() => setVideoOpen(false)}
-			>
-				<View style={styles.videoModal}>
-					<Pressable
-						testID="video-modal-close"
-						style={styles.videoCloseButton}
-						onPress={() => setVideoOpen(false)}
-					>
-						<Text style={styles.buttonText}>{t("Close")}</Text>
-					</Pressable>
-					{uri !== null ? (
-						<VideoAttachment uri={uri} style={styles.videoModalPlayer} />
-					) : null}
-				</View>
-			</Modal>
+			<MediaModals
+				uri={uri}
+				file={file}
+				lightbox={lightbox}
+				videoOpen={videoOpen}
+				onCloseLightbox={() => setLightbox(false)}
+				onCloseVideo={() => setVideoOpen(false)}
+			/>
 		</View>
 	);
 }
@@ -218,6 +275,7 @@ const styles = StyleSheet.create({
 	},
 	buttonText: { color: "#9fc0ff", fontSize: 12, fontWeight: "600" },
 	error: { color: "#ff8a8a", fontSize: 11 },
+	saved: { color: "#51cf66", fontSize: 11, alignSelf: "center" },
 	lightbox: {
 		flex: 1,
 		backgroundColor: "rgba(0,0,0,0.92)",

@@ -2,12 +2,18 @@ import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	findAllByText,
+	findByTestId,
 	pressByTestId,
 	renderScreen,
 } from "../../../test/renderScreen.tsx";
 import { AudioAttachment } from "./AudioAttachment.tsx";
 
+const peaks = Array.from({ length: 28 }, (_, index) =>
+	index % 2 === 0 ? 0.8 : 0.3,
+);
+
 const mocks = vi.hoisted(() => ({
+	computeWaveformPeaks: vi.fn(async (): Promise<number[] | null> => peaks),
 	player: {
 		play: vi.fn(),
 		pause: vi.fn(),
@@ -26,12 +32,17 @@ vi.mock("expo-audio", () => ({
 	useAudioPlayerStatus: () => mocks.status,
 }));
 
+vi.mock("../../../platform/waveform.ts", () => ({
+	computeWaveformPeaks: mocks.computeWaveformPeaks,
+}));
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.status.playing = false;
 	mocks.status.currentTime = 0;
 	mocks.status.duration = 7;
 	mocks.status.didJustFinish = false;
+	mocks.computeWaveformPeaks.mockResolvedValue(peaks);
 });
 
 describe("AudioAttachment", () => {
@@ -53,6 +64,16 @@ describe("AudioAttachment", () => {
 			expect(
 				findAllByText(rendered.container, "Voice message · 7s").length,
 			).toBeGreaterThan(0);
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+			expect(mocks.computeWaveformPeaks).toHaveBeenCalledWith(
+				"file:///cache/voice-7s.m4a",
+				28,
+			);
+			expect(
+				findByTestId(rendered.container, "audio-waveform-f1"),
+			).toBeDefined();
 			await pressByTestId(rendered.container, "audio-attachment-f1");
 			expect(mocks.player.play).toHaveBeenCalledTimes(1);
 		} finally {
@@ -110,6 +131,36 @@ describe("AudioAttachment", () => {
 				await new Promise((resolve) => setTimeout(resolve, 0));
 			});
 			expect(mocks.player.seekTo).toHaveBeenCalledWith(0);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("falls back to the audio icon when decoding fails", async () => {
+		mocks.computeWaveformPeaks.mockResolvedValueOnce(null);
+		const rendered = await renderScreen(
+			<AudioAttachment
+				uri="file:///cache/voice-9s.m4a"
+				file={{
+					id: "f9",
+					originalName: "voice-9s.m4a",
+					fileType: "audio",
+					mimeType: "audio/mp4",
+					size: 1000,
+					url: "/api/files/f9",
+				}}
+			/>,
+		);
+		try {
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			});
+			expect(
+				findAllByText(rendered.container, "Voice message · 9s").length,
+			).toBeGreaterThan(0);
+			expect(
+				findAllByText(rendered.container, "audio-waveform-f9").length,
+			).toBe(0);
 		} finally {
 			await rendered.unmount();
 		}

@@ -90,16 +90,24 @@ internal object FastChatNotice {
       builder.setGroup(tag)
     }
     if (isCall) {
-      builder.addAction(
-        android.R.drawable.ic_menu_call,
-        "Accept",
-        callActionIntent(context, notificationId, callId, chatId, "accept"),
-      )
-      builder.addAction(
-        android.R.drawable.ic_menu_close_clear_cancel,
-        "Decline",
-        callActionIntent(context, notificationId, callId, chatId, "decline"),
-      )
+      if (callKind == "group") {
+        builder.addAction(
+          android.R.drawable.ic_menu_call,
+          "Join",
+          callActionIntent(context, notificationId, callId, chatId, "join"),
+        )
+      } else {
+        builder.addAction(
+          android.R.drawable.ic_menu_call,
+          "Accept",
+          callActionIntent(context, notificationId, callId, chatId, "accept"),
+        )
+        builder.addAction(
+          android.R.drawable.ic_menu_close_clear_cancel,
+          "Decline",
+          callActionIntent(context, notificationId, callId, chatId, "decline"),
+        )
+      }
     }
     NotificationManagerCompat.from(context).notify(tag.ifBlank { null }, notificationId, builder.build())
   }

@@ -1,6 +1,5 @@
 import type { Chat } from "@fastchat/shared/types/api";
 import { chatTitle } from "@fastchat/shared/utils/chat";
-import { stripMeta } from "@fastchat/shared/utils/helpers";
 import { useEffect, useState } from "react";
 import { StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -9,14 +8,10 @@ import type {
 	MobileSessionController,
 	MobileSessionSnapshot,
 } from "./src/app/MobileSession.ts";
-import { useInviteLink } from "./src/app/useInviteLink.ts";
 import { useKeyRecovery } from "./src/app/useKeyRecovery.ts";
 import { useMobileClient } from "./src/app/useMobileClient.ts";
 import { useNotificationDeepLinks } from "./src/app/useNotificationDeepLinks.ts";
-import {
-	installSystemBackHandler,
-	useMobileBackStack,
-} from "./src/app/useSystemBack.ts";
+import { installSystemBackHandler } from "./src/app/useSystemBack.ts";
 import { loadLocalePreference } from "./src/i18n/persistence.ts";
 import { useI18n } from "./src/i18n/store.ts";
 import { expoSecureValueStore } from "./src/platform/expoSecureStore.ts";
@@ -28,7 +23,12 @@ import {
 import { loadServerAddress } from "./src/platform/serverAddress.ts";
 import { AdminScreen } from "./src/screens/admin/AdminScreen.tsx";
 import { CallScreen } from "./src/screens/call/CallScreen.tsx";
-import { ChatScreen } from "./src/screens/chat/ChatScreen.tsx";
+import { MobileChatScreen } from "./src/screens/chat/parts/MobileChatScreen.tsx";
+import {
+	openStoredChat,
+	type ProfilePanel,
+	useMobileNavigation,
+} from "./src/screens/chat/parts/useMobileNavigation.ts";
 import { ChatListScreen } from "./src/screens/chats/ChatListScreen.tsx";
 import { NewChatScreen } from "./src/screens/chats/NewChatScreen.tsx";
 import { SearchScreen } from "./src/screens/chats/SearchScreen.tsx";
@@ -49,8 +49,6 @@ type BootState =
 	| { kind: "error"; message: string };
 
 const NEEDS_SERVER: BootState = { kind: "needs-server" };
-
-type ProfilePanel = "profile" | "security" | "sessions" | "admin" | "blocked";
 
 function ProfilePanelView({
 	panel,
@@ -145,16 +143,6 @@ function callPeerName(
 	return fallback;
 }
 
-function openStoredChat(
-	platform: MobilePlatform,
-	chatId: string,
-	open: (chat: Chat) => void,
-): void {
-	void platform.storage.chats.getById(chatId).then((stored) => {
-		if (stored !== undefined) open(stripMeta(stored));
-	});
-}
-
 function ProfilePanelGate(props: {
 	panel: ProfilePanel;
 	platform: MobilePlatform;
@@ -180,17 +168,66 @@ function ProfilePanelGate(props: {
 	);
 }
 
-function useResetOnAccountChange(
-	accountKey: string | null,
-	reset: () => void,
+function useMobileNotificationLinks(
+	enabled: boolean,
+	call: ReturnType<typeof useMobileClient>["call"],
+	onOpenChat: (chatId: string) => void,
+	onInvite: (token: string) => void,
+	setGroupJoinChatId: (chatId: string | null) => void,
 ): void {
-	const [lastAccountKey, setLastAccountKey] = useState<string | null>(
-		accountKey,
-	);
-	if (lastAccountKey !== accountKey) {
-		setLastAccountKey(accountKey);
-		reset();
+	useNotificationDeepLinks({
+		enabled,
+		onOpenChat,
+		onInvite,
+		onCallAction: (action, callId, chatId) => {
+			if (action === "join") {
+				if (chatId !== null && chatId !== "") setGroupJoinChatId(chatId);
+				return;
+			}
+			void call.handleAction(action, callId);
+		},
+	});
+}
+
+function activeCallScreen(
+	call: ReturnType<typeof useMobileClient>["call"],
+	activeChat: Chat | null,
+	userId: string,
+	t: ReturnType<typeof useI18n>["t"],
+	callMinimized: boolean,
+	snoozedCallId: string | null,
+	onMinimize: () => void,
+	onSnoozeIncoming: () => void,
+) {
+	const phase = call.state.phase;
+	if (phase === "incoming" && snoozedCallId === call.state.callId) return null;
+	if (
+		!callMinimized &&
+		(phase === "active" || phase === "outgoing" || phase === "incoming")
+	) {
+		return (
+			<CallScreen
+				call={call}
+				peerName={callPeerName(call, activeChat, userId, t("call.unknownPeer"))}
+				onMinimize={onMinimize}
+				onSnoozeIncoming={onSnoozeIncoming}
+			/>
+		);
 	}
+	return null;
+}
+
+function useCallPresentationReset(
+	phase: string,
+	setCallMinimized: (value: boolean) => void,
+	setIncomingSnoozedCallId: (value: string | null) => void,
+): void {
+	useEffect(() => {
+		if (phase === "idle" || phase === "ended") {
+			setCallMinimized(false);
+			setIncomingSnoozedCallId(null);
+		}
+	}, [phase, setCallMinimized, setIncomingSnoozedCallId]);
 }
 
 function MobileApp({ platform }: { platform: MobilePlatform }) {
@@ -204,63 +241,46 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		groupCallBus,
 	} = useMobileClient(platform);
 	const { t } = useI18n();
-	const [activeChat, setActiveChat] = useState<Chat | null>(null);
-	const [searchOpen, setSearchOpen] = useState(false);
-	const [newChatOpen, setNewChatOpen] = useState(false);
-	const [panel, setPanel] = useState<ProfilePanel | null>(null);
-	const [addAccountOpen, setAddAccountOpen] = useState(false);
-	const [recoveryOpen, setRecoveryOpen] = useState(false);
 	const activeAccount = snapshot.activeAccount;
 	const recovery = useKeyRecovery(activeAccount?.token);
 	const localLock = useMobileLocalLock(activeAccount?.token ?? null);
-	const { inviteToken, setInviteToken } = useInviteLink(activeAccount !== null);
-
-	// System back walks the state-machine stack instead of exiting.
-	useMobileBackStack(activeAccount !== null, {
-		panel,
-		addAccountOpen,
-		inviteToken,
-		searchOpen,
-		newChatOpen,
-		recoveryOpen,
+	const {
 		activeChat,
-		setPanel,
-		setAddAccountOpen,
-		setInviteToken,
-		setSearchOpen,
-		setNewChatOpen,
-		setRecoveryOpen,
 		setActiveChat,
-	});
-
-	const openChatById = (chatId: string) => {
-		openStoredChat(platform, chatId, (chat) => {
-			setSearchOpen(false);
-			setNewChatOpen(false);
-			setPanel(null);
-			setAddAccountOpen(false);
-			setRecoveryOpen(false);
-			setInviteToken(null);
-			setActiveChat(chat);
-		});
-	};
-	useNotificationDeepLinks({
-		enabled: activeAccount !== null,
-		onOpenChat: openChatById,
-		onInvite: setInviteToken,
-		onCallAction: (action, callId) => {
-			void call.handleAction(action, callId);
-		},
-	});
-	useResetOnAccountChange(activeAccount?.user.id ?? null, () => {
-		setActiveChat(null);
-		setSearchOpen(false);
-		setNewChatOpen(false);
-		setPanel(null);
-		setAddAccountOpen(false);
-		setRecoveryOpen(false);
-		setInviteToken(null);
-	});
+		searchOpen,
+		setSearchOpen,
+		newChatOpen,
+		setNewChatOpen,
+		panel,
+		setPanel,
+		addAccountOpen,
+		setAddAccountOpen,
+		recoveryOpen,
+		setRecoveryOpen,
+		callMinimized,
+		setCallMinimized,
+		incomingSnoozedCallId,
+		setIncomingSnoozedCallId,
+		groupJoinChatId,
+		setGroupJoinChatId,
+		focusMessage,
+		setFocusMessage,
+		inviteToken,
+		setInviteToken,
+		openChatById,
+	} = useMobileNavigation(platform, activeAccount);
+	useMobileNotificationLinks(
+		activeAccount !== null,
+		call,
+		openChatById,
+		setInviteToken,
+		setGroupJoinChatId,
+	);
+	useCallPresentationReset(
+		call.state.phase,
+		setCallMinimized,
+		setIncomingSnoozedCallId,
+	);
 
 	if (activeAccount === null || addAccountOpen) {
 		return (
@@ -299,15 +319,17 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		return <LockScreen onForgot={() => setRecoveryOpen(true)} />;
 	}
 
-	if (call.state.phase !== "idle") {
-		const peerName = callPeerName(
-			call,
-			activeChat,
-			activeAccount.user.id,
-			t("call.unknownPeer"),
-		);
-		return <CallScreen call={call} peerName={peerName} />;
-	}
+	const callScreen = activeCallScreen(
+		call,
+		activeChat,
+		activeAccount.user.id,
+		t,
+		callMinimized,
+		incomingSnoozedCallId,
+		() => setCallMinimized(true),
+		() => setIncomingSnoozedCallId(call.state.callId ?? null),
+	);
+	if (callScreen !== null) return callScreen;
 
 	if (panel !== null) {
 		return (
@@ -359,10 +381,13 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 				token={activeAccount.token}
 				userId={activeAccount.user.id}
 				onBack={() => setSearchOpen(false)}
-				onOpenChat={(chatId) => {
+				onOpenChat={(chatId, messageId) => {
 					openStoredChat(platform, chatId, (chat) => {
 						setActiveChat(chat);
 						setSearchOpen(false);
+						setFocusMessage(
+							messageId !== undefined ? { chatId, messageId } : null,
+						);
 					});
 				}}
 			/>
@@ -370,22 +395,27 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 	}
 
 	if (activeChat !== null) {
-		return (
-			<ChatScreen
-				platform={platform}
-				chat={activeChat}
-				title={chatTitle(activeChat, activeAccount.user.id)}
-				token={activeAccount.token}
-				userId={activeAccount.user.id}
-				userNick={activeAccount.user.nick}
-				onBack={() => setActiveChat(null)}
-				onChatUpdated={setActiveChat}
-				typingUsers={typingUsers}
-				onTyping={handleTyping}
-				call={call}
-				groupCallBus={groupCallBus}
-			/>
-		);
+		return MobileChatScreen({
+			platform,
+			chat: activeChat,
+			account: activeAccount,
+			call,
+			groupCallBus,
+			typingUsers,
+			handleTyping,
+			onBack: () => setActiveChat(null),
+			onChatUpdated: setActiveChat,
+			callMinimized,
+			onRestoreCall: () => setCallMinimized(false),
+			incomingSnoozed:
+				call.state.phase === "incoming" &&
+				incomingSnoozedCallId === call.state.callId,
+			onRestoreIncoming: () => setIncomingSnoozedCallId(null),
+			groupJoinChatId,
+			onGroupJoinDone: () => setGroupJoinChatId(null),
+			focusMessage,
+			onFocusConsumed: () => setFocusMessage(null),
+		});
 	}
 
 	return (
@@ -400,6 +430,13 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 			onNewChat={() => setNewChatOpen(true)}
 			onProfile={() => setPanel("profile")}
 			onLogout={() => session.logout()}
+			incomingCall={
+				call.state.phase === "incoming" &&
+				incomingSnoozedCallId === call.state.callId
+					? call
+					: undefined
+			}
+			onRestoreIncoming={() => setIncomingSnoozedCallId(null)}
 		/>
 	);
 }

@@ -20,6 +20,7 @@ export const FastChatUnifiedPushNative = requireOptionalNativeModule<{
 	register(distributor?: string | null, vapid?: string | null): Promise<void>;
 	openDistributor(distributor?: string | null): Promise<boolean>;
 	unregister(): Promise<void>;
+	computeWaveform?(uri: string, bars: number): Promise<number[]>;
 	addListener(
 		eventName: string,
 		listener: (event: Record<string, unknown>) => void,
@@ -71,4 +72,20 @@ export function subscribeUnifiedPushRegistrations(
 		onRegistrationFailed.remove();
 		onUnregistered.remove();
 	};
+}
+
+export async function computeNativeWaveform(
+	uri: string,
+	bars: number,
+): Promise<number[]> {
+	const native = FastChatUnifiedPushNative;
+	if (native === null || typeof native.computeWaveform !== "function") {
+		return [];
+	}
+	try {
+		const peaks = await native.computeWaveform(uri, bars);
+		return Array.isArray(peaks) ? peaks : [];
+	} catch {
+		return [];
+	}
 }

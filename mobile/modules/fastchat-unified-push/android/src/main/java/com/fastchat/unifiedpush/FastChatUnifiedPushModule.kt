@@ -134,6 +134,15 @@ class FastChatUnifiedPushModule : Module() {
       promise.resolve(true)
     }
 
+    AsyncFunction("computeWaveform") { uri: String, bars: Int ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        emptyList<Double>()
+      } else {
+        FastChatWaveform.compute(context, uri, bars)
+      }
+    }
+
     AsyncFunction("unregister") { promise: Promise ->
       val context = appContext.reactContext?.applicationContext
       if (context == null) {

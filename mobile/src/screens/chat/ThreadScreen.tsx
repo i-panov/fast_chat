@@ -190,6 +190,10 @@ export function ThreadScreen({
 				onAddLocalFile={(file) => composer.addLocalFiles([file])}
 				onOpenCamera={() => setCameraOpen(true)}
 				onRecordError={composer.setError}
+				editingFiles={composer.editingFiles}
+				editingLocation={composer.editingLocation}
+				onRemoveEditingFile={composer.removeEditingFile}
+				onRemoveEditingLocation={composer.removeEditingLocation}
 				canSend={composer.canSend}
 			/>
 			<CameraCaptureModal

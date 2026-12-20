@@ -65,17 +65,21 @@ export function useMobileMessageActions(params: {
 	);
 
 	const edit = useCallback(
-		async (
-			messageId: string,
-			text: string,
-			pendingFiles?: PendingFileForSend[],
-		): Promise<boolean> =>
+		async (params: {
+			messageId: string;
+			text: string;
+			pendingFiles?: PendingFileForSend[];
+			filesToRemove?: string[];
+			clearLocation?: boolean;
+		}): Promise<boolean> =>
 			doEditMessage(
 				{
 					chatId,
-					messageId,
-					text,
-					pendingFiles,
+					messageId: params.messageId,
+					text: params.text,
+					pendingFiles: params.pendingFiles,
+					filesToRemove: params.filesToRemove,
+					clearLocation: params.clearLocation,
 					threadId,
 				} satisfies EditMessageParams,
 				{

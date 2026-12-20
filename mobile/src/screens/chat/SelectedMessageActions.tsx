@@ -12,6 +12,8 @@ interface SelectedMessageActionsProps {
 	userId: string;
 	composer: ChatComposerState;
 	actions: ReturnType<typeof useMobileMessageActions>;
+	canCreateThread?: boolean;
+	onCreateThread?: () => void;
 	onClose: () => void;
 	onChatUpdated?: (chat: Chat) => void;
 }
@@ -22,6 +24,8 @@ export function SelectedMessageActions({
 	userId,
 	composer,
 	actions,
+	canCreateThread = false,
+	onCreateThread,
 	onClose,
 	onChatUpdated,
 }: SelectedMessageActionsProps) {
@@ -60,6 +64,8 @@ export function SelectedMessageActions({
 			own={message?.fromId === userId}
 			pinned={pinned}
 			canPin={chat !== undefined}
+			canCreateThread={canCreateThread}
+			onCreateThread={onCreateThread}
 			onReply={() => {
 				if (message === null) return;
 				composer.startReply(message);

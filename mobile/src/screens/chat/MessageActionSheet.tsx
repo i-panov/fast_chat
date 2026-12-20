@@ -9,7 +9,9 @@ interface MessageActionSheetProps {
 	own: boolean;
 	pinned: boolean;
 	canPin?: boolean;
+	canCreateThread?: boolean;
 	onReply: () => void;
+	onCreateThread?: () => void;
 	onEdit: () => void;
 	onDelete: () => void;
 	onPin: () => void;
@@ -39,7 +41,9 @@ export function MessageActionSheet({
 	own,
 	pinned,
 	canPin = true,
+	canCreateThread = false,
 	onReply,
+	onCreateThread,
 	onEdit,
 	onDelete,
 	onPin,
@@ -56,6 +60,12 @@ export function MessageActionSheet({
 			<ScrollView horizontal showsHorizontalScrollIndicator={false}>
 				<View style={styles.row}>
 					<ActionButton label={t("Reply")} onPress={onReply} />
+					{canCreateThread && onCreateThread !== undefined ? (
+						<ActionButton
+							label={t("message.createThread")}
+							onPress={onCreateThread}
+						/>
+					) : null}
 					{own ? <ActionButton label={t("Edit")} onPress={onEdit} /> : null}
 					{canPin ? (
 						<ActionButton

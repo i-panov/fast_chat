@@ -23,7 +23,7 @@ interface SearchScreenProps {
 	token: string;
 	userId: string;
 	onBack: () => void;
-	onOpenChat: (chatId: string) => void;
+	onOpenChat: (chatId: string, messageId?: string) => void;
 }
 
 export function SearchScreen({
@@ -175,7 +175,7 @@ export function SearchScreen({
 						renderItem={({ item }) => (
 							<MessageResultRow
 								item={item}
-								onPress={() => onOpenChat(item.chatId)}
+								onPress={() => onOpenChat(item.chatId, item.message.id)}
 							/>
 						)}
 					/>

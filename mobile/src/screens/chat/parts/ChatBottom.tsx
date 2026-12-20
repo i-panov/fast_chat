@@ -1,7 +1,8 @@
 import type { groupCallAvailability } from "@fastchat/shared/calls/groupCallAvailability";
 import type { Location as ApiLocation, Chat } from "@fastchat/shared/types/api";
 import { useState } from "react";
-import { StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import type { MobileCall } from "../../../app/hooks/call/useMobileCall.ts";
 import type { useMobileGroupCall } from "../../../app/hooks/call/useMobileGroupCall.ts";
 import type { ChatComposerState } from "../../../app/hooks/useChatComposerState.ts";
 import type { ChatMessage } from "../../../app/hooks/useLiveData.ts";
@@ -9,6 +10,7 @@ import type { useMobileMessageActions } from "../../../app/hooks/useMobileMessag
 import { useI18n } from "../../../i18n/store.ts";
 import type { MobilePlatform } from "../../../platform/runtime.ts";
 import { GroupCallBanner } from "../../call/GroupCallBanner.tsx";
+import { IncomingCallBanner } from "../../call/IncomingCallBanner.tsx";
 import { ChatComposer } from "../ChatComposer.tsx";
 import { ForwardModal } from "../ForwardModal.tsx";
 import { LocationModal } from "../LocationModal.tsx";
@@ -69,9 +71,20 @@ export interface ChatBottomProps {
 	canPost: boolean;
 	typingText: string | null;
 	onTyping?: (chatId: string, active: boolean) => void;
-	selectedMessage: ChatMessage | null;
+	selectedId: string | null;
+	messages: ChatMessage[];
+	threadsByParent: Map<
+		string,
+		{ id: string; parentMessageId: string; messageCount: number }
+	>;
+	onOpenThread: (message: ChatMessage) => void;
 	onCloseSelected: () => void;
 	onChatUpdated?: (chat: Chat) => void;
+	call?: MobileCall;
+	callMinimized?: boolean;
+	onRestoreCall?: () => void;
+	incomingSnoozed?: boolean;
+	onRestoreIncoming?: () => void;
 }
 
 export function ChatBottom(props: ChatBottomProps) {
@@ -79,20 +92,76 @@ export function ChatBottom(props: ChatBottomProps) {
 	const [locationOpen, setLocationOpen] = useState(false);
 	const [cameraOpen, setCameraOpen] = useState(false);
 	const { chat, composer, actions, groupCall } = props;
+	const selectedMessage =
+		props.selectedId === null
+			? null
+			: (props.messages.find((message) => message.id === props.selectedId) ??
+				null);
+	const canCreateThread =
+		selectedMessage !== null &&
+		selectedMessage.status === "sent" &&
+		!props.threadsByParent.has(selectedMessage.id);
 
 	return (
 		<>
 			<SelectedMessageActions
-				message={props.selectedMessage}
+				message={selectedMessage}
 				chat={chat}
 				userId={props.userId}
 				composer={composer}
 				actions={actions}
+				canCreateThread={canCreateThread}
+				onCreateThread={() => {
+					if (selectedMessage === null) return;
+					props.onCloseSelected();
+					props.onOpenThread(selectedMessage);
+				}}
 				onClose={props.onCloseSelected}
 				onChatUpdated={props.onChatUpdated}
 			/>
 			{composer.error !== null ? (
 				<Text style={styles.error}>{composer.error}</Text>
+			) : null}
+			{props.call !== undefined &&
+			props.incomingSnoozed === true &&
+			props.call.state.phase === "incoming" ? (
+				<IncomingCallBanner
+					call={props.call}
+					onRestore={props.onRestoreIncoming}
+				/>
+			) : null}
+			{props.call !== undefined &&
+			props.callMinimized === true &&
+			(props.call.state.phase === "active" ||
+				props.call.state.phase === "outgoing") ? (
+				<View style={styles.callBar}>
+					<Text style={styles.callBarText} numberOfLines={1}>
+						{t("call.inProgress")}
+						{props.call.state.peerNick !== undefined
+							? ` · ${props.call.state.peerNick}`
+							: ""}
+					</Text>
+					{props.onRestoreCall !== undefined ? (
+						<Pressable
+							testID="call-restore"
+							style={styles.callBarButton}
+							accessibilityLabel={t("call.return")}
+							onPress={props.onRestoreCall}
+						>
+							<Text style={styles.callBarButtonText}>{t("call.return")}</Text>
+						</Pressable>
+					) : null}
+					<Pressable
+						testID="call-bar-hangup"
+						style={[styles.callBarButton, styles.callBarHangup]}
+						accessibilityLabel={t("call.hangup")}
+						onPress={() => {
+							void props.call?.hangup();
+						}}
+					>
+						<Text style={styles.callBarButtonText}>{t("call.hangup")}</Text>
+					</Pressable>
+				</View>
 			) : null}
 			{chat.type === "group" &&
 			(groupCall.call === null || groupCall.call.chatId === chat.id) &&
@@ -131,6 +200,10 @@ export function ChatBottom(props: ChatBottomProps) {
 					onAddLocalFile={(file) => composer.addLocalFiles([file])}
 					onOpenCamera={() => setCameraOpen(true)}
 					onRecordError={composer.setError}
+					editingFiles={composer.editingFiles}
+					editingLocation={composer.editingLocation}
+					onRemoveEditingFile={composer.removeEditingFile}
+					onRemoveEditingLocation={composer.removeEditingLocation}
 					canSend={composer.canSend}
 				/>
 			) : (
@@ -160,6 +233,25 @@ export function ChatBottom(props: ChatBottomProps) {
 }
 
 const styles = StyleSheet.create({
+	callBar: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: 8,
+		backgroundColor: "#1f2430",
+		borderTopWidth: 1,
+		borderTopColor: "#2c2e33",
+		paddingHorizontal: 12,
+		paddingVertical: 8,
+	},
+	callBarText: { color: "#f1f3f5", fontSize: 13, fontWeight: "600", flex: 1 },
+	callBarButton: {
+		backgroundColor: "#2c2e33",
+		borderRadius: 8,
+		paddingHorizontal: 9,
+		paddingVertical: 6,
+	},
+	callBarHangup: { backgroundColor: "#e03131" },
+	callBarButtonText: { color: "#fff", fontSize: 11, fontWeight: "600" },
 	error: { color: "#ff8a8a", fontSize: 12, paddingHorizontal: 12 },
 	readOnly: {
 		color: "#8f98ab",

@@ -1,11 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
-import { formatSize } from "@fastchat/shared/utils/files";
+import type {
+	Location as ApiLocation,
+	FileInfo,
+} from "@fastchat/shared/types/api";
 import { useState } from "react";
 import {
 	ActivityIndicator,
-	Image,
 	Pressable,
-	ScrollView,
 	StyleSheet,
 	Text,
 	TextInput,
@@ -17,27 +18,11 @@ import {
 	AttachMenu,
 	type ComposerAttachmentKind,
 } from "./parts/ChatComposerMenu.tsx";
-
-function formatRecordingDuration(ms: number): string {
-	const seconds = Math.floor(ms / 1000);
-	const minutes = Math.floor(seconds / 60);
-	const rest = seconds % 60;
-	return `${minutes}:${String(rest).padStart(2, "0")}`;
-}
-
-export interface ComposerReplyTarget {
-	fromNick: string;
-	text: string;
-}
-
-export interface ComposerPendingFile {
-	id: string;
-	originalName: string;
-	size?: number;
-	fileType?: "photo" | "video" | "audio" | "file";
-	blobUrl?: string;
-	localUri?: string;
-}
+import {
+	type ComposerPendingFile,
+	type ComposerReplyTarget,
+	ComposerTop,
+} from "./parts/ChatComposerTop.tsx";
 
 interface ChatComposerProps {
 	text: string;
@@ -65,166 +50,17 @@ interface ChatComposerProps {
 	}) => void | Promise<void>;
 	onOpenCamera?: () => void;
 	onRecordError?: (message: string) => void;
+	editingFiles?: FileInfo[];
+	editingLocation?: ApiLocation | null;
+	onRemoveEditingFile?: (id: string) => void;
+	onRemoveEditingLocation?: () => void;
 }
 
-function PendingFileChip({
-	file,
-	onRemove,
-	removeLabel,
-}: {
-	file: ComposerPendingFile;
-	onRemove?: (id: string) => void;
-	removeLabel: string;
-}) {
-	const previewUri = file.localUri ?? file.blobUrl;
-	const isPhoto = file.fileType === "photo" && previewUri !== undefined;
-	return (
-		<View style={styles.fileChip}>
-			{isPhoto ? (
-				<Image source={{ uri: previewUri }} style={styles.fileThumb} />
-			) : (
-				<View style={styles.fileIconBox}>
-					<Ionicons
-						name={
-							file.fileType === "video"
-								? "videocam-outline"
-								: file.fileType === "audio"
-									? "musical-notes-outline"
-									: "document-text-outline"
-						}
-						size={20}
-						color="#909296"
-					/>
-				</View>
-			)}
-			<View style={styles.fileInfo}>
-				<Text style={styles.fileName} numberOfLines={1}>
-					{file.originalName}
-				</Text>
-				{file.size !== undefined ? (
-					<Text style={styles.fileSize}>{formatSize(file.size)}</Text>
-				) : null}
-			</View>
-			<Pressable
-				style={styles.closeHit}
-				hitSlop={8}
-				accessibilityLabel={removeLabel}
-				onPress={() => {
-					onRemove?.(file.id);
-				}}
-			>
-				<Ionicons name="close" size={16} color="#909296" />
-			</Pressable>
-		</View>
-	);
-}
-
-function ComposerTop({
-	typingText,
-	editing,
-	onCancelEdit,
-	replyTo,
-	onCancelReply,
-	pendingLocation,
-	onClearLocation,
-	pendingFiles,
-	onRemoveFile,
-}: {
-	typingText?: string | null;
-	editing: boolean;
-	onCancelEdit: () => void;
-	replyTo: ComposerReplyTarget | null;
-	onCancelReply: () => void;
-	pendingLocation?: { lat: number; lng: number } | null;
-	onClearLocation?: () => void;
-	pendingFiles?: ComposerPendingFile[];
-	onRemoveFile?: (id: string) => void;
-}) {
-	const { t } = useI18n();
-	return (
-		<>
-			{typingText !== null && typingText !== undefined ? (
-				<Text style={styles.typing}>{typingText}</Text>
-			) : null}
-			{editing ? (
-				<View style={styles.banner}>
-					<Text style={styles.bannerTitle}>{t("input.editBanner")}</Text>
-					<Pressable
-						style={styles.closeHit}
-						hitSlop={8}
-						accessibilityLabel={t("input.cancelEdit")}
-						onPress={onCancelEdit}
-					>
-						<Ionicons name="close" size={16} color="#909296" />
-					</Pressable>
-				</View>
-			) : null}
-			{replyTo !== null ? (
-				<View style={styles.banner}>
-					<View style={styles.bannerBody}>
-						<Text style={styles.bannerTitle} numberOfLines={1}>
-							{t("input.replyingTo", { nick: replyTo.fromNick })}
-						</Text>
-						{replyTo.text.trim() !== "" ? (
-							<Text style={styles.bannerSubtitle} numberOfLines={1}>
-								{replyTo.text}
-							</Text>
-						) : null}
-					</View>
-					<Pressable
-						style={styles.closeHit}
-						hitSlop={8}
-						accessibilityLabel={t("input.cancelReply")}
-						onPress={onCancelReply}
-					>
-						<Ionicons name="close" size={16} color="#909296" />
-					</Pressable>
-				</View>
-			) : null}
-			{(pendingLocation !== null && pendingLocation !== undefined) ||
-			(pendingFiles !== undefined && pendingFiles.length > 0) ? (
-				<View style={styles.attachmentsBar}>
-					<ScrollView
-						horizontal
-						showsHorizontalScrollIndicator={false}
-						contentContainerStyle={styles.attachmentsRow}
-					>
-						{pendingLocation !== null && pendingLocation !== undefined ? (
-							<View style={styles.fileChip}>
-								<View style={styles.fileIconBox}>
-									<Ionicons name="location-outline" size={20} color="#909296" />
-								</View>
-								<View style={styles.fileInfo}>
-									<Text style={styles.fileName} numberOfLines={1}>
-										{t("Location: {{lat}}, {{lng}}", {
-											lat: pendingLocation.lat.toFixed(5),
-											lng: pendingLocation.lng.toFixed(5),
-										})}
-									</Text>
-								</View>
-								<Pressable
-									style={styles.closeHit}
-									hitSlop={8}
-									accessibilityLabel={t("Remove")}
-									onPress={onClearLocation}
-								>
-									<Ionicons name="close" size={16} color="#909296" />
-								</Pressable>
-							</View>
-						) : null}
-						{(pendingFiles ?? []).map((file) => (
-							<PendingFileChip
-								key={file.id}
-								file={file}
-								onRemove={onRemoveFile}
-								removeLabel={t("Remove")}
-							/>
-						))}
-					</ScrollView>
-				</View>
-			) : null}
-		</>
-	);
+function formatRecordingDuration(ms: number): string {
+	const seconds = Math.floor(ms / 1000);
+	const minutes = Math.floor(seconds / 60);
+	const rest = seconds % 60;
+	return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
 export function ChatComposer({
@@ -249,6 +85,10 @@ export function ChatComposer({
 	onAddLocalFile,
 	onOpenCamera,
 	onRecordError,
+	editingFiles,
+	editingLocation,
+	onRemoveEditingFile,
+	onRemoveEditingLocation,
 }: ChatComposerProps) {
 	const { t } = useI18n();
 	const [menuOpen, setMenuOpen] = useState(false);
@@ -290,6 +130,10 @@ export function ChatComposer({
 				onClearLocation={onClearLocation}
 				pendingFiles={pendingFiles}
 				onRemoveFile={onRemoveFile}
+				editingFiles={editingFiles}
+				editingLocation={editingLocation}
+				onRemoveEditingFile={onRemoveEditingFile}
+				onRemoveEditingLocation={onRemoveEditingLocation}
 			/>
 			{isRecording ? (
 				<View style={[styles.form, hasTopBanner ? styles.formNoBorder : null]}>
@@ -392,60 +236,6 @@ export function ChatComposer({
 
 const styles = StyleSheet.create({
 	root: { backgroundColor: "#1a1b1e" },
-	typing: {
-		color: "#8f98ab",
-		fontSize: 12,
-		paddingHorizontal: 12,
-		paddingBottom: 4,
-	},
-	banner: {
-		flexDirection: "row",
-		alignItems: "center",
-		justifyContent: "space-between",
-		gap: 8,
-		paddingHorizontal: 12,
-		paddingVertical: 8,
-		borderTopWidth: 1,
-		borderTopColor: "#2c2e33",
-		backgroundColor: "#25262b",
-	},
-	bannerBody: { flex: 1, minWidth: 0, gap: 2 },
-	bannerTitle: { color: "#74c0fc", fontSize: 12 },
-	bannerSubtitle: { color: "#909296", fontSize: 12 },
-	attachmentsBar: {
-		borderTopWidth: 1,
-		borderTopColor: "#2c2e33",
-		backgroundColor: "#25262b",
-		paddingVertical: 8,
-	},
-	attachmentsRow: {
-		paddingHorizontal: 12,
-		gap: 8,
-		alignItems: "center",
-	},
-	fileChip: {
-		flexDirection: "row",
-		alignItems: "center",
-		gap: 8,
-		backgroundColor: "#2c2e33",
-		borderRadius: 8,
-		paddingHorizontal: 8,
-		paddingVertical: 6,
-		maxWidth: 220,
-	},
-	fileThumb: { width: 32, height: 32, borderRadius: 4 },
-	fileIconBox: {
-		width: 32,
-		height: 32,
-		borderRadius: 4,
-		backgroundColor: "#373a40",
-		alignItems: "center",
-		justifyContent: "center",
-	},
-	fileInfo: { flexShrink: 1, minWidth: 0 },
-	fileName: { color: "#f1f3f5", fontSize: 12 },
-	fileSize: { color: "#909296", fontSize: 11 },
-	closeHit: { padding: 2 },
 	form: {
 		flexDirection: "row",
 		alignItems: "flex-end",

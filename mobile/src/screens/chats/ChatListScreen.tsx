@@ -11,10 +11,12 @@ import {
 	Text,
 	View,
 } from "react-native";
+import type { MobileCall } from "../../app/hooks/call/useMobileCall.ts";
 import { useChatPreviews, useChats } from "../../app/hooks/useLiveData.ts";
 import type { MobileSessionController } from "../../app/MobileSession.ts";
 import { translate, useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { IncomingCallBanner } from "../call/IncomingCallBanner.tsx";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { KeySetupModal } from "../settings/KeySetupModal.tsx";
 
@@ -29,6 +31,8 @@ interface ChatListScreenProps {
 	onProfile: () => void;
 	onLogout: () => void;
 	syncState: "idle" | "syncing" | "error";
+	incomingCall?: MobileCall;
+	onRestoreIncoming?: () => void;
 }
 
 function previewOf(
@@ -84,6 +88,8 @@ export function ChatListScreen({
 	onProfile,
 	onLogout,
 	syncState,
+	incomingCall,
+	onRestoreIncoming,
 }: ChatListScreenProps) {
 	const { t } = useI18n();
 	const { chats, loading } = useChats(platform, userId);
@@ -107,6 +113,9 @@ export function ChatListScreen({
 
 	return (
 		<View style={styles.root}>
+			{incomingCall !== undefined ? (
+				<IncomingCallBanner call={incomingCall} onRestore={onRestoreIncoming} />
+			) : null}
 			<View style={styles.header}>
 				<View style={styles.headerText}>
 					<Text style={styles.title}>{t("Chats")}</Text>

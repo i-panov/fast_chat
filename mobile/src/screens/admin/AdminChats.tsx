@@ -24,6 +24,9 @@ export function AdminChats({ token }: { token: string }) {
 	const [chats, setChats] = useState<AdminChat[]>([]);
 	const [selected, setSelected] = useState<AdminChat | null>(null);
 	const [messages, setMessages] = useState<Message[]>([]);
+	const [cursor, setCursor] = useState<string | undefined>(undefined);
+	const [hasMore, setHasMore] = useState(false);
+	const [loadingMore, setLoadingMore] = useState(false);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 
@@ -54,13 +57,35 @@ export function AdminChats({ token }: { token: string }) {
 		try {
 			const response = await adminListMessages(token, chat.id);
 			setMessages(response.messages);
+			setCursor(response.nextCursor);
+			setHasMore(response.hasMore);
 		} catch (err) {
 			setError(
 				err instanceof Error ? err.message : t("Could not load messages"),
 			);
 			setMessages([]);
+			setCursor(undefined);
+			setHasMore(false);
 		} finally {
 			setLoading(false);
+		}
+	}
+
+	async function loadMoreMessages(): Promise<void> {
+		if (selected === null || cursor === undefined || loadingMore) return;
+		setLoadingMore(true);
+		setError(null);
+		try {
+			const response = await adminListMessages(token, selected.id, cursor);
+			setMessages((current) => [...response.messages, ...current]);
+			setCursor(response.nextCursor);
+			setHasMore(response.hasMore);
+		} catch (err) {
+			setError(
+				err instanceof Error ? err.message : t("Could not load messages"),
+			);
+		} finally {
+			setLoadingMore(false);
 		}
 	}
 
@@ -105,6 +130,22 @@ export function AdminChats({ token }: { token: string }) {
 					contentContainerStyle={styles.list}
 					ListEmptyComponent={
 						<Text style={styles.meta}>{t("No messages")}</Text>
+					}
+					ListFooterComponent={
+						hasMore && !loading ? (
+							<Pressable
+								testID="admin-messages-more"
+								style={styles.button}
+								disabled={loadingMore}
+								onPress={() => {
+									void loadMoreMessages();
+								}}
+							>
+								<Text style={styles.link}>
+									{loadingMore ? t("Loading…") : t("Load older messages")}
+								</Text>
+							</Pressable>
+						) : undefined
 					}
 					renderItem={({ item }) => (
 						<View style={styles.row}>

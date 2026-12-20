@@ -1,7 +1,9 @@
+import { Ionicons } from "@expo/vector-icons";
 import type { FileInfo } from "@fastchat/shared/types/api";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useEffect, useRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useMobileAudioWaveform } from "../../../app/hooks/media/useMobileAudioWaveform.ts";
 import { useI18n } from "../../../i18n/store.ts";
 
 interface AudioAttachmentProps {
@@ -10,6 +12,7 @@ interface AudioAttachmentProps {
 }
 
 const VOICE_NAME_RE = /^voice-(\d+)s\./;
+const WAVEFORM_BARS = 28;
 
 function formatSeconds(total: number): string {
 	const seconds = Math.max(0, Math.floor(total));
@@ -18,10 +21,30 @@ function formatSeconds(total: number): string {
 	return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
+function WaveformBars({ peaks, testID }: { peaks: number[]; testID: string }) {
+	const bars: React.ReactNode[] = [];
+	let position = 0;
+	for (const peak of peaks) {
+		position += 1;
+		bars.push(
+			<View
+				key={`${position}-${peak.toFixed(3)}`}
+				style={[styles.waveBar, { height: Math.max(2, Math.round(peak * 22)) }]}
+			/>,
+		);
+	}
+	return (
+		<View testID={testID} style={styles.waveform}>
+			{bars}
+		</View>
+	);
+}
+
 export function AudioAttachment({ uri, file }: AudioAttachmentProps) {
 	const { t } = useI18n();
 	const player = useAudioPlayer(uri);
 	const status = useAudioPlayerStatus(player);
+	const peaks = useMobileAudioWaveform(uri, WAVEFORM_BARS);
 	const restartedRef = useRef(false);
 
 	useEffect(() => {
@@ -69,13 +92,20 @@ export function AudioAttachment({ uri, file }: AudioAttachmentProps) {
 				<Text style={styles.name} numberOfLines={1}>
 					{label}
 				</Text>
-				{duration > 0 ? (
-					<Text style={styles.time}>
-						{status.playing || status.currentTime > 0
-							? `${formatSeconds(status.currentTime)} / ${formatSeconds(duration)}`
-							: formatSeconds(duration)}
-					</Text>
-				) : null}
+				<View style={styles.metaRow}>
+					{peaks !== null ? (
+						<WaveformBars peaks={peaks} testID={`audio-waveform-${file.id}`} />
+					) : (
+						<Ionicons name="musical-notes-outline" size={18} color="#7aa2ff" />
+					)}
+					{duration > 0 ? (
+						<Text style={styles.time}>
+							{status.playing || status.currentTime > 0
+								? `${formatSeconds(status.currentTime)} / ${formatSeconds(duration)}`
+								: formatSeconds(duration)}
+						</Text>
+					) : null}
+				</View>
 			</View>
 		</Pressable>
 	);
@@ -102,7 +132,15 @@ const styles = StyleSheet.create({
 		justifyContent: "center",
 	},
 	playIcon: { color: "#f4f6fb", fontSize: 13 },
-	info: { flexShrink: 1, minWidth: 0 },
+	info: { flexShrink: 1, minWidth: 0, gap: 4 },
 	name: { color: "#f4f6fb", fontSize: 13 },
+	metaRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+	waveform: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: 1.5,
+		height: 22,
+	},
+	waveBar: { width: 2, borderRadius: 1, backgroundColor: "#7aa2ff" },
 	time: { color: "#9aa5b8", fontSize: 11 },
 });

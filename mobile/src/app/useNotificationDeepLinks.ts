@@ -7,7 +7,11 @@ export function useNotificationDeepLinks(args: {
 	enabled: boolean;
 	onOpenChat: (chatId: string) => void;
 	onInvite: (token: string) => void;
-	onCallAction?: (action: "accept" | "decline", callId: string) => void;
+	onCallAction?: (
+		action: "accept" | "decline" | "join",
+		callId: string,
+		chatId: string | null,
+	) => void;
 }): void {
 	const { enabled, onInvite, onOpenChat, onCallAction } = args;
 	useEffect(() => {
@@ -25,7 +29,7 @@ export function useNotificationDeepLinks(args: {
 					onOpenChat(call.chatId);
 				}
 				if (call.action !== "open") {
-					onCallAction?.(call.action, call.callId);
+					onCallAction?.(call.action, call.callId, call.chatId);
 				}
 				return;
 			}

@@ -10,7 +10,7 @@ export function chatIdFromUrl(url: string): string | null {
 
 export interface CallNotificationAction {
 	callId: string;
-	action: "accept" | "decline" | "open";
+	action: "accept" | "decline" | "join" | "open";
 	chatId: string | null;
 }
 
@@ -21,6 +21,7 @@ export function callActionFromUrl(url: string): CallNotificationAction | null {
 	if (callId === undefined) return null;
 	const params = new URLSearchParams(match[2] ?? "");
 	const raw = params.get("action");
-	const action = raw === "accept" || raw === "decline" ? raw : "open";
+	const action =
+		raw === "accept" || raw === "decline" || raw === "join" ? raw : "open";
 	return { callId, action, chatId: params.get("chatId") };
 }

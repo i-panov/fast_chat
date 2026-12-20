@@ -1,13 +1,14 @@
-import { Ionicons } from "@expo/vector-icons";
 import { groupCallAvailability } from "@fastchat/shared/calls/groupCallAvailability";
 import type { Chat, TypingPayload } from "@fastchat/shared/types/api";
-import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useState } from "react";
 import type { GroupCallBus } from "../../app/hooks/call/groupCallBus.ts";
 import type { MobileCall } from "../../app/hooks/call/useMobileCall.ts";
 import { useMobileGroupCall } from "../../app/hooks/call/useMobileGroupCall.ts";
 import { useChatComposerState } from "../../app/hooks/useChatComposerState.ts";
-import { useChatMessages } from "../../app/hooks/useLiveData.ts";
+import {
+	type ChatMessage,
+	useChatMessages,
+} from "../../app/hooks/useLiveData.ts";
 import { useMobileMessageActions } from "../../app/hooks/useMobileMessageActions.ts";
 import {
 	useMarkLoadedAsRead,
@@ -16,13 +17,14 @@ import {
 import { useMobileThreadOpener } from "../../app/hooks/useMobileThreadOpener.ts";
 import { useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
-import { GroupCallScreen } from "../call/GroupCallScreen.tsx";
 import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
-import { ChannelSettingsScreen } from "../settings/ChannelSettingsScreen.tsx";
-import { GroupSettingsScreen } from "../settings/GroupSettingsScreen.tsx";
 import { ChatMessageList } from "./ChatMessageList.tsx";
 import { ChatBottom } from "./parts/ChatBottom.tsx";
-import { ThreadScreen } from "./ThreadScreen.tsx";
+import {
+	ChatHeaderBar,
+	renderChatSubscreen,
+} from "./parts/ChatScreenChrome.tsx";
+import { PinnedMessagesModal } from "./parts/PinnedMessagesModal.tsx";
 
 interface ChatScreenProps {
 	platform: MobilePlatform;
@@ -37,144 +39,99 @@ interface ChatScreenProps {
 	onTyping?: (chatId: string, active: boolean) => void;
 	call: MobileCall;
 	groupCallBus: GroupCallBus;
+	groupJoinRequest?: string | null;
+	onGroupJoinRequestDone?: () => void;
+	focusMessageId?: string | null;
+	onFocusConsumed?: () => void;
+	callMinimized?: boolean;
+	onRestoreCall?: () => void;
+	incomingSnoozed?: boolean;
+	onRestoreIncoming?: () => void;
+}
+
+function canPostInChat(chat: Chat, userId: string): boolean {
+	return (
+		chat.type !== "channel" ||
+		chat.ownerId === userId ||
+		chat.myRole === "owner" ||
+		chat.myRole === "admin"
+	);
+}
+
+function directCallPeer(chat: Chat, userId: string) {
+	return chat.type === "private"
+		? chat.members.find((member) => member.id !== userId)
+		: undefined;
 }
 
 function avatarByMemberId(chat: Chat): Map<string, string | undefined> {
 	return new Map(chat.members.map((m) => [m.id, m.avatarUrl]));
 }
 
-function groupCallButtonLabel(
-	t: ReturnType<typeof useI18n>["t"],
-	groupInCall: boolean,
-	available: boolean,
-	reason: string | null,
-): string {
-	if (groupInCall) return t("call.return");
-	if (reason === "bot") return t("call.error.botMember");
-	if (!available) return t("call.error.livekitDown");
-	return t("call.join");
+function useGroupJoinRequest(
+	request: string | null,
+	chatId: string,
+	phase: string,
+	join: () => Promise<void>,
+	done?: () => void,
+): void {
+	useEffect(() => {
+		if (request === null || request !== chatId) return;
+		if (phase === "active" || phase === "joining") {
+			done?.();
+			return;
+		}
+		done?.();
+		void join();
+	}, [request, chatId, phase, join, done]);
 }
 
-function ChatHeaderBar({
-	title,
-	chat,
-	call,
-	callPeer,
-	callBusy,
-	groupAvailable,
-	groupInCall,
-	onGroupCall,
-	onBack,
-	onSettings,
-	t,
-}: {
-	title: string;
-	chat: Chat;
-	call: MobileCall;
-	callPeer: { id: string } | undefined;
-	callBusy: boolean;
-	groupAvailable: ReturnType<typeof groupCallAvailability>;
-	groupInCall: boolean;
-	onGroupCall: () => void;
-	onBack: () => void;
-	onSettings: () => void;
-	t: ReturnType<typeof useI18n>["t"];
-}) {
-	return (
-		<View style={styles.header}>
-			<Pressable style={styles.backButton} onPress={onBack}>
-				<Text style={styles.backText}>{t("‹ Back")}</Text>
-			</Pressable>
-			<Text style={styles.title} numberOfLines={1}>
-				{title}
-			</Text>
-			{callPeer !== undefined ? (
-				<Pressable
-					testID="call-start"
-					style={styles.headerButton}
-					disabled={callBusy || groupInCall}
-					accessibilityLabel={t("call.start")}
-					onPress={() => {
-						void call.start(chat.id);
-					}}
-				>
-					<Ionicons
-						name="call-outline"
-						size={20}
-						color={callBusy || groupInCall ? "#5c636a" : "#7aa2ff"}
-					/>
-				</Pressable>
-			) : null}
-			{chat.type === "group" ? (
-				<Pressable
-					testID="group-call-start"
-					style={styles.headerButton}
-					disabled={callBusy || (!groupInCall && !groupAvailable.available)}
-					accessibilityLabel={groupCallButtonLabel(
-						t,
-						groupInCall,
-						groupAvailable.available,
-						groupAvailable.reason,
-					)}
-					onPress={onGroupCall}
-				>
-					<Ionicons
-						name="call-outline"
-						size={20}
-						color={
-							groupInCall
-								? "#51cf66"
-								: callBusy || !groupAvailable.available
-									? "#5c636a"
-									: "#7aa2ff"
-						}
-					/>
-				</Pressable>
-			) : null}
-			{chat.type === "group" || chat.type === "channel" ? (
-				<Pressable style={styles.headerButton} onPress={onSettings}>
-					<Text style={styles.headerButtonText}>{t("Settings")}</Text>
-				</Pressable>
-			) : null}
-		</View>
-	);
+function useFocusMessageLoader(
+	focusMessageId: string | null,
+	messages: ChatMessage[],
+	hasMore: boolean,
+	loadingOlder: boolean,
+	loadOlder: () => Promise<void>,
+): void {
+	useEffect(() => {
+		if (focusMessageId === null) return;
+		if (messages.some((message) => message.id === focusMessageId)) return;
+		if (!hasMore || loadingOlder) return;
+		void loadOlder();
+	}, [focusMessageId, messages, hasMore, loadingOlder, loadOlder]);
 }
 
-function ChatSettingsSubscreen(props: {
-	chat: Chat;
-	platform: MobilePlatform;
+function PinnedModalSection(props: {
+	visible: boolean;
+	onClose: () => void;
 	token: string;
-	userId: string;
-	onBack: () => void;
-	onRemoved: () => void;
+	chat: Chat;
+	actions: ReturnType<typeof useMobileMessageActions>;
 	onChatUpdated?: (chat: Chat) => void;
 }) {
-	if (props.chat.type === "group") {
-		return (
-			<GroupSettingsScreen
-				key={props.chat.id}
-				platform={props.platform}
-				chat={props.chat}
-				token={props.token}
-				userId={props.userId}
-				onBack={props.onBack}
-				onRemoved={props.onRemoved}
-				onChatUpdated={props.onChatUpdated}
-			/>
-		);
-	}
 	return (
-		<ChannelSettingsScreen
-			key={props.chat.id}
-			platform={props.platform}
-			chat={props.chat}
+		<PinnedMessagesModal
+			visible={props.visible}
+			onClose={props.onClose}
 			token={props.token}
-			userId={props.userId}
-			onBack={props.onBack}
-			onRemoved={props.onRemoved}
-			onChatUpdated={props.onChatUpdated}
+			chat={props.chat}
+			onUnpin={async (messageId) => {
+				const next = await props.actions.togglePin(props.chat, messageId);
+				if (next !== null) props.onChatUpdated?.(next);
+			}}
 		/>
 	);
+}
+
+function typingLabel(
+	typingUsers: Record<string, TypingPayload[]> | undefined,
+	userId: string,
+	chatId: string,
+): string | null {
+	const names = (typingUsers?.[chatId] ?? [])
+		.filter((user) => user.userId !== userId)
+		.map((user) => user.nick);
+	return names.length > 0 ? `${names.join(", ")} typing…` : null;
 }
 
 export function ChatScreen({
@@ -190,6 +147,14 @@ export function ChatScreen({
 	onTyping,
 	call,
 	groupCallBus,
+	groupJoinRequest = null,
+	onGroupJoinRequestDone,
+	focusMessageId = null,
+	onFocusConsumed,
+	callMinimized = false,
+	onRestoreCall,
+	incomingSnoozed = false,
+	onRestoreIncoming,
 }: ChatScreenProps) {
 	const { t } = useI18n();
 	const { messages, loading, hasMore, loadingOlder, loadOlder } =
@@ -213,12 +178,13 @@ export function ChatScreen({
 		chatId: chat.id,
 		onTyping,
 	});
-	const { activeThread, openThread, clearThread } = useMobileThreadOpener({
-		platform,
-		chatId: chat.id,
-		token,
-		onError: composer.setError,
-	});
+	const { activeThread, threadsByParent, openThread, clearThread } =
+		useMobileThreadOpener({
+			platform,
+			chatId: chat.id,
+			token,
+			onError: composer.setError,
+		});
 	const groupCall = useMobileGroupCall({
 		token,
 		chatId: chat.id,
@@ -226,29 +192,36 @@ export function ChatScreen({
 		memberIds: chat.members.map((member) => member.id),
 		bus: groupCallBus,
 	});
+	useGroupJoinRequest(
+		groupJoinRequest,
+		chat.id,
+		groupCall.phase,
+		groupCall.join,
+		onGroupJoinRequestDone,
+	);
+
+	useFocusMessageLoader(
+		focusMessageId,
+		messages,
+		hasMore,
+		loadingOlder,
+		loadOlder,
+	);
+	useEffect(() => {
+		if (focusMessageId === null) return;
+		if (messages.some((message) => message.id === focusMessageId)) return;
+		if (!hasMore || loadingOlder) return;
+		void loadOlder();
+	}, [focusMessageId, messages, hasMore, loadingOlder, loadOlder]);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
-	const canPost =
-		chat.type !== "channel" ||
-		chat.ownerId === userId ||
-		chat.myRole === "owner" ||
-		chat.myRole === "admin";
+	const [pinsOpen, setPinsOpen] = useState(false);
+	const canPost = canPostInChat(chat, userId);
 
-	const selectedMessage =
-		selectedId === null
-			? null
-			: (messages.find((message) => message.id === selectedId) ?? null);
 	const pinnedIds = new Set(chat.pinnedMessageIds ?? []);
-	const typingNames = (typingUsers?.[chat.id] ?? [])
-		.filter((user) => user.userId !== userId)
-		.map((user) => user.nick);
-	const typingText =
-		typingNames.length > 0 ? `${typingNames.join(", ")} typing…` : null;
-	const callPeer =
-		chat.type === "private"
-			? chat.members.find((member) => member.id !== userId)
-			: undefined;
+	const typingText = typingLabel(typingUsers, userId, chat.id);
+	const callPeer = directCallPeer(chat, userId);
 	const callBusy =
 		call.state.phase === "outgoing" ||
 		call.state.phase === "incoming" ||
@@ -257,44 +230,24 @@ export function ChatScreen({
 		groupCall.phase === "active" || groupCall.phase === "joining";
 	const groupAvailable = groupCallAvailability(chat, groupCall.livekitEnabled);
 
-	if (groupCall.phase === "active" && !groupCallMinimized) {
-		return (
-			<GroupCallScreen
-				groupCall={groupCall}
-				title={title}
-				onMinimize={() => setGroupCallMinimized(true)}
-			/>
-		);
-	}
-
-	if (settingsOpen && (chat.type === "group" || chat.type === "channel")) {
-		return (
-			<ChatSettingsSubscreen
-				chat={chat}
-				platform={platform}
-				token={token}
-				userId={userId}
-				onBack={() => setSettingsOpen(false)}
-				onRemoved={onBack}
-				onChatUpdated={onChatUpdated}
-			/>
-		);
-	}
-
-	if (activeThread !== null) {
-		return (
-			<ThreadScreen
-				platform={platform}
-				chatId={chat.id}
-				threadId={activeThread.id}
-				parent={activeThread.parent}
-				token={token}
-				userId={userId}
-				userNick={userNick}
-				onBack={clearThread}
-			/>
-		);
-	}
+	const subscreen = renderChatSubscreen({
+		groupCall,
+		groupCallMinimized,
+		onMinimizeGroupCall: () => setGroupCallMinimized(true),
+		title,
+		settingsOpen,
+		chat,
+		platform,
+		token,
+		userId,
+		userNick,
+		activeThread,
+		onCloseSettings: () => setSettingsOpen(false),
+		onRemoved: onBack,
+		onChatUpdated,
+		onCloseThread: clearThread,
+	});
+	if (subscreen !== null) return subscreen;
 
 	return (
 		<KeyboardScreen>
@@ -306,6 +259,8 @@ export function ChatScreen({
 				callBusy={callBusy}
 				groupAvailable={groupAvailable}
 				groupInCall={groupInCall}
+				pinnedCount={pinnedIds.size}
+				onOpenPins={() => setPinsOpen(true)}
 				onGroupCall={() => {
 					if (groupInCall) {
 						setGroupCallMinimized(false);
@@ -337,6 +292,9 @@ export function ChatScreen({
 					setSelectedId(null);
 					void openThread(message);
 				}}
+				threadsByParent={threadsByParent}
+				focusMessageId={focusMessageId}
+				onFocusConsumed={onFocusConsumed}
 			/>
 			<ChatBottom
 				chat={chat}
@@ -353,33 +311,29 @@ export function ChatScreen({
 				canPost={canPost}
 				typingText={typingText}
 				onTyping={onTyping}
-				selectedMessage={selectedMessage}
+				selectedId={selectedId}
+				messages={messages}
+				threadsByParent={threadsByParent}
+				onOpenThread={(message) => {
+					setSelectedId(null);
+					void openThread(message);
+				}}
+				call={call}
+				callMinimized={callMinimized}
+				onRestoreCall={onRestoreCall}
+				incomingSnoozed={incomingSnoozed}
+				onRestoreIncoming={onRestoreIncoming}
 				onCloseSelected={() => setSelectedId(null)}
+				onChatUpdated={onChatUpdated}
+			/>
+			<PinnedModalSection
+				visible={pinsOpen}
+				onClose={() => setPinsOpen(false)}
+				token={token}
+				chat={chat}
+				actions={actions}
 				onChatUpdated={onChatUpdated}
 			/>
 		</KeyboardScreen>
 	);
 }
-
-const styles = StyleSheet.create({
-	root: { flex: 1, backgroundColor: "#0f1115" },
-	header: {
-		flexDirection: "row",
-		alignItems: "center",
-		paddingHorizontal: 12,
-		paddingVertical: 12,
-		borderBottomWidth: 1,
-		borderBottomColor: "#222632",
-		gap: 8,
-	},
-	backButton: { paddingVertical: 4, paddingRight: 6 },
-	backText: { color: "#7aa2ff", fontSize: 16 },
-	title: { color: "#f4f6fb", fontSize: 18, fontWeight: "700", flex: 1 },
-	headerButton: {
-		backgroundColor: "#1f2430",
-		borderRadius: 8,
-		paddingHorizontal: 10,
-		paddingVertical: 7,
-	},
-	headerButtonText: { color: "#cdd5e4", fontSize: 12, fontWeight: "600" },
-});

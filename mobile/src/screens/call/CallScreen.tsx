@@ -5,9 +5,13 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { MobileCall } from "../../app/hooks/call/useMobileCall.ts";
 import { useI18n } from "../../i18n/store.ts";
 
+const MINIMIZE_LABEL_KEY = "call.minimize";
+
 interface CallScreenProps {
 	call: MobileCall;
 	peerName: string;
+	onMinimize?: () => void;
+	onSnoozeIncoming?: () => void;
 }
 
 function hasLiveVideo(
@@ -22,10 +26,28 @@ function hasLiveVideo(
 	);
 }
 
-function IncomingCallView({ call, name }: { call: MobileCall; name: string }) {
+function IncomingCallView({
+	call,
+	name,
+	onSnooze,
+}: {
+	call: MobileCall;
+	name: string;
+	onSnooze?: () => void;
+}) {
 	const { t } = useI18n();
 	return (
 		<View testID="call-incoming" style={styles.root}>
+			{onSnooze !== undefined ? (
+				<Pressable
+					testID="call-snooze"
+					style={styles.minimizeButton}
+					accessibilityLabel={t(MINIMIZE_LABEL_KEY)}
+					onPress={onSnooze}
+				>
+					<Text style={styles.minimizeText}>{t(MINIMIZE_LABEL_KEY)}</Text>
+				</Pressable>
+			) : null}
 			<View style={styles.center}>
 				<View style={styles.avatar}>
 					<Text style={styles.avatarText}>{name.charAt(0).toUpperCase()}</Text>
@@ -66,7 +88,15 @@ function IncomingCallView({ call, name }: { call: MobileCall; name: string }) {
 	);
 }
 
-function OutgoingCallView({ call, name }: { call: MobileCall; name: string }) {
+function OutgoingCallView({
+	call,
+	name,
+	onMinimize,
+}: {
+	call: MobileCall;
+	name: string;
+	onMinimize?: () => void;
+}) {
 	const { t } = useI18n();
 	return (
 		<View testID="call-outgoing" style={styles.root}>
@@ -77,6 +107,16 @@ function OutgoingCallView({ call, name }: { call: MobileCall; name: string }) {
 				<Text style={styles.title}>{t("call.with", { nick: name })}</Text>
 				<Text style={styles.subtitle}>{t("call.inProgress")}</Text>
 			</View>
+			{onMinimize !== undefined ? (
+				<Pressable
+					testID="call-minimize"
+					style={styles.minimizeButton}
+					accessibilityLabel={t(MINIMIZE_LABEL_KEY)}
+					onPress={onMinimize}
+				>
+					<Ionicons name="chevron-down" size={22} color="#f1f3f5" />
+				</Pressable>
+			) : null}
 			<View style={styles.controls}>
 				<Pressable
 					testID="call-hangup"
@@ -98,7 +138,12 @@ function OutgoingCallView({ call, name }: { call: MobileCall; name: string }) {
 	);
 }
 
-export function CallScreen({ call, peerName }: CallScreenProps) {
+export function CallScreen({
+	call,
+	peerName,
+	onMinimize,
+	onSnoozeIncoming,
+}: CallScreenProps) {
 	const { t } = useI18n();
 	const state = call.state;
 	const name = state.peerNick ?? peerName;
@@ -143,15 +188,27 @@ export function CallScreen({ call, peerName }: CallScreenProps) {
 	}
 
 	if (state.phase === "incoming") {
-		return <IncomingCallView call={call} name={name} />;
+		return (
+			<IncomingCallView call={call} name={name} onSnooze={onSnoozeIncoming} />
+		);
 	}
 
 	if (state.phase === "outgoing") {
-		return <OutgoingCallView call={call} name={name} />;
+		return <OutgoingCallView call={call} name={name} onMinimize={onMinimize} />;
 	}
 
 	return (
 		<View testID="call-active" style={styles.root}>
+			{onMinimize !== undefined ? (
+				<Pressable
+					testID="call-minimize"
+					style={styles.minimizeButton}
+					accessibilityLabel={t(MINIMIZE_LABEL_KEY)}
+					onPress={onMinimize}
+				>
+					<Ionicons name="chevron-down" size={22} color="#f1f3f5" />
+				</Pressable>
+			) : null}
 			<View style={styles.stage}>
 				{remoteVideo && state.remoteStream !== undefined ? (
 					<RTCView
@@ -247,6 +304,20 @@ export function CallScreen({ call, peerName }: CallScreenProps) {
 
 const styles = StyleSheet.create({
 	root: { flex: 1, backgroundColor: "#0b0d10", padding: 16 },
+	minimizeButton: {
+		position: "absolute",
+		top: 14,
+		right: 14,
+		zIndex: 2,
+		minWidth: 40,
+		height: 40,
+		borderRadius: 20,
+		paddingHorizontal: 12,
+		backgroundColor: "#25262b",
+		alignItems: "center",
+		justifyContent: "center",
+	},
+	minimizeText: { color: "#f1f3f5", fontSize: 12, fontWeight: "600" },
 	stage: { flex: 1, borderRadius: 16, overflow: "hidden" },
 	center: {
 		flex: 1,

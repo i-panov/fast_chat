@@ -1,4 +1,13 @@
-import type { Location as ApiLocation } from "@fastchat/shared/types/api";
+import {
+	buildEditingMessage,
+	removeExistingFile,
+	removeExistingLocation,
+} from "@fastchat/shared/chat/editor";
+import type {
+	Location as ApiLocation,
+	FileInfo,
+} from "@fastchat/shared/types/api";
+import type { EditingMessage } from "@fastchat/shared/types/chat";
 import { useCallback, useState } from "react";
 import { translate } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
@@ -10,12 +19,11 @@ interface ReplyTo {
 	messageId: string;
 	fromNick: string;
 	text: string;
+	files?: FileInfo[];
+	location?: ApiLocation;
 }
 
-interface Editing {
-	messageId: string;
-	previousText: string;
-}
+type Editing = EditingMessage & { previousText: string };
 
 export function useChatComposerState(params: {
 	platform: MobilePlatform;
@@ -44,11 +52,13 @@ export function useChatComposerState(params: {
 		setError(null);
 		try {
 			if (editing !== null) {
-				const ok = await actions.edit(
-					editing.messageId,
-					trimmed,
-					pendingFiles.pendingFiles,
-				);
+				const ok = await actions.edit({
+					messageId: editing.messageId,
+					text: trimmed,
+					pendingFiles: pendingFiles.pendingFiles,
+					filesToRemove: editing.filesToRemove,
+					clearLocation: editing.location === null,
+				});
 				if (ok) {
 					setEditing(null);
 					setText("");
@@ -103,18 +113,49 @@ export function useChatComposerState(params: {
 			messageId: message.id,
 			fromNick: message.fromNick,
 			text: message.text,
+			files: message.files,
+			location: message.location,
 		});
 		setEditing(null);
 	}, []);
 
 	const startEdit = useCallback(
 		(message: ChatMessage) => {
-			setEditing({ messageId: message.id, previousText: text });
+			setEditing({
+				...buildEditingMessage({
+					chatId,
+					messageId: message.id,
+					text: message.text,
+					files: message.files,
+					message,
+				}),
+				previousText: text,
+			});
 			setReplyTo(null);
 			setText(message.text);
 		},
-		[text],
+		[chatId, text],
 	);
+
+	const removeEditingFile = useCallback((fileId: string) => {
+		setEditing((prev) => {
+			if (prev === null) return null;
+			const next = removeExistingFile(prev, fileId);
+			return next === null
+				? null
+				: { ...next, previousText: prev.previousText };
+		});
+	}, []);
+
+	const removeEditingLocation = useCallback(() => {
+		setEditing((prev) => {
+			if (prev === null) return null;
+			const next = removeExistingLocation(prev);
+			return next === null
+				? null
+				: { ...next, previousText: prev.previousText };
+		});
+	}, []);
 
 	const cancelEdit = useCallback(() => {
 		if (editing === null) return;
@@ -131,6 +172,10 @@ export function useChatComposerState(params: {
 		setError,
 		replyTo,
 		editing,
+		editingFiles: editing?.files ?? [],
+		editingLocation: editing?.location ?? null,
+		removeEditingFile,
+		removeEditingLocation,
 		forwarding,
 		setForwarding,
 		pendingLocation,
@@ -142,7 +187,9 @@ export function useChatComposerState(params: {
 		canSend:
 			text.trim() !== "" ||
 			pendingLocation !== null ||
-			pendingFiles.pendingFiles.length > 0,
+			pendingFiles.pendingFiles.length > 0 ||
+			(editing !== null &&
+				((editing.files?.length ?? 0) > 0 || editing.location !== null)),
 		handleTextChange,
 		send,
 		startReply,

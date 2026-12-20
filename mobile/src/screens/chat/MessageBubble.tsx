@@ -1,4 +1,5 @@
 import { formatTime } from "@fastchat/shared/utils/chat";
+import { useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import { useI18n } from "../../i18n/store.ts";
@@ -6,6 +7,8 @@ import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { InlineKeyboard } from "./InlineKeyboard.tsx";
 import { MessageAttachment } from "./MessageAttachment.tsx";
 import { OsmMiniMap } from "./OsmMap.tsx";
+import { ImageLightbox } from "./parts/ImageLightbox.tsx";
+import { MessageText } from "./parts/MessageText.tsx";
 
 interface MessageBubbleProps {
 	item: ChatMessage;
@@ -15,10 +18,77 @@ interface MessageBubbleProps {
 	userId: string;
 	selected: boolean;
 	pinned: boolean;
+	focused?: boolean;
+	threadId?: string;
+	threadMessageCount?: number;
 	authorAvatarUrl?: string;
 	onPress: () => void;
 	onToggleReaction: (emoji: string) => void;
 	onOpenThread?: () => void;
+}
+
+function useMessagePhotos(item: ChatMessage) {
+	const [photoUris, setPhotoUris] = useState<Record<string, string>>({});
+	const [photoOpenId, setPhotoOpenId] = useState<string | null>(null);
+	const photoFiles = (item.files ?? []).filter(
+		(file) => file.fileType === "photo" || file.mimeType.startsWith("image/"),
+	);
+	const lightboxPhotos = photoFiles.flatMap((file) => {
+		const uri = photoUris[file.id];
+		return uri === undefined ? [] : [{ id: file.id, uri }];
+	});
+	return { lightboxPhotos, photoOpenId, setPhotoOpenId, setPhotoUris };
+}
+
+function UndecryptableText({
+	reason,
+	t,
+}: {
+	reason: ChatMessage["undecryptableReason"];
+	t: ReturnType<typeof useI18n>["t"];
+}) {
+	return (
+		<View style={styles.undecryptable}>
+			<Text style={styles.undecryptableText}>
+				🔒{" "}
+				{reason === "identity-changed"
+					? t("message.identityPending")
+					: reason === "own-identity-changed"
+						? t("message.ownIdentityChanged")
+						: t("message.undecryptable")}
+			</Text>
+		</View>
+	);
+}
+
+function ReplyPreview({
+	replyTo,
+}: {
+	replyTo: NonNullable<ChatMessage["replyTo"]>;
+}) {
+	return (
+		<View style={styles.reply}>
+			<Text style={styles.replyAuthor} numberOfLines={1}>
+				↪ {replyTo.fromNick}
+			</Text>
+			{replyTo.text !== "" ? (
+				<Text style={styles.replyText} numberOfLines={2}>
+					{replyTo.text}
+				</Text>
+			) : null}
+			{(replyTo.files ?? []).length > 0 ? (
+				<Text style={styles.replyText} numberOfLines={2}>
+					📎 {(replyTo.files ?? []).map((file) => file.originalName).join(", ")}
+				</Text>
+			) : null}
+			{replyTo.location !== undefined ? (
+				<Text style={styles.replyText} numberOfLines={1}>
+					📍 {replyTo.location.lat.toFixed(5)},{" "}
+					{replyTo.location.lng.toFixed(5)}
+				</Text>
+			) : null}
+		</View>
+	);
 }
 
 export function MessageBubble({
@@ -29,12 +99,18 @@ export function MessageBubble({
 	userId,
 	selected,
 	pinned,
+	focused = false,
+	threadId,
+	threadMessageCount,
 	authorAvatarUrl,
 	onPress,
 	onToggleReaction,
 	onOpenThread,
 }: MessageBubbleProps) {
 	const { t } = useI18n();
+	const { lightboxPhotos, photoOpenId, setPhotoOpenId, setPhotoUris } =
+		useMessagePhotos(item);
+
 	return (
 		<View style={[styles.row, own ? styles.rowOwn : styles.rowOther]}>
 			{!own && authorAvatarUrl !== undefined ? (
@@ -50,23 +126,19 @@ export function MessageBubble({
 					styles.bubble,
 					own ? styles.bubbleOwn : styles.bubbleOther,
 					selected ? styles.selected : null,
+					focused ? styles.focused : null,
 				]}
 				onPress={onPress}
 			>
 				{!own ? <Text style={styles.author}>{item.fromNick}</Text> : null}
 				{item.replyTo !== undefined ? (
-					<View style={styles.reply}>
-						<Text style={styles.replyAuthor} numberOfLines={1}>
-							↪ {item.replyTo.fromNick}
-						</Text>
-						<Text style={styles.replyText} numberOfLines={2}>
-							{item.replyTo.text}
-						</Text>
-					</View>
+					<ReplyPreview replyTo={item.replyTo} />
 				) : null}
-				<Text style={styles.messageText}>
-					{item.undecryptable === true ? t("[encrypted message]") : item.text}
-				</Text>
+				{item.undecryptable === true ? (
+					<UndecryptableText reason={item.undecryptableReason} t={t} />
+				) : (
+					<MessageText text={item.text} />
+				)}
 				{item.editedAt !== undefined ? (
 					<Text style={styles.edited}>{t("(edited)")}</Text>
 				) : null}
@@ -77,6 +149,14 @@ export function MessageBubble({
 						userId={userId}
 						message={item}
 						file={file}
+						onPhotoLoaded={(uri) =>
+							setPhotoUris((current) =>
+								current[file.id] === uri
+									? current
+									: { ...current, [file.id]: uri },
+							)
+						}
+						onOpenPhoto={() => setPhotoOpenId(file.id)}
 					/>
 				))}
 				{item.location !== undefined ? (
@@ -123,12 +203,24 @@ export function MessageBubble({
 					/>
 				) : null}
 				{pinned ? <Text style={styles.pinned}>📌 {t("Pinned")}</Text> : null}
-				{onOpenThread !== undefined ? (
+				{threadId !== undefined && onOpenThread !== undefined ? (
 					<Pressable onPress={onOpenThread}>
-						<Text style={styles.threadLink}>{t("Open thread")}</Text>
+						<Text style={styles.threadLink}>
+							{threadMessageCount !== undefined && threadMessageCount > 0
+								? `${t("message.thread")} (${threadMessageCount})`
+								: t("Open thread")}
+						</Text>
 					</Pressable>
 				) : null}
 				<View style={styles.footer}>
+					{item.encrypted !== true && item.undecryptable !== true ? (
+						<Text
+							style={styles.time}
+							accessibilityLabel={t("message.notEncrypted")}
+						>
+							🔓
+						</Text>
+					) : null}
 					{item.viewCount !== undefined && item.viewCount > 0 ? (
 						<Text style={styles.time}>👁 {item.viewCount}</Text>
 					) : null}
@@ -146,6 +238,11 @@ export function MessageBubble({
 					</Text>
 				</View>
 			</Pressable>
+			<ImageLightbox
+				photos={lightboxPhotos}
+				startId={photoOpenId}
+				onClose={() => setPhotoOpenId(null)}
+			/>
 		</View>
 	);
 }
@@ -171,6 +268,7 @@ const styles = StyleSheet.create({
 	bubbleOwn: { backgroundColor: "#2b4f8b" },
 	bubbleOther: { backgroundColor: "#1a1d24" },
 	selected: { borderColor: "#7aa2ff" },
+	focused: { borderColor: "#f3b562" },
 	author: { color: "#9fc0ff", fontSize: 12, fontWeight: "600" },
 	reply: {
 		borderLeftWidth: 2,
@@ -181,6 +279,17 @@ const styles = StyleSheet.create({
 	replyAuthor: { color: "#9fc0ff", fontSize: 11, fontWeight: "600" },
 	replyText: { color: "#b9c6de", fontSize: 12 },
 	messageText: { color: "#f4f6fb", fontSize: 15 },
+	undecryptable: {
+		backgroundColor: "#222632",
+		borderRadius: 6,
+		paddingHorizontal: 8,
+		paddingVertical: 4,
+	},
+	undecryptableText: {
+		color: "#9aa5b8",
+		fontSize: 13,
+		fontStyle: "italic",
+	},
 	edited: { color: "#9aa5b8", fontSize: 10 },
 	attachment: { color: "#b9c6de", fontSize: 12, marginTop: 2 },
 	reactions: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 4 },

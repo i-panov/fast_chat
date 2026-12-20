@@ -59,8 +59,10 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
   подписок или ошибку красным, а принятый push — зелёным. Ротация endpoint при работающем приложении перерегистрируется на
   бэкенде из `useMobilePushNotifications`; тап по уведомлению открывает
   чат/тред или invite через `fastchat://chat/<id>` / join-link;
-- медиа-вложения: `AudioAttachment` (`expo-audio`: play/pause, время, голосовые
-  «Voice message · Ns» с перемоткой после окончания), `VideoAttachment`
+- медиа-вложения: `AudioAttachment` (`expo-audio`: play/pause, время, waveform
+  из 28 реальных RMS-пиков через нативный Android MediaCodec-декодер
+  `FastChatWaveform.kt` с fallback-иконкой, голосовые «Voice message · Ns» с
+  перемоткой после окончания), `VideoAttachment`
   (`expo-video`: `useVideoPlayer` + `VideoView` с нативными контролами в
   модальном плеере; в пузыре `VideoPreview` с постером-кадром
   `generateThumbnailsAsync` через `expo-image`),
@@ -84,6 +86,18 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
   `GroupCallBanner` над композером и `GroupCallScreen` с `VideoTrack`,
   mic/camera/switch/audio-only/leave и сворачиванием; `registerGlobals()` в
   `index.ts` и `LiveKitReactNative.setup` в `MainApplication.kt`);
+- фоновые звонки: при заблокированном/свёрнутом приложении сервер присылает
+  call-push через Unified Push (`callId`/`callKind`/`chatId`), нативный
+  `FastChatNotice` показывает системное уведомление с действиями:
+  - direct: **Accept** / **Decline** (`fastchat://call/<id>?action=accept|decline`);
+  - group: **Join** (`fastchat://call/<id>?action=join`).
+  Действия обрабатываются `links.ts`/`useNotificationDeepLinks`: direct-звонок
+  поднимается сверкой `GET /api/calls/current` (`useMobileCall.handleAction`),
+  групповой открывает чат и автоматически вызывает `groupCall.join()`;
+  нажатие на само уведомление открывает чат/экран звонка. Нативный экран
+  звонилки (CallKeep/ConnectionService) и foreground-service для звонка —
+  мобильная платформенная возможность вне веб-паритета (в вебе её нет);
+  при открытом приложении звонок показывается полноэкранным `CallScreen`.
 - локальные уведомления (`src/platform/localNotifications.ts`, `expo-notifications`):
   handler, Android-канал `fastchat_messages`, разрешение `POST_NOTIFICATIONS`,
   представление shared-событий локальным уведомлением с fallback в `Alert`;
@@ -111,11 +125,16 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
 - `MobileSessionController` + `useMobileClient`: вход по email/коду/нику,
   хранение сессии, SSE-процессор, `syncEngine`, refresh/unauthorized-политика;
 - экраны чатов и настроек (`src/screens/chat`, `chats`, `settings`, `admin`):
-  - чат: сообщения с пагинацией, ответы, редактирование, удаление, реакции,
-    inline-клавиатура ботов (callback/URL-кнопки), счётчик просмотров каналов,
-    пересылка, закрепление сообщений, read-receipts, typing-индикатор,
-    отправка геолокации, вложения с превью/расшифровкой, треды с ответами и
-    пагинацией, read-only composer для подписчиков канала;
+  - чат: сообщения с пагинацией, ответы, редактирование (включая удаление
+    существующих вложений/локации), удаление, реакции, inline-клавиатура
+    ботов (callback/URL-кнопки), счётчик просмотров каналов, Markdown-подобный
+    рендер (код-блоки/ссылки/выделение), подтверждение смены identity ключа и
+    notice в таймлайне, закреплённые сообщения (кнопка 📌 и модалка),
+    пересылка, read-receipts, typing-индикатор, отправка геолокации, вложения с
+    превью/расшифровкой, «Сохранить офлайн», галерея фото с пейджингом,
+    треды с ответами и пагинацией, создание треда из меню, read-only composer
+    для подписчиков канала; поиск по сообщениям открывает чат, догружает и
+    подсвечивает найденное сообщение;
   - список чатов: сортировка `compareChats`, закрепление, расшифрованные
     локальные превью последних сообщений, создание приватных чатов/групп/каналов
     (публичный и E2EE);

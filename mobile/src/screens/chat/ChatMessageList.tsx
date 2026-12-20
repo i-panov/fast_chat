@@ -1,4 +1,6 @@
-import { useMemo, useRef } from "react";
+import { formatTime } from "@fastchat/shared/utils/chat";
+import { collectIdentityChangeEvents } from "@fastchat/shared/utils/identityTimeline";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
@@ -10,6 +12,11 @@ import {
 import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import { useI18n } from "../../i18n/store.ts";
 import { MessageBubble } from "./MessageBubble.tsx";
+import {
+	collectIdentityChanges,
+	IdentityChangeBanner,
+	IdentityChangeNotice,
+} from "./parts/IdentityChange.tsx";
 
 interface ChatMessageListProps {
 	chatId: string;
@@ -26,6 +33,12 @@ interface ChatMessageListProps {
 	onSelect: (id: string | null) => void;
 	onToggleReaction: (message: ChatMessage, emoji: string) => void;
 	onOpenThread: (message: ChatMessage) => void;
+	threadsByParent?: Map<
+		string,
+		{ id: string; parentMessageId: string; messageCount: number }
+	>;
+	focusMessageId?: string | null;
+	onFocusConsumed?: () => void;
 }
 
 export function ChatMessageList({
@@ -43,12 +56,52 @@ export function ChatMessageList({
 	onSelect,
 	onToggleReaction,
 	onOpenThread,
+	threadsByParent,
+	focusMessageId = null,
+	onFocusConsumed,
 }: ChatMessageListProps) {
 	const { t } = useI18n();
 	const listRef = useRef<FlatList<ChatMessage>>(null);
+	const [highlightId, setHighlightId] = useState<string | null>(null);
+	const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// Inverted list renders index 0 at the bottom, so feed it newest first;
 	// the hook keeps messages in chronological ascending order.
 	const ordered = useMemo(() => [...messages].reverse(), [messages]);
+	const identityEvents = useMemo(
+		() => collectIdentityChangeEvents(messages),
+		[messages],
+	);
+	const identityChanges = useMemo(
+		() => collectIdentityChanges(messages),
+		[messages],
+	);
+	useEffect(() => {
+		if (focusMessageId === null) return;
+		const index = ordered.findIndex((message) => message.id === focusMessageId);
+		if (index === -1) return;
+		const timer = setTimeout(() => {
+			listRef.current?.scrollToIndex({
+				index,
+				animated: true,
+				viewPosition: 0.5,
+			});
+			setHighlightId(focusMessageId);
+			onFocusConsumed?.();
+			if (highlightTimerRef.current !== null) {
+				clearTimeout(highlightTimerRef.current);
+			}
+			highlightTimerRef.current = setTimeout(() => setHighlightId(null), 2500);
+		}, 60);
+		return () => clearTimeout(timer);
+	}, [focusMessageId, onFocusConsumed, ordered]);
+
+	useEffect(() => {
+		return () => {
+			if (highlightTimerRef.current !== null) {
+				clearTimeout(highlightTimerRef.current);
+			}
+		};
+	}, []);
 	// Inverted list opens at the newest message without any scroll jump
 	// and keeps the tail pinned as pages arrive — no scrollToEnd on
 	// content changes (that caused visible rewinding on large chats). Do
@@ -60,6 +113,7 @@ export function ChatMessageList({
 	// middle of the message area, not a replacement that collapses layout.
 	return (
 		<View style={styles.wrap}>
+			<IdentityChangeBanner changes={identityChanges} />
 			{loading && messages.length === 0 ? (
 				<View style={styles.loaderOverlay} pointerEvents="none">
 					<ActivityIndicator color="#7aa2ff" size="large" />
@@ -93,21 +147,46 @@ export function ChatMessageList({
 					if (hasMore && !loadingOlder) void loadOlder();
 				}}
 				onEndReachedThreshold={0.1}
-				renderItem={({ item }) => (
-					<MessageBubble
-						item={item}
-						own={item.fromId === userId}
-						token={token}
-						chatId={chatId}
-						userId={userId}
-						selected={selectedId === item.id}
-						pinned={pinnedIds.has(item.id)}
-						authorAvatarUrl={authorAvatarById?.get(item.fromId)}
-						onPress={() => onSelect(selectedId === item.id ? null : item.id)}
-						onToggleReaction={(emoji) => onToggleReaction(item, emoji)}
-						onOpenThread={() => onOpenThread(item)}
-					/>
-				)}
+				onScrollToIndexFailed={(info) => {
+					setTimeout(() => {
+						listRef.current?.scrollToIndex({
+							index: info.index,
+							animated: true,
+							viewPosition: 0.5,
+						});
+					}, 150);
+				}}
+				renderItem={({ item }) => {
+					const change = identityEvents.get(item.id);
+					return (
+						<View>
+							{change !== undefined ? (
+								<IdentityChangeNotice
+									nick={change.nick}
+									time={formatTime(change.createdAt)}
+								/>
+							) : null}
+							<MessageBubble
+								item={item}
+								own={item.fromId === userId}
+								token={token}
+								chatId={chatId}
+								userId={userId}
+								selected={selectedId === item.id}
+								pinned={pinnedIds.has(item.id)}
+								focused={highlightId === item.id}
+								authorAvatarUrl={authorAvatarById?.get(item.fromId)}
+								onPress={() =>
+									onSelect(selectedId === item.id ? null : item.id)
+								}
+								onToggleReaction={(emoji) => onToggleReaction(item, emoji)}
+								threadId={threadsByParent?.get(item.id)?.id}
+								threadMessageCount={threadsByParent?.get(item.id)?.messageCount}
+								onOpenThread={() => onOpenThread(item)}
+							/>
+						</View>
+					);
+				}}
 			/>
 		</View>
 	);

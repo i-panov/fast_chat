@@ -234,8 +234,12 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   как раньше; видео — `VideoAttachment` (`useVideoPlayer` + `VideoView` с
   `nativeControls`, автозагрузка до 20 МБ, крупные — по «Load preview»);
   аудио — `AudioAttachment` (`useAudioPlayer`/`useAudioPlayerStatus`): кнопка
-  ▶/⏸, время `m:ss / m:ss`, для `voice-<N>s.m4a` подпись «Voice message ·
-  Ns», после окончания перематывает на 0.
+  ▶/⏸, время `m:ss / m:ss`, waveform из 28 реальных RMS-пиков (нативный
+  Android-декодер `FastChatWaveform.kt` в `modules/fastchat-unified-push`:
+  `MediaExtractor` + `MediaCodec` → `computeWaveform(uri, bars)`,
+  `platform/waveform.ts` + `useMobileAudioWaveform` с кэшем на 100 треков,
+  fallback-иконка при ошибке декодирования), для `voice-<N>s.m4a` подпись
+  «Voice message · Ns», после окончания перематывает на 0.
 - Голосовые: `useVoiceRecorder` (`useAudioRecorder` +
   `RecordingPresets.HIGH_QUALITY`, разрешение через
   `requestRecordingPermissionsAsync`, `setAudioModeAsync`), лимит 300 с,
@@ -321,6 +325,75 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
     опубликован, mute/minimize/return/leave работают, disconnect чистый.
     Тестовая среда требовала cleartext APK для `ws://` (в релиз не входит).
     Реальное многопользовательское соединение и iOS — ручная проверка.
+
+## Мобильный паритет: второй проход (чат, медиа, звонки)
+
+- Текст сообщений: `parts/MessageText.tsx` — облегчённый GFM-рендер без новых
+  зависимостей: fenced code blocks (сворачивание длинных), inline code,
+  bold/strikethrough, markdown-ссылки и голые http(s)/mailto-ссылки через
+  `Linking.openURL` (небезопасные схемы не кликабельны); для больших кодовых
+  блоков — сворачивание. Вместо `[encrypted message]` показываются причины
+  `message.undecryptable`/`identityPending`/`ownIdentityChanged` и индикатор
+  незашифрованного сообщения.
+- Подтверждение смены identity: `parts/IdentityChange.tsx` —
+  `collectIdentityChanges` (группировка по отправителю), `IdentityChangeBanner`
+  с Confirm-модалкой (fingerprints через `identityFingerprint`,
+  `trustSenderIdentity`), notice в таймлайне (`collectIdentityChangeEvents` из
+  shared) на первом сообщении с новым ключом.
+- Треды: ссылка в пузыре показывается только при существующем треде и с
+  количеством ответов; создание треда — действие «Создать обсуждение» в
+  `MessageActionSheet`, `threadsByParent` приходит из `useMobileThreadOpener`
+  (загрузка из storage + `subscribeChanges`).
+- Закреплённые: кнопка 📌 в заголовке с количеством, `PinnedMessagesModal`
+  (`loadPinnedMessages`, авторы/время/превью, Unpin через `actions.togglePin`).
+- Поиск: клик по результату `SearchScreen` открывает чат и передаёт
+  `focusMessageId`; `useFocusMessageLoader` догружает старые страницы, пока
+  сообщение не появится, список скроллит к нему (`scrollToIndex` +
+  `onScrollToIndexFailed`) и подсвечивает пузырь.
+- Редактирование: `useChatComposerState` использует shared `chat/editor`
+  (`buildEditingMessage`/`removeExistingFile`/`removeExistingLocation`) и
+  передаёт `filesToRemove`/`clearLocation` в `doEditMessage`; в композере
+  показываются существующие вложения/локация с кнопками удаления, reply-превью
+  показывает вложения/локацию.
+- Медиа: галерея `parts/ImageLightbox.tsx` (горизонтальный FlatList с
+  пейджингом, счётчик N/M, close) с URIs, собранными `MessageAttachment`;
+  кнопка «Сохранить офлайн» и статус «Сохранено офлайн» для вложений;
+  `Story`/видео-постер уже были.
+- Прямые звонки: `CallScreen` сворачивается (call-minimize) в компактный
+  CallBar в `ChatBottom` (Return/Hangup); входящий звонок можно отложить
+  (`onSnoozeIncoming`) — `IncomingCallBanner` в чате и списке чатов с
+  Accept/Decline/Return.
+- Групповой call-push: `FastChatNotice` для `callKind=group` показывает
+  действие «Join» (`fastchat://call/<id>?action=join&chatId=...`), которое
+  через `links.ts`/`useNotificationDeepLinks` открывает чат и запускает
+  `groupCall.join()` (`groupJoinRequest` + `useGroupJoinRequest`). Для direct
+  остаются Accept/Decline.
+- Админка: в `AdminChats` сообщения чата листаются курсором («Load older
+  messages») с prepend старой страницы.
+- Тесты mobile: 84 (добавлены `MessageText`, `IdentityChange`,
+  `PinnedMessagesModal`, `ImageLightbox`, `ChatComposer` editing, snooze/
+  minimize в `CallScreen`, join-action в `links`, waveform/fallback в
+  `AudioAttachment`). Waveform проверен на эмуляторе Pixel_7: нативное
+  декодирование AAC через MediaCodec даёт разно-высотные синие полосы, без
+  fallback-иконки.
+
+### Фоновые звонки и CallKeep (граница веб-паритета)
+
+- Входящий direct/group call в фоне покрыт push-уведомлением: `FastChatNotice`
+  использует канал `fastchat_calls` (`category=call`) и действия Accept/Decline
+  для direct и Join для group; deep links `fastchat://call/...` обрабатываются
+  `useNotificationDeepLinks` → `useMobileCall.handleAction` (сверка
+  `GET /api/calls/current` перед accept/reject) или `groupJoinRequest` →
+  `groupCall.join()` в открытом чате. Тап по уведомлению открывает чат, где
+  сверка/SSE поднимают `CallScreen`.
+- Нативный экран звонилки (CallKeep/ConnectionService) и foreground-service
+  для удержания звонка при заблокированном экране — мобильно-специфичная
+  возможность, которой нет в веб-клиенте; в рамках паритета с вебом она не
+  реализуется (задокументировано как вне веб-паритета). Активный звонок при
+  открытом приложении показывает `CallScreen` (direct/group) с
+  minimize/CallBar; при сворачивании приложения Android может приостановить
+  медиа-поток — для продакшена на реальных устройствах потребуется
+  foreground-service (вне объёма веб-паритета).
 
 ## Мобильный композер и потоковые вложения
 

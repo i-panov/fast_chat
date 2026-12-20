@@ -40,6 +40,12 @@ describe("call notification links", () => {
 		).toEqual({ callId: "call-2", action: "decline", chatId: "chat-8" });
 	});
 
+	it("parses the group call join action", () => {
+		expect(
+			callActionFromUrl("fastchat://call/call-4?action=join&chatId=chat-7"),
+		).toEqual({ callId: "call-4", action: "join", chatId: "chat-7" });
+	});
+
 	it("defaults to open and ignores unrelated links", () => {
 		expect(callActionFromUrl("fastchat://call/call-3")).toEqual({
 			callId: "call-3",
