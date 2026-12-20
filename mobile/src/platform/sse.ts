@@ -38,6 +38,30 @@ function parseEventBlock(
 	if (dataLines.length > 0) emit(event, dataLines.join("\n"));
 }
 
+// The mobile client must not keep its SSE stream open while the app is in
+// the background: the server treats any open SSE connection as an online
+// session and skips Unified Push for it, so backgrounded notifications would
+// never reach ntfy. Stopping the stream on background marks the session
+// offline; resuming reconnects and catches up through sync.
+export interface SseLifecycleTarget {
+	start(token: string): void;
+	stop(): void;
+}
+
+export function applyAppStateToSse(
+	next: string,
+	transport: SseLifecycleTarget,
+	token: string,
+	sync: () => void,
+): void {
+	if (next === "active") {
+		transport.start(token);
+		sync();
+		return;
+	}
+	transport.stop();
+}
+
 export interface MobileSseOptions {
 	fetch?: typeof fetch;
 	urlBuilder?: (path: string) => string;

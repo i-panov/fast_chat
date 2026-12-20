@@ -4,7 +4,6 @@ import { useState } from "react";
 import {
 	ActivityIndicator,
 	Image,
-	Modal,
 	Pressable,
 	ScrollView,
 	StyleSheet,
@@ -12,14 +11,24 @@ import {
 	TextInput,
 	View,
 } from "react-native";
+import { useVoiceRecorder } from "../../app/hooks/media/useVoiceRecorder.ts";
 import { useI18n } from "../../i18n/store.ts";
+import {
+	AttachMenu,
+	type ComposerAttachmentKind,
+} from "./parts/ChatComposerMenu.tsx";
+
+function formatRecordingDuration(ms: number): string {
+	const seconds = Math.floor(ms / 1000);
+	const minutes = Math.floor(seconds / 60);
+	const rest = seconds % 60;
+	return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
 
 export interface ComposerReplyTarget {
 	fromNick: string;
 	text: string;
 }
-
-export type ComposerAttachmentKind = "file" | "photo" | "video" | "audio";
 
 export interface ComposerPendingFile {
 	id: string;
@@ -49,6 +58,13 @@ interface ChatComposerProps {
 	onPickFiles?: (kind: ComposerAttachmentKind) => void;
 	onRemoveFile?: (id: string) => void;
 	canSend?: boolean;
+	onAddLocalFile?: (file: {
+		uri: string;
+		name: string;
+		mimeType: string;
+	}) => void | Promise<void>;
+	onOpenCamera?: () => void;
+	onRecordError?: (message: string) => void;
 }
 
 function PendingFileChip({
@@ -100,63 +116,6 @@ function PendingFileChip({
 				<Ionicons name="close" size={16} color="#909296" />
 			</Pressable>
 		</View>
-	);
-}
-
-function AttachMenu({
-	visible,
-	onClose,
-	onPick,
-	onPickLocation,
-}: {
-	visible: boolean;
-	onClose: () => void;
-	onPick: (kind: ComposerAttachmentKind) => void;
-	onPickLocation?: () => void;
-}) {
-	const { t } = useI18n();
-	const items: Array<{
-		kind: ComposerAttachmentKind;
-		label: string;
-		icon: React.ComponentProps<typeof Ionicons>["name"];
-	}> = [
-		{ kind: "file", label: t("input.menuFile"), icon: "document-text-outline" },
-		{ kind: "photo", label: t("input.attachPhoto"), icon: "image-outline" },
-		{ kind: "video", label: t("input.attachVideo"), icon: "videocam-outline" },
-		{
-			kind: "audio",
-			label: t("input.attachAudio"),
-			icon: "musical-notes-outline",
-		},
-	];
-	return (
-		<Modal
-			visible={visible}
-			transparent
-			animationType="fade"
-			onRequestClose={onClose}
-		>
-			<Pressable style={styles.menuBackdrop} onPress={onClose}>
-				<View style={styles.menu}>
-					{items.map((item) => (
-						<Pressable
-							key={item.kind}
-							style={styles.menuItem}
-							onPress={() => onPick(item.kind)}
-						>
-							<Ionicons name={item.icon} size={20} color="#ced4da" />
-							<Text style={styles.menuText}>{item.label}</Text>
-						</Pressable>
-					))}
-					{onPickLocation !== undefined ? (
-						<Pressable style={styles.menuItem} onPress={onPickLocation}>
-							<Ionicons name="location-outline" size={20} color="#ced4da" />
-							<Text style={styles.menuText}>{t("input.menuLocation")}</Text>
-						</Pressable>
-					) : null}
-				</View>
-			</Pressable>
-		</Modal>
 	);
 }
 
@@ -287,12 +246,23 @@ export function ChatComposer({
 	onPickFiles,
 	onRemoveFile,
 	canSend = text.trim() !== "",
+	onAddLocalFile,
+	onOpenCamera,
+	onRecordError,
 }: ChatComposerProps) {
 	const { t } = useI18n();
 	const [menuOpen, setMenuOpen] = useState(false);
+	const voice = useVoiceRecorder(async (file) => {
+		await onAddLocalFile?.(file);
+	}, onRecordError);
+	const isRecording = voice.active || voice.requesting;
 
-	function pick(kind: ComposerAttachmentKind): void {
+	function pick(kind: ComposerAttachmentKind | "camera"): void {
 		setMenuOpen(false);
+		if (kind === "camera") {
+			onOpenCamera?.();
+			return;
+		}
 		onPickFiles?.(kind);
 	}
 
@@ -321,59 +291,92 @@ export function ChatComposer({
 				pendingFiles={pendingFiles}
 				onRemoveFile={onRemoveFile}
 			/>
-			<View style={[styles.form, hasTopBanner ? styles.formNoBorder : null]}>
-				{onPickFiles !== undefined ? (
+			{isRecording ? (
+				<View style={[styles.form, hasTopBanner ? styles.formNoBorder : null]}>
+					<View style={styles.recordingDot} />
+					<Text testID="chat-recording-time" style={styles.recordingTime}>
+						{formatRecordingDuration(voice.elapsedMs)}
+					</Text>
+					<View style={styles.recordingSpacer} />
 					<Pressable
-						testID="chat-attach"
-						style={styles.attachButton}
-						hitSlop={6}
-						accessibilityLabel={t("input.attachFile")}
-						onPress={() => setMenuOpen(true)}
+						testID="chat-record-cancel"
+						style={styles.recordAction}
+						onPress={() => {
+							void voice.stop(true);
+						}}
 					>
-						<Ionicons name="attach" size={24} color="#909296" />
+						<Text style={styles.recordActionText}>{t("Close")}</Text>
 					</Pressable>
-				) : null}
-				<TextInput
-					testID="chat-input"
-					style={styles.input}
-					placeholder={placeholder}
-					placeholderTextColor="#909296"
-					value={text}
-					onChangeText={onChangeText}
-					onBlur={onBlur}
-					editable={!sending}
-					multiline
-					textAlignVertical="center"
-				/>
-				{canSend ? (
 					<Pressable
-						testID="chat-send"
+						testID="chat-record-send"
 						style={styles.sendButton}
-						disabled={sending}
-						accessibilityLabel={editing ? t("Save") : t("input.send")}
-						onPress={onSend}
+						disabled={voice.requesting}
+						accessibilityLabel={t("input.send")}
+						onPress={() => {
+							void voice.stop(false);
+						}}
 					>
-						{sending ? (
-							<ActivityIndicator color="#fff" size="small" />
-						) : (
-							<Ionicons
-								name={editing ? "checkmark" : "send"}
-								size={18}
-								color="#fff"
-							/>
-						)}
+						<Ionicons name="send" size={18} color="#fff" />
 					</Pressable>
-				) : (
-					<Pressable
-						testID="chat-mic"
-						style={[styles.sendButton, styles.micButton]}
-						disabled
-						accessibilityLabel={t("Record voice message")}
-					>
-						<Ionicons name="mic-outline" size={20} color="#909296" />
-					</Pressable>
-				)}
-			</View>
+				</View>
+			) : (
+				<View style={[styles.form, hasTopBanner ? styles.formNoBorder : null]}>
+					{onPickFiles !== undefined ? (
+						<Pressable
+							testID="chat-attach"
+							style={styles.attachButton}
+							hitSlop={6}
+							accessibilityLabel={t("input.attachFile")}
+							onPress={() => setMenuOpen(true)}
+						>
+							<Ionicons name="attach" size={24} color="#909296" />
+						</Pressable>
+					) : null}
+					<TextInput
+						testID="chat-input"
+						style={styles.input}
+						placeholder={placeholder}
+						placeholderTextColor="#909296"
+						value={text}
+						onChangeText={onChangeText}
+						onBlur={onBlur}
+						editable={!sending}
+						multiline
+						textAlignVertical="center"
+					/>
+					{canSend ? (
+						<Pressable
+							testID="chat-send"
+							style={styles.sendButton}
+							disabled={sending}
+							accessibilityLabel={editing ? t("Save") : t("input.send")}
+							onPress={onSend}
+						>
+							{sending ? (
+								<ActivityIndicator color="#fff" size="small" />
+							) : (
+								<Ionicons
+									name={editing ? "checkmark" : "send"}
+									size={18}
+									color="#fff"
+								/>
+							)}
+						</Pressable>
+					) : (
+						<Pressable
+							testID="chat-mic"
+							style={[styles.sendButton, styles.micButton]}
+							disabled={onAddLocalFile === undefined}
+							accessibilityLabel={t("Record voice message")}
+							onPress={() => {
+								void voice.start();
+							}}
+						>
+							<Ionicons name="mic-outline" size={20} color="#909296" />
+						</Pressable>
+					)}
+				</View>
+			)}
 			<AttachMenu
 				visible={menuOpen}
 				onClose={() => setMenuOpen(false)}
@@ -381,6 +384,7 @@ export function ChatComposer({
 				onPickLocation={
 					onAttachLocation !== undefined ? pickLocation : undefined
 				}
+				onOpenCamera={onOpenCamera}
 			/>
 		</View>
 	);
@@ -479,31 +483,15 @@ const styles = StyleSheet.create({
 		justifyContent: "center",
 	},
 	micButton: { backgroundColor: "transparent" },
-	menuBackdrop: {
-		flex: 1,
-		backgroundColor: "rgba(0,0,0,0.35)",
-		justifyContent: "flex-end",
-		paddingBottom: 72,
-		paddingLeft: 12,
+	recordingDot: {
+		width: 10,
+		height: 10,
+		borderRadius: 5,
+		backgroundColor: "#fa5252",
+		marginHorizontal: 8,
 	},
-	menu: {
-		backgroundColor: "#25262b",
-		borderRadius: 10,
-		paddingVertical: 6,
-		alignSelf: "flex-start",
-		minWidth: 190,
-		shadowColor: "#000",
-		shadowOpacity: 0.4,
-		shadowRadius: 12,
-		shadowOffset: { width: 0, height: 4 },
-		elevation: 8,
-	},
-	menuItem: {
-		flexDirection: "row",
-		alignItems: "center",
-		gap: 12,
-		paddingHorizontal: 14,
-		paddingVertical: 11,
-	},
-	menuText: { color: "#f1f3f5", fontSize: 14 },
+	recordingTime: { color: "#f1f3f5", fontSize: 15, minWidth: 44 },
+	recordingSpacer: { flex: 1 },
+	recordAction: { paddingHorizontal: 10, paddingVertical: 8 },
+	recordActionText: { color: "#9fc0ff", fontSize: 14 },
 });

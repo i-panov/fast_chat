@@ -79,7 +79,7 @@ func validatePushSubscription(endpoint, p256dh, auth, ntfyURL string) string {
 }
 
 // RegisterPush adds the web-push and Unified Push/ntfy subscription operations.
-func RegisterPush(api huma.API, st *store.Store, pushPublicKey func() (string, bool), ntfyURL string) {
+func RegisterPush(api huma.API, st *store.Store, svc *service.Service, pushPublicKey func() (string, bool), ntfyURL string) {
 	huma.Register(api, huma.Operation{
 		OperationID: "vapid-public-key",
 		Method:      http.MethodGet,
@@ -188,6 +188,48 @@ func RegisterPush(api huma.API, st *store.Store, pushPublicKey func() (string, b
 			Status string `example:"ok" json:"status"`
 		}{Status: "ok"}}, nil
 	})
+
+	registerTestPush(api, svc)
+}
+
+// registerTestPush sends a real notification through every subscription of
+// the caller and reports the delivery result. The settings card uses it
+// instead of a local-only notification so the test exercises the server ->
+// push service -> device path.
+func registerTestPush(api huma.API, svc *service.Service) {
+	huma.Register(api, huma.Operation{
+		OperationID: "test-push",
+		Method:      http.MethodPost,
+		Path:        "/api/push/test",
+		Summary:     "Send a test push to the current user's subscriptions",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, _ *struct{}) (*testPushOutput, error) {
+		user, ok := sessionFromContext(ctx)
+		if !ok {
+			return nil, errUnauthorized
+		}
+
+		targeted, errs := svc.SendTestPush(ctx, user.ID)
+
+		var out testPushOutput
+		out.Body.Subscriptions = targeted
+		out.Body.Delivered = targeted - len(errs)
+		// Only the delivery error text is returned: push endpoints are
+		// capability URLs and must not appear in the response.
+		for _, err := range errs {
+			out.Body.Errors = append(out.Body.Errors, err.Error())
+		}
+
+		return &out, nil
+	})
+}
+
+type testPushOutput struct {
+	Body struct {
+		Subscriptions int      `json:"subscriptions"`
+		Delivered     int      `json:"delivered"`
+		Errors        []string `json:"errors,omitempty"`
+	}
 }
 
 type vapidKeyOutput struct {

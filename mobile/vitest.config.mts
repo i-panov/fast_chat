@@ -30,6 +30,50 @@ export default defineConfig({
 				replacement: resolve(import.meta.dirname, "src/test/expoFileSystemMock.ts"),
 			},
 			{
+				find: /^expo-audio$/,
+				replacement: resolve(import.meta.dirname, "src/test/expoAudioMock.ts"),
+			},
+			{
+				find: /^expo-video$/,
+				replacement: resolve(import.meta.dirname, "src/test/expoVideoMock.ts"),
+			},
+			{
+				find: /^expo-image$/,
+				replacement: resolve(import.meta.dirname, "src/test/expoImageMock.ts"),
+			},
+			{
+				find: /^expo-camera$/,
+				replacement: resolve(import.meta.dirname, "src/test/expoCameraMock.ts"),
+			},
+			{
+				find: /^@expo\/vector-icons$/,
+				replacement: resolve(
+					import.meta.dirname,
+					"src/test/expoVectorIconsMock.ts",
+				),
+			},
+			{
+				find: /^@livekit\/react-native-webrtc$/,
+				replacement: resolve(
+					import.meta.dirname,
+					"src/test/reactNativeWebrtcMock.ts",
+				),
+			},
+			{
+				find: /^@livekit\/react-native$/,
+				replacement: resolve(
+					import.meta.dirname,
+					"src/test/livekitReactNativeMock.ts",
+				),
+			},
+			{
+				find: /^livekit-client$/,
+				replacement: resolve(
+					import.meta.dirname,
+					"src/test/livekitClientMock.ts",
+				),
+			},
+			{
 				find: /^expo-secure-store$/,
 				replacement: resolve(import.meta.dirname, "src/test/expoSecureStoreMock.ts"),
 			},

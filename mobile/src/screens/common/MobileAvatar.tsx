@@ -1,5 +1,5 @@
 import { Image, Pressable, StyleSheet, Text } from "react-native";
-import { useMobileFileUri } from "../../app/hooks/useMobileAttachment.ts";
+import { useMobileFileUri } from "../../app/hooks/media/useMobileAttachment.ts";
 
 interface MobileAvatarProps {
 	avatarUrl?: string;

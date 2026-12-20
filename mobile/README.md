@@ -49,10 +49,41 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
   под `push.ntfy_url` (по умолчанию `https://ntfy.sh`, query `?up=1` сохраняется
   при отправке) и шлёт payload HTTP POST-ом с заголовком `X-UnifiedPush: 1`
   (raw body для дистрибьютора, без ntfy JSON-envelope). HTTP-база ntfy
-  отклоняется при валидации конфига. Ротация endpoint при работающем
-  приложении перерегистрируется на бэкенде из `useMobilePushNotifications`;
-  входящее сообщение будит `scheduleSync`, тап по уведомлению открывает
+  отклоняется при валидации конфига. При уходе приложения в фон SSE-транспорт
+  останавливается (`applyAppStateToSse`): иначе сервер видел сессию онлайн и
+  вообще не отправлял Unified Push; при возврате в foreground SSE
+  переподключается и запускает `scheduleSync` (входящий пуш в фоне тоже будит
+  sync). Кнопка «Send test notification» отправляет реальный тестовый push
+  через `POST /api/push/test` (сервер синхронно передаёт payload в каждую
+  подписку и возвращает число подписок/ошибки доставки) и показывает ноль
+  подписок или ошибку красным, а принятый push — зелёным. Ротация endpoint при работающем приложении перерегистрируется на
+  бэкенде из `useMobilePushNotifications`; тап по уведомлению открывает
   чат/тред или invite через `fastchat://chat/<id>` / join-link;
+- медиа-вложения: `AudioAttachment` (`expo-audio`: play/pause, время, голосовые
+  «Voice message · Ns» с перемоткой после окончания), `VideoAttachment`
+  (`expo-video`: `useVideoPlayer` + `VideoView` с нативными контролами в
+  модальном плеере; в пузыре `VideoPreview` с постером-кадром
+  `generateThumbnailsAsync` через `expo-image`),
+  камера `CameraCaptureModal` (`expo-camera`: фото `takePictureAsync`, видео
+  `recordAsync`, переключение камеры и режима Photo/Video, пункт Camera в меню
+  вложения), запись голосовых `useVoiceRecorder` (`expo-audio`,
+  `RecordingPresets.HIGH_QUALITY`, лимит 300 с, таймер + Cancel/Send в
+  композере, файл `voice-<N>s.m4a`). Плагины `expo-video`, `expo-audio`,
+  `expo-camera` в `app.json`, разрешения CAMERA/RECORD_AUDIO в манифесте;
+- звонки 1-1 (`src/calls/callManager.ts` поверх shared `callSignaling`/
+  `callEndings` и `@livekit/react-native-webrtc`, `useMobileCall` +
+  SSE-события `call_incoming/accepted/ended/ice`, сверка
+  `GET /api/calls/current`, вибрация при входящем, `CallScreen`:
+  Accept/Decline, Cancel, активный экран с `RTCView` remote/local и
+  контролами mute/camera/switch camera/hangup, ended-сообщения; кнопка
+  звонка в заголовке private-чата);
+- групповые E2EE звонки (`src/calls/groupCallManager.ts` на
+  `@livekit/react-native` + `@livekit/react-native-webrtc`: `RNKeyProvider` +
+  `RNE2EEManager` вместо Web Worker, `AudioSession`, shared key
+  exchange/`joinGroupCall`, `useMobileGroupCall` через `GroupCallBus` из SSE,
+  `GroupCallBanner` над композером и `GroupCallScreen` с `VideoTrack`,
+  mic/camera/switch/audio-only/leave и сворачиванием; `registerGlobals()` в
+  `index.ts` и `LiveKitReactNative.setup` в `MainApplication.kt`);
 - локальные уведомления (`src/platform/localNotifications.ts`, `expo-notifications`):
   handler, Android-канал `fastchat_messages`, разрешение `POST_NOTIFICATIONS`,
   представление shared-событий локальным уведомлением с fallback в `Alert`;
@@ -60,11 +91,15 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
   тему/endpoint и отдельно статус подписки на сервере (проверяется повторным
   идемпотентным POST `/api/push/subscribe`; пока сервер не подтвердил — не
   пишет «connected»); кнопки зависят от состояния (Allow notifications только
-  без permission, Connect/Retry, Send test notification без повторной
-  подписки, Disconnect, Refresh), «Refresh» реально перепроверяет permission,
+  без permission, Connect/Retry, Send test notification через реальный серверный
+  push `/api/push/test` без повторной подписки, Disconnect, Refresh), «Refresh»
+  реально перепроверяет permission,
   переподписывает endpoint на сервере или запускает регистрацию у ntfy;
   ошибки показываются красным с причиной (400 от старого сервера/чужой
   `push.ntfy_url`, таймаут ntfy, нет сети, нет дистрибьютора), успех — зелёным;
+  call-push приходит в отдельный канал `fastchat_calls` с действиями
+  Accept/Decline (`fastchat://call/<id>?action=...`, обрабатываются
+  `useNotificationDeepLinks` + `useMobileCall.handleAction`);
   карточка предлагает установить ntfy (F-Droid), открыть установленный
   дистрибьютор (чтобы Android перестал держать его в stopped state) и
   обновляется автоматически при появлении endpoint/возврате в приложение;
@@ -77,6 +112,7 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
   хранение сессии, SSE-процессор, `syncEngine`, refresh/unauthorized-политика;
 - экраны чатов и настроек (`src/screens/chat`, `chats`, `settings`, `admin`):
   - чат: сообщения с пагинацией, ответы, редактирование, удаление, реакции,
+    inline-клавиатура ботов (callback/URL-кнопки), счётчик просмотров каналов,
     пересылка, закрепление сообщений, read-receipts, typing-индикатор,
     отправка геолокации, вложения с превью/расшифровкой, треды с ответами и
     пагинацией, read-only composer для подписчиков канала;

@@ -142,3 +142,45 @@ func TestNtfyExpiredSubscription(t *testing.T) {
 		t.Fatalf("sendOne error = %v, want errSubscriptionExpired", err)
 	}
 }
+
+// SendToUserSync is the "send test notification" path: it waits for the
+// delivery and returns exactly the failing subscriptions, flagging ntfy ones.
+func TestSendToUserSyncReportsPerSubscriptionResult(t *testing.T) {
+	okServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer okServer.Close()
+	goneServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusGone)
+	}))
+	defer goneServer.Close()
+
+	okSvc, err := NewService(ServiceOptions{Subject: "mailto:admin@example.com", KeysDir: t.TempDir(), NtfyURL: okServer.URL})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	okSvc.httpClient = okServer.Client()
+
+	subs := []model.PushSubscription{
+		{Endpoint: okServer.URL + "/topic1?up=1"},
+	}
+	if results := okSvc.SendToUserSync(context.Background(), []byte(`{}`), subs); len(results) != 0 {
+		t.Fatalf("results = %+v, want none for a 200 delivery", results)
+	}
+
+	goneSvc, err := NewService(ServiceOptions{Subject: "mailto:admin@example.com", KeysDir: t.TempDir(), NtfyURL: goneServer.URL})
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	goneSvc.httpClient = goneServer.Client()
+
+	results := goneSvc.SendToUserSync(context.Background(), []byte(`{}`), []model.PushSubscription{
+		{Endpoint: goneServer.URL + "/topic2?up=1"},
+	})
+	if len(results) != 1 {
+		t.Fatalf("results = %+v, want one failure", results)
+	}
+	if !results[0].Ntfy || !errors.Is(results[0].Err, errSubscriptionExpired) {
+		t.Fatalf("result = %+v, want an ntfy expired error", results[0])
+	}
+}

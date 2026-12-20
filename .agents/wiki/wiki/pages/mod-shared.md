@@ -211,7 +211,10 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   forward/pin/retry/cancel поверх shared `messageSender`/`forward`/`pins`,
   read-receipts (`ReadStatusController`), typing (`TypingController`),
   пагинация сообщений и тредов, геолокация, отправка вложений через
-  `File.pickFileAsync`, превью/открытие/шаринг вложений и аватары.
+  `File.pickFileAsync`, превью/открытие/шаринг вложений и аватары. В пузыре
+  есть inline-клавиатура ботов (`InlineKeyboard`: callback через
+  `pressBotCallback`, http/https-ссылки через `Linking`, ошибка — текстом под
+  кнопками) и счётчик просмотров каналов (`👁 viewCount`).
 - Каналы/группы/поиск (`mobile/src/screens/chats/`, `settings/`):
   создание каналов с `rotateChannelKeyForChat`, поиск и подписка
   (`searchChannels`/`subscribeChannelByHandle`), настройки канала (роли,
@@ -222,10 +225,107 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 - Админка (`screens/admin/`): пользователи, чаты/сообщения, боты,
   федерация, audit.
 
+## Мобильные вложения-медиа, камера и голосовые
+
+- Новые нативные зависимости Expo SDK 58: `expo-video`, `expo-audio`,
+  `expo-camera` (плагины в `mobile/app.json`, разрешения CAMERA и RECORD_AUDIO
+  в `AndroidManifest.xml`).
+- `MessageAttachment` выбирает компонент по `fileType`/mime: изображения —
+  как раньше; видео — `VideoAttachment` (`useVideoPlayer` + `VideoView` с
+  `nativeControls`, автозагрузка до 20 МБ, крупные — по «Load preview»);
+  аудио — `AudioAttachment` (`useAudioPlayer`/`useAudioPlayerStatus`): кнопка
+  ▶/⏸, время `m:ss / m:ss`, для `voice-<N>s.m4a` подпись «Voice message ·
+  Ns», после окончания перематывает на 0.
+- Голосовые: `useVoiceRecorder` (`useAudioRecorder` +
+  `RecordingPresets.HIGH_QUALITY`, разрешение через
+  `requestRecordingPermissionsAsync`, `setAudioModeAsync`), лимит 300 с,
+  слишком короткая запись отклоняется; в композере при записи вместо поля
+  ввода строка с таймером, Cancel и Send (`voice-<N>s.m4a`, audio/mp4).
+  `useMobilePendingFiles.addLocalFiles` добавляет файлы из камеры/записи через
+  тот же `MobileFileBlob` путь.
+- Камера: `CameraCaptureModal` (`CameraView`, `useCameraPermissions`,
+  `useMicrophonePermissions`; фото `takePictureAsync`, видео
+  `recordAsync/stopRecording`, переключение камеры и режима Photo/Video),
+  пункт Camera в меню вложения; снимок/видео уходят в `addLocalFiles`.
+
+## Мобильные звонки 1-1 и групповые (LiveKit RN)
+
+- WebRTC-транспорт: единый `@livekit/react-native-webrtc` (вместо
+  `react-native-webrtc`); `registerGlobals()` из `@livekit/react-native`
+  вызывается в `mobile/index.ts`, а `LiveKitReactNative.setup(this,
+  AudioType.CommunicationAudioType())` — в `MainApplication.onCreate` до
+  `loadReactNative` (обязательно для аудио-сессии и нативных E2EE-крипторов).
+- `mobile/src/calls/`: `callManager.ts` — адаптация веб-менеджера поверх
+  shared `callSignaling`/`callEndings`/`callPayloads` и shared `callStore`:
+  транспорт @livekit/react-native-webrtc (`mediaDevices.getUserMedia` с
+  откатом на audio-only, `RTCPeerConnection`, `_switchCamera`, ICE через
+  `candidate.toJSON()`), те же правила generation/accepting, ICE-очередь,
+  переподключение/таймауты.
+- `useMobileCall(token, userId)` в `useMobileClient`: менеджер на аккаунт,
+  `handleCallEvent` из shared SSE-процессора (`onCallEvent`), сверка
+  `GET /api/calls/current` при старте/возврате в foreground и каждые 5 с для
+  ringing, таймаут 60 с, вибрация вместо веб-рингтона, `hangupCallOnLeave` и
+  `manager.end()` при смене аккаунта/размонтировании.
+- UI: `CallScreen` (`screens/call/`) — входящий (Accept/Decline), исходящий
+  (Cancel), активный (RTCView remote/local, mute/camera/switch camera/hangup),
+  ended-сообщения (not answered/missed/peer left/declined + Close). В
+  `ChatScreen` для private-чата кнопка звонка (кроме чата с самим собой и
+  каналов), `ChatScreen`/`ThreadScreen` передают `call`. В `MobileApp`
+  активный вызов заменяет экран (свёрнутого CallBar пока нет).
+- Проверено на эмуляторе Pixel_7 (API 37, release x86_64): исходящий звонок
+  создаёт offer/`POST /api/calls` 201, шлёт ICE, показывает экран вызова,
+  hangup → 200 и возврат в чат; входящий (созданный API) показывает Accept/
+  Decline, reject → 200; камера/микрофон запрашиваются и после разрешения
+  медиа-поток и RTC-соединение создаются (`onIceCandidate`, `onFirstFrame`).
+  Принятие с реальным ответом peer ещё не проверялось.
+- Групповые звонки (`mobile/src/calls/groupCallManager.ts`,
+  `hooks/call/useMobileGroupCall.ts`, `hooks/call/groupCallBus.ts`,
+  `screens/call/GroupCallBanner.tsx`, `screens/call/GroupCallScreen.tsx`):
+  - `GroupCallManager` — RN-порт веб-менеджера: `RNKeyProvider` с
+    `setSharedKey` для версионных ключей и `RNE2EEManager` в
+    `Room({ encryption: { e2eeManager } })` (нативный frame cryptor, без Web
+    Worker), `AudioSession.startAudioSession/stopAudioSession` вокруг комнаты,
+    `setE2EEEnabled(true)` до публикации треков, `switchCamera` через
+    `_switchCamera()` у опубликованного видео-трека, та же политика качества
+    `nextVideoCap`/`orderRemoteParticipants`/`applyVideoPolicy`.
+  - `useMobileGroupCall`: `joinGroupCall` → `ensureGroupCallKey`/
+    `publishNextGroupCallKey`/`openGroupCallKey` (shared key exchange),
+    переподключение комнаты при ошибке (кроме `e2eeUnsupported`),
+    `DisconnectReason.DUPLICATE_IDENTITY` → `moved`, `ended`, rekey по
+    `group_call_updated` с `rekeyBy === userId`. SSE-события
+    `group_call_key`/`group_call_updated` приходят в `useMobileClient`
+    (`createSseEventProcessor`) и передаются в `GroupCallBus`, на который
+    подписан хук открытого чата; активный звонок чата подтягивается через
+    `getChatGroupCall`, `livekitEnabled` — через `fetchServerConfig`.
+  - UI: кнопка звонка в заголовке группового чата (доступность через
+    `groupCallAvailability`: бот/выключенный SFU/занятой прямым звонком),
+    баннер `GroupCallBanner` над композером (Join/Leave, Return after
+    minimize, ошибки `callErrorKey`, `moved`, предупреждения о медиа),
+    полноэкранный `GroupCallScreen` с `VideoTrack` из `@livekit/react-native`
+    по `Track.Source.Camera`, заглушками с инициалами и иконкой микрофона,
+    E2EE-статусом, контролами mic/camera/switch camera/audio-only/leave и
+    сворачиванием (заголовок «Return to call» + баннер).
+  - Уведомления о звонках: `FastChatNotice` выносит call-push в отдельный
+    канал `fastchat_calls` (category=call) с действиями Accept/Decline,
+    ведущими на `fastchat://call/<callId>?action=accept|decline&chatId=...`;
+    `links.ts::callActionFromUrl` и `useNotificationDeepLinks` открывают чат
+    и вызывают `useMobileCall.handleAction` (сверка `GET /api/calls/current`
+    перед accept/reject). Проверено на эмуляторе: фоновый call-push пришёл
+    через ntfy, в dumpsys notification видны `channel=fastchat_calls`,
+    `category=call`, `actions=2` («Accept», «Decline»), deep link decline →
+    `POST /api/calls/<id>/reject` 200.
+  - Проверено на эмуляторе Pixel_7 (API 37, release x86_64) с реальным
+    LiveKit 1.14.1 в Docker (node_ip = LAN IP хоста, backend `livekit.url` =
+    `ws://<host>:7880`): join POST 200 и key PUT 200, подключение к комнате
+    (`connected`), E2EE включён (UI «1 in call · E2EE»), видео-трек
+    опубликован, mute/minimize/return/leave работают, disconnect чистый.
+    Тестовая среда требовала cleartext APK для `ws://` (в релиз не входит).
+    Реальное многопользовательское соединение и iOS — ручная проверка.
+
 ## Мобильный композер и потоковые вложения
 
 - `mobile/src/screens/chat/ChatComposer.tsx`: Ionicons, кнопка-скрепка с меню
-  File/Photo/Video/Audio/Location, TextInput 1–6 строк, Send/Check при
+  File/Photo/Video/Audio/Camera/Location, TextInput 1–6 строк, Send/Check при
   `canSend`, неактивная Mic-заглушка при пустом поле, баннеры reply/edit, чипы
   вложений с превью/размером.
 - `useMobilePendingFiles` открывает «Фото»/«Видео» через
@@ -289,6 +389,11 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   подписка на бэкенде обновляется по событию endpoint; входящее сообщение
   будит `scheduleSync()`. Тап по локальному уведомлению
   (`notificationTapTarget`) открывает чат/тред или invite.
+- SSE в фоне: `useMobileClient` останавливает `SseTransportController` при
+  `AppState` не `active` (`applyAppStateToSse` в `platform/sse.ts`) и
+  переподключает его с `scheduleSync` при возврате. Без этого открытый в фоне
+  SSE держал сессию онлайн на сервере, и `SendPushForMessage` пропускал все
+  Unified Push-подписки — ntfy-уведомления в фон не приходили.
 - Карточка «Notifications» в профиле (`NotificationsCard` +
   `usePushNotificationsCard`): строки permission/дистрибьютор/тема и отдельный
   статус сервера (`Checking...`/`Subscription confirmed`/ошибка). Сервер
@@ -298,7 +403,8 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   подсказкой обновить сервер/проверить `push.ntfy_url`; ошибки — красные,
   успех — зелёный. Кнопки по состоянию: Allow notifications только без
   permission; Connect/Retry при разрешённых уведомлениях без подтверждённой
-  подписки; Send test notification без повторного `subscribePush`; Disconnect
+  подписки; Send test notification шлёт реальный тестовый push через сервер
+  (`POST /api/push/test`) и не вызывает `subscribePush`; Disconnect
   (DELETE подписки + unregister); Refresh реально перепроверяет permission и
   сервер (переподписывает существующий endpoint или запускает регистрацию у
   ntfy). При отсутствии дистрибьютора — Install ntfy (F-Droid), при
@@ -313,15 +419,29 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   (`https://ntfy.sh/<topic>?up=1`), бэкенд принимает его и сохраняет query при
   POST; HTTP `push.ntfy_url` запрещён валидацией. Logout удаляет подписку на
   бэкенде (транзакция revoke сессии) и вызывает локальный unregister.
+  Тестовый push: `POST /api/push/test` через `Service.SendTestPush` шлёт
+  payload всем подпискам пользователя (включая онлайн-сессии — пользователь
+  смотрит в приложение) синхронно через `push.Service.SendToUserSync` и
+  возвращает `{subscriptions, delivered, errors}`; эндпоинты в ответ не
+  попадают. Карточка показывает ноль подписок или текст ошибки доставки
+  красным, принятый сервисом push — зелёным. Это отличает локальное
+  уведомление от реального пути сервер → ntfy → устройство.
 
 Проверено на эмуляторе Pixel_4 (API 31) с реальным ntfy 1.25.2 и release
 сборкой: автосоздание темы `https://ntfy.sh/up...?up=1`, подписка на бэкенде,
-доставка системного уведомления в foreground и при убитом процессе, тап
-открывает чат, disconnect → Open ntfy → авто-переподключение и обновление
-карточки, старый сервер (v38) даёт красную ошибку 400 и Retry, после обновления
-сервера Refresh переводит в Subscription confirmed, Refresh без темы заново
-создаёт тему, тест-уведомление не вызывает subscribePush, logout чистит
-подписку и prefs. Реальное устройство и iOS-APNs — ручная проверка.
+остановка SSE при уходе в фон (`/api/users/search` показывает `online:false`),
+доставка системного уведомления фоновому живому процессу и при убитом
+процессе, тап открывает нужный чат, возврат в foreground переподключает SSE
+(`online:true`) и синхронизирует сообщения; disconnect → Open ntfy →
+авто-переподключение и обновление карточки, старый сервер (v38) даёт красную
+ошибку 400 и Retry, после обновления сервера Refresh переводит в Subscription
+confirmed, Refresh без темы заново создаёт тему, тест-уведомление не вызывает
+subscribePush, logout чистит подписку и prefs. До фикса фоновый процесс с
+открытым SSE не получал push вовсе (сервер считал сессию онлайн). На Pixel_7
+(API 37) дополнительно проверены гонка «Home → сообщение сразу» (push доходит)
+и кнопка тестового push: `POST /api/push/test` 200 через ntfy (≈4.5 с),
+системное уведомление `tag=fastchat-test`, зелёный статус в карточке. Реальное
+устройство и iOS-APNs — ручная проверка.
 
 ## Адрес сервера в мобильном клиенте
 

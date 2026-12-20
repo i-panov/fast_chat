@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { createFetchSseTransport, parseEventBlock } from "./sse.ts";
+import { describe, expect, it, vi } from "vitest";
+import {
+	applyAppStateToSse,
+	createFetchSseTransport,
+	parseEventBlock,
+} from "./sse.ts";
 
 function block(text: string): Uint8Array {
 	return new TextEncoder().encode(text);
@@ -38,5 +42,28 @@ describe("mobile SSE transport", () => {
 		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(opened).toBe(true);
 		expect(events).toEqual(['{"id":"m1"}']);
+	});
+});
+
+describe("app state SSE lifecycle", () => {
+	it("stops the SSE stream when the app leaves the foreground", () => {
+		const transport = { start: vi.fn(), stop: vi.fn() };
+		const sync = vi.fn();
+		applyAppStateToSse("background", transport, "token-1", sync);
+		applyAppStateToSse("inactive", transport, "token-1", sync);
+
+		expect(transport.stop).toHaveBeenCalledTimes(2);
+		expect(transport.start).not.toHaveBeenCalled();
+		expect(sync).not.toHaveBeenCalled();
+	});
+
+	it("reconnects and syncs when the app returns to the foreground", () => {
+		const transport = { start: vi.fn(), stop: vi.fn() };
+		const sync = vi.fn();
+		applyAppStateToSse("active", transport, "token-1", sync);
+
+		expect(transport.start).toHaveBeenCalledWith("token-1");
+		expect(transport.stop).not.toHaveBeenCalled();
+		expect(sync).toHaveBeenCalledTimes(1);
 	});
 });

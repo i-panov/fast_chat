@@ -164,3 +164,15 @@ export function unsubscribePush(token: string, endpoint: string) {
 		body: JSON.stringify({ endpoint }),
 	});
 }
+
+export interface TestPushResult {
+	subscriptions: number;
+	delivered: number;
+	errors?: string[];
+}
+
+export function sendTestPush(token: string) {
+	return request<TestPushResult>("/api/push/test", token, {
+		method: "POST",
+	});
+}

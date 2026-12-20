@@ -176,6 +176,36 @@ func (s *Service) SendToUser(ctx context.Context, payload []byte, subscriptions 
 	wg.Wait()
 }
 
+// DeliveryError is one failed synchronous delivery. The endpoint is
+// deliberately absent: it is a capability URL and must not travel back to the
+// caller or into logs.
+type DeliveryError struct {
+	Ntfy bool
+	Err  error
+}
+
+// SendToUserSync delivers payload to every subscription and waits for each
+// result. Message pushes are fire-and-forget, but the explicit "send test
+// notification" action has to report the outcome, so it uses this instead.
+func (s *Service) SendToUserSync(ctx context.Context, payload []byte, subscriptions []model.PushSubscription) []DeliveryError {
+	out := make([]DeliveryError, 0, len(subscriptions))
+
+	for _, sub := range subscriptions {
+		ntfy := s.isNtfyEndpoint(sub.Endpoint)
+		if err := ctx.Err(); err != nil {
+			out = append(out, DeliveryError{Ntfy: ntfy, Err: err})
+
+			continue
+		}
+
+		if err := s.sendOne(ctx, payload, sub.Endpoint, sub.P256DH, sub.Auth); err != nil {
+			out = append(out, DeliveryError{Ntfy: ntfy, Err: err})
+		}
+	}
+
+	return out
+}
+
 // Dropped counts the subscriptions skipped past the overall deadline.
 func (s *Service) Dropped() int64 {
 	return s.dropped.Load()

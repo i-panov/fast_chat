@@ -22,6 +22,7 @@ import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
 import { ForwardModal } from "./ForwardModal.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
+import { CameraCaptureModal } from "./media/CameraCaptureModal.tsx";
 import { SelectedMessageActions } from "./SelectedMessageActions.tsx";
 
 interface ThreadScreenProps {
@@ -71,6 +72,7 @@ export function ThreadScreen({
 	useMarkLoadedAsRead(messages, userId, markVisibleAsRead);
 	const composer = useChatComposerState({ platform, actions, chatId });
 	const [selectedId, setSelectedId] = useState<string | null>(null);
+	const [cameraOpen, setCameraOpen] = useState(false);
 	const listRef = useRef<FlatList<ChatMessage>>(null);
 	const ordered = useMemo(() => [...messages].reverse(), [messages]);
 	const selectedMessage =
@@ -131,6 +133,7 @@ export function ThreadScreen({
 							item={item}
 							own={item.fromId === userId}
 							token={token}
+							chatId={chatId}
 							userId={userId}
 							selected={selectedId === item.id}
 							pinned={false}
@@ -184,7 +187,15 @@ export function ThreadScreen({
 					void composer.pickFiles(kind);
 				}}
 				onRemoveFile={composer.removePendingFile}
+				onAddLocalFile={(file) => composer.addLocalFiles([file])}
+				onOpenCamera={() => setCameraOpen(true)}
+				onRecordError={composer.setError}
 				canSend={composer.canSend}
+			/>
+			<CameraCaptureModal
+				visible={cameraOpen}
+				onClose={() => setCameraOpen(false)}
+				onCapture={(media) => composer.addLocalFiles([media])}
 			/>
 			<ForwardModal
 				visible={composer.forwarding !== null}

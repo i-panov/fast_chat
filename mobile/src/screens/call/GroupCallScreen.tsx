@@ -1,0 +1,292 @@
+import { Ionicons } from "@expo/vector-icons";
+import { VideoTrack } from "@livekit/react-native";
+import { type Participant, Track } from "livekit-client";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import type { MobileGroupCall } from "../../app/hooks/call/useMobileGroupCall.ts";
+import { useI18n } from "../../i18n/store.ts";
+
+interface GroupCallScreenProps {
+	groupCall: MobileGroupCall;
+	title: string;
+	onMinimize: () => void;
+}
+
+function participantName(participant: Participant): string {
+	if (participant.name !== undefined && participant.name !== "") {
+		return participant.name;
+	}
+	const nick = participant.identity.split(":")[0];
+	return nick !== undefined && nick !== "" ? nick : participant.identity;
+}
+
+function ParticipantTile({
+	participant,
+	mirror,
+}: {
+	participant: Participant;
+	mirror: boolean;
+}) {
+	const publication = participant.getTrackPublication(Track.Source.Camera);
+	const track = publication?.track;
+	const subscribed =
+		(publication as { isSubscribed?: boolean } | undefined)?.isSubscribed !==
+		false;
+	const showVideo =
+		track !== undefined && subscribed && participant.isCameraEnabled !== false;
+	const name = participantName(participant);
+
+	return (
+		<View style={styles.tile}>
+			{showVideo && publication !== undefined ? (
+				<VideoTrack
+					trackRef={{ participant, publication, source: Track.Source.Camera }}
+					style={styles.video}
+					objectFit="cover"
+					mirror={mirror}
+				/>
+			) : (
+				<View style={styles.placeholder}>
+					<View style={styles.avatar}>
+						<Text style={styles.avatarText}>
+							{name.charAt(0).toUpperCase()}
+						</Text>
+					</View>
+					<Ionicons
+						name={participant.isMicrophoneEnabled === false ? "mic-off" : "mic"}
+						size={14}
+						color="#9aa5b8"
+					/>
+				</View>
+			)}
+			<Text style={styles.name} numberOfLines={1}>
+				{name}
+			</Text>
+		</View>
+	);
+}
+
+export function GroupCallScreen({
+	groupCall,
+	title,
+	onMinimize,
+}: GroupCallScreenProps) {
+	const { t } = useI18n();
+	const participants = groupCall.participants;
+	const participantCount = Math.max(
+		participants.length,
+		groupCall.call?.participantCount ?? 0,
+	);
+
+	return (
+		<View testID="group-call-screen" style={styles.root}>
+			<View style={styles.header}>
+				<View style={styles.headerInfo}>
+					<Text style={styles.title} numberOfLines={1}>
+						{title}
+					</Text>
+					<Text style={styles.subtitle}>
+						{t("call.participants", { count: participantCount })} ·{" "}
+						{groupCall.encrypted ? "E2EE" : t("call.notEncrypted")}
+					</Text>
+				</View>
+				<Pressable
+					testID="group-call-minimize"
+					style={styles.minimizeButton}
+					accessibilityLabel={t("call.minimize")}
+					onPress={onMinimize}
+				>
+					<Ionicons name="chevron-down" size={22} color="#f1f3f5" />
+				</Pressable>
+			</View>
+			{groupCall.mediaWarning !== null ? (
+				<Text style={styles.warning}>
+					{t(`call.mediaWarning.${groupCall.mediaWarning}`)}
+				</Text>
+			) : null}
+			<View style={styles.grid}>
+				{participants.map((participant) => (
+					<ParticipantTile
+						key={participant.identity}
+						participant={participant}
+						mirror={
+							participant.isLocal && groupCall.facingMode !== "environment"
+						}
+					/>
+				))}
+			</View>
+			<View style={styles.controls}>
+				<Pressable
+					testID="group-call-mute"
+					style={[
+						styles.controlButton,
+						!groupCall.micEnabled ? styles.controlActive : null,
+					]}
+					accessibilityLabel={
+						groupCall.micEnabled ? t("call.mute") : t("call.unmute")
+					}
+					onPress={() => {
+						void groupCall.setMicEnabled(!groupCall.micEnabled);
+					}}
+				>
+					<Ionicons
+						name={groupCall.micEnabled ? "mic" : "mic-off"}
+						size={22}
+						color="#f1f3f5"
+					/>
+				</Pressable>
+				<Pressable
+					testID="group-call-camera"
+					style={[
+						styles.controlButton,
+						!groupCall.cameraEnabled ? styles.controlActive : null,
+					]}
+					accessibilityLabel={
+						groupCall.cameraEnabled ? t("call.cameraOff") : t("call.cameraOn")
+					}
+					onPress={() => {
+						void groupCall.setCameraEnabled(!groupCall.cameraEnabled);
+					}}
+				>
+					<Ionicons
+						name={groupCall.cameraEnabled ? "videocam" : "videocam-off"}
+						size={22}
+						color="#f1f3f5"
+					/>
+				</Pressable>
+				{groupCall.canSwitchCamera ? (
+					<Pressable
+						testID="group-call-switch-camera"
+						style={styles.controlButton}
+						accessibilityLabel={t("call.switchCamera")}
+						onPress={() => {
+							void groupCall.switchCamera();
+						}}
+					>
+						<Ionicons name="camera-reverse-outline" size={22} color="#f1f3f5" />
+					</Pressable>
+				) : null}
+				<Pressable
+					testID="group-call-audio-only"
+					style={[
+						styles.controlButton,
+						groupCall.audioOnly ? styles.controlSound : null,
+					]}
+					accessibilityLabel={t("call.audioOnly")}
+					onPress={() => {
+						void groupCall.toggleAudioOnly();
+					}}
+				>
+					<Ionicons name="headset-outline" size={22} color="#f1f3f5" />
+				</Pressable>
+				<Pressable
+					testID="group-call-leave"
+					style={[styles.controlButton, styles.leaveButton]}
+					accessibilityLabel={t("call.leave")}
+					onPress={() => {
+						void groupCall.leave();
+					}}
+				>
+					<Ionicons
+						name="call"
+						size={22}
+						color="#fff"
+						style={styles.hangupIcon}
+					/>
+				</Pressable>
+			</View>
+		</View>
+	);
+}
+
+const styles = StyleSheet.create({
+	root: { flex: 1, backgroundColor: "#0b0d10" },
+	header: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		paddingHorizontal: 14,
+		paddingVertical: 10,
+		backgroundColor: "#15171c",
+	},
+	headerInfo: { flex: 1, minWidth: 0, gap: 2 },
+	title: { color: "#f4f6fb", fontSize: 16, fontWeight: "700" },
+	subtitle: { color: "#9aa5b8", fontSize: 12 },
+	minimizeButton: {
+		width: 40,
+		height: 40,
+		borderRadius: 20,
+		backgroundColor: "#25262b",
+		alignItems: "center",
+		justifyContent: "center",
+	},
+	warning: {
+		color: "#f3b562",
+		fontSize: 12,
+		paddingHorizontal: 14,
+		paddingVertical: 6,
+	},
+	grid: {
+		flex: 1,
+		flexDirection: "row",
+		flexWrap: "wrap",
+		alignContent: "center",
+		gap: 6,
+		padding: 6,
+	},
+	tile: {
+		width: "49%",
+		flexGrow: 1,
+		height: 220,
+		borderRadius: 12,
+		overflow: "hidden",
+		backgroundColor: "#15171c",
+	},
+	video: { flex: 1, backgroundColor: "#000" },
+	placeholder: {
+		flex: 1,
+		alignItems: "center",
+		justifyContent: "center",
+		gap: 8,
+	},
+	avatar: {
+		width: 64,
+		height: 64,
+		borderRadius: 32,
+		backgroundColor: "#2b4f8b",
+		alignItems: "center",
+		justifyContent: "center",
+	},
+	avatarText: { color: "#f4f6fb", fontSize: 26, fontWeight: "700" },
+	name: {
+		position: "absolute",
+		left: 8,
+		bottom: 8,
+		color: "#f4f6fb",
+		fontSize: 12,
+		backgroundColor: "rgba(0,0,0,0.55)",
+		paddingHorizontal: 6,
+		paddingVertical: 2,
+		borderRadius: 6,
+		overflow: "hidden",
+	},
+	controls: {
+		flexDirection: "row",
+		justifyContent: "center",
+		alignItems: "center",
+		gap: 14,
+		paddingVertical: 18,
+		backgroundColor: "#15171c",
+	},
+	controlButton: {
+		width: 54,
+		height: 54,
+		borderRadius: 27,
+		backgroundColor: "#25262b",
+		alignItems: "center",
+		justifyContent: "center",
+	},
+	controlActive: { backgroundColor: "#e03131" },
+	controlSound: { backgroundColor: "#2f9e44" },
+	leaveButton: { backgroundColor: "#e03131" },
+	hangupIcon: { transform: [{ rotate: "135deg" }] },
+});

@@ -1,4 +1,8 @@
-import { subscribePush, unsubscribePush } from "@fastchat/shared/api/misc";
+import {
+	sendTestPush,
+	subscribePush,
+	unsubscribePush,
+} from "@fastchat/shared/api/misc";
 import {
 	type PushSubscriptionData,
 	parsePushSubscription,
@@ -6,7 +10,6 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking } from "react-native";
 import { useI18n } from "../../i18n/store.ts";
-import { presentLocalNotification } from "../../platform/localNotifications.ts";
 import {
 	createUnifiedPushPort,
 	getUnifiedPushDiagnostics,
@@ -250,16 +253,41 @@ async function handleDisconnect(io: CardIO): Promise<void> {
 	io.setNotice({ kind: "success", text: io.t("Disconnected") });
 }
 
+// The test goes through the server and the push service instead of showing a
+// local notification: only that path proves the push pipeline works.
 async function handleSendTest(io: CardIO): Promise<void> {
-	const id = await presentLocalNotification({
-		title: io.t("Notifications"),
-		body: io.t("Notifications are working"),
+	if (io.token === undefined || io.token === "") {
+		io.setNotice({
+			kind: "error",
+			text: io.t("Session expired. Sign in again."),
+		});
+		return;
+	}
+	const result = await sendTestPush(io.token);
+	if (result.subscriptions === 0) {
+		io.setNotice({
+			kind: "error",
+			text: io.t(
+				"Server has no push subscription for this account. Press Connect.",
+			),
+		});
+		return;
+	}
+	if (result.delivered === 0) {
+		const detail = result.errors?.[0] ?? "";
+		io.setNotice({
+			kind: "error",
+			text:
+				detail === ""
+					? io.t("The server could not deliver the test push")
+					: `${io.t("The server could not deliver the test push")}: ${detail}`,
+		});
+		return;
+	}
+	io.setNotice({
+		kind: "success",
+		text: io.t("Test push accepted by the push service"),
 	});
-	io.setNotice(
-		id === null
-			? { kind: "error", text: io.t(REQUEST_FAILED_KEY) }
-			: { kind: "success", text: io.t("Test notification sent") },
-	);
 }
 
 async function handleOpenDistributor(io: CardIO): Promise<void> {

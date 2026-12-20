@@ -4,11 +4,12 @@ import { getFileType } from "@fastchat/shared/utils/files";
 import { File as ExpoFile } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { translate } from "../../i18n/store.ts";
-import { MobileFileBlob } from "../../platform/mobileFile.ts";
-import type { MobilePlatform } from "../../platform/runtime.ts";
+import { translate } from "../../../i18n/store.ts";
+import { MobileFileBlob } from "../../../platform/mobileFile.ts";
+import type { MobilePlatform } from "../../../platform/runtime.ts";
 
 const MAX_PENDING_FILES = 10;
+const DEFAULT_MIME = "application/octet-stream";
 
 export type AttachmentPickKind = "file" | "photo" | "video" | "audio";
 
@@ -35,6 +36,62 @@ export function useMobilePendingFiles(
 	useEffect(() => {
 		filesRef.current = pendingFiles;
 	}, [pendingFiles]);
+
+	const appendLocalFiles = useCallback(
+		(items: Array<{ uri: string; name: string; mimeType: string }>): void => {
+			const remaining = MAX_PENDING_FILES - filesRef.current.length;
+			if (remaining <= 0) {
+				onError?.(
+					translate("You can attach up to {{count}} files", {
+						count: MAX_PENDING_FILES,
+					}),
+				);
+				return;
+			}
+			const added: PendingFileForSend[] = [];
+			for (const item of items.slice(0, remaining)) {
+				const expoFile = new ExpoFile(item.uri);
+				const size = expoFile.size;
+				if (size > DEFAULT_MAX_FILE_BYTES) {
+					onError?.(
+						translate("File is too large: {{name}}", { name: item.name }),
+					);
+					continue;
+				}
+				const mimeType = item.mimeType || DEFAULT_MIME;
+				const blob = new MobileFileBlob(
+					expoFile,
+					item.name,
+					mimeType,
+				) as unknown as Blob;
+				added.push({
+					id: platform.crypto.randomUUID(),
+					file: blob,
+					blobUrl: platform.files.createObjectUrl(blob),
+					originalName: item.name,
+					size: expoFile.size,
+					mimeType,
+					fileType: getFileType(mimeType),
+					encrypted: true,
+					localUri: expoFile.uri,
+				} as PendingFileForSend);
+			}
+			if (added.length > 0) {
+				setPendingFiles((current) => [...current, ...added]);
+				filesRef.current = [...filesRef.current, ...added];
+			}
+		},
+		[onError, platform.crypto, platform.files],
+	);
+
+	const addLocalFiles = useCallback(
+		async (
+			items: Array<{ uri: string; name: string; mimeType: string }>,
+		): Promise<void> => {
+			appendLocalFiles(items);
+		},
+		[appendLocalFiles],
+	);
 
 	const pickFiles = useCallback(
 		async (kind: AttachmentPickKind = "file"): Promise<void> => {
@@ -90,46 +147,18 @@ export function useMobilePendingFiles(
 						picked.push({
 							file: expoFile,
 							name,
-							type:
-								expoFile.type || mimeForName(name, "application/octet-stream"),
+							type: expoFile.type || mimeForName(name, DEFAULT_MIME),
 						});
 					}
 				}
 
-				const added: PendingFileForSend[] = [];
-				for (const item of picked) {
-					const size = item.file.size;
-					if (size > DEFAULT_MAX_FILE_BYTES) {
-						onError?.(
-							translate("File is too large: {{name}}", { name: item.name }),
-						);
-						continue;
-					}
-					const mimeType = item.type || "application/octet-stream";
-					// React Native's Blob cannot be built from ArrayBuffer;
-					// keep the picked file backed by its URI so encryption
-					// streams from disk and FormData uploads the uri directly.
-					const blob = new MobileFileBlob(
-						item.file,
-						item.name,
-						mimeType,
-					) as unknown as Blob;
-					added.push({
-						id: platform.crypto.randomUUID(),
-						file: blob,
-						blobUrl: platform.files.createObjectUrl(blob),
-						originalName: item.name,
-						size: item.file.size,
-						mimeType,
-						fileType: getFileType(mimeType),
-						encrypted: true,
-						localUri: item.file.uri,
-					} as PendingFileForSend);
-				}
-				if (added.length > 0) {
-					setPendingFiles((current) => [...current, ...added]);
-					filesRef.current = [...filesRef.current, ...added];
-				}
+				appendLocalFiles(
+					picked.map((item) => ({
+						uri: item.file.uri,
+						name: item.name,
+						mimeType: item.type || DEFAULT_MIME,
+					})),
+				);
 			} catch (err) {
 				onError?.(
 					err instanceof Error
@@ -138,7 +167,7 @@ export function useMobilePendingFiles(
 				);
 			}
 		},
-		[onError, platform.crypto, platform.files],
+		[appendLocalFiles, onError],
 	);
 
 	const removeFile = useCallback(
@@ -161,5 +190,11 @@ export function useMobilePendingFiles(
 		filesRef.current = [];
 	}, []);
 
-	return { pendingFiles, pickFiles, removeFile, clearPendingFiles };
+	return {
+		pendingFiles,
+		pickFiles,
+		addLocalFiles,
+		removeFile,
+		clearPendingFiles,
+	};
 }

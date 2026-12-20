@@ -3,6 +3,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import { useI18n } from "../../i18n/store.ts";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
+import { InlineKeyboard } from "./InlineKeyboard.tsx";
 import { MessageAttachment } from "./MessageAttachment.tsx";
 import { OsmMiniMap } from "./OsmMap.tsx";
 
@@ -10,6 +11,7 @@ interface MessageBubbleProps {
 	item: ChatMessage;
 	own: boolean;
 	token: string;
+	chatId: string;
 	userId: string;
 	selected: boolean;
 	pinned: boolean;
@@ -23,6 +25,7 @@ export function MessageBubble({
 	item,
 	own,
 	token,
+	chatId,
 	userId,
 	selected,
 	pinned,
@@ -111,6 +114,14 @@ export function MessageBubble({
 						))}
 					</View>
 				) : null}
+				{item.replyMarkup !== undefined ? (
+					<InlineKeyboard
+						token={token}
+						chatId={chatId}
+						messageId={item.id}
+						markup={item.replyMarkup}
+					/>
+				) : null}
 				{pinned ? <Text style={styles.pinned}>📌 {t("Pinned")}</Text> : null}
 				{onOpenThread !== undefined ? (
 					<Pressable onPress={onOpenThread}>
@@ -118,6 +129,9 @@ export function MessageBubble({
 					</Pressable>
 				) : null}
 				<View style={styles.footer}>
+					{item.viewCount !== undefined && item.viewCount > 0 ? (
+						<Text style={styles.time}>👁 {item.viewCount}</Text>
+					) : null}
 					<Text style={styles.time}>{formatTime(item.createdAt)}</Text>
 					<Text style={styles.status}>
 						{item.status === "sent"

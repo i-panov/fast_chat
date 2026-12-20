@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { chatIdFromUrl, inviteTokenFromUrl } from "./links.ts";
+import {
+	callActionFromUrl,
+	chatIdFromUrl,
+	inviteTokenFromUrl,
+} from "./links.ts";
 
 describe("invite link parsing", () => {
 	it("extracts a token from web and custom-scheme links", () => {
@@ -23,5 +27,26 @@ describe("invite link parsing", () => {
 		);
 		expect(chatIdFromUrl("fastchat://join/abc123")).toBeNull();
 		expect(chatIdFromUrl("fastchat://chat/")).toBeNull();
+	});
+});
+
+describe("call notification links", () => {
+	it("parses accept and decline actions with the chat id", () => {
+		expect(
+			callActionFromUrl("fastchat://call/call-1?action=accept&chatId=chat-9"),
+		).toEqual({ callId: "call-1", action: "accept", chatId: "chat-9" });
+		expect(
+			callActionFromUrl("fastchat://call/call-2?action=decline&chatId=chat-8"),
+		).toEqual({ callId: "call-2", action: "decline", chatId: "chat-8" });
+	});
+
+	it("defaults to open and ignores unrelated links", () => {
+		expect(callActionFromUrl("fastchat://call/call-3")).toEqual({
+			callId: "call-3",
+			action: "open",
+			chatId: null,
+		});
+		expect(callActionFromUrl("fastchat://chat/chat-1")).toBeNull();
+		expect(callActionFromUrl("fastchat://call/")).toBeNull();
 	});
 });

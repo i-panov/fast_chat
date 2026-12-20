@@ -27,6 +27,7 @@ import {
 } from "./src/platform/runtime.ts";
 import { loadServerAddress } from "./src/platform/serverAddress.ts";
 import { AdminScreen } from "./src/screens/admin/AdminScreen.tsx";
+import { CallScreen } from "./src/screens/call/CallScreen.tsx";
 import { ChatScreen } from "./src/screens/chat/ChatScreen.tsx";
 import { ChatListScreen } from "./src/screens/chats/ChatListScreen.tsx";
 import { NewChatScreen } from "./src/screens/chats/NewChatScreen.tsx";
@@ -121,9 +122,88 @@ function KeyRecoveryGate({
 	return <RecoveryScreen token={token} onBack={onDone} onDone={onDone} />;
 }
 
+function callPeerName(
+	call: ReturnType<typeof useMobileClient>["call"],
+	chat: Chat | null,
+	userId: string,
+	fallback: string,
+): string {
+	if (call.state.peerNick !== undefined && call.state.peerNick !== "") {
+		return call.state.peerNick;
+	}
+	if (
+		chat !== null &&
+		(chat.id === call.state.chatId ||
+			chat.members.some((member) => member.id === call.state.peerId))
+	) {
+		const peer =
+			chat.members.find((member) => member.id === call.state.peerId) ??
+			chat.members.find((member) => member.id !== userId);
+		if (peer !== undefined) return peer.nick;
+		return chatTitle(chat, userId);
+	}
+	return fallback;
+}
+
+function openStoredChat(
+	platform: MobilePlatform,
+	chatId: string,
+	open: (chat: Chat) => void,
+): void {
+	void platform.storage.chats.getById(chatId).then((stored) => {
+		if (stored !== undefined) open(stripMeta(stored));
+	});
+}
+
+function ProfilePanelGate(props: {
+	panel: ProfilePanel;
+	platform: MobilePlatform;
+	session: MobileSessionController;
+	snapshot: MobileSessionSnapshot;
+	onAddAccount: () => void;
+	onPanel: (panel: ProfilePanel | null) => void;
+}) {
+	const account = props.snapshot.activeAccount;
+	if (account === null) return null;
+	return (
+		<ProfilePanelView
+			panel={props.panel}
+			platform={props.platform}
+			session={props.session}
+			snapshot={props.snapshot}
+			token={account.token}
+			userId={account.user.id}
+			isAdmin={account.user.isAdmin === true}
+			onAddAccount={props.onAddAccount}
+			onPanel={props.onPanel}
+		/>
+	);
+}
+
+function useResetOnAccountChange(
+	accountKey: string | null,
+	reset: () => void,
+): void {
+	const [lastAccountKey, setLastAccountKey] = useState<string | null>(
+		accountKey,
+	);
+	if (lastAccountKey !== accountKey) {
+		setLastAccountKey(accountKey);
+		reset();
+	}
+}
+
 function MobileApp({ platform }: { platform: MobilePlatform }) {
-	const { session, snapshot, syncState, typingUsers, handleTyping } =
-		useMobileClient(platform);
+	const {
+		session,
+		snapshot,
+		syncState,
+		typingUsers,
+		handleTyping,
+		call,
+		groupCallBus,
+	} = useMobileClient(platform);
+	const { t } = useI18n();
 	const [activeChat, setActiveChat] = useState<Chat | null>(null);
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [newChatOpen, setNewChatOpen] = useState(false);
@@ -134,9 +214,6 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 	const recovery = useKeyRecovery(activeAccount?.token);
 	const localLock = useMobileLocalLock(activeAccount?.token ?? null);
 	const { inviteToken, setInviteToken } = useInviteLink(activeAccount !== null);
-
-	const activeUserId = activeAccount?.user.id;
-	const accountKey = activeUserId ?? null;
 
 	// System back walks the state-machine stack instead of exiting.
 	useMobileBackStack(activeAccount !== null, {
@@ -157,27 +234,25 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 	});
 
 	const openChatById = (chatId: string) => {
-		void platform.storage.chats.getById(chatId).then((stored) => {
-			if (stored === undefined) return;
+		openStoredChat(platform, chatId, (chat) => {
 			setSearchOpen(false);
 			setNewChatOpen(false);
 			setPanel(null);
 			setAddAccountOpen(false);
 			setRecoveryOpen(false);
 			setInviteToken(null);
-			setActiveChat(stripMeta(stored));
+			setActiveChat(chat);
 		});
 	};
 	useNotificationDeepLinks({
 		enabled: activeAccount !== null,
 		onOpenChat: openChatById,
 		onInvite: setInviteToken,
+		onCallAction: (action, callId) => {
+			void call.handleAction(action, callId);
+		},
 	});
-	const [lastAccountKey, setLastAccountKey] = useState<string | null>(
-		accountKey,
-	);
-	if (lastAccountKey !== accountKey) {
-		setLastAccountKey(accountKey);
+	useResetOnAccountChange(activeAccount?.user.id ?? null, () => {
 		setActiveChat(null);
 		setSearchOpen(false);
 		setNewChatOpen(false);
@@ -185,26 +260,19 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		setAddAccountOpen(false);
 		setRecoveryOpen(false);
 		setInviteToken(null);
-	}
+	});
 
-	if (activeAccount === null) {
-		return (
-			<LoginScreen
-				session={session}
-				onAccount={(params) => session.addAccount(params)}
-			/>
-		);
-	}
-
-	if (addAccountOpen) {
+	if (activeAccount === null || addAccountOpen) {
 		return (
 			<LoginScreen
 				session={session}
 				onAccount={(params) => {
 					session.addAccount(params);
-					setAddAccountOpen(false);
+					if (addAccountOpen) setAddAccountOpen(false);
 				}}
-				onBack={() => setAddAccountOpen(false)}
+				onBack={
+					activeAccount !== null ? () => setAddAccountOpen(false) : undefined
+				}
 			/>
 		);
 	}
@@ -231,16 +299,23 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		return <LockScreen onForgot={() => setRecoveryOpen(true)} />;
 	}
 
+	if (call.state.phase !== "idle") {
+		const peerName = callPeerName(
+			call,
+			activeChat,
+			activeAccount.user.id,
+			t("call.unknownPeer"),
+		);
+		return <CallScreen call={call} peerName={peerName} />;
+	}
+
 	if (panel !== null) {
 		return (
-			<ProfilePanelView
+			<ProfilePanelGate
 				panel={panel}
 				platform={platform}
 				session={session}
 				snapshot={snapshot}
-				token={activeAccount.token}
-				userId={activeAccount.user.id}
-				isAdmin={activeAccount.user.isAdmin === true}
 				onAddAccount={() => setAddAccountOpen(true)}
 				onPanel={setPanel}
 			/>
@@ -271,11 +346,7 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 				onCancel={() => setInviteToken(null)}
 				onJoined={(chatId) => {
 					setInviteToken(null);
-					void platform.storage.chats.getById(chatId).then((stored) => {
-						if (stored !== undefined) {
-							setActiveChat(stripMeta(stored));
-						}
-					});
+					openStoredChat(platform, chatId, setActiveChat);
 				}}
 			/>
 		);
@@ -289,11 +360,9 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 				userId={activeAccount.user.id}
 				onBack={() => setSearchOpen(false)}
 				onOpenChat={(chatId) => {
-					void platform.storage.chats.getById(chatId).then((stored) => {
-						if (stored !== undefined) {
-							setActiveChat(stripMeta(stored));
-							setSearchOpen(false);
-						}
+					openStoredChat(platform, chatId, (chat) => {
+						setActiveChat(chat);
+						setSearchOpen(false);
 					});
 				}}
 			/>
@@ -313,6 +382,8 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 				onChatUpdated={setActiveChat}
 				typingUsers={typingUsers}
 				onTyping={handleTyping}
+				call={call}
+				groupCallBus={groupCallBus}
 			/>
 		);
 	}

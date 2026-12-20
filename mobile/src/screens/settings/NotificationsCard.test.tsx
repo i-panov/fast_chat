@@ -11,6 +11,7 @@ import { NotificationsCard } from "./NotificationsCard.tsx";
 const NTFY = "io.heckel.ntfy";
 const NTFY_ENDPOINT = "https://ntfy.sh/topic?up=1";
 const NTFY_NEW_ENDPOINT = "https://ntfy.sh/newtopic?up=1";
+const TEST_BUTTON = "notifications-test";
 
 interface DiagnosticsShape {
 	available: boolean;
@@ -40,6 +41,11 @@ const mocks = vi.hoisted(() => {
 		},
 		subscribePush: vi.fn(async () => ({ subscription: {} })),
 		unsubscribePush: vi.fn(async () => ({ status: "ok" })),
+		sendTestPush: vi.fn(async () => ({
+			subscriptions: 1,
+			delivered: 1,
+			errors: [] as string[],
+		})),
 		requestPermission: vi.fn(async () => "granted"),
 		portSubscribe: vi.fn(async () => ({
 			endpoint: "https://ntfy.sh/newtopic?up=1",
@@ -73,6 +79,7 @@ vi.mock("../../platform/push.ts", () => ({
 }));
 
 vi.mock("@fastchat/shared/api/misc", () => ({
+	sendTestPush: mocks.sendTestPush,
 	subscribePush: mocks.subscribePush,
 	unsubscribePush: mocks.unsubscribePush,
 }));
@@ -104,6 +111,11 @@ beforeEach(() => {
 	mocks.requestPermission.mockResolvedValue("granted");
 	mocks.subscribePush.mockResolvedValue({ subscription: {} });
 	mocks.unsubscribePush.mockResolvedValue({ status: "ok" });
+	mocks.sendTestPush.mockResolvedValue({
+		subscriptions: 1,
+		delivered: 1,
+		errors: [],
+	});
 	mocks.portSubscribe.mockResolvedValue({
 		endpoint: NTFY_NEW_ENDPOINT,
 		keys: { p256dh: "", auth: "" },
@@ -178,9 +190,7 @@ describe("NotificationsCard", () => {
 			expect(
 				findAllByText(rendered.container, "Status updated").length,
 			).toBeGreaterThan(0);
-			expect(
-				findByTestId(rendered.container, "notifications-test"),
-			).toBeDefined();
+			expect(findByTestId(rendered.container, TEST_BUTTON)).toBeDefined();
 		} finally {
 			await rendered.unmount();
 		}
@@ -216,7 +226,7 @@ describe("NotificationsCard", () => {
 		}
 	});
 
-	it("sends a local test notification without re-subscribing", async () => {
+	it("sends a test push through the server without re-subscribing", async () => {
 		setDiagnostics({
 			permission: "granted",
 			distributors: [NTFY],
@@ -229,11 +239,75 @@ describe("NotificationsCard", () => {
 		try {
 			await flush();
 			const before = mocks.subscribePush.mock.calls.length;
-			await pressByTestId(rendered.container, "notifications-test");
+			await pressByTestId(rendered.container, TEST_BUTTON);
 			await flush();
 			expect(mocks.subscribePush.mock.calls.length).toBe(before);
+			expect(mocks.sendTestPush).toHaveBeenCalledWith("tok");
 			expect(
-				findAllByText(rendered.container, "Test notification sent").length,
+				findAllByText(
+					rendered.container,
+					"Test push accepted by the push service",
+				).length,
+			).toBeGreaterThan(0);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("reports a missing server subscription in red", async () => {
+		setDiagnostics({
+			permission: "granted",
+			distributors: [NTFY],
+			savedDistributor: NTFY,
+			storedEndpoint: NTFY_ENDPOINT,
+			storedPubKey: "",
+			storedAuth: "",
+		});
+		mocks.sendTestPush.mockResolvedValueOnce({
+			subscriptions: 0,
+			delivered: 0,
+			errors: [],
+		});
+		const rendered = await renderScreen(<NotificationsCard token="tok" />);
+		try {
+			await flush();
+			await pressByTestId(rendered.container, TEST_BUTTON);
+			await flush();
+			expect(
+				findAllByText(
+					rendered.container,
+					"Server has no push subscription for this account. Press Connect.",
+				).length,
+			).toBeGreaterThan(0);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("shows the real delivery error from the server", async () => {
+		setDiagnostics({
+			permission: "granted",
+			distributors: [NTFY],
+			savedDistributor: NTFY,
+			storedEndpoint: NTFY_ENDPOINT,
+			storedPubKey: "",
+			storedAuth: "",
+		});
+		mocks.sendTestPush.mockResolvedValueOnce({
+			subscriptions: 1,
+			delivered: 0,
+			errors: ["push service returned an error: 404"],
+		});
+		const rendered = await renderScreen(<NotificationsCard token="tok" />);
+		try {
+			await flush();
+			await pressByTestId(rendered.container, TEST_BUTTON);
+			await flush();
+			expect(
+				findAllByText(
+					rendered.container,
+					"The server could not deliver the test push: push service returned an error: 404",
+				).length,
 			).toBeGreaterThan(0);
 		} finally {
 			await rendered.unmount();

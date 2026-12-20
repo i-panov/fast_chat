@@ -321,8 +321,9 @@
 	"Push notifications": "Push-уведомления",
 	"Distributor": "Дистрибьютор",
 	"No distributor installed": "Дистрибьютор не установлен",
-	"Notifications are working": "Уведомления работают",
-	"Test notification sent": "Тестовое уведомление отправлено",
+	"The server could not deliver the test push": "Сервер не смог доставить тестовый push",
+	"Test push accepted by the push service": "Тестовый push принят сервисом уведомлений",
+	"Server has no push subscription for this account. Press Connect.": "На сервере нет push-подписки для этого аккаунта. Нажмите «Подключить».",
 	"Topic": "Тема",
 	"Not connected": "Не подключено",
 	"connected": "подключено",
@@ -357,5 +358,11 @@
 	"Status updated": "Статус обновлён",
 	"Connect": "Подключить",
 	"Send test notification": "Отправить тестовое уведомление",
-	"Notification permission denied": "Разрешение на уведомления не выдано"
+	"Notification permission denied": "Разрешение на уведомления не выдано",
+	"Camera": "Камера",
+	"Switch camera": "Сменить камеру",
+	"Could not capture": "Не удалось снять",
+	"Allow camera": "Разрешить камеру",
+	"Allow the camera to take photos and videos.": "Разрешите доступ к камере, чтобы снимать фото и видео.",
+	"Microphone access is blocked. Allow it in the settings and try again.": "Доступ к микрофону запрещён. Разрешите его в настройках и попробуйте снова."
 }

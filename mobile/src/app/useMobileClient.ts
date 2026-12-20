@@ -1,4 +1,5 @@
 import { getMyProfile } from "@fastchat/shared/api/misc";
+import { handleCallEvent } from "@fastchat/shared/calls/handleCallEvent";
 import { handleTokenExpiringAction } from "@fastchat/shared/chat/lifecycle";
 import {
 	ensureAccountKeys,
@@ -17,6 +18,9 @@ import {
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import type { MobilePlatform } from "../platform/runtime.ts";
+import { applyAppStateToSse } from "../platform/sse.ts";
+import { GroupCallBus } from "./hooks/call/groupCallBus.ts";
+import { useMobileCall } from "./hooks/call/useMobileCall.ts";
 import { useMobilePushNotifications } from "./hooks/useMobilePushNotifications.ts";
 import { useMobileTyping } from "./hooks/useMobileTyping.ts";
 import { MobileSessionController } from "./MobileSession.ts";
@@ -27,6 +31,8 @@ export function useMobileClient(platform: MobilePlatform): {
 	syncState: SyncState;
 	typingUsers: ReturnType<typeof useMobileTyping>["typingUsers"];
 	handleTyping: ReturnType<typeof useMobileTyping>["handleTyping"];
+	call: ReturnType<typeof useMobileCall>;
+	groupCallBus: GroupCallBus;
 } {
 	const [session] = useState(() => new MobileSessionController(platform));
 	const snapshot = useSyncExternalStore(
@@ -39,6 +45,8 @@ export function useMobileClient(platform: MobilePlatform): {
 	const activeToken = snapshot.activeAccount?.token;
 	const activeUserId = snapshot.activeAccount?.user.id;
 	const typing = useMobileTyping(activeToken);
+	const call = useMobileCall(activeToken, activeUserId);
+	const [groupCallBus] = useState(() => new GroupCallBus());
 	useMobilePushNotifications(activeToken);
 
 	useEffect(() => {
@@ -96,6 +104,14 @@ export function useMobileClient(platform: MobilePlatform): {
 				});
 			},
 			onTokenExpired: () => session.sessionExpired(),
+			onCallEvent: (event, data) => {
+				if (call.manager !== null) {
+					handleCallEvent(call.manager, event, data);
+				}
+			},
+			onGroupCallKey: (payload) => groupCallBus.emitKey(payload),
+			onGroupCallUpdated: (callUpdate, event) =>
+				groupCallBus.emitUpdated(callUpdate, event),
 			showNotice: (notice) => console.warn(notice.message),
 		});
 		const transport = new SseTransportController((event, data) => {
@@ -107,7 +123,7 @@ export function useMobileClient(platform: MobilePlatform): {
 		transport.start(activeToken);
 
 		const onAppState = (next: string) => {
-			if (next === "active") scheduleSync();
+			applyAppStateToSse(next, transport, activeToken, scheduleSync);
 		};
 		const appStateSub = AppState.addEventListener("change", onAppState);
 		return () => {
@@ -122,6 +138,8 @@ export function useMobileClient(platform: MobilePlatform): {
 		snapshot.activeAccount?.expiresAt,
 		typing.addTypingUser,
 		typing.clearTyping,
+		call.manager,
+		groupCallBus,
 	]);
 
 	return {
@@ -130,5 +148,7 @@ export function useMobileClient(platform: MobilePlatform): {
 		syncState,
 		typingUsers: typing.typingUsers,
 		handleTyping: typing.handleTyping,
+		call,
+		groupCallBus,
 	};
 }

@@ -12,6 +12,7 @@ import { useI18n } from "../../i18n/store.ts";
 import { MessageBubble } from "./MessageBubble.tsx";
 
 interface ChatMessageListProps {
+	chatId: string;
 	messages: ChatMessage[];
 	authorAvatarById?: Map<string, string | undefined>;
 	loading: boolean;
@@ -28,6 +29,7 @@ interface ChatMessageListProps {
 }
 
 export function ChatMessageList({
+	chatId,
 	messages,
 	authorAvatarById,
 	loading,
@@ -96,6 +98,7 @@ export function ChatMessageList({
 						item={item}
 						own={item.fromId === userId}
 						token={token}
+						chatId={chatId}
 						userId={userId}
 						selected={selectedId === item.id}
 						pinned={pinnedIds.has(item.id)}

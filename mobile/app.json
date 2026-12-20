@@ -30,7 +30,27 @@
         }
       ],
       "./plugins/withFastChatUnifiedPush.js",
-      "./plugins/withAndroidNotifications.js"
+      "./plugins/withAndroidNotifications.js",
+      "expo-video",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Fast Chat to record voice messages.",
+          "recordAudioAndroid": true,
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Fast Chat to take photos and videos.",
+          "microphonePermission": "Allow Fast Chat to record audio in videos.",
+          "recordAudioAndroid": true,
+          "barcodeScannerEnabled": false
+        }
+      ],
+      "expo-image"
     ]
   }
 }

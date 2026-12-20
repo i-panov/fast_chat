@@ -96,6 +96,10 @@ export const Linking = {
 	canOpenURL: async () => false,
 };
 export const Modal = host("Modal");
+export const Vibration = {
+	vibrate: () => undefined,
+	cancel: () => undefined,
+};
 export const NativeEventEmitter = class {
 	addListener() {
 		return { remove: () => undefined };

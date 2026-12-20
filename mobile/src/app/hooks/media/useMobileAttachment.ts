@@ -2,8 +2,8 @@ import { apiUrl } from "@fastchat/shared/api/runtime";
 import type { FileInfo, Message } from "@fastchat/shared/types/api";
 import { File as ExpoFile, Paths } from "expo-file-system";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { resolveMobileObjectUrl } from "../../platform/files.ts";
-import { decryptFileToFile } from "../../platform/streamingFileCrypto.ts";
+import { resolveMobileObjectUrl } from "../../../platform/files.ts";
+import { decryptFileToFile } from "../../../platform/streamingFileCrypto.ts";
 
 const attachmentCache = new Map<string, Promise<string>>();
 

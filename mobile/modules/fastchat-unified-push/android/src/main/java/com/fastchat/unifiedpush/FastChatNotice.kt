@@ -21,9 +21,17 @@ import androidx.core.content.ContextCompat
 internal object FastChatNotice {
   private const val CHANNEL_ID = "fastchat_messages"
   private const val CHANNEL_NAME = "Messages"
+  private const val CALL_CHANNEL_ID = "fastchat_calls"
+  private const val CALL_CHANNEL_NAME = "Calls"
 
   fun show(context: Context, payload: Map<String, String>) {
-    ensureChannel(context)
+    val callId = payload["callId"].orEmpty()
+    val callKind = payload["callKind"].orEmpty()
+    val isCall = callId.isNotBlank() && callKind.isNotBlank()
+    ensureChannel(context, CHANNEL_ID, CHANNEL_NAME, "New messages")
+    if (isCall) {
+      ensureChannel(context, CALL_CHANNEL_ID, CALL_CHANNEL_NAME, "Incoming calls")
+    }
     if (Build.VERSION.SDK_INT >= 33 &&
       ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
       PackageManager.PERMISSION_GRANTED
@@ -58,31 +66,82 @@ internal object FastChatNotice {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+    val builder = NotificationCompat.Builder(
+      context,
+      if (isCall) CALL_CHANNEL_ID else CHANNEL_ID,
+    )
       .setSmallIcon(android.R.drawable.ic_dialog_email)
       .setContentTitle(title)
-      .setContentText(body)
+      .setContentText(
+        if (isCall) {
+          if (callKind == "group") "Group call" else "Incoming call"
+        } else {
+          body
+        },
+      )
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setPriority(NotificationCompat.PRIORITY_HIGH)
-      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .setCategory(
+        if (isCall) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_MESSAGE,
+      )
       .setAutoCancel(true)
       .setContentIntent(pendingIntent)
     if (tag.isNotBlank()) {
       builder.setGroup(tag)
     }
+    if (isCall) {
+      builder.addAction(
+        android.R.drawable.ic_menu_call,
+        "Accept",
+        callActionIntent(context, notificationId, callId, chatId, "accept"),
+      )
+      builder.addAction(
+        android.R.drawable.ic_menu_close_clear_cancel,
+        "Decline",
+        callActionIntent(context, notificationId, callId, chatId, "decline"),
+      )
+    }
     NotificationManagerCompat.from(context).notify(tag.ifBlank { null }, notificationId, builder.build())
   }
 
-  private fun ensureChannel(context: Context) {
+  private fun callActionIntent(
+    context: Context,
+    notificationId: Int,
+    callId: String,
+    chatId: String,
+    action: String,
+  ): PendingIntent {
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+      setPackage(context.packageName)
+      setClassName(context.packageName, "com.fastchat.mobile.MainActivity")
+      data = Uri.parse("fastchat://call/$callId?action=$action&chatId=$chatId")
+      putExtra("callId", callId)
+      putExtra("callAction", action)
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    return PendingIntent.getActivity(
+      context,
+      notificationId xor action.hashCode(),
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
+  private fun ensureChannel(
+    context: Context,
+    channelId: String,
+    name: String,
+    descriptionText: String,
+  ) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-    if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+    if (manager.getNotificationChannel(channelId) != null) return
     val channel = NotificationChannel(
-      CHANNEL_ID,
-      CHANNEL_NAME,
+      channelId,
+      name,
       NotificationManager.IMPORTANCE_HIGH,
     ).apply {
-      description = "New messages"
+      description = descriptionText
       enableVibration(true)
     }
     manager.createNotificationChannel(channel)

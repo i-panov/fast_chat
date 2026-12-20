@@ -258,6 +258,56 @@ func (s *Service) SendPushForMessage(
 	sendPushBounded(ctx, s.push, raw, subs)
 }
 
+// SendTestPush sends a test notification to every push subscription of the
+// user, online or not, and reports how many subscriptions were targeted and
+// which deliveries failed. Unlike message pushes it does not skip online
+// sessions: the user presses the button while looking at the app, so the
+// foreground session must receive the push too.
+func (s *Service) SendTestPush(ctx context.Context, userID string) (int, []error) {
+	if s.push == nil {
+		return 0, nil
+	}
+
+	subs, err := s.store.GetPushSubscriptionsByUser(ctx, userID)
+	if err != nil {
+		return 0, []error{err}
+	}
+	if len(subs) == 0 {
+		return 0, nil
+	}
+
+	raw, err := json.Marshal(PushPayload{
+		Title: "Fast Chat",
+		Body:  "Test notification",
+		Tag:   "fastchat-test",
+	})
+	if err != nil {
+		return len(subs), []error{err}
+	}
+
+	// The synchronous path is optional on the sender: test fakes that only
+	// record fire-and-forget pushes fall back to SendToUser and report no
+	// per-delivery failures.
+	syncSender, ok := s.push.(interface {
+		SendToUserSync(ctx context.Context, payload []byte, subs []model.PushSubscription) []push.DeliveryError
+	})
+	if !ok {
+		s.push.SendToUser(ctx, raw, subs)
+
+		return len(subs), nil
+	}
+
+	results := syncSender.SendToUserSync(ctx, raw, subs)
+	errs := make([]error, 0, len(results))
+	for _, result := range results {
+		if result.Err != nil {
+			errs = append(errs, result.Err)
+		}
+	}
+
+	return len(subs), errs
+}
+
 var botTokenPattern = regexp.MustCompile(`fcb_[A-Za-z0-9_-]{8,}`)
 
 func previewBotText(text string) string {

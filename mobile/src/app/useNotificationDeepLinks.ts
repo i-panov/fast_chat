@@ -1,14 +1,15 @@
 import { useEffect } from "react";
 import { Linking } from "react-native";
 import { subscribeNotificationTaps } from "../platform/localNotifications.ts";
-import { chatIdFromUrl } from "./links.ts";
+import { callActionFromUrl, chatIdFromUrl } from "./links.ts";
 
 export function useNotificationDeepLinks(args: {
 	enabled: boolean;
 	onOpenChat: (chatId: string) => void;
 	onInvite: (token: string) => void;
+	onCallAction?: (action: "accept" | "decline", callId: string) => void;
 }): void {
-	const { enabled, onInvite, onOpenChat } = args;
+	const { enabled, onInvite, onOpenChat, onCallAction } = args;
 	useEffect(() => {
 		if (!enabled) return;
 		let alive = true;
@@ -18,6 +19,16 @@ export function useNotificationDeepLinks(args: {
 		});
 		const handleUrl = (url: string | null | undefined) => {
 			if (!alive || url === null || url === undefined) return;
+			const call = callActionFromUrl(url);
+			if (call !== null) {
+				if (call.chatId !== null && call.chatId !== "") {
+					onOpenChat(call.chatId);
+				}
+				if (call.action !== "open") {
+					onCallAction?.(call.action, call.callId);
+				}
+				return;
+			}
 			const chatId = chatIdFromUrl(url);
 			if (chatId !== null) onOpenChat(chatId);
 		};
@@ -32,5 +43,5 @@ export function useNotificationDeepLinks(args: {
 			unsubscribeTaps();
 			subscription.remove();
 		};
-	}, [enabled, onInvite, onOpenChat]);
+	}, [enabled, onInvite, onOpenChat, onCallAction]);
 }

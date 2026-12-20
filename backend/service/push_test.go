@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"fast_chat/calls"
 	"fast_chat/config"
 	"fast_chat/model"
+	"fast_chat/push"
 	"fast_chat/sse"
 	"fast_chat/store"
 )
@@ -57,6 +59,27 @@ func (m *mockPushService) SendToUser(_ context.Context, payload []byte, subs []m
 }
 
 func (m *mockPushService) PublicKey() string { return "pk" }
+
+// Test-send state: the pushed payloads and the per-subscription errors the
+// test wants SendTestPush to surface.
+type mockSyncPush struct {
+	mockPushService
+	syncPayload []byte
+	syncSubs    []model.PushSubscription
+	syncErrors  []error
+}
+
+func (m *mockSyncPush) SendToUserSync(_ context.Context, payload []byte, subs []model.PushSubscription) []push.DeliveryError {
+	m.syncPayload = payload
+	m.syncSubs = subs
+
+	out := make([]push.DeliveryError, 0, len(m.syncErrors))
+	for _, err := range m.syncErrors {
+		out = append(out, push.DeliveryError{Ntfy: true, Err: err})
+	}
+
+	return out
+}
 
 func TestSendPushForMessageNilServiceIsNoop(t *testing.T) {
 	s := newPushTestService(t)
@@ -437,5 +460,78 @@ func TestSendPushForMessageLocationLeaksNoCoords(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("expected SendToUser to be called for offline recipient with subscriptions")
+	}
+}
+
+var errTestPushDelivery = errors.New("push service returned an error: 404")
+
+// The test button is pressed while the app is in the foreground, so the
+// online session must still receive the test push (unlike message pushes).
+func TestSendTestPushTargetsSubscriptionsEvenWhenOnline(t *testing.T) {
+	s := newPushTestService(t)
+	mock := &mockSyncPush{mockPushService: mockPushService{}}
+	s.push = mock
+
+	alice := registerPushTestUser(t, s, "alice")
+	s.store.AddConnectionForSession(alice.ID, "")
+	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
+		t.Fatal(err)
+	}
+
+	targeted, errs := s.SendTestPush(context.Background(), alice.ID)
+	if targeted != 1 || len(errs) != 0 {
+		t.Fatalf("targeted = %d, errs = %v, want 1 and none", targeted, errs)
+	}
+	if len(mock.syncSubs) != 1 {
+		t.Fatalf("subs = %+v, want the online subscription", mock.syncSubs)
+	}
+	if !strings.Contains(string(mock.syncPayload), "Test notification") {
+		t.Fatalf("payload = %s, want the test body", mock.syncPayload)
+	}
+}
+
+func TestSendTestPushWithoutSubscriptionsReportsZero(t *testing.T) {
+	s := newPushTestService(t)
+	mock := &mockSyncPush{mockPushService: mockPushService{}}
+	s.push = mock
+
+	alice := registerPushTestUser(t, s, "alice")
+
+	targeted, errs := s.SendTestPush(context.Background(), alice.ID)
+	if targeted != 0 || len(errs) != 0 {
+		t.Fatalf("targeted = %d, errs = %v, want 0 and none", targeted, errs)
+	}
+	if mock.syncPayload != nil {
+		t.Fatal("no subscription exists, SendToUserSync must not run")
+	}
+}
+
+func TestSendTestPushSurfacesDeliveryErrors(t *testing.T) {
+	s := newPushTestService(t)
+	mock := &mockSyncPush{
+		mockPushService: mockPushService{},
+		syncErrors:      []error{errTestPushDelivery},
+	}
+	s.push = mock
+
+	alice := registerPushTestUser(t, s, "alice")
+	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
+		t.Fatal(err)
+	}
+
+	targeted, errs := s.SendTestPush(context.Background(), alice.ID)
+	if targeted != 1 {
+		t.Fatalf("targeted = %d, want 1", targeted)
+	}
+	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "404") {
+		t.Fatalf("errs = %v, want one 404 delivery error", errs)
+	}
+}
+
+func TestSendTestPushNilPushServiceIsNoop(t *testing.T) {
+	s := newPushTestService(t)
+	targeted, errs := s.SendTestPush(context.Background(), "alice:localhost:8080")
+	if targeted != 0 || len(errs) != 0 {
+		t.Fatalf("targeted = %d, errs = %v, want 0 and none", targeted, errs)
 	}
 }

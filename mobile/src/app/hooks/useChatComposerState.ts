@@ -2,9 +2,9 @@ import type { Location as ApiLocation } from "@fastchat/shared/types/api";
 import { useCallback, useState } from "react";
 import { translate } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { useMobilePendingFiles } from "./media/useMobilePendingFiles.ts";
 import type { ChatMessage } from "./useLiveData.ts";
 import type { useMobileMessageActions } from "./useMobileMessageActions.ts";
-import { useMobilePendingFiles } from "./useMobilePendingFiles.ts";
 
 interface ReplyTo {
 	messageId: string;
@@ -137,6 +137,7 @@ export function useChatComposerState(params: {
 		setPendingLocation,
 		pendingFiles: pendingFiles.pendingFiles,
 		pickFiles: pendingFiles.pickFiles,
+		addLocalFiles: pendingFiles.addLocalFiles,
 		removePendingFile: pendingFiles.removeFile,
 		canSend:
 			text.trim() !== "" ||
