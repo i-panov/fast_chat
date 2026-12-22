@@ -5,7 +5,7 @@ summary: Модель сборки и эксплуатации — Makefile с �
 tags: [module, build, ci, deployment, docker, baremetal, ops]
 sources: [raw/Makefile-2026-12-05.mk, raw/Makefile-2026-12-03.mk, raw/deslop-allow-2026-12-03.txt, raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/docker-compose-2026-12-03.yml, raw/livekit-config-2026-12-02.yaml, raw/livekit-config-2026-12-03.yaml, raw/livekit-config-2026-12-06.yaml, raw/livekit-readme-2026-12-03.md, raw/deploy-ru-2026-12-03.md, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh, raw/docker-compose-2026-12-06.yml, raw/docker-compose-override-example-2026-12-06.yml, raw/coturn-compose-2026-12-06.yml, raw/coturn-entrypoint-2026-12-06.sh, raw/coturn-readme-2026-12-06.md, raw/coturn-override-example-2026-12-06.yml, raw/deploy-ru-2026-12-06b.md, raw/docker-prod-yaml-example-2026-12-06b.yaml, raw/livekit-readme-2026-12-06.md, raw/baremetal-caddyfile-2026-12-06, raw/codeql-2026-12-12.yml, raw/codeql-go-alert-suppression-2026-12-12.qls]
 created: 2026-11-30
-updated: 2026-12-16
+updated: 2026-12-22
 ---
 
 # Build, CI and deployment
@@ -40,6 +40,25 @@ workspaces `frontend` + `packages/shared` и `vite build`) и `build:backend`
 идентичность для ников и федерации, `FASTCHAT_PORT`, `FASTCHAT_DB_PATH`,
 `FASTCHAT_UPLOADS_DIR`, `FASTCHAT_CORS_ORIGIN`.[^3] Если публичный домен пуст, он
 выводится как `host:port`.[^4]
+
+## Local load testing
+
+Для локальных замеров производительности подготовлен Go-харнесс
+`backend/cmd/loadtest` без внешних зависимостей: подкоманды `seed` (создаёт
+пользователей, чаты и историю через реальный HTTP API с debug-кодом;
+username генерируются по правилам `NormalizeUsername`) и `run` (сценарии
+`smoke`, `read`, `write`, `mixed`, `sse`, `files`, `limits`; отчёт в JSON и
+таблица с фактическими статусами/байтами ответов, p50/p95/p99 на резервуарной
+выборке до 100k, SSE-доставкой, setup-временем и CPU/RSS через `/proc`).
+`limits` проверяет наличие `429` и валидного `Retry-After`;
+`config/loadtest.yaml` поднимает тестовый инстанс на `127.0.0.1:18080` с
+отдельными БД/uploads, debug-email, выключенным LiveKit, повышенными общими
+лимитами и доверенным loopback для `X-Forwarded-For` (push-подписки не
+создаются, реальная доставка push не выполняется); `config/loadtest-limits.yaml`
+использует ту же БД и наследует production-дефолты `rate_limits`. Цели
+`make backend:loadtest:seed`, `:run`, `:server`, `:reset` и инструкция —
+в `docs/LOADTEST.md`. Реальных нагрузочных замеров пока нет, числа в
+`docs/COMPARISON.md` не обновлялись.[^39]
 
 ## Test timezone
 
@@ -331,3 +350,5 @@ debug-коду, подтверждение создания ключа E2EE («C
 `mobile/maestro/.artifacts/`. Для сборки APK нужен JDK 17 (toolchain
 React Native Gradle plugin), Android SDK и эмулятор; путь к APK/устройству
 переопределяется через `MAESTRO_MOBILE_APK` и `MAESTRO_UDID`.
+
+[^39]: backend/cmd/loadtest, config/loadtest.yaml, config/loadtest-limits.yaml, docs/LOADTEST.md, Makefile — Go-харнесс seed/run, тестовые конфиги и цели `backend:loadtest:*`.

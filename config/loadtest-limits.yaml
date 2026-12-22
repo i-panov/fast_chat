@@ -1,0 +1,51 @@
+# Same load-test database/fixtures as config/loadtest.yaml, but with the
+# production default rate limits and without trusted proxy headers.
+# Use it after seeding with config/loadtest.yaml to verify 429/Retry-After:
+#   cd backend && go run . --config=../config/loadtest-limits.yaml
+#   cd backend && go run ./cmd/loadtest run \
+#     -fixtures ../.loadtest/fixtures.json \
+#     -scenario limits -vus 10 -duration 20s
+server:
+    host: 127.0.0.1
+    port: 18080
+    static_dir: ""
+
+database:
+    path: ./data/loadtest.db
+
+uploads:
+    dir: ./data/loadtest-uploads
+    max_file_bytes: 67108864
+    max_unattached_file_bytes: 1073741824
+
+cors:
+    origin: http://localhost:5173
+
+email:
+    debug_mode: true
+    allowed_emails: []
+
+federation:
+    scheme: http
+    key_path: ./data/loadtest-federation
+    allow_private_addresses: true
+
+livekit:
+    enabled: false
+
+ice:
+    stun: []
+    turn: []
+
+push:
+    key_path: ./data/loadtest-push
+    vapid_subject: mailto:loadtest@fastchat.local
+
+auth:
+    token_expiry: 24h
+    token_expiry_warning: 5m
+    max_sessions_per_user: 50
+
+# rate_limits are intentionally omitted: config.Load applies the production
+# defaults (general 600/min, send_code 5/min, verify_code 10/min, register
+# 5/10m), so this file cannot drift from them.

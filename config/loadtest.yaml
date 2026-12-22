@@ -1,0 +1,67 @@
+# Local load-testing instance for backend/cmd/loadtest.
+# It is bound to loopback and uses a dedicated SQLite database and uploads
+# directory under config/data (ignored by git). Do not expose it publicly.
+server:
+    host: 127.0.0.1
+    port: 18080
+    static_dir: ""
+    # The load generator runs locally and may send one synthetic
+    # X-Forwarded-For value per virtual client to avoid the per-IP limits.
+    trusted_proxies:
+        - "127.0.0.1/32"
+        - "::1/128"
+
+database:
+    path: ./data/loadtest.db
+
+uploads:
+    dir: ./data/loadtest-uploads
+    max_file_bytes: 67108864
+    max_unattached_file_bytes: 1073741824
+
+cors:
+    origin: http://localhost:5173
+
+email:
+    debug_mode: true
+    allowed_emails: []
+
+federation:
+    scheme: http
+    key_path: ./data/loadtest-federation
+    allow_private_addresses: true
+
+livekit:
+    enabled: false
+
+ice:
+    stun: []
+    turn: []
+
+push:
+    # Local keys only: the harness creates no push subscriptions, so no push
+    # delivery happens (the default ntfy URL remains configured but unused).
+    key_path: ./data/loadtest-push
+    vapid_subject: mailto:loadtest@fastchat.local
+
+auth:
+    token_expiry: 24h
+    token_expiry_warning: 5m
+    max_sessions_per_user: 50
+
+# Capacity runs must not hit the interactive per-IP limits while seeding and
+# measuring. The per-account /api/sync limit (60/min) and SSE stream limits
+# remain in code and are reported by the harness.
+rate_limits:
+    send_code:
+        limit: 100000
+        window: 1m
+    verify_code:
+        limit: 100000
+        window: 1m
+    register:
+        limit: 100000
+        window: 1m
+    general:
+        limit: 1000000
+        window: 1m

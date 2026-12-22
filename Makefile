@@ -117,6 +117,48 @@ frontend\:e2e\:federated:
 e2e\:maestro:
 	scripts/maestro-e2e.sh
 
+# Local load-test harness preparation (backend/cmd/loadtest). These targets do
+# not start the backend automatically: run `make backend:loadtest:server` in
+# one terminal and seed/run in another. See docs/LOADTEST.md.
+LOADTEST_PORT ?= 18080
+LOADTEST_BASE_URL ?= http://127.0.0.1:$(LOADTEST_PORT)
+LOADTEST_CONFIG ?= ../config/loadtest.yaml
+LOADTEST_FIXTURES ?= ../.loadtest/fixtures.json
+LOADTEST_SCENARIO ?= smoke
+LOADTEST_VUS ?= 10
+LOADTEST_DURATION ?= 30s
+LOADTEST_SEED_USERS ?= 50
+LOADTEST_SEED_CHATS ?= 8
+LOADTEST_SEED_MESSAGES ?= 100
+
+backend\:loadtest\:server:
+	cd backend && mkdir -p bin && GOTOOLCHAIN=auto go build -o bin/fastchat . && exec ./bin/fastchat --config=$(LOADTEST_CONFIG)
+
+backend\:loadtest\:seed:
+	cd backend && GOTOOLCHAIN=auto go run ./cmd/loadtest seed \
+		-base-url $(LOADTEST_BASE_URL) \
+		-out $(LOADTEST_FIXTURES) \
+		-users $(LOADTEST_SEED_USERS) \
+		-chats $(LOADTEST_SEED_CHATS) \
+		-messages-per-chat $(LOADTEST_SEED_MESSAGES)
+
+backend\:loadtest\:run:
+	cd backend && GOTOOLCHAIN=auto go run ./cmd/loadtest run \
+		-fixtures $(LOADTEST_FIXTURES) \
+		-base-url $(LOADTEST_BASE_URL) \
+		-scenario $(LOADTEST_SCENARIO) \
+		-vus $(LOADTEST_VUS) \
+		-duration $(LOADTEST_DURATION) \
+		-out ../.loadtest/last-report.json
+
+backend\:loadtest\:reset:
+	rm -rf config/data/loadtest.db config/data/loadtest.db-shm config/data/loadtest.db-wal \
+		config/data/loadtest-federation config/data/loadtest-push config/data/loadtest-uploads \
+		.loadtest
+
+backend\:loadtest\:test:
+	cd backend && GOTOOLCHAIN=auto go test -race ./cmd/loadtest
+
 # Maestro smoke for the native Android dev build (emulator/device must be running).
 e2e\:maestro\:android:
 	scripts/maestro-android-e2e.sh

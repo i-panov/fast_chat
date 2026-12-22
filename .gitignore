@@ -68,6 +68,9 @@ config/*.bak-*
 # npm audit artifacts
 .audit*.json
 
+# Local load-test fixtures/results, produced by backend/cmd/loadtest.
+.loadtest/
+
 # Local lint/audit/test logs
 .lint-*.txt
 # golangci-lint SARIF report, produced by `make backend:lint:sarif` for the
