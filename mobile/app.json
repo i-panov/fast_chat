@@ -14,8 +14,13 @@
     "android": {
       "package": "com.fastchat.mobile",
       "permissions": [
-        "INTERNET"
-      ]
+        "INTERNET",
+        "REQUEST_INSTALL_PACKAGES"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0f1115"
+      }
     },
     "plugins": [
       "expo-secure-store",
@@ -51,6 +56,12 @@
         }
       ],
       "expo-image"
-    ]
+    ],
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0f1115"
+    }
   }
 }

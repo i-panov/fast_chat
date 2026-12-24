@@ -1,9 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Linking } from "react-native";
 import { subscribeNotificationTaps } from "../platform/localNotifications.ts";
 import { callActionFromUrl, chatIdFromUrl } from "./links.ts";
 
-export function useNotificationDeepLinks(args: {
+type DeepLinkArgs = {
 	enabled: boolean;
 	onOpenChat: (chatId: string) => void;
 	onInvite: (token: string) => void;
@@ -12,29 +12,47 @@ export function useNotificationDeepLinks(args: {
 		callId: string,
 		chatId: string | null,
 	) => void;
-}): void {
-	const { enabled, onInvite, onOpenChat, onCallAction } = args;
+};
+
+// Native notification taps arrive as Linking URLs (warm start fires the "url"
+// event, cold start surfaces through getInitialURL). Callbacks are kept in a
+// ref so the subscription lives as long as `enabled` stays true: recreating it
+// on every render missed warm-start taps and replayed the initial URL in a
+// state-update loop.
+export function useNotificationDeepLinks(args: DeepLinkArgs): void {
+	const { enabled } = args;
+	const callbacksRef = useRef(args);
+	callbacksRef.current = args;
+
 	useEffect(() => {
 		if (!enabled) return;
 		let alive = true;
 		const unsubscribeTaps = subscribeNotificationTaps((target) => {
-			if (target.kind === "chat") onOpenChat(target.chatId);
-			if (target.kind === "invite") onInvite(target.token);
+			if (!alive) return;
+			if (target.kind === "chat")
+				callbacksRef.current.onOpenChat(target.chatId);
+			if (target.kind === "invite") {
+				callbacksRef.current.onInvite(target.token);
+			}
 		});
 		const handleUrl = (url: string | null | undefined) => {
 			if (!alive || url === null || url === undefined) return;
 			const call = callActionFromUrl(url);
 			if (call !== null) {
 				if (call.chatId !== null && call.chatId !== "") {
-					onOpenChat(call.chatId);
+					callbacksRef.current.onOpenChat(call.chatId);
 				}
 				if (call.action !== "open") {
-					onCallAction?.(call.action, call.callId, call.chatId);
+					callbacksRef.current.onCallAction?.(
+						call.action,
+						call.callId,
+						call.chatId,
+					);
 				}
 				return;
 			}
 			const chatId = chatIdFromUrl(url);
-			if (chatId !== null) onOpenChat(chatId);
+			if (chatId !== null) callbacksRef.current.onOpenChat(chatId);
 		};
 		void Linking.getInitialURL()
 			.then(handleUrl)
@@ -47,5 +65,5 @@ export function useNotificationDeepLinks(args: {
 			unsubscribeTaps();
 			subscription.remove();
 		};
-	}, [enabled, onInvite, onOpenChat, onCallAction]);
+	}, [enabled]);
 }

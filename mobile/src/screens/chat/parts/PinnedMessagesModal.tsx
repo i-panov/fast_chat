@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import { loadPinnedMessages } from "@fastchat/shared/chat/pins";
 import type { Chat, Message } from "@fastchat/shared/types/api";
 import { useEffect, useState } from "react";
@@ -11,6 +12,7 @@ import {
 	View,
 } from "react-native";
 import { useI18n } from "../../../i18n/store.ts";
+import { colors, fontSizes, radii, spacing } from "../../../platform/theme.ts";
 
 interface PinnedMessagesModalProps {
 	visible: boolean;
@@ -26,11 +28,16 @@ function formatWhen(iso: string): string {
 	return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
 }
 
-function preview(message: Message, encryptedLabel: string): string {
+function preview(
+	message: Message,
+	encryptedLabel: string,
+	fileLabel: string,
+	locationLabel: string,
+): string {
 	if (message.encrypted === true) return encryptedLabel;
 	if (message.text !== "") return message.text;
-	if ((message.files ?? []).length > 0) return "📎";
-	if (message.location !== undefined) return "📍";
+	if ((message.files ?? []).length > 0) return fileLabel;
+	if (message.location !== undefined) return locationLabel;
 	return "—";
 }
 
@@ -80,8 +87,15 @@ export function PinnedMessagesModal({
 				<View testID="pinned-modal" style={styles.card}>
 					<View style={styles.header}>
 						<Text style={styles.title}>{t("pins.title")}</Text>
-						<Pressable testID="pinned-close" onPress={onClose}>
-							<Text style={styles.link}>{t("Close")}</Text>
+						<Pressable
+							testID="pinned-close"
+							style={styles.closeButton}
+							hitSlop={8}
+							accessibilityRole="button"
+							accessibilityLabel={t("Close")}
+							onPress={onClose}
+						>
+							<Ionicons name="close" size={18} color={colors.muted} />
 						</Pressable>
 					</View>
 					{loading ? (
@@ -99,7 +113,12 @@ export function PinnedMessagesModal({
 											{message.fromNick} · {formatWhen(message.createdAt)}
 										</Text>
 										<Text style={styles.preview} numberOfLines={2}>
-											{preview(message, t("pins.encrypted"))}
+											{preview(
+												message,
+												t("pins.encrypted"),
+												t("File"),
+												t("Location"),
+											)}
 										</Text>
 									</View>
 									{canUnpin ? (
@@ -136,14 +155,14 @@ export function PinnedMessagesModal({
 const styles = StyleSheet.create({
 	backdrop: {
 		flex: 1,
-		backgroundColor: "rgba(0,0,0,0.6)",
+		backgroundColor: colors.overlay,
 		justifyContent: "center",
-		padding: 16,
+		padding: spacing.lg,
 	},
 	card: {
-		backgroundColor: "#1a1b1e",
-		borderRadius: 12,
-		padding: 14,
+		backgroundColor: colors.surface,
+		borderRadius: radii.lg,
+		padding: spacing.lg,
 		gap: 10,
 		maxHeight: "75%",
 	},
@@ -152,30 +171,35 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		justifyContent: "space-between",
 	},
-	title: { color: "#f4f6fb", fontSize: 16, fontWeight: "700" },
-	link: { color: "#7aa2ff", fontSize: 13 },
-	empty: { color: "#9aa5b8", fontSize: 13, paddingVertical: 12 },
-	error: { color: "#ff8a8a", fontSize: 12 },
+	title: { color: colors.text, fontSize: fontSizes.lg, fontWeight: "700" },
+	closeButton: {
+		width: 32,
+		height: 32,
+		borderRadius: radii.pill,
+		alignItems: "center",
+		justifyContent: "center",
+		backgroundColor: colors.surfaceRaised,
+	},
+	empty: { color: colors.muted, fontSize: fontSizes.sm, paddingVertical: 12 },
+	error: { color: colors.dangerSoft, fontSize: fontSizes.xs },
 	list: { maxHeight: 420 },
 	row: {
 		flexDirection: "row",
 		alignItems: "center",
 		justifyContent: "space-between",
-		gap: 8,
-		borderWidth: 1,
-		borderColor: "#2c2e33",
-		borderRadius: 8,
-		padding: 8,
-		marginBottom: 6,
+		gap: spacing.sm,
+		borderBottomWidth: 1,
+		borderBottomColor: colors.borderSoft,
+		paddingVertical: spacing.sm,
 	},
 	rowBody: { flexShrink: 1, minWidth: 0, gap: 2 },
-	meta: { color: "#9aa5b8", fontSize: 11 },
-	preview: { color: "#e7edfa", fontSize: 13 },
+	meta: { color: colors.muted, fontSize: fontSizes.xs },
+	preview: { color: colors.text, fontSize: fontSizes.sm },
 	unpin: {
-		backgroundColor: "#25262b",
-		borderRadius: 8,
+		backgroundColor: colors.surfaceRaised,
+		borderRadius: radii.sm,
 		paddingHorizontal: 8,
 		paddingVertical: 5,
 	},
-	unpinText: { color: "#ff8a8a", fontSize: 11, fontWeight: "600" },
+	unpinText: { color: colors.dangerSoft, fontSize: 11, fontWeight: "600" },
 });

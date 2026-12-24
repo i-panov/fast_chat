@@ -142,18 +142,23 @@ export function ComposerTop({
 							</Text>
 						) : null}
 						{(replyTo.files ?? []).length > 0 ? (
-							<Text style={styles.bannerSubtitle} numberOfLines={1}>
-								📎{" "}
-								{(replyTo.files ?? [])
-									.map((file) => file.originalName)
-									.join(", ")}
-							</Text>
+							<View style={styles.bannerRow}>
+								<Ionicons name="attach-outline" size={12} color="#909296" />
+								<Text style={styles.bannerSubtitle} numberOfLines={1}>
+									{(replyTo.files ?? [])
+										.map((file) => file.originalName)
+										.join(", ")}
+								</Text>
+							</View>
 						) : null}
 						{replyTo.location !== undefined ? (
-							<Text style={styles.bannerSubtitle} numberOfLines={1}>
-								📍 {replyTo.location.lat.toFixed(5)},{" "}
-								{replyTo.location.lng.toFixed(5)}
-							</Text>
+							<View style={styles.bannerRow}>
+								<Ionicons name="location-outline" size={12} color="#909296" />
+								<Text style={styles.bannerSubtitle} numberOfLines={1}>
+									{replyTo.location.lat.toFixed(5)},{" "}
+									{replyTo.location.lng.toFixed(5)}
+								</Text>
+							</View>
 						) : null}
 					</View>
 					<Pressable
@@ -282,8 +287,9 @@ const styles = StyleSheet.create({
 		backgroundColor: "#25262b",
 	},
 	bannerBody: { flex: 1, minWidth: 0, gap: 2 },
+	bannerRow: { flexDirection: "row", alignItems: "center", gap: 4 },
 	bannerTitle: { color: "#74c0fc", fontSize: 12 },
-	bannerSubtitle: { color: "#909296", fontSize: 12 },
+	bannerSubtitle: { color: "#909296", fontSize: 12, flexShrink: 1 },
 	attachmentsBar: {
 		borderTopWidth: 1,
 		borderTopColor: "#2c2e33",

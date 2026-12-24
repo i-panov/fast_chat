@@ -168,6 +168,71 @@ func TestSendPushForMessageOfflineWithSubscriptions(t *testing.T) {
 	}
 }
 
+func TestSendPushForMessageCarriesSenderAndChatName(t *testing.T) {
+	s := newPushTestService(t)
+
+	mock := &mockPushService{sent: make(chan []byte, 1)}
+	s.push = mock
+
+	alice := registerPushTestUser(t, s, "alice")
+	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/sender", "dGVzdA==", "aHVl"); err != nil {
+		t.Fatal(err)
+	}
+
+	msg := &model.Message{
+		ID: "m1", ChatID: "c1", FromID: alice.ID, FromNick: "alice",
+		Encrypted: true, Text: "",
+	}
+	s.SendPushForMessage(context.Background(), &model.Chat{ID: "c1", Type: "group", Name: "Team"}, msg, "", alice.ID)
+
+	select {
+	case payload := <-mock.sent:
+		raw := string(payload)
+		if !strings.Contains(raw, `"title":"alice"`) {
+			t.Errorf("push payload lost sender title: %s", raw)
+		}
+		if !strings.Contains(raw, `"fromNick":"alice"`) {
+			t.Errorf("push payload missing fromNick data: %s", raw)
+		}
+		if !strings.Contains(raw, `"chatName":"Team"`) {
+			t.Errorf("push payload missing chatName data: %s", raw)
+		}
+		if strings.Contains(raw, "encrypted") || strings.Contains(raw, "text") {
+			t.Errorf("push payload must not carry ciphertext: %s", raw)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected SendToUser to be called for offline recipient with subscriptions")
+	}
+}
+
+func TestSendPushForMessageChannelHidesAuthor(t *testing.T) {
+	s := newPushTestService(t)
+
+	mock := &mockPushService{sent: make(chan []byte, 1)}
+	s.push = mock
+
+	alice := registerPushTestUser(t, s, "alice")
+	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/channel", "dGVzdA==", "aHVl"); err != nil {
+		t.Fatal(err)
+	}
+
+	msg := &model.Message{ID: "m1", ChatID: "c1", FromID: alice.ID, FromNick: "alice", Text: "secret"}
+	s.SendPushForMessage(context.Background(), &model.Chat{ID: "c1", Type: chatTypeChannel, Name: "News"}, msg, "", alice.ID)
+
+	select {
+	case payload := <-mock.sent:
+		raw := string(payload)
+		if !strings.Contains(raw, `"title":"News"`) {
+			t.Errorf("channel push title = %s, want channel name", raw)
+		}
+		if strings.Contains(raw, "alice") || strings.Contains(raw, "secret") {
+			t.Errorf("channel push leaks author or text: %s", raw)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected SendToUser to be called for offline recipient with subscriptions")
+	}
+}
+
 func TestOfflinePushSubscriptionsSkipsOnlineSession(t *testing.T) {
 	s := newPushTestService(t)
 	ctx := context.Background()

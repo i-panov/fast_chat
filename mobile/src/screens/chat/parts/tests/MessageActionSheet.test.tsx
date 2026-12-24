@@ -98,6 +98,34 @@ describe("MessageActionSheet actions", () => {
 		}
 	});
 
+	it("exposes attachment actions only when provided", async () => {
+		const props = baseProps();
+		const onOpenFile = vi.fn();
+		const onSaveFileOffline = vi.fn();
+		const onShareFile = vi.fn();
+		const rendered = await renderScreen(
+			<MessageActionSheet
+				{...props}
+				canOpenFile
+				canSaveFileOffline
+				canShareFile
+				onOpenFile={onOpenFile}
+				onSaveFileOffline={onSaveFileOffline}
+				onShareFile={onShareFile}
+			/>,
+		);
+		try {
+			await pressByTestId(rendered.container, "message-action-file-open");
+			expect(onOpenFile).toHaveBeenCalledTimes(1);
+			await pressByTestId(rendered.container, "message-action-file-save");
+			expect(onSaveFileOffline).toHaveBeenCalledTimes(1);
+			await pressByTestId(rendered.container, "message-action-file-share");
+			expect(onShareFile).toHaveBeenCalledTimes(1);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
 	it("renders a modal bottom sheet with accessible actions and respects reduced motion", async () => {
 		const motionSpy = vi
 			.spyOn(AccessibilityInfo, "isReduceMotionEnabled")

@@ -102,7 +102,7 @@ describe("GroupCallBanner", () => {
 		}
 	});
 
-	it("shows the SFU unavailable error when livekit is disabled", async () => {
+	it("does not render a persistent banner when livekit is disabled", async () => {
 		const rendered = await renderScreen(
 			<GroupCallBanner
 				state={makeGroupCall()}
@@ -114,7 +114,10 @@ describe("GroupCallBanner", () => {
 			expect(
 				findAllByText(rendered.container, "The call server is unavailable")
 					.length,
-			).toBeGreaterThan(0);
+			).toBe(0);
+			expect(findAllByText(rendered.container, "Call in progress").length).toBe(
+				0,
+			);
 		} finally {
 			await rendered.unmount();
 		}

@@ -24,8 +24,50 @@ export async function makeDirectoryAsync(): Promise<void> {}
 
 const files = new Map<string, Uint8Array>();
 
+export function resetMockFiles(): void {
+	files.clear();
+}
+
+export function putMockFile(uri: string, bytes: Uint8Array): void {
+	files.set(uri, new Uint8Array(bytes));
+}
+
+export function readMockFile(uri: string): Uint8Array | undefined {
+	return files.get(uri);
+}
+
+function joinUri(parts: unknown[]): string {
+	return parts
+		.map((part) => {
+			if (typeof part === "string") return part;
+			if (part !== null && typeof part === "object") {
+				const record = part as { uri?: string };
+				if (typeof record.uri === "string") return record.uri;
+			}
+			return String(part);
+		})
+		.join("/")
+		.replace(/\/+/g, "/")
+		.replace("file:/", "file:///");
+}
+
+export class Directory {
+	uri: string;
+	constructor(...parts: unknown[]) {
+		this.uri = joinUri(parts);
+	}
+	get exists(): boolean {
+		return true;
+	}
+	create(_options?: { intermediates?: boolean; idempotent?: boolean }): void {}
+}
+
 export class File {
-	static async downloadFileAsync(): Promise<never> {
+	static async downloadFileAsync(
+		_url: string,
+		_destination: File,
+		_options?: unknown,
+	): Promise<never> {
 		throw new Error("download not available in tests");
 	}
 	uri: string;
@@ -49,9 +91,25 @@ export class File {
 	get size(): number | null {
 		return files.get(this.uri)?.length ?? null;
 	}
-	create(): void {
+	create(_options?: { overwrite?: boolean }): void {
 		if (!files.has(this.uri)) files.set(this.uri, new Uint8Array(0));
 	}
+	async move(
+		destination: File,
+		options?: { overwrite?: boolean },
+	): Promise<void> {
+		if (destination.exists && options?.overwrite !== true) {
+			throw new Error("Destination already exists");
+		}
+		const bytes = files.get(this.uri) ?? new Uint8Array(0);
+		files.set(destination.uri, new Uint8Array(bytes));
+		files.delete(this.uri);
+		this.uri = destination.uri;
+	}
+	async canPreview(): Promise<boolean> {
+		return this.exists;
+	}
+	async preview(_options?: unknown): Promise<void> {}
 	writeSync(bytes: Uint8Array): void {
 		files.set(this.uri, new Uint8Array(bytes));
 	}

@@ -1,8 +1,10 @@
+import { Ionicons } from "@expo/vector-icons";
 import { formatTime } from "@fastchat/shared/utils/chat";
 import { useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import { useI18n } from "../../i18n/store.ts";
+import { colors, fontSizes, radii, spacing } from "../../platform/theme.ts";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { InlineKeyboard } from "./InlineKeyboard.tsx";
 import { MessageAttachment } from "./MessageAttachment.tsx";
@@ -50,8 +52,8 @@ function UndecryptableText({
 }) {
 	return (
 		<View style={styles.undecryptable}>
+			<Ionicons name="lock-closed-outline" size={13} color={colors.muted} />
 			<Text style={styles.undecryptableText}>
-				🔒{" "}
 				{reason === "identity-changed"
 					? t("message.identityPending")
 					: reason === "own-identity-changed"
@@ -69,41 +71,49 @@ function ReplyPreview({
 }) {
 	return (
 		<View style={styles.reply}>
-			<Text style={styles.replyAuthor} numberOfLines={1}>
-				↪ {replyTo.fromNick}
-			</Text>
+			<View style={styles.replyRow}>
+				<Ionicons name="arrow-undo-outline" size={11} color={colors.accent} />
+				<Text style={styles.replyAuthor} numberOfLines={1}>
+					{replyTo.fromNick}
+				</Text>
+			</View>
 			{replyTo.text !== "" ? (
 				<Text style={styles.replyText} numberOfLines={2}>
 					{replyTo.text}
 				</Text>
 			) : null}
 			{(replyTo.files ?? []).length > 0 ? (
-				<Text style={styles.replyText} numberOfLines={2}>
-					📎 {(replyTo.files ?? []).map((file) => file.originalName).join(", ")}
-				</Text>
+				<View style={styles.replyRow}>
+					<Ionicons name="attach-outline" size={12} color={colors.muted} />
+					<Text style={styles.replyText} numberOfLines={2}>
+						{(replyTo.files ?? []).map((file) => file.originalName).join(", ")}
+					</Text>
+				</View>
 			) : null}
 			{replyTo.location !== undefined ? (
-				<Text style={styles.replyText} numberOfLines={1}>
-					📍 {replyTo.location.lat.toFixed(5)},{" "}
-					{replyTo.location.lng.toFixed(5)}
-				</Text>
+				<View style={styles.replyRow}>
+					<Ionicons name="location-outline" size={12} color={colors.muted} />
+					<Text style={styles.replyText} numberOfLines={1}>
+						{replyTo.location.lat.toFixed(5)}, {replyTo.location.lng.toFixed(5)}
+					</Text>
+				</View>
 			) : null}
 		</View>
 	);
 }
 
-function DeliveryStatus({
-	item,
-	own,
-}: {
-	item: ChatMessage;
-	own: boolean;
-}): string {
-	if (item.status !== "sent") return item.status;
-	if (!own) return "";
-	if (item.deliveryStatus === "read") return "✓✓";
-	if (item.deliveryStatus === "delivered") return "✓";
-	return "";
+function DeliveryStatus({ item, own }: { item: ChatMessage; own: boolean }) {
+	if (item.status !== "sent") {
+		return <Text style={styles.status}>{item.status}</Text>;
+	}
+	if (!own) return null;
+	if (item.deliveryStatus === "read") {
+		return <Ionicons name="checkmark-done" size={14} color={colors.accent} />;
+	}
+	if (item.deliveryStatus === "delivered") {
+		return <Ionicons name="checkmark" size={14} color={colors.muted} />;
+	}
+	return null;
 }
 
 function MessageReactions({
@@ -200,7 +210,13 @@ export function MessageBubble({
 				onPress={onPress}
 			>
 				{selectionMode ? (
-					<Text style={styles.selectionMark}>{selected ? "✓" : "○"}</Text>
+					<View style={styles.selectionMark}>
+						<Ionicons
+							name={selected ? "checkmark-circle" : "ellipse-outline"}
+							size={16}
+							color={selected ? colors.accent : colors.muted}
+						/>
+					</View>
 				) : null}
 				{!own ? <Text style={styles.author}>{item.fromNick}</Text> : null}
 				{item.replyTo !== undefined ? (
@@ -221,6 +237,7 @@ export function MessageBubble({
 						userId={userId}
 						message={item}
 						file={file}
+						onLongPress={onPress}
 						onPhotoLoaded={(uri) =>
 							setPhotoUris((current) =>
 								current[file.id] === uri
@@ -260,20 +277,25 @@ export function MessageBubble({
 				) : null}
 				<View style={styles.footer}>
 					{item.encrypted !== true && item.undecryptable !== true ? (
-						<Text
-							style={styles.time}
+						<View
+							style={styles.metaItem}
 							accessibilityLabel={t("message.notEncrypted")}
 						>
-							🔓
-						</Text>
+							<Ionicons
+								name="lock-open-outline"
+								size={12}
+								color={colors.warning}
+							/>
+						</View>
 					) : null}
 					{item.viewCount !== undefined && item.viewCount > 0 ? (
-						<Text style={styles.time}>👁 {item.viewCount}</Text>
+						<View style={styles.metaItem}>
+							<Ionicons name="eye-outline" size={12} color={colors.muted} />
+							<Text style={styles.time}>{item.viewCount}</Text>
+						</View>
 					) : null}
 					<Text style={styles.time}>{formatTime(item.createdAt)}</Text>
-					<Text style={styles.status}>
-						<DeliveryStatus item={item} own={own} />
-					</Text>
+					<DeliveryStatus item={item} own={own} />
 				</View>
 			</Pressable>
 			<ImageLightbox
@@ -288,10 +310,10 @@ export function MessageBubble({
 const styles = StyleSheet.create({
 	bubble: {
 		maxWidth: "82%",
-		borderRadius: 14,
-		paddingHorizontal: 12,
-		paddingVertical: 8,
-		gap: 2,
+		borderRadius: radii.lg,
+		paddingHorizontal: spacing.md,
+		paddingVertical: spacing.sm,
+		gap: 3,
 		borderWidth: 1,
 		borderColor: "transparent",
 	},
@@ -303,51 +325,75 @@ const styles = StyleSheet.create({
 	},
 	rowOwn: { justifyContent: "flex-end" },
 	rowOther: { justifyContent: "flex-start" },
-	bubbleOwn: { backgroundColor: "#2b4f8b" },
-	bubbleOther: { backgroundColor: "#1a1d24" },
-	selected: { borderColor: "#7aa2ff" },
-	focused: { borderColor: "#f3b562" },
+	bubbleOwn: {
+		backgroundColor: colors.ownBubble,
+		borderBottomRightRadius: 6,
+	},
+	bubbleOther: {
+		backgroundColor: colors.surface,
+		borderBottomLeftRadius: 6,
+	},
+	selected: { borderColor: colors.accent },
+	focused: { borderColor: colors.warning },
 	author: { color: "#9fc0ff", fontSize: 12, fontWeight: "600" },
-	selectionMark: { color: "#9fc0ff", fontSize: 12, fontWeight: "700" },
+	selectionMark: { marginBottom: 2 },
 	reply: {
 		borderLeftWidth: 2,
-		borderLeftColor: "#7aa2ff",
-		paddingLeft: 6,
+		borderLeftColor: colors.accent,
+		paddingLeft: 7,
 		marginBottom: 3,
+		gap: 2,
 	},
-	replyAuthor: { color: "#9fc0ff", fontSize: 11, fontWeight: "600" },
-	replyText: { color: "#b9c6de", fontSize: 12 },
-	messageText: { color: "#f4f6fb", fontSize: 15 },
+	replyRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+	replyAuthor: {
+		color: "#9fc0ff",
+		fontSize: 11,
+		fontWeight: "600",
+		flexShrink: 1,
+	},
+	replyText: { color: "#b9c6de", fontSize: 12, flexShrink: 1 },
+	messageText: { color: colors.text, fontSize: fontSizes.md },
 	undecryptable: {
-		backgroundColor: "#222632",
-		borderRadius: 6,
-		paddingHorizontal: 8,
-		paddingVertical: 4,
+		flexDirection: "row",
+		alignItems: "center",
+		gap: 6,
+		backgroundColor: colors.surfaceRaised,
+		borderRadius: radii.sm,
+		paddingHorizontal: spacing.sm,
+		paddingVertical: spacing.xs,
 	},
 	undecryptableText: {
-		color: "#9aa5b8",
-		fontSize: 13,
+		color: colors.muted,
+		fontSize: fontSizes.sm,
 		fontStyle: "italic",
+		flexShrink: 1,
 	},
-	edited: { color: "#9aa5b8", fontSize: 10 },
+	edited: { color: colors.muted, fontSize: 10 },
 	attachment: { color: "#b9c6de", fontSize: 12, marginTop: 2 },
-	reactions: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 4 },
+	reactions: {
+		flexDirection: "row",
+		flexWrap: "wrap",
+		gap: spacing.xs,
+		marginTop: spacing.xs,
+	},
 	reactionChip: {
-		backgroundColor: "#1f2430",
-		borderRadius: 12,
+		backgroundColor: colors.surfaceRaised,
+		borderRadius: radii.pill,
 		paddingHorizontal: 7,
 		paddingVertical: 3,
 	},
 	reactionMine: { backgroundColor: "#355c9e" },
 	reactionText: { color: "#e7edfa", fontSize: 12 },
-	pinned: { color: "#f3b562", fontSize: 10, marginTop: 2 },
+	pinned: { color: colors.warning, fontSize: 10, marginTop: 2 },
 	threadLink: { color: "#9fc0ff", fontSize: 11, marginTop: 2 },
 	footer: {
 		flexDirection: "row",
 		alignItems: "center",
 		justifyContent: "flex-end",
-		gap: 6,
+		gap: 5,
+		marginTop: 1,
 	},
-	time: { color: "#9aa5b8", fontSize: 10 },
-	status: { color: "#9aa5b8", fontSize: 10 },
+	metaItem: { flexDirection: "row", alignItems: "center", gap: 3 },
+	time: { color: colors.muted, fontSize: 10 },
+	status: { color: colors.muted, fontSize: 10 },
 });

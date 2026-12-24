@@ -11,6 +11,7 @@ import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import type { useMobileMessageActions } from "../../app/hooks/useMobileMessageActions.ts";
 import { useI18n } from "../../i18n/store.ts";
 import { MessageActionSheet } from "./MessageActionSheet.tsx";
+import { useMessageFileActions } from "./useMessageFileActions.ts";
 
 interface SelectedMessageActionsProps {
 	message: ChatMessage | null;
@@ -105,6 +106,13 @@ export function SelectedMessageActions({
 		message !== null && chat?.pinnedMessageIds?.includes(message.id) === true;
 	const setError = composer.setError;
 
+	const fileActions = useMessageFileActions({
+		message,
+		token,
+		userId,
+		onClose,
+	});
+
 	function confirmDelete(target: ChatMessage): void {
 		Alert.alert(
 			t("Delete message?"),
@@ -144,6 +152,7 @@ export function SelectedMessageActions({
 			canSelect={
 				message !== null && own === true && onStartSelection !== undefined
 			}
+			{...fileActions}
 			onCopy={() => {
 				if (message === null) return;
 				if (imageFile !== undefined) {

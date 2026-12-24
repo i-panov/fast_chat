@@ -31,6 +31,15 @@ interface MessageActionSheetProps {
 	canCopy?: boolean;
 	canBlock?: boolean;
 	canSelect?: boolean;
+	canOpenFile?: boolean;
+	canSaveFileOffline?: boolean;
+	canShareFile?: boolean;
+	fileOpenLabel?: string;
+	fileSaveLabel?: string;
+	fileShareLabel?: string;
+	onOpenFile?: () => void;
+	onSaveFileOffline?: () => void;
+	onShareFile?: () => void;
 	onCopy?: () => void;
 	onBlock?: () => void;
 	onSelect?: () => void;
@@ -49,7 +58,8 @@ interface MessageActionSheetProps {
 interface ActionItem {
 	key: string;
 	label: string;
-	icon: IconName;
+	icon?: IconName;
+	emoji?: string;
 	onPress: () => void;
 	danger?: boolean;
 }
@@ -59,6 +69,30 @@ function makeActions(
 	t: ReturnType<typeof useI18n>["t"],
 ): ActionItem[] {
 	const actions: ActionItem[] = [];
+	if (props.canOpenFile && props.onOpenFile !== undefined) {
+		actions.push({
+			key: "file-open",
+			label: props.fileOpenLabel ?? t("Open"),
+			icon: "open-outline",
+			onPress: props.onOpenFile,
+		});
+	}
+	if (props.canSaveFileOffline && props.onSaveFileOffline !== undefined) {
+		actions.push({
+			key: "file-save",
+			label: props.fileSaveLabel ?? t("media.saveOffline"),
+			icon: "cloud-download-outline",
+			onPress: props.onSaveFileOffline,
+		});
+	}
+	if (props.canShareFile && props.onShareFile !== undefined) {
+		actions.push({
+			key: "file-share",
+			label: props.fileShareLabel ?? t("Share"),
+			icon: "share-outline",
+			onPress: props.onShareFile,
+		});
+	}
 	if (props.canCopy && props.onCopy !== undefined) {
 		actions.push({
 			key: "copy",
@@ -93,7 +127,7 @@ function makeActions(
 		actions.push({
 			key: "pin",
 			label: props.pinned ? t("Unpin") : t("Pin"),
-			icon: props.pinned ? "pin" : "pin-outline",
+			emoji: "📌",
 			onPress: props.onPin,
 		});
 	}
@@ -170,11 +204,15 @@ function ActionRow({ item }: { item: ActionItem }) {
 					item.danger === true ? styles.actionIconDanger : null,
 				]}
 			>
-				<Ionicons
-					name={item.icon}
-					size={18}
-					color={item.danger === true ? colors.dangerSoft : colors.text}
-				/>
+				{item.emoji !== undefined || item.icon === undefined ? (
+					<Text style={styles.actionEmoji}>{item.emoji}</Text>
+				) : (
+					<Ionicons
+						name={item.icon}
+						size={18}
+						color={item.danger === true ? colors.dangerSoft : colors.text}
+					/>
+				)}
 			</View>
 			<Text
 				style={[
@@ -218,7 +256,19 @@ export function MessageActionSheet(props: MessageActionSheetProps) {
 					style={styles.sheet}
 					accessibilityViewIsModal
 				>
-					<View style={styles.grabber} />
+					<View style={styles.topRow}>
+						<View style={styles.grabber} />
+						<Pressable
+							testID="message-action-close"
+							style={styles.closeButton}
+							hitSlop={8}
+							accessibilityRole="button"
+							accessibilityLabel={t("Close")}
+							onPress={props.onClose}
+						>
+							<Ionicons name="close" size={18} color={colors.muted} />
+						</Pressable>
+					</View>
 					{props.message.text !== "" ? (
 						<View style={styles.previewCard}>
 							<Text style={styles.previewAuthor} numberOfLines={1}>
@@ -267,15 +317,6 @@ export function MessageActionSheet(props: MessageActionSheetProps) {
 							</View>
 						) : null}
 					</ScrollView>
-					<Pressable
-						testID="message-action-close"
-						style={styles.closeButton}
-						accessibilityRole="button"
-						accessibilityLabel={t("Close")}
-						onPress={props.onClose}
-					>
-						<Text style={styles.closeText}>{t("Close")}</Text>
-					</Pressable>
 				</View>
 			</View>
 		</Modal>
@@ -297,17 +338,31 @@ const styles = StyleSheet.create({
 		borderTopWidth: 1,
 		borderColor: colors.border,
 		paddingTop: spacing.sm,
-		paddingBottom: spacing.lg,
+		paddingBottom: spacing.xl,
 		paddingHorizontal: spacing.md,
 		gap: spacing.sm,
 	},
+	topRow: {
+		height: 28,
+		alignItems: "center",
+		justifyContent: "center",
+	},
 	grabber: {
-		alignSelf: "center",
 		width: 38,
 		height: 4,
 		borderRadius: radii.pill,
 		backgroundColor: colors.border,
-		marginBottom: spacing.xs,
+	},
+	closeButton: {
+		position: "absolute",
+		right: 0,
+		top: -4,
+		width: 32,
+		height: 32,
+		borderRadius: radii.pill,
+		alignItems: "center",
+		justifyContent: "center",
+		backgroundColor: colors.surfaceRaised,
 	},
 	previewCard: {
 		backgroundColor: colors.surfaceRaised,
@@ -330,51 +385,44 @@ const styles = StyleSheet.create({
 		letterSpacing: 0.4,
 		paddingHorizontal: 2,
 	},
-	emojiRow: { gap: spacing.sm, paddingBottom: spacing.xs },
+	emojiRow: { gap: 6, paddingBottom: spacing.xs },
 	emojiButton: {
-		width: 44,
-		height: 44,
+		width: 38,
+		height: 38,
 		borderRadius: radii.pill,
 		backgroundColor: colors.surfaceRaised,
 		alignItems: "center",
 		justifyContent: "center",
 	},
-	emojiText: { fontSize: 22 },
-	actionsScroll: { maxHeight: 320 },
-	actionsList: { gap: 2 },
+	emojiText: { fontSize: 19 },
+	actionsScroll: { maxHeight: 420 },
+	actionsList: { gap: 1 },
 	actionRow: {
 		flexDirection: "row",
 		alignItems: "center",
 		gap: spacing.sm,
-		minHeight: 48,
+		minHeight: 46,
 		paddingHorizontal: spacing.sm,
 		borderRadius: radii.md,
 	},
 	actionPressed: { backgroundColor: colors.surfaceRaised },
 	actionDanger: { backgroundColor: "rgba(224,49,49,0.10)" },
 	actionIcon: {
-		width: 32,
-		height: 32,
+		width: 30,
+		height: 30,
 		borderRadius: radii.pill,
 		backgroundColor: colors.surfaceRaised,
 		alignItems: "center",
 		justifyContent: "center",
 	},
 	actionIconDanger: { backgroundColor: "rgba(224,49,49,0.18)" },
+	actionEmoji: { fontSize: 16 },
 	actionLabel: {
 		color: colors.text,
-		fontSize: fontSizes.md,
+		fontSize: fontSizes.sm,
 		fontWeight: "500",
 	},
 	actionLabelDanger: { color: colors.dangerSoft },
-	dangerGroup: { gap: 2 },
+	dangerGroup: { gap: 1 },
 	divider: { height: 1, backgroundColor: colors.borderSoft, marginVertical: 6 },
-	closeButton: {
-		alignItems: "center",
-		justifyContent: "center",
-		minHeight: 44,
-		borderRadius: radii.md,
-		backgroundColor: colors.surfaceRaised,
-	},
-	closeText: { color: colors.muted, fontSize: fontSizes.sm, fontWeight: "700" },
 });

@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import type { Location as GeoLocation } from "@fastchat/shared/types/api";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -179,7 +180,7 @@ export function OsmMap({
 				)}
 			</View>
 			<View style={styles.marker} pointerEvents="none">
-				<Text style={styles.markerText}>📍</Text>
+				<Ionicons name="location" size={26} color="#e03131" />
 			</View>
 			{interactive ? (
 				<View style={styles.zoomRow}>
@@ -241,7 +242,6 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		justifyContent: "center",
 	},
-	markerText: { fontSize: 28 },
 	zoomRow: { position: "absolute", right: 10, top: 10, gap: 6 },
 	zoomButton: {
 		backgroundColor: "rgba(15,17,21,0.85)",

@@ -38,8 +38,15 @@ internal object FastChatNotice {
     ) {
       return
     }
-    val title = payload["title"].orEmpty().ifBlank { "Fast Chat" }
-    val body = payload["body"].orEmpty()
+    val chatName = payload["chatName"].orEmpty()
+    val fromNick = payload["fromNick"].orEmpty()
+    val title = payload["title"].orEmpty().ifBlank {
+      fromNick.ifBlank { chatName.ifBlank { "Fast Chat" } }
+    }
+    val rawBody = payload["body"].orEmpty()
+    val messageBody = rawBody.ifBlank {
+      localizedMessageBody(chatName, title)
+    }
     val tag = payload["tag"].orEmpty()
     val chatId = payload["chatId"].orEmpty()
     val threadId = payload["threadId"].orEmpty()
@@ -66,20 +73,24 @@ internal object FastChatNotice {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    val smallIcon = context.resources
+      .getIdentifier("notification_icon", "drawable", context.packageName)
+      .takeIf { it != 0 }
+      ?: android.R.drawable.ic_dialog_email
+    val contentText = if (isCall) {
+      if (callKind == "group") "Group call" else "Incoming call"
+    } else {
+      messageBody
+    }
     val builder = NotificationCompat.Builder(
       context,
       if (isCall) CALL_CHANNEL_ID else CHANNEL_ID,
     )
-      .setSmallIcon(android.R.drawable.ic_dialog_email)
+      .setSmallIcon(smallIcon)
+      .setColor(0xFF228BE6.toInt())
       .setContentTitle(title)
-      .setContentText(
-        if (isCall) {
-          if (callKind == "group") "Group call" else "Incoming call"
-        } else {
-          body
-        },
-      )
-      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      .setContentText(contentText)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(contentText))
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(
         if (isCall) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_MESSAGE,
@@ -133,6 +144,14 @@ internal object FastChatNotice {
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+  }
+
+  private fun localizedMessageBody(chatName: String, title: String): String {
+    val russian = java.util.Locale.getDefault().language == "ru"
+    if (chatName.isNotBlank() && chatName != title) {
+      return if (russian) "Новое сообщение в $chatName" else "New message in $chatName"
+    }
+    return if (russian) "Новое сообщение" else "New message"
   }
 
   private fun ensureChannel(

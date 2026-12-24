@@ -4,7 +4,6 @@ import {
 	uploadFile,
 	uploadUserAvatar,
 } from "@fastchat/shared/api";
-import type { StoredAccount } from "@fastchat/shared/types/session";
 import { useEffect, useState } from "react";
 import {
 	ActivityIndicator,
@@ -30,6 +29,7 @@ import { expoSecureValueStore } from "../../platform/expoSecureStore.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
+import { AccountsCard } from "./AccountsCard.tsx";
 import { NotificationsCard } from "./NotificationsCard.tsx";
 import { ServerInfoCard } from "./ServerInfoCard.tsx";
 
@@ -45,6 +45,7 @@ interface ProfileScreenProps {
 	onSessions: () => void;
 	onBlocked: () => void;
 	onAdmin?: () => void;
+	onLogout: () => void;
 }
 
 function ProfileAvatarBlock({
@@ -163,44 +164,9 @@ function LanguageCard() {
 	);
 }
 
-function AccountRow({
-	account,
-	active,
-	onSwitch,
-	onRemove,
-}: {
-	account: StoredAccount;
-	active: boolean;
-	onSwitch: () => void;
-	onRemove: () => void;
-}) {
-	const { t } = useI18n();
-	return (
-		<View style={styles.accountRow}>
-			<View style={styles.accountInfo}>
-				<Text style={styles.accountName}>
-					{account.user.nick}
-					{active ? ` ${t("(active)")}` : ""}
-				</Text>
-				<Text style={styles.meta}>{account.email || account.user.id}</Text>
-			</View>
-			{!active ? (
-				<View style={styles.accountActions}>
-					<Pressable style={styles.smallButton} onPress={onSwitch}>
-						<Text style={styles.smallButtonText}>{t("Switch")}</Text>
-					</Pressable>
-					<Pressable style={styles.smallButton} onPress={onRemove}>
-						<Text style={styles.removeText}>{t("Remove")}</Text>
-					</Pressable>
-				</View>
-			) : null}
-		</View>
-	);
-}
-
 export function ProfileScreen(props: ProfileScreenProps) {
 	const { platform, session, snapshot, onBack, onAddAccount } = props;
-	const { onSecurity, onSessions, onBlocked, onAdmin } = props;
+	const { onSecurity, onSessions, onBlocked, onAdmin, onLogout } = props;
 	const { t } = useI18n();
 	const activeAccount = snapshot.activeAccount;
 	const [draft, setDraft] = useState<string | null>(null);
@@ -378,31 +344,17 @@ export function ProfileScreen(props: ProfileScreenProps) {
 				<ServerInfoCard />
 				<LanguageCard />
 
-				<View style={styles.card}>
-					<Text style={styles.cardTitle}>{t("Accounts")}</Text>
-					{snapshot.accounts.map((account) => (
-						<AccountRow
-							key={account.token}
-							account={account}
-							active={account.token === activeAccount.token}
-							onSwitch={() => session.switchAccount(account.token)}
-							onRemove={() => session.removeAccount(account.token)}
-						/>
-					))}
-					<Pressable style={styles.secondaryButton} onPress={onAddAccount}>
-						<Text style={styles.secondaryButtonText}>{t("Add account")}</Text>
-					</Pressable>
-					<Pressable
-						style={styles.dangerButton}
-						onPress={() => {
-							void session.logoutAll();
-						}}
-					>
-						<Text style={styles.dangerButtonText}>
-							{t("Log out all accounts")}
-						</Text>
-					</Pressable>
-				</View>
+				<AccountsCard
+					snapshot={snapshot}
+					activeToken={activeAccount.token}
+					onSwitch={(token) => session.switchAccount(token)}
+					onRemove={(token) => session.removeAccount(token)}
+					onAddAccount={onAddAccount}
+					onLogout={onLogout}
+					onLogoutAll={() => {
+						void session.logoutAll();
+					}}
+				/>
 			</ScrollView>
 		</KeyboardScreen>
 	);

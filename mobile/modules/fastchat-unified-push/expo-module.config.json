@@ -1,7 +1,12 @@
 {
-  "platforms": ["android"],
+  "platforms": [
+    "android"
+  ],
   "android": {
-    "modules": ["com.fastchat.unifiedpush.FastChatUnifiedPushModule"],
+    "modules": [
+      "com.fastchat.unifiedpush.FastChatUnifiedPushModule",
+      "com.fastchat.unifiedpush.FastChatDownloadsModule"
+    ],
     "publication": {
       "groupId": "com.fastchat.unifiedpush",
       "artifactId": "fastchat-unified-push",

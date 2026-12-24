@@ -106,6 +106,7 @@ function ProfilePanelView({
 			onSessions={() => onPanel("sessions")}
 			onBlocked={() => onPanel("blocked")}
 			onAdmin={isAdmin ? () => onPanel("admin") : undefined}
+			onLogout={() => session.logout()}
 		/>
 	);
 }
@@ -429,7 +430,6 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 			onSearch={() => setSearchOpen(true)}
 			onNewChat={() => setNewChatOpen(true)}
 			onProfile={() => setPanel("profile")}
-			onLogout={() => session.logout()}
 			incomingCall={
 				call.state.phase === "incoming" &&
 				incomingSnoozedCallId === call.state.callId

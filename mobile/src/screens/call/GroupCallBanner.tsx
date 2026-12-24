@@ -29,23 +29,7 @@ export function GroupCallBanner({
 }: GroupCallBannerProps) {
 	const { t } = useI18n();
 
-	if (!supported) {
-		return (
-			<View style={[styles.banner, styles.errorBanner]}>
-				<Text style={styles.errorText}>{t("call.error.e2eeUnsupported")}</Text>
-			</View>
-		);
-	}
-
-	if (!configReady) return null;
-
-	if (!enabled) {
-		return (
-			<View style={[styles.banner, styles.errorBanner]}>
-				<Text style={styles.errorText}>{t("call.error.livekitDown")}</Text>
-			</View>
-		);
-	}
+	if (!supported || !enabled || !configReady) return null;
 
 	const inCall = state.phase === "active" || state.phase === "joining";
 	const call = state.call ?? activeCall;

@@ -232,22 +232,30 @@ func (s *Service) SendPushForMessage(
 		// Plaintext bot chats can show a short preview; encrypted ones must not.
 		body = previewBotText(msg.Text)
 	}
-	title := msg.FromNick
+	title := strings.TrimSpace(msg.FromNick)
+	data := PushPayloadData{
+		ChatID:    chat.ID,
+		MessageID: msg.ID,
+		ThreadID:  threadID,
+	}
 	// A channel subscriber must not learn the author from a lock-screen push
 	// either: the channel name is the public identity of the post.
 	if chat.Type == chatTypeChannel {
 		title = chat.Name
 		body = ""
+		data.ChatName = chat.Name
+	} else {
+		if title == "" {
+			title = strings.TrimSpace(chat.Name)
+		}
+		data.FromNick = title
+		data.ChatName = chat.Name
 	}
 	payload := PushPayload{
 		Title: title,
 		Body:  body,
 		Tag:   "chat-" + chat.ID,
-		Data: PushPayloadData{
-			ChatID:    chat.ID,
-			MessageID: msg.ID,
-			ThreadID:  threadID,
-		},
+		Data:  data,
 	}
 
 	raw, err := json.Marshal(payload)

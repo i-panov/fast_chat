@@ -8,5 +8,14 @@
                 <action android:name="org.unifiedpush.android.connector.PUSH_EVENT"/>
             </intent-filter>
         </service>
+        <provider
+            android:name="com.fastchat.unifiedpush.FastChatFileProvider"
+            android:authorities="${applicationId}.fastchat.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/fastchat_file_paths" />
+        </provider>
     </application>
 </manifest>

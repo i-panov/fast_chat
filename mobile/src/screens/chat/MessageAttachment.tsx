@@ -1,20 +1,22 @@
+import { Ionicons } from "@expo/vector-icons";
 import type { FileInfo, Message } from "@fastchat/shared/types/api";
 import { formatSize } from "@fastchat/shared/utils/files";
-import { File as ExpoFile } from "expo-file-system";
-import { useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 import {
-	ActivityIndicator,
+	Alert,
 	Image,
 	Modal,
 	Pressable,
-	Share,
 	StyleSheet,
 	Text,
 	View,
 } from "react-native";
 import { useMobileAttachment } from "../../app/hooks/media/useMobileAttachment.ts";
 import { useI18n } from "../../i18n/store.ts";
+import { openLocalFile } from "../../platform/localFileIntents.ts";
+import { colors, fontSizes, radii, spacing } from "../../platform/theme.ts";
 import { AudioAttachment } from "./media/AudioAttachment.tsx";
+import { FileProgressRing } from "./media/FileProgressRing.tsx";
 import { VideoAttachment, VideoPreview } from "./media/VideoAttachment.tsx";
 
 interface MessageAttachmentProps {
@@ -24,15 +26,110 @@ interface MessageAttachmentProps {
 	file: FileInfo;
 	onPhotoLoaded?: (uri: string) => void;
 	onOpenPhoto?: (uri: string) => void;
+	onLongPress?: () => void;
 }
 
 // Media above this size waits for an explicit tap instead of decoding a
 // huge bitmap / loading a long video while the list scrolls.
 const MAX_AUTO_PREVIEW_BYTES = 20 * 1024 * 1024;
 
-function PhotoPreview({ uri, onPress }: { uri: string; onPress: () => void }) {
+function fileIconFor(file: FileInfo): ComponentProps<typeof Ionicons>["name"] {
+	if (file.fileType === "photo" || file.mimeType.startsWith("image/")) {
+		return "image-outline";
+	}
+	if (file.fileType === "video" || file.mimeType.startsWith("video/")) {
+		return "videocam-outline";
+	}
+	if (file.fileType === "audio" || file.mimeType.startsWith("audio/")) {
+		return "musical-notes-outline";
+	}
+	const lower = file.originalName.toLowerCase();
+	if (
+		lower.endsWith(".zip") ||
+		lower.endsWith(".rar") ||
+		lower.endsWith(".7z")
+	) {
+		return "archive-outline";
+	}
+	return "document-text-outline";
+}
+
+function FileCard({
+	file,
+	status,
+	progress,
+	indeterminate,
+	onPress,
+	onLongPress,
+}: {
+	file: FileInfo;
+	status: "idle" | "downloading" | "decrypting" | "ready" | "error";
+	progress: number;
+	indeterminate: boolean;
+	onPress: () => void;
+	onLongPress?: () => void;
+}) {
+	const { t } = useI18n();
+	const downloading = status === "downloading" || status === "decrypting";
+	const cached = status === "ready";
 	return (
-		<Pressable onPress={onPress}>
+		<Pressable
+			testID={`attachment-open-${file.id}`}
+			style={({ pressed }) => [
+				styles.fileCard,
+				pressed && styles.fileCardPressed,
+			]}
+			accessibilityRole="button"
+			accessibilityLabel={`${t("Open")} ${file.originalName}`}
+			onPress={onPress}
+			onLongPress={onLongPress}
+		>
+			<View style={styles.iconWrap}>
+				<View style={styles.fileIcon}>
+					<Ionicons name={fileIconFor(file)} size={22} color={colors.accent} />
+				</View>
+				{downloading ? (
+					<View style={styles.ringOverlay}>
+						<FileProgressRing
+							progress={progress}
+							indeterminate={indeterminate}
+							size={48}
+							stroke={3}
+						/>
+					</View>
+				) : null}
+				{cached ? (
+					<View style={styles.checkBadge}>
+						<Ionicons name="checkmark" size={11} color="#fff" />
+					</View>
+				) : null}
+			</View>
+			<View style={styles.fileInfo}>
+				<Text style={styles.fileName} numberOfLines={2}>
+					{file.originalName}
+				</Text>
+				<Text style={styles.fileMeta}>
+					{formatSize(file.size)}
+					{downloading
+						? ` · ${indeterminate ? "…" : `${Math.round(progress * 100)}%`}`
+						: ""}
+				</Text>
+			</View>
+		</Pressable>
+	);
+}
+
+function PhotoPreview({
+	uri,
+	onPress,
+	onLongPress,
+}: {
+	uri: string;
+	onPress: () => void;
+	onLongPress?: () => void;
+}) {
+	return (
+		<Pressable onPress={onPress} onLongPress={onLongPress}>
 			<Image
 				source={{ uri }}
 				style={styles.image}
@@ -101,6 +198,7 @@ export function MessageAttachment({
 	file,
 	onPhotoLoaded,
 	onOpenPhoto,
+	onLongPress,
 }: MessageAttachmentProps) {
 	const { t } = useI18n();
 	const isImage =
@@ -111,66 +209,67 @@ export function MessageAttachment({
 		file.fileType === "audio" || file.mimeType.startsWith("audio/");
 	const isMedia = isImage || isVideo || isAudio;
 	const autoLoad = isMedia && (file.size ?? 0) <= MAX_AUTO_PREVIEW_BYTES;
-	const { uri, error, loading, load } = useMobileAttachment({
-		token,
-		userId,
-		message,
-		file,
-		autoLoad,
-	});
+	const { uri, status, progress, indeterminate, error, load } =
+		useMobileAttachment({
+			token,
+			userId,
+			message,
+			file,
+			autoLoad,
+		});
 	const [lightbox, setLightbox] = useState(false);
 	const [videoOpen, setVideoOpen] = useState(false);
-	const [busy, setBusy] = useState(false);
 	const [actionError, setActionError] = useState<string | null>(null);
 
 	useEffect(() => {
 		if (isImage && uri !== null) onPhotoLoaded?.(uri);
 	}, [isImage, onPhotoLoaded, uri]);
 
-	async function openFile(share: boolean): Promise<void> {
-		if (busy) return;
-		setBusy(true);
+	async function openAttachment(): Promise<void> {
+		if (status === "downloading" || status === "decrypting") return;
 		setActionError(null);
 		try {
-			const ready = uri ?? (await load());
+			const ready = await load({ notify: true });
 			if (ready === null) return;
-			if (share) {
-				await Share.share({ url: ready, message: file.originalName });
+			if (isImage) {
+				if (onOpenPhoto !== undefined) onOpenPhoto(ready);
+				else setLightbox(true);
 				return;
 			}
-			const local = new ExpoFile(ready);
-			if (!local.exists) {
-				throw new Error(t("Could not open attachment"));
+			if (isVideo) {
+				setVideoOpen(true);
+				return;
 			}
-			await local.preview();
+			if (isAudio) return;
+			const opened = await openLocalFile(ready, file.mimeType);
+			if (!opened) throw new Error(t("media.noFileHandler"));
 		} catch (err) {
-			setActionError(
-				err instanceof Error ? err.message : t("Could not open attachment"),
-			);
-		} finally {
-			setBusy(false);
+			const message =
+				err instanceof Error ? err.message : t("Could not open attachment");
+			setActionError(message);
+			Alert.alert(t("Could not open attachment"), message);
 		}
 	}
+
+	const showCard = isMedia ? uri === null : true;
+	const shownError = actionError ?? error;
 
 	return (
 		<View style={styles.container}>
 			{isImage && uri !== null ? (
 				<PhotoPreview
 					uri={uri}
+					onLongPress={onLongPress}
 					onPress={() => {
 						if (onOpenPhoto !== undefined) onOpenPhoto(uri);
 						else setLightbox(true);
 					}}
 				/>
 			) : null}
-			{(isImage || isVideo) && uri === null && loading ? (
-				<View style={styles.imagePlaceholder}>
-					<ActivityIndicator color="#7aa2ff" />
-				</View>
-			) : null}
 			{isVideo && uri !== null ? (
 				<Pressable
 					testID={`video-preview-${file.id}`}
+					onLongPress={onLongPress}
 					onPress={() => setVideoOpen(true)}
 				>
 					<VideoPreview uri={uri} />
@@ -179,63 +278,20 @@ export function MessageAttachment({
 			{isAudio && uri !== null ? (
 				<AudioAttachment uri={uri} file={file} />
 			) : null}
-			{!isAudio ? (
-				<Text style={styles.caption}>
-					{file.fileType}: {file.originalName} ({formatSize(file.size)})
-				</Text>
+			{showCard ? (
+				<FileCard
+					file={file}
+					status={status}
+					progress={progress}
+					indeterminate={indeterminate}
+					onPress={() => {
+						void openAttachment();
+					}}
+					onLongPress={onLongPress}
+				/>
 			) : null}
-			<View style={styles.actions}>
-				{uri === null && !loading ? (
-					<Pressable
-						style={styles.button}
-						disabled={busy}
-						onPress={() => {
-							void load();
-						}}
-					>
-						<Text style={styles.buttonText}>{t("media.saveOffline")}</Text>
-					</Pressable>
-				) : null}
-				{uri !== null ? (
-					<Text style={styles.saved}>{t("media.savedOffline")}</Text>
-				) : null}
-				{isMedia && uri === null && !loading ? (
-					<Pressable
-						style={styles.button}
-						disabled={busy}
-						onPress={() => {
-							void load();
-						}}
-					>
-						<Text style={styles.buttonText}>{t("Load preview")}</Text>
-					</Pressable>
-				) : null}
-				<Pressable
-					style={styles.button}
-					disabled={busy}
-					onPress={() => {
-						void openFile(false);
-					}}
-				>
-					{busy ? (
-						<ActivityIndicator color="#7aa2ff" size="small" />
-					) : (
-						<Text style={styles.buttonText}>{t("Open")}</Text>
-					)}
-				</Pressable>
-				<Pressable
-					style={styles.button}
-					disabled={busy}
-					onPress={() => {
-						void openFile(true);
-					}}
-				>
-					<Text style={styles.buttonText}>{t("Share")}</Text>
-				</Pressable>
-			</View>
-			{error !== null ? <Text style={styles.error}>{error}</Text> : null}
-			{actionError !== null ? (
-				<Text style={styles.error}>{actionError}</Text>
+			{shownError !== null ? (
+				<Text style={styles.error}>{shownError}</Text>
 			) : null}
 			<MediaModals
 				uri={uri}
@@ -254,34 +310,70 @@ const styles = StyleSheet.create({
 	image: {
 		width: 220,
 		height: 160,
-		borderRadius: 10,
+		borderRadius: radii.md,
 		backgroundColor: "#11141a",
 	},
-	imagePlaceholder: {
-		width: 220,
-		height: 160,
-		borderRadius: 10,
-		backgroundColor: "#11141a",
+	fileCard: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: spacing.md,
+		backgroundColor: "rgba(255,255,255,0.06)",
+		borderRadius: radii.md,
+		borderWidth: 1,
+		borderColor: "rgba(255,255,255,0.08)",
+		padding: spacing.sm,
+		minWidth: 210,
+	},
+	fileCardPressed: { backgroundColor: "rgba(255,255,255,0.11)" },
+	iconWrap: {
+		width: 44,
+		height: 44,
 		alignItems: "center",
 		justifyContent: "center",
 	},
-	caption: { color: "#b9c6de", fontSize: 12 },
-	actions: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
-	button: {
-		backgroundColor: "#1f2430",
-		borderRadius: 8,
-		paddingHorizontal: 9,
-		paddingVertical: 5,
+	fileIcon: {
+		width: 44,
+		height: 44,
+		borderRadius: radii.pill,
+		backgroundColor: "rgba(122,162,255,0.14)",
+		alignItems: "center",
+		justifyContent: "center",
 	},
-	buttonText: { color: "#9fc0ff", fontSize: 12, fontWeight: "600" },
-	error: { color: "#ff8a8a", fontSize: 11 },
-	saved: { color: "#51cf66", fontSize: 11, alignSelf: "center" },
+	ringOverlay: {
+		position: "absolute",
+		left: -2,
+		top: -2,
+		width: 48,
+		height: 48,
+	},
+	checkBadge: {
+		position: "absolute",
+		right: -2,
+		bottom: -2,
+		width: 17,
+		height: 17,
+		borderRadius: radii.pill,
+		backgroundColor: colors.success,
+		alignItems: "center",
+		justifyContent: "center",
+		borderWidth: 1.5,
+		borderColor: colors.surface,
+	},
+	fileInfo: { flex: 1, minWidth: 0, gap: 2 },
+	fileName: {
+		color: colors.text,
+		fontSize: fontSizes.sm,
+		fontWeight: "600",
+	},
+	fileMeta: { color: "#b9c6de", fontSize: fontSizes.xs },
+	error: { color: colors.dangerSoft, fontSize: fontSizes.xs },
+	buttonText: { color: "#9fc0ff", fontSize: fontSizes.sm, fontWeight: "600" },
 	lightbox: {
 		flex: 1,
 		backgroundColor: "rgba(0,0,0,0.92)",
 		justifyContent: "center",
 		alignItems: "center",
-		padding: 12,
+		padding: spacing.md,
 	},
 	lightboxImage: { width: "100%", height: "80%" },
 	videoModal: {
@@ -289,14 +381,14 @@ const styles = StyleSheet.create({
 		backgroundColor: "rgba(0,0,0,0.92)",
 		justifyContent: "center",
 		alignItems: "center",
-		padding: 16,
-		gap: 12,
+		padding: spacing.lg,
+		gap: spacing.md,
 	},
 	videoModalPlayer: { width: "100%", height: 280, marginTop: 0 },
 	videoCloseButton: {
-		backgroundColor: "#1f2430",
-		borderRadius: 8,
-		paddingHorizontal: 12,
+		backgroundColor: colors.surfaceRaised,
+		borderRadius: radii.sm,
+		paddingHorizontal: spacing.md,
 		paddingVertical: 6,
 		alignSelf: "flex-end",
 	},

@@ -131,6 +131,9 @@ export const RefreshControl = host("RefreshControl");
 export const SafeAreaView = host("SafeAreaView");
 export const ScrollView = host("ScrollView");
 export const SectionList = host("SectionList");
+export const Share = {
+	share: async () => ({ action: "sharedAction", activityType: null }),
+};
 export const StatusBar = host("StatusBar");
 export const StyleSheetExport = StyleSheet;
 export { StyleSheet };

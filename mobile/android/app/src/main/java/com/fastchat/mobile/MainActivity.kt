@@ -1,5 +1,6 @@
 package com.fastchat.mobile
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 
@@ -17,6 +18,14 @@ class MainActivity : ReactActivity() {
     // This is required for expo-splash-screen.
     setTheme(R.style.AppTheme);
     super.onCreate(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    // Keep getIntent() in sync with the incoming deep link: React Native's
+    // Linking.getInitialURL() reads Activity.intent, and Expo's wrapper may
+    // drop the "url" event before the JS app has finished loading.
+    setIntent(intent)
+    super.onNewIntent(intent)
   }
 
   /**

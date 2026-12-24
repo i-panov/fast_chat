@@ -89,3 +89,27 @@ export async function computeNativeWaveform(
 		return [];
 	}
 }
+
+export const FastChatDownloadsNative = requireOptionalNativeModule<{
+	showDownloadProgress(
+		key: string,
+		title: string,
+		text: string,
+		progress: number,
+		indeterminate: boolean,
+	): boolean;
+	completeDownload(
+		key: string,
+		title: string,
+		text: string,
+		uri: string,
+		mimeType: string,
+	): boolean;
+	hideDownload(key: string): void;
+	openFile(uri: string, mimeType: string): Promise<boolean>;
+	shareFiles(
+		uris: string[],
+		mimeTypes: string[],
+		title: string,
+	): Promise<boolean>;
+}>("FastChatDownloads");

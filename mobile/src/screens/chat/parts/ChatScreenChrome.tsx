@@ -1,12 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
 import type { groupCallAvailability } from "@fastchat/shared/calls/groupCallAvailability";
 import type { Chat } from "@fastchat/shared/types/api";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import type { MobileCall } from "../../../app/hooks/call/useMobileCall.ts";
 import type { useMobileGroupCall } from "../../../app/hooks/call/useMobileGroupCall.ts";
 import type { useMobileThreadOpener } from "../../../app/hooks/useMobileThreadOpener.ts";
 import { useI18n } from "../../../i18n/store.ts";
 import type { MobilePlatform } from "../../../platform/runtime.ts";
+import { colors, fontSizes, radii, spacing } from "../../../platform/theme.ts";
 import { GroupCallScreen } from "../../call/GroupCallScreen.tsx";
 import { ChannelSettingsScreen } from "../../settings/ChannelSettingsScreen.tsx";
 import { GroupSettingsScreen } from "../../settings/GroupSettingsScreen.tsx";
@@ -57,8 +58,14 @@ export function ChatHeaderBar({
 }) {
 	return (
 		<View style={styles.header}>
-			<Pressable style={styles.backButton} onPress={onBack}>
-				<Text style={styles.backText}>{t("‹ Back")}</Text>
+			<Pressable
+				style={styles.headerButton}
+				hitSlop={6}
+				accessibilityRole="button"
+				accessibilityLabel={t("‹ Back")}
+				onPress={onBack}
+			>
+				<Ionicons name="chevron-back" size={22} color={colors.accent} />
 			</Pressable>
 			<Text style={styles.title} numberOfLines={1}>
 				{title}
@@ -76,7 +83,7 @@ export function ChatHeaderBar({
 					<Ionicons
 						name="call-outline"
 						size={20}
-						color={callBusy || groupInCall ? "#5c636a" : "#7aa2ff"}
+						color={callBusy || groupInCall ? colors.mutedSoft : colors.accent}
 					/>
 				</Pressable>
 			) : null}
@@ -84,24 +91,38 @@ export function ChatHeaderBar({
 				<Pressable
 					testID="group-call-start"
 					style={styles.headerButton}
-					disabled={callBusy || (!groupInCall && !groupAvailable.available)}
+					disabled={callBusy}
 					accessibilityLabel={groupCallButtonLabel(
 						t,
 						groupInCall,
 						groupAvailable.available,
 						groupAvailable.reason,
 					)}
-					onPress={onGroupCall}
+					onPress={() => {
+						if (!groupInCall && !groupAvailable.available) {
+							Alert.alert(
+								t("call.join"),
+								groupCallButtonLabel(
+									t,
+									groupInCall,
+									groupAvailable.available,
+									groupAvailable.reason,
+								),
+							);
+							return;
+						}
+						onGroupCall();
+					}}
 				>
 					<Ionicons
 						name="call-outline"
 						size={20}
 						color={
 							groupInCall
-								? "#51cf66"
+								? colors.success
 								: callBusy || !groupAvailable.available
-									? "#5c636a"
-									: "#7aa2ff"
+									? colors.mutedSoft
+									: colors.accent
 						}
 					/>
 				</Pressable>
@@ -113,7 +134,11 @@ export function ChatHeaderBar({
 					accessibilityLabel={t("message.select")}
 					onPress={onStartSelection}
 				>
-					<Ionicons name="checkmark-circle-outline" size={18} color="#9aa5b8" />
+					<Ionicons
+						name="checkmark-circle-outline"
+						size={20}
+						color={colors.muted}
+					/>
 				</Pressable>
 			) : null}
 			<Pressable
@@ -122,13 +147,22 @@ export function ChatHeaderBar({
 				accessibilityLabel={t("pins.open")}
 				onPress={onOpenPins}
 			>
-				<Text style={styles.headerButtonText}>
-					{pinnedCount > 0 ? `📌 ${pinnedCount}` : "📌"}
+				<Text
+					style={[
+						styles.pinnedEmoji,
+						pinnedCount > 0 ? styles.pinnedEmojiActive : null,
+					]}
+				>
+					📌{pinnedCount > 0 ? ` ${pinnedCount}` : ""}
 				</Text>
 			</Pressable>
 			{chat.type === "group" || chat.type === "channel" ? (
-				<Pressable style={styles.headerButton} onPress={onSettings}>
-					<Text style={styles.headerButtonText}>{t("Settings")}</Text>
+				<Pressable
+					style={styles.headerButton}
+					accessibilityLabel={t("Settings")}
+					onPress={onSettings}
+				>
+					<Ionicons name="settings-outline" size={20} color={colors.muted} />
 				</Pressable>
 			) : null}
 		</View>
@@ -270,46 +304,55 @@ export function renderChatSubscreen(props: {
 }
 
 const styles = StyleSheet.create({
-	root: { flex: 1, backgroundColor: "#0f1115" },
+	root: { flex: 1, backgroundColor: colors.bg },
 	header: {
 		flexDirection: "row",
 		alignItems: "center",
-		paddingHorizontal: 12,
-		paddingVertical: 12,
+		paddingHorizontal: spacing.sm,
+		paddingVertical: spacing.sm,
 		borderBottomWidth: 1,
-		borderBottomColor: "#222632",
-		gap: 8,
+		borderBottomColor: colors.borderSoft,
+		gap: 4,
 	},
-	backButton: { paddingVertical: 4, paddingRight: 6 },
-	backText: { color: "#7aa2ff", fontSize: 16 },
-	title: { color: "#f4f6fb", fontSize: 18, fontWeight: "700", flex: 1 },
 	headerButton: {
-		backgroundColor: "#1f2430",
-		borderRadius: 8,
-		paddingHorizontal: 10,
-		paddingVertical: 7,
+		minWidth: 38,
+		height: 38,
+		borderRadius: radii.pill,
+		alignItems: "center",
+		justifyContent: "center",
+		flexDirection: "row",
+		gap: 2,
+		paddingHorizontal: 6,
 	},
-	headerButtonText: { color: "#cdd5e4", fontSize: 12, fontWeight: "600" },
+	title: {
+		color: colors.text,
+		fontSize: fontSizes.lg,
+		fontWeight: "700",
+		flex: 1,
+		marginLeft: 2,
+	},
+	pinnedEmoji: { fontSize: 14, opacity: 0.75 },
+	pinnedEmojiActive: { opacity: 1 },
 	selectionBar: {
 		flexDirection: "row",
 		alignItems: "center",
 		gap: 10,
-		paddingHorizontal: 12,
+		paddingHorizontal: spacing.md,
 		paddingVertical: 10,
-		backgroundColor: "#1a1b1e",
+		backgroundColor: colors.surface,
 		borderBottomWidth: 1,
-		borderBottomColor: "#222632",
+		borderBottomColor: colors.borderSoft,
 	},
 	selectionCancel: { padding: 4 },
 	selectionCount: {
-		color: "#f1f3f5",
-		fontSize: 14,
+		color: colors.textStrong,
+		fontSize: fontSizes.sm,
 		fontWeight: "600",
 		flex: 1,
 	},
 	selectionDelete: {
-		backgroundColor: "#e03131",
-		borderRadius: 8,
+		backgroundColor: colors.danger,
+		borderRadius: radii.sm,
 		paddingHorizontal: 10,
 		paddingVertical: 6,
 	},

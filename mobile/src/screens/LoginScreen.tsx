@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { Ionicons } from "@expo/vector-icons";
+import { type ComponentProps, useState } from "react";
 import {
 	ActivityIndicator,
 	Pressable,
@@ -14,6 +15,7 @@ import type {
 } from "../app/MobileSession.ts";
 import { useI18n } from "../i18n/store.ts";
 import { getMobileDeviceInfo } from "../platform/device.ts";
+import { colors, fontSizes, radii, spacing } from "../platform/theme.ts";
 import { KeyboardScreen } from "./common/KeyboardScreen.tsx";
 
 type Step = "email" | "code" | "nick";
@@ -55,6 +57,82 @@ function accountParams(
 }
 
 const REQUEST_FAILED_KEY = "Request failed";
+
+function AuthInput({
+	icon,
+	label,
+	testID,
+	value,
+	onChangeText,
+	placeholder,
+	keyboardType,
+	maxLength,
+	editable,
+}: {
+	icon: ComponentProps<typeof Ionicons>["name"];
+	label: string;
+	testID: string;
+	value: string;
+	onChangeText: (value: string) => void;
+	placeholder: string;
+	keyboardType: "email-address" | "number-pad" | "default";
+	maxLength?: number;
+	editable: boolean;
+}) {
+	return (
+		<>
+			<Text style={styles.label}>{label}</Text>
+			<View style={styles.inputWrap}>
+				<Ionicons name={icon} size={18} color={colors.mutedSoft} />
+				<TextInput
+					testID={testID}
+					style={styles.input}
+					placeholder={placeholder}
+					placeholderTextColor={colors.mutedSoft}
+					autoCapitalize="none"
+					keyboardType={keyboardType}
+					maxLength={maxLength}
+					value={value}
+					onChangeText={onChangeText}
+					editable={editable}
+				/>
+			</View>
+		</>
+	);
+}
+
+function AuthButton({
+	testID,
+	label,
+	busy,
+	disabled,
+	onPress,
+}: {
+	testID: string;
+	label: string;
+	busy: boolean;
+	disabled: boolean;
+	onPress: () => void;
+}) {
+	return (
+		<Pressable
+			testID={testID}
+			style={({ pressed }) => [
+				styles.button,
+				disabled ? styles.buttonDisabled : null,
+				pressed && styles.pressed,
+			]}
+			disabled={disabled}
+			onPress={onPress}
+		>
+			{busy ? (
+				<ActivityIndicator color="#fff" />
+			) : (
+				<Text style={styles.buttonText}>{label}</Text>
+			)}
+		</Pressable>
+	);
+}
 
 export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 	const { t } = useI18n();
@@ -133,44 +211,45 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 	return (
 		<KeyboardScreen>
 			<ScrollView
+				style={styles.root}
 				contentContainerStyle={styles.scroll}
 				keyboardShouldPersistTaps="handled"
 			>
-				<View style={styles.card}>
-					{onBack !== undefined ? (
-						<Pressable style={styles.backButton} onPress={onBack}>
-							<Text style={styles.link}>{t("Back to profile")}</Text>
-						</Pressable>
-					) : null}
+				{onBack !== undefined ? (
+					<Pressable style={styles.backButton} onPress={onBack}>
+						<Ionicons name="chevron-back" size={18} color={colors.accent} />
+						<Text style={styles.link}>{t("Back to profile")}</Text>
+					</Pressable>
+				) : null}
+				<View style={styles.brand}>
+					<View style={styles.logoBadge}>
+						<Ionicons name="chatbubbles" size={30} color={colors.accent} />
+					</View>
 					<Text style={styles.title}>Fast Chat</Text>
+				</View>
+				<View style={styles.form}>
 					{step === "email" ? (
 						<>
 							<Text style={styles.hint}>{t("Sign in with your email")}</Text>
-							<TextInput
+							<AuthInput
+								icon="mail-outline"
+								label={t("login.email")}
 								testID="login-email"
-								style={styles.input}
 								placeholder={t("you@example.com")}
-								placeholderTextColor="#6b7280"
-								autoCapitalize="none"
 								keyboardType="email-address"
 								value={email}
 								onChangeText={setEmail}
 								editable={!busy}
 							/>
-							<Pressable
+							<AuthButton
 								testID="login-send-code"
-								style={styles.button}
+								label={t("Send code")}
+								busy={busy}
 								disabled={busy || email.trim() === ""}
 								onPress={() => {
 									void requestCode();
 								}}
-							>
-								{busy ? (
-									<ActivityIndicator color="#fff" />
-								) : (
-									<Text style={styles.buttonText}>{t("Send code")}</Text>
-								)}
-							</Pressable>
+							/>
 						</>
 					) : null}
 					{step === "code" ? (
@@ -183,33 +262,29 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 									{t("Dev code: {{code}}", { code: debugCode })}
 								</Text>
 							) : null}
-							<TextInput
+							<AuthInput
+								icon="keypad-outline"
+								label={t("6-digit code")}
 								testID="login-code"
-								style={styles.input}
 								placeholder={t("6-digit code")}
-								placeholderTextColor="#6b7280"
 								keyboardType="number-pad"
 								maxLength={6}
 								value={code}
 								onChangeText={(value) => setCode(value.replace(/[^0-9]/g, ""))}
 								editable={!busy}
 							/>
-							<Pressable
+							<AuthButton
 								testID="login-verify"
-								style={styles.button}
+								label={t("Verify")}
+								busy={busy}
 								disabled={busy || code.length < 6}
 								onPress={() => {
 									void submitCode();
 								}}
-							>
-								{busy ? (
-									<ActivityIndicator color="#fff" />
-								) : (
-									<Text style={styles.buttonText}>{t("Verify")}</Text>
-								)}
-							</Pressable>
+							/>
 							<Pressable
 								disabled={busy}
+								style={styles.secondaryLink}
 								onPress={() => {
 									setStep("email");
 									setCode("");
@@ -223,30 +298,25 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 					{step === "nick" ? (
 						<>
 							<Text style={styles.hint}>{t("Choose a username")}</Text>
-							<TextInput
+							<AuthInput
+								icon="person-outline"
+								label={t("username")}
 								testID="login-nick"
-								style={styles.input}
 								placeholder={t("username")}
-								placeholderTextColor="#6b7280"
-								autoCapitalize="none"
+								keyboardType="default"
 								value={nick}
 								onChangeText={setNick}
 								editable={!busy}
 							/>
-							<Pressable
+							<AuthButton
 								testID="login-create-account"
-								style={styles.button}
+								label={t("Create account")}
+								busy={busy}
 								disabled={busy || nick.trim().length < 3}
 								onPress={() => {
 									void submitNick();
 								}}
-							>
-								{busy ? (
-									<ActivityIndicator color="#fff" />
-								) : (
-									<Text style={styles.buttonText}>{t("Create account")}</Text>
-								)}
-							</Pressable>
+							/>
 						</>
 					) : null}
 					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
@@ -257,33 +327,84 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 }
 
 const styles = StyleSheet.create({
-	flex: { flex: 1, backgroundColor: "#0f1115" },
-	scroll: { flexGrow: 1, justifyContent: "center", padding: 20 },
-	card: {
-		backgroundColor: "#1a1d24",
-		borderRadius: 16,
-		padding: 22,
-		gap: 14,
+	root: { flex: 1, backgroundColor: colors.bg },
+	scroll: {
+		flexGrow: 1,
+		justifyContent: "center",
+		paddingHorizontal: spacing.xl,
+		paddingVertical: spacing.xl,
+		gap: spacing.xl,
 	},
-	title: { color: "#f4f6fb", fontSize: 28, fontWeight: "700" },
-	backButton: { alignSelf: "flex-start" },
-	hint: { color: "#aeb6c8", fontSize: 14 },
-	debug: { color: "#f3b562", fontSize: 13 },
+	backButton: {
+		flexDirection: "row",
+		alignItems: "center",
+		alignSelf: "flex-start",
+		gap: 2,
+		paddingVertical: 4,
+	},
+	brand: { alignItems: "center", gap: spacing.sm },
+	logoBadge: {
+		width: 64,
+		height: 64,
+		borderRadius: 20,
+		backgroundColor: colors.surfaceRaised,
+		alignItems: "center",
+		justifyContent: "center",
+	},
+	title: {
+		color: colors.text,
+		fontSize: fontSizes.title,
+		fontWeight: "700",
+		letterSpacing: -0.3,
+	},
+	form: { gap: spacing.sm },
+	hint: {
+		color: colors.text,
+		fontSize: fontSizes.lg,
+		fontWeight: "600",
+		textAlign: "center",
+	},
+	label: {
+		color: colors.muted,
+		fontSize: fontSizes.xs,
+		fontWeight: "700",
+		textTransform: "uppercase",
+		letterSpacing: 0.5,
+		paddingLeft: 2,
+		marginTop: spacing.xs,
+	},
+	debug: { color: colors.warning, fontSize: fontSizes.sm },
+	inputWrap: {
+		flexDirection: "row",
+		alignItems: "center",
+		gap: spacing.sm,
+		backgroundColor: colors.surface,
+		borderRadius: radii.md,
+		borderWidth: 1,
+		borderColor: colors.border,
+		paddingHorizontal: spacing.md,
+	},
 	input: {
-		backgroundColor: "#11141a",
-		color: "#f4f6fb",
-		borderRadius: 10,
-		paddingHorizontal: 14,
-		paddingVertical: 12,
-		fontSize: 16,
+		flex: 1,
+		color: colors.text,
+		paddingVertical: 13,
+		fontSize: fontSizes.md,
 	},
 	button: {
-		backgroundColor: "#3b82f6",
-		borderRadius: 10,
-		paddingVertical: 13,
+		backgroundColor: colors.accentStrong,
+		borderRadius: radii.md,
+		paddingVertical: 14,
 		alignItems: "center",
+		marginTop: spacing.xs,
 	},
-	buttonText: { color: "#fff", fontSize: 16, fontWeight: "600" },
-	link: { color: "#7aa2ff", textAlign: "center", paddingVertical: 6 },
-	error: { color: "#ff8a8a", fontSize: 14, textAlign: "center" },
+	buttonDisabled: { opacity: 0.45 },
+	pressed: { opacity: 0.8 },
+	buttonText: { color: "#fff", fontSize: fontSizes.md, fontWeight: "700" },
+	secondaryLink: { alignItems: "center", paddingVertical: 6 },
+	link: { color: colors.accent, textAlign: "center", paddingVertical: 4 },
+	error: {
+		color: colors.dangerSoft,
+		fontSize: fontSizes.sm,
+		textAlign: "center",
+	},
 });

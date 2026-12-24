@@ -36,12 +36,16 @@ export async function decryptFileToFile(
 	sourceUri: string,
 	target: ExpoFile,
 	fileKey: FileKey,
+	onProgress?: (ratio: number) => void,
 ): Promise<void> {
 	const key = decodeBase64(fileKey.key);
 	const nonce = decodeBase64(fileKey.nonce);
 	const source = new ExpoFile(sourceUri);
 	const total = source.size;
 	if (total === null) throw new Error("encrypted file is unreadable");
+	const report = (consumed: number) => {
+		if (total > 0) onProgress?.(Math.min(1, Math.max(0, consumed / total)));
+	};
 	const input = source.open(FileMode.ReadOnly);
 	const output = target.open(FileMode.WriteOnly);
 	try {
@@ -58,6 +62,7 @@ export async function decryptFileToFile(
 			ciphertext.set(rest, head.length);
 			const plain = crypto.aeadDecrypt(ciphertext, null, nonce, key);
 			await output.writeBytes(plain);
+			report(total);
 			return;
 		}
 		let index = 0;
@@ -88,6 +93,7 @@ export async function decryptFileToFile(
 				key,
 			);
 			await output.writeBytes(plain);
+			report(consumed);
 			if (plain.length < FILE_CHUNK_SIZE) {
 				if (consumed !== total) {
 					throw new Error("trailing data after encrypted file");

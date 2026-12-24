@@ -252,6 +252,59 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `recordAsync/stopRecording`, переключение камеры и режима Photo/Video),
   пункт Camera в меню вложения; снимок/видео уходят в `addLocalFiles`.
 
+## Вложения: скачивание, прогресс и открытие (mobile)
+
+- `mobileAttachmentManager.ts` — единый менеджер загрузок вложений: состояние
+  `idle/downloading/decrypting/ready/error`, прогресс 0..1 и
+  `indeterminate`; один in-flight запрос на файл; очередь с ограничением
+  конкурентности. Файлы пишутся атомарно в `cache/fastchat-<key>/<originalName>`
+  через `.part`-временные файлы (отдельные для шифртекста и расшифровки),
+  проверяется `file.size`, битый/частичный кэш перекачивается. Для E2EE
+  прогресс комбинирует скачивание шифртекста (0..85%) и расшифровку чанков
+  `decryptFileToFile(..., onProgress)` (85..100%).
+- `MessageAttachment` — компактная карточка файла (иконка типа, имя, размер)
+  вместо трёх кнопок `Save offline/Open/Share` и зелёной надписи; тап по
+  карточке/иконке скачивает и автоматически открывает файл, долгий тап
+  открывает меню сообщения. Поверх иконки — круговой прогресс
+  `FileProgressRing` (чистый RN, две полуокружности) или зелёный бейдж с
+  галочкой после скачивания. Для медиа карточка показывается до готовности,
+  затем превью/плеер.
+- Действия с вложениями вынесены в меню сообщения (`useMessageFileActions` +
+  `MessageActionSheet`): `Open` (для одного файла), `Save offline` (скрыт,
+  если файл уже в кэше), `Share`; для нескольких файлов — `Save all offline`
+  и `Share files`. `Save offline` только скачивает и ставит галочку, не
+  открывая файл.
+- Нативный мост `FastChatDownloadsModule` в `modules/fastchat-unified-push`:
+  `openFile`/`shareFiles` через собственный `FastChatFileProvider`
+  (`${applicationId}.fastchat.files`) и `ACTION_VIEW` / `ACTION_SEND(_MULTIPLE)`
+  с `FLAG_GRANT_READ_URI_PERMISSION`. MIME определяется **по расширению в
+  приоритете** над серверным sniff (`FastChatFileIntents.resolveMime` и
+  `localFileIntents.inferredMime`), потому что APK/DOCX/XLSX/PPTX/EPUB — это
+  ZIP и бэкенд сохраняет их как `application/zip`; `.apk` должен открываться
+  как `application/vnd.android.package-archive`. Параметры вида
+  `; charset=...` отбрасываются. Это чинит открытие обычных файлов, шаринг
+  (RN `Share.share({url})` на Android игнорирует `url`) и установку APK.
+- Установка APK: в манифесте объявлен
+  `android.permission.REQUEST_INSTALL_PACKAGES` (и в `app.json`). Без него
+  `PackageInstaller` молча закрывается (`PackageUtil: needs to declare
+  permission android.permission.REQUEST_INSTALL_PACKAGES`). С ним Android сам
+  показывает системный диалог «Allow Fast Chat to install apps?» / экран
+  установки-обновления; тихой установки нет. Ошибки загрузки/открытия теперь
+  показываются Alert'ом (а не только мелким текстом), для E2EE не проверяется
+  plaintext-размер против `file.size` (серверный размер может быть размером
+  шифртекста), целостность гарантирует `decryptFileToFile`.
+- Системное уведомление прогресса: `FastChatDownloadNotice` в канале
+  `fastchat_downloads` (`IMPORTANCE_LOW`, silent, ongoing,
+  `setProgress`), обновляется с троттлингом из явных загрузок (тап/Open/Save
+  offline), но не из авто-превью медиа; по завершении — короткое
+  `File downloaded` с тапом на открытие файла (тот же content URI), при
+  отказе в `POST_NOTIFICATIONS` уведомление тихо пропускается. Прогресс
+  виден и в шторке, и кольцом в чате; ошибки показываются в карточке, а не
+  теряются за зелёным текстом.
+- i18n: ключи `media.downloading/fileDownloaded/downloadIncomplete/
+  downloadFailed/noFileHandler/saveAllOffline/shareFiles/shareFailed` в
+  `shared-en.json` и `shared-ru.json`.
+
 ## Мобильные звонки 1-1 и групповые (LiveKit RN)
 
 - WebRTC-транспорт: единый `@livekit/react-native-webrtc` (вместо
@@ -399,23 +452,43 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   (`reduceMotionChanged`); ключевые экраны и компоненты переведены с
   разрозненных hex-литералов на токены.
 - `MessageActionSheet` переделан в modal bottom sheet: затемнение фона, карточка
-  превью сообщения, ряд быстрых реакций, вертикальный список действий с
-  иконками и отдельной destructive-группой (`Delete`, `Block`), min-height 48,
-  `accessibilityRole="button"`/labels, `animationType="none"` при reduced motion.
-- `AttachMenu` (`ChatComposerMenu.tsx`) — bottom sheet с сеткой вложений 2×N,
-  иконками Ionicons, заголовком/закрытием и доступными подписями; `ChatComposer`
-  получил focus-ring поля ввода, 44px touch-targets, токены и запись голоса в
-  виде pill-строки с доступными кнопками.
-- `ChatListScreen` — иерархия действий (primary `New chat`, иконки
-  Search/Sync/Logout/Profile), локализованный статус синхронизации вместо
-  сырого `idle`, иконка pin вместо текста, empty-state с иконкой и карточки
-  чатов на токенах; `ChatMessageList` получил empty-state с иконкой.
+  превью сообщения, компактный ряд быстрых реакций, вертикальный список
+  действий с иконками и отдельной destructive-группой (`Delete`, `Block`),
+  компактное закрытие крестиком в верхней строке (без дублирующей широкой
+  кнопки), `accessibilityRole="button"`/labels, `animationType="none"` при
+  reduced motion.
+- `AttachMenu` (`ChatComposerMenu.tsx`) — компактный bottom sheet с сеткой
+  вложений 3×N без крупных плиток, иконками Ionicons, заголовком/закрытием и
+  доступными подписями; `ChatComposer` получил focus-ring поля ввода, 44px
+  touch-targets, токены и запись голоса в виде pill-строки с доступными
+  кнопками.
+- `ChatListScreen` — компактная шапка: заголовок/статус с точкой синхронизации
+  и ряд круглых icon-only кнопок (primary `New chat`, Search, Sync, Profile);
+  убраны debug-футер (`Accounts`/`user:`) и `Logout`; строки чатов — плоский
+  список с разделителями вместо карточек, токены, empty-state с иконкой.
+  Выход из аккаунта — в профиле (`AccountsCard`: `Logout` и
+  `Log out all accounts`).
+- `ChatHeaderBar` (`ChatScreenChrome`) — icon-only кнопки Ionicons
+  (back, call, select, settings) и бейдж закреплённых; `MessageBubble`,
+  `ChatComposerTop`, `PinnedMessagesModal`, `OsmMap` и `MessageActionSheet`
+  переведены на Ionicons и токены (замок/глаз/вложения/location/статусы
+  доставки). Иконка закрепления оставлена прежней `📌` (в списке чатов,
+  шапке, бейдже пузыря и меню действий): Ionicons `pin` читался как геометка.
+- Дизайн входа: `ServerAddressScreen` и `LoginScreen` — общий auth-макет с
+  логотипом-бейджем, иконками в полях, подписями, токенами и состояниями
+  disabled/pressed.
+- `GroupCallBanner` больше не показывает постоянный баннер недоступного
+  call-сервера: при выключенном/неподдерживаемом LiveKit баннер скрыт, кнопка
+  группового звонка в шапке остаётся приглушённой и по нажатию показывает
+  Alert с причиной (`call.error.livekitDown`/`call.error.botMember`).
 - `CallBar` в `ChatBottom`, `IncomingCallBanner`, `GroupCallBanner` и
   `AudioAttachment` переведены на токены; CallBar показывает аватар-иконку,
   имя/статус, Return и Hangup; waveform аудио подсвечивает проигранные полосы
   по `currentTime/duration`.
-- Тесты mobile: 93 (добавлены проверки accessible bottom sheet, reduced motion
-  и AttachMenu); web: новый тест `useReducedMotion` и Escape-закрытие
+- Тесты mobile: 105 (доступные bottom sheet, reduced motion, AttachMenu,
+  отложенное открытие чата после sync в `openStoredChat`, менеджер загрузок
+  вложений, E2EE-файл с ciphertext-размером, APK MIME поверх `application/zip`,
+  fallback open/share); web: новый тест `useReducedMotion` и Escape-закрытие
   контекстного меню.
 
 ### Фоновые звонки и CallKeep (граница веб-паритета)
@@ -486,7 +559,20 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 - `FastChatNotice` рисует push-payload (`{title, body, tag, data}`) системным
   уведомлением в канале `fastchat_messages` из PushService, поэтому уведомление
   работает и при убитом процессе; PendingIntent открывает
-  `fastchat://chat/<chatId>` с extras.
+  `fastchat://chat/<chatId>` с extras. Small icon берётся из
+  `@drawable/notification_icon` (белый силуэт логотипа). Для E2EE пуш от
+  сервера содержит отправителя (`title`/`data.fromNick`) и `chatName`, но не
+  текст; пустой body в `FastChatNotice` заменяется локализованной заглушкой
+  «New message»/«Новое сообщение» (с именем чата для групп). Каналы сохраняют
+  анонимность: в пуш уходит имя канала без автора.
+- `useNotificationDeepLinks` держит колбэки в ref и подписывается один раз на
+  `enabled` (раньше эффект пересоздавался на каждом рендере, терял warm-start
+  тап и повторно читал initial URL); `MainActivity.onNewIntent` вызывает
+  `setIntent(intent)` до `super`, чтобы `Linking.getInitialURL()` видел новый
+  deep link, даже если Expo-обёртка не успела отдать `url`-событие. Холодный
+  старт с уведомления ждёт локальную строку чата: `openStoredChat` подписывается
+  на изменения storage, дёргает `scheduleSync` и открывает чат, когда sync его
+  сохранит (с отменой при новом переходе/смене аккаунта).
 - `mobile/src/platform/push.ts` — адаптер к shared `PushPort` (режим
   `unifiedpush`): permission через `expo-notifications`, `subscribe` через
   нативную регистрацию, `getSubscriptionJSON` из сохранённого endpoint (с
@@ -556,6 +642,25 @@ subscribePush, logout чистит подписку и prefs. До фикса ф
 и кнопка тестового push: `POST /api/push/test` 200 через ntfy (≈4.5 с),
 системное уведомление `tag=fastchat-test`, зелёный статус в карточке. Реальное
 устройство и iOS-APNs — ручная проверка.
+
+## Иконка приложения, сплэш и уведомления (mobile Android)
+
+- Иконка приложения и сплэш сделаны из веб-логотипа
+  (`frontend/public/logo512.png`): `mobile/assets/icon.png` (1024, тёмный
+  фон `#0f1115`), `adaptive-icon.png` (прозрачный foreground, логотип в
+  безопасной зоне adaptive icon), `splash-icon.png`,
+  `notification-icon.png` (белый монохромный силуэт).
+- Нативные ресурсы `mobile/android/app/src/main/res`: adaptive icon
+  `mipmap-anydpi-v26/ic_launcher{,_round}.xml` + `mipmap-*/ic_launcher_foreground.png`
+  + legacy `mipmap-*/ic_launcher{,_round}.png` вместо дефолтных Expo webp;
+  `drawable-*/notification_icon.png` (24dp белый силуэт);
+  `drawable-*/splashscreen_logo.png` + `drawable/splashscreen.xml` (layer-list
+  с фоном `#0f1115` и центрированным логотипом) вместо дефолтной серой сетки
+  Expo; `Theme.App.SplashScreen` и `AppTheme` используют тёмный
+  `windowBackground`, `colors.xml` содержит `splashscreen_background`,
+  `ic_launcher_background` и `colorPrimary`.
+- `mobile/app.json` синхронизирован: `icon`, `android.adaptiveIcon`,
+  `splash`.
 
 ## Адрес сервера в мобильном клиенте
 
