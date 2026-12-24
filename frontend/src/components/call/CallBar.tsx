@@ -28,7 +28,16 @@ export function CallBar({
 	const actionLabel = inCall ? t("call.leave") : t("call.join");
 
 	return (
-		<Paper p="xs" withBorder radius={0}>
+		<Paper
+			p="sm"
+			withBorder
+			radius={0}
+			className="fc-call-bar"
+			style={{
+				background: "var(--fc-surface-raised)",
+				borderColor: "var(--fc-border-soft)",
+			}}
+		>
 			<Group justify="space-between" wrap="nowrap" gap="sm">
 				<Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
 					<Phone size={16} />

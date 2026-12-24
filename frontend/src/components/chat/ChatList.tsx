@@ -15,6 +15,7 @@ import {
 	type LucideIcon,
 	MapPin,
 	Megaphone,
+	MessageSquare,
 	Mic,
 	Pin,
 	Star,
@@ -34,6 +35,7 @@ import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
 import { getCurrentLocale } from "../../i18n.ts";
 import type { Chat, ChatLastMessageKind } from "../../types/api.ts";
 import { chatTitle, compareChats, formatChatTime } from "../../utils/chat.ts";
+import { ChatListSkeleton } from "./ChatListSkeleton.tsx";
 
 const MEDIA_ICONS: Partial<Record<ChatLastMessageKind, LucideIcon>> = {
 	photo: ImageIcon,
@@ -488,15 +490,16 @@ export function ChatList({
 
 	return (
 		<ScrollArea style={{ flex: 1 }}>
-			{showLoading && (
-				<Group justify="center" py={32}>
-					<Loader size="sm" aria-label={t("chat.loading")} />
-				</Group>
-			)}
+			{showLoading && <ChatListSkeleton />}
 			{!showLoading && chats.length === 0 && (
-				<Text ta="center" c="dimmed" size="sm" py={32}>
-					{t("chat.noChats")}
-				</Text>
+				<div className="fc-empty">
+					<span className="fc-empty-icon" aria-hidden>
+						<MessageSquare size={20} />
+					</span>
+					<Text ta="center" c="dimmed" size="sm">
+						{t("chat.noChats")}
+					</Text>
+				</div>
 			)}
 			{orderedChats.map((chat) => (
 				<ChatRow

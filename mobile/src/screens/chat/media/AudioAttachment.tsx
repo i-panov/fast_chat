@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useMobileAudioWaveform } from "../../../app/hooks/media/useMobileAudioWaveform.ts";
 import { useI18n } from "../../../i18n/store.ts";
+import { colors, fontSizes, radii, spacing } from "../../../platform/theme.ts";
 
 interface AudioAttachmentProps {
 	uri: string;
@@ -21,15 +22,29 @@ function formatSeconds(total: number): string {
 	return `${minutes}:${String(rest).padStart(2, "0")}`;
 }
 
-function WaveformBars({ peaks, testID }: { peaks: number[]; testID: string }) {
+function WaveformBars({
+	peaks,
+	progress,
+	testID,
+}: {
+	peaks: number[];
+	progress: number;
+	testID: string;
+}) {
 	const bars: React.ReactNode[] = [];
 	let position = 0;
+	const total = peaks.length;
 	for (const peak of peaks) {
 		position += 1;
+		const played = position / total <= progress;
 		bars.push(
 			<View
 				key={`${position}-${peak.toFixed(3)}`}
-				style={[styles.waveBar, { height: Math.max(2, Math.round(peak * 22)) }]}
+				style={[
+					styles.waveBar,
+					{ height: Math.max(2, Math.round(peak * 22)) },
+					played ? styles.waveBarPlayed : null,
+				]}
 			/>,
 		);
 	}
@@ -71,6 +86,9 @@ export function AudioAttachment({ uri, file }: AudioAttachmentProps) {
 				? 0
 				: Number(voiceSeconds);
 
+	const progress =
+		duration > 0 ? Math.min(1, Math.max(0, status.currentTime / duration)) : 0;
+
 	const toggle = (): void => {
 		if (status.playing) {
 			player.pause();
@@ -83,10 +101,17 @@ export function AudioAttachment({ uri, file }: AudioAttachmentProps) {
 		<Pressable
 			testID={`audio-attachment-${file.id}`}
 			style={styles.row}
+			accessibilityRole="button"
+			accessibilityLabel={label}
+			accessibilityState={{ selected: status.playing }}
 			onPress={toggle}
 		>
 			<View style={styles.playButton}>
-				<Text style={styles.playIcon}>{status.playing ? "⏸" : "▶"}</Text>
+				<Ionicons
+					name={status.playing ? "pause" : "play"}
+					size={16}
+					color={colors.text}
+				/>
 			</View>
 			<View style={styles.info}>
 				<Text style={styles.name} numberOfLines={1}>
@@ -94,9 +119,17 @@ export function AudioAttachment({ uri, file }: AudioAttachmentProps) {
 				</Text>
 				<View style={styles.metaRow}>
 					{peaks !== null ? (
-						<WaveformBars peaks={peaks} testID={`audio-waveform-${file.id}`} />
+						<WaveformBars
+							peaks={peaks}
+							progress={progress}
+							testID={`audio-waveform-${file.id}`}
+						/>
 					) : (
-						<Ionicons name="musical-notes-outline" size={18} color="#7aa2ff" />
+						<Ionicons
+							name="musical-notes-outline"
+							size={18}
+							color={colors.accent}
+						/>
 					)}
 					{duration > 0 ? (
 						<Text style={styles.time}>
@@ -115,32 +148,34 @@ const styles = StyleSheet.create({
 	row: {
 		flexDirection: "row",
 		alignItems: "center",
-		gap: 8,
-		backgroundColor: "#1f2430",
-		borderRadius: 10,
-		paddingHorizontal: 10,
-		paddingVertical: 8,
-		marginTop: 4,
+		gap: spacing.sm,
+		backgroundColor: colors.surfaceRaised,
+		borderRadius: radii.md,
+		borderWidth: 1,
+		borderColor: colors.border,
+		paddingHorizontal: spacing.md,
+		paddingVertical: spacing.sm,
+		marginTop: spacing.xs,
 		minWidth: 200,
 	},
 	playButton: {
-		width: 32,
-		height: 32,
-		borderRadius: 16,
-		backgroundColor: "#2b4f8b",
+		width: 36,
+		height: 36,
+		borderRadius: 18,
+		backgroundColor: colors.ownBubble,
 		alignItems: "center",
 		justifyContent: "center",
 	},
-	playIcon: { color: "#f4f6fb", fontSize: 13 },
 	info: { flexShrink: 1, minWidth: 0, gap: 4 },
-	name: { color: "#f4f6fb", fontSize: 13 },
-	metaRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+	name: { color: colors.text, fontSize: fontSizes.sm, fontWeight: "600" },
+	metaRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
 	waveform: {
 		flexDirection: "row",
 		alignItems: "center",
 		gap: 1.5,
 		height: 22,
 	},
-	waveBar: { width: 2, borderRadius: 1, backgroundColor: "#7aa2ff" },
-	time: { color: "#9aa5b8", fontSize: 11 },
+	waveBar: { width: 2, borderRadius: 1, backgroundColor: colors.muted },
+	waveBarPlayed: { backgroundColor: colors.accent },
+	time: { color: colors.muted, fontSize: fontSizes.xs },
 });

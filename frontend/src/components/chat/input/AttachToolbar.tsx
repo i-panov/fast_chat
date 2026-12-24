@@ -4,6 +4,7 @@ import { FileText, Image, MapPin, Music, Paperclip, Video } from "lucide-react";
 import type React from "react";
 import { useRef } from "react";
 import { useTranslation } from "react-i18next";
+import { useReducedMotion } from "../../../hooks/useReducedMotion.ts";
 
 const ATTACH_FILE_KEY = "input.attachFile";
 const MENU_FILE_KEY = "input.menuFile";
@@ -17,6 +18,7 @@ function AttachToolbar({
 	onOpenLocationPicker?: () => void;
 }) {
 	const { t } = useTranslation();
+	const reducedMotion = useReducedMotion();
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	function pickFiles(accept?: string) {
@@ -45,7 +47,15 @@ function AttachToolbar({
 				style={{ display: "none" }}
 				onChange={handleFileChange}
 			/>
-			<Menu position="top-start" withArrow shadow="md">
+			<Menu
+				position="top-start"
+				withArrow
+				shadow="md"
+				transitionProps={{
+					transition: "pop",
+					duration: reducedMotion ? 0 : 120,
+				}}
+			>
 				<Menu.Target>
 					<Tooltip label={t(ATTACH_FILE_KEY)}>
 						<ActionIcon
@@ -59,7 +69,7 @@ function AttachToolbar({
 						</ActionIcon>
 					</Tooltip>
 				</Menu.Target>
-				<Menu.Dropdown>
+				<Menu.Dropdown className="fc-context-menu">
 					<Menu.Item
 						leftSection={<FileText size={16} />}
 						onClick={() => pickFiles()}

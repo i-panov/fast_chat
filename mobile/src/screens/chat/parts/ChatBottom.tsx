@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import type { groupCallAvailability } from "@fastchat/shared/calls/groupCallAvailability";
 import type { Location as ApiLocation, Chat } from "@fastchat/shared/types/api";
 import { useState } from "react";
@@ -9,6 +10,7 @@ import type { ChatMessage } from "../../../app/hooks/useLiveData.ts";
 import type { useMobileMessageActions } from "../../../app/hooks/useMobileMessageActions.ts";
 import { useI18n } from "../../../i18n/store.ts";
 import type { MobilePlatform } from "../../../platform/runtime.ts";
+import { colors, fontSizes, radii, spacing } from "../../../platform/theme.ts";
 import { GroupCallBanner } from "../../call/GroupCallBanner.tsx";
 import { IncomingCallBanner } from "../../call/IncomingCallBanner.tsx";
 import { ChatComposer } from "../ChatComposer.tsx";
@@ -137,31 +139,52 @@ export function ChatBottom(props: ChatBottomProps) {
 			props.callMinimized === true &&
 			(props.call.state.phase === "active" ||
 				props.call.state.phase === "outgoing") ? (
-				<View style={styles.callBar}>
-					<Text style={styles.callBarText} numberOfLines={1}>
-						{t("call.inProgress")}
-						{props.call.state.peerNick !== undefined
-							? ` · ${props.call.state.peerNick}`
-							: ""}
-					</Text>
+				<View testID="call-bar" style={styles.callBar}>
+					<View style={styles.callBarIcon}>
+						<Ionicons name="call" size={16} color={colors.accent} />
+					</View>
+					<View style={styles.callBarInfo}>
+						<Text style={styles.callBarTitle} numberOfLines={1}>
+							{props.call.state.peerNick ?? t("call.inProgress")}
+						</Text>
+						<Text style={styles.callBarMeta} numberOfLines={1}>
+							{t("call.inProgress")}
+						</Text>
+					</View>
 					{props.onRestoreCall !== undefined ? (
 						<Pressable
 							testID="call-restore"
-							style={styles.callBarButton}
+							style={({ pressed }) => [
+								styles.callBarButton,
+								pressed && styles.callBarPressed,
+							]}
+							accessibilityRole="button"
 							accessibilityLabel={t("call.return")}
 							onPress={props.onRestoreCall}
 						>
+							<Ionicons name="expand-outline" size={15} color={colors.text} />
 							<Text style={styles.callBarButtonText}>{t("call.return")}</Text>
 						</Pressable>
 					) : null}
 					<Pressable
 						testID="call-bar-hangup"
-						style={[styles.callBarButton, styles.callBarHangup]}
+						style={({ pressed }) => [
+							styles.callBarButton,
+							styles.callBarHangup,
+							pressed && styles.callBarPressed,
+						]}
+						accessibilityRole="button"
 						accessibilityLabel={t("call.hangup")}
 						onPress={() => {
 							void props.call?.hangup();
 						}}
 					>
+						<Ionicons
+							name="call"
+							size={15}
+							color="#fff"
+							style={styles.hangupIcon}
+						/>
 						<Text style={styles.callBarButtonText}>{t("call.hangup")}</Text>
 					</Pressable>
 				</View>
@@ -239,29 +262,56 @@ const styles = StyleSheet.create({
 	callBar: {
 		flexDirection: "row",
 		alignItems: "center",
-		gap: 8,
-		backgroundColor: "#1f2430",
+		gap: spacing.sm,
+		backgroundColor: colors.surfaceRaised,
 		borderTopWidth: 1,
-		borderTopColor: "#2c2e33",
-		paddingHorizontal: 12,
-		paddingVertical: 8,
+		borderTopColor: colors.border,
+		paddingHorizontal: spacing.md,
+		paddingVertical: spacing.sm,
 	},
-	callBarText: { color: "#f1f3f5", fontSize: 13, fontWeight: "600", flex: 1 },
+	callBarIcon: {
+		width: 36,
+		height: 36,
+		borderRadius: radii.pill,
+		backgroundColor: "rgba(122,162,255,0.14)",
+		alignItems: "center",
+		justifyContent: "center",
+	},
+	callBarInfo: { flex: 1, minWidth: 0 },
+	callBarTitle: {
+		color: colors.text,
+		fontSize: fontSizes.sm,
+		fontWeight: "700",
+	},
+	callBarMeta: { color: colors.muted, fontSize: fontSizes.xs },
 	callBarButton: {
-		backgroundColor: "#2c2e33",
-		borderRadius: 8,
-		paddingHorizontal: 9,
-		paddingVertical: 6,
+		flexDirection: "row",
+		alignItems: "center",
+		gap: 6,
+		minHeight: 40,
+		backgroundColor: colors.input,
+		borderRadius: radii.pill,
+		paddingHorizontal: spacing.md,
 	},
-	callBarHangup: { backgroundColor: "#e03131" },
-	callBarButtonText: { color: "#fff", fontSize: 11, fontWeight: "600" },
-	error: { color: "#ff8a8a", fontSize: 12, paddingHorizontal: 12 },
+	callBarPressed: { opacity: 0.75 },
+	callBarHangup: { backgroundColor: colors.danger },
+	callBarButtonText: {
+		color: "#fff",
+		fontSize: fontSizes.xs,
+		fontWeight: "700",
+	},
+	hangupIcon: { transform: [{ rotate: "135deg" }] },
+	error: {
+		color: colors.dangerSoft,
+		fontSize: fontSizes.sm,
+		paddingHorizontal: spacing.md,
+	},
 	readOnly: {
-		color: "#8f98ab",
-		fontSize: 13,
+		color: colors.mutedSoft,
+		fontSize: fontSizes.sm,
 		textAlign: "center",
-		padding: 14,
+		padding: spacing.lg,
 		borderTopWidth: 1,
-		borderTopColor: "#222632",
+		borderTopColor: colors.borderSoft,
 	},
 });

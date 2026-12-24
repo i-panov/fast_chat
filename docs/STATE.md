@@ -73,7 +73,7 @@ make test    # go test -race + vitest
     звонок и iOS ещё не проверялись;
   - проверка permissions UI и доставки push на реальном устройстве с
     дистрибьютором;
-  - расширенные компонентные/рендер-тесты экранов (сейчас 91 тест: платформа,
+  - расширенные компонентные/рендер-тесты экранов (сейчас 93 теста: платформа,
     SQLite+shared optimistic writes/reactions, валидация, deep-link, реакции,
     локализация и её полнота, персистентность языка + render-тесты
     Login/Lock/NotificationsCard/InlineKeyboard/MobileAvatar на test-renderer с моками

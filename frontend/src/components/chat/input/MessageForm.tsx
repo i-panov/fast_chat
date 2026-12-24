@@ -130,6 +130,7 @@ function MessageForm({
 
 	return (
 		<form
+			className="fc-composer-form"
 			style={{
 				display: "flex",
 				alignItems: "flex-end",
@@ -139,10 +140,8 @@ function MessageForm({
 					? "8px 8px calc(8px + env(safe-area-inset-bottom))"
 					: 12,
 				borderTop:
-					editing || hasAttachments
-						? undefined
-						: "1px solid var(--mantine-color-dark-4)",
-				background: "var(--mantine-color-dark-8)",
+					editing || hasAttachments ? undefined : "1px solid var(--fc-border)",
+				background: "var(--fc-surface)",
 			}}
 			onSubmit={(e) => {
 				onTypingStop?.();

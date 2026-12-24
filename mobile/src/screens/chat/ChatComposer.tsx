@@ -14,6 +14,7 @@ import {
 } from "react-native";
 import { useVoiceRecorder } from "../../app/hooks/media/useVoiceRecorder.ts";
 import { useI18n } from "../../i18n/store.ts";
+import { colors, fontSizes, radii, spacing } from "../../platform/theme.ts";
 import {
 	AttachMenu,
 	type ComposerAttachmentKind,
@@ -92,6 +93,7 @@ export function ChatComposer({
 }: ChatComposerProps) {
 	const { t } = useI18n();
 	const [menuOpen, setMenuOpen] = useState(false);
+	const [focused, setFocused] = useState(false);
 	const voice = useVoiceRecorder(async (file) => {
 		await onAddLocalFile?.(file);
 	}, onRecordError);
@@ -145,6 +147,8 @@ export function ChatComposer({
 					<Pressable
 						testID="chat-record-cancel"
 						style={styles.recordAction}
+						accessibilityRole="button"
+						accessibilityLabel={t("Close")}
 						onPress={() => {
 							void voice.stop(true);
 						}}
@@ -155,6 +159,7 @@ export function ChatComposer({
 						testID="chat-record-send"
 						style={styles.sendButton}
 						disabled={voice.requesting}
+						accessibilityRole="button"
 						accessibilityLabel={t("input.send")}
 						onPress={() => {
 							void voice.stop(false);
@@ -178,12 +183,16 @@ export function ChatComposer({
 					) : null}
 					<TextInput
 						testID="chat-input"
-						style={styles.input}
+						style={[styles.input, focused ? styles.inputFocused : null]}
 						placeholder={placeholder}
-						placeholderTextColor="#909296"
+						placeholderTextColor={colors.muted}
 						value={text}
 						onChangeText={onChangeText}
-						onBlur={onBlur}
+						onFocus={() => setFocused(true)}
+						onBlur={() => {
+							setFocused(false);
+							onBlur?.();
+						}}
 						editable={!sending}
 						multiline
 						textAlignVertical="center"
@@ -193,6 +202,7 @@ export function ChatComposer({
 							testID="chat-send"
 							style={styles.sendButton}
 							disabled={sending}
+							accessibilityRole="button"
 							accessibilityLabel={editing ? t("Save") : t("input.send")}
 							onPress={onSend}
 						>
@@ -211,6 +221,7 @@ export function ChatComposer({
 							testID="chat-mic"
 							style={[styles.sendButton, styles.micButton]}
 							disabled={onAddLocalFile === undefined}
+							accessibilityRole="button"
 							accessibilityLabel={t("Record voice message")}
 							onPress={() => {
 								void voice.start();
@@ -235,53 +246,74 @@ export function ChatComposer({
 }
 
 const styles = StyleSheet.create({
-	root: { backgroundColor: "#1a1b1e" },
+	root: { backgroundColor: colors.surface },
 	form: {
 		flexDirection: "row",
 		alignItems: "flex-end",
-		gap: 8,
-		paddingHorizontal: 10,
-		paddingVertical: 8,
+		gap: spacing.sm,
+		paddingHorizontal: spacing.sm,
+		paddingVertical: spacing.sm,
 		borderTopWidth: 1,
-		borderTopColor: "#2c2e33",
-		backgroundColor: "#1a1b1e",
+		borderTopColor: colors.border,
+		backgroundColor: colors.surface,
 	},
 	formNoBorder: { borderTopWidth: 0 },
 	attachButton: {
-		width: 40,
-		height: 40,
+		width: 44,
+		height: 44,
 		alignItems: "center",
 		justifyContent: "center",
 	},
 	input: {
 		flex: 1,
-		minHeight: 40,
+		minHeight: 44,
 		maxHeight: 132,
-		backgroundColor: "#25262b",
-		color: "#f1f3f5",
-		borderRadius: 16,
+		backgroundColor: colors.input,
+		color: colors.textStrong,
+		borderRadius: radii.lg,
+		borderWidth: 1,
+		borderColor: "transparent",
 		paddingHorizontal: 14,
-		paddingVertical: 9,
-		fontSize: 16,
+		paddingVertical: 10,
+		fontSize: fontSizes.md,
+	},
+	inputFocused: {
+		borderColor: colors.accent,
+		backgroundColor: colors.surfaceRaised,
 	},
 	sendButton: {
-		width: 40,
-		height: 40,
-		borderRadius: 20,
-		backgroundColor: "#228be6",
+		width: 44,
+		height: 44,
+		borderRadius: 22,
+		backgroundColor: colors.accentStrong,
 		alignItems: "center",
 		justifyContent: "center",
 	},
-	micButton: { backgroundColor: "transparent" },
+	micButton: { backgroundColor: colors.surfaceRaised },
 	recordingDot: {
 		width: 10,
 		height: 10,
 		borderRadius: 5,
-		backgroundColor: "#fa5252",
-		marginHorizontal: 8,
+		backgroundColor: colors.recording,
+		marginHorizontal: spacing.sm,
 	},
-	recordingTime: { color: "#f1f3f5", fontSize: 15, minWidth: 44 },
+	recordingTime: {
+		color: colors.textStrong,
+		fontSize: fontSizes.md,
+		fontWeight: "700",
+		minWidth: 48,
+	},
 	recordingSpacer: { flex: 1 },
-	recordAction: { paddingHorizontal: 10, paddingVertical: 8 },
-	recordActionText: { color: "#9fc0ff", fontSize: 14 },
+	recordAction: {
+		paddingHorizontal: spacing.md,
+		minHeight: 44,
+		justifyContent: "center",
+		borderRadius: radii.pill,
+		backgroundColor: colors.surfaceRaised,
+	},
+	recordActionText: {
+		color: colors.accent,
+		fontSize: fontSizes.sm,
+		fontWeight: "600",
+	},
 });

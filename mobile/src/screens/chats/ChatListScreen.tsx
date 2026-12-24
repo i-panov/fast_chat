@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import { toggleChatPin } from "@fastchat/shared/chat/pin";
 import { scheduleSync } from "@fastchat/shared/sync/syncEngine";
 import type { Chat } from "@fastchat/shared/types/api";
@@ -16,6 +17,7 @@ import { useChatPreviews, useChats } from "../../app/hooks/useLiveData.ts";
 import type { MobileSessionController } from "../../app/MobileSession.ts";
 import { translate, useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { colors, fontSizes, radii, spacing } from "../../platform/theme.ts";
 import { IncomingCallBanner } from "../call/IncomingCallBanner.tsx";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { KeySetupModal } from "../settings/KeySetupModal.tsx";
@@ -77,6 +79,129 @@ function previewOf(
 	}
 }
 
+function HeaderAction({
+	icon,
+	label,
+	onPress,
+	primary = false,
+	danger = false,
+}: {
+	icon: React.ComponentProps<typeof Ionicons>["name"];
+	label: string;
+	onPress: () => void;
+	primary?: boolean;
+	danger?: boolean;
+}) {
+	return (
+		<Pressable
+			style={({ pressed }) => [
+				styles.actionButton,
+				primary ? styles.actionPrimary : null,
+				danger ? styles.actionDanger : null,
+				pressed && styles.pressed,
+			]}
+			accessibilityRole="button"
+			accessibilityLabel={label}
+			hitSlop={4}
+			onPress={onPress}
+		>
+			<Ionicons
+				name={icon}
+				size={16}
+				color={primary ? "#fff" : danger ? colors.dangerSoft : colors.text}
+			/>
+			<Text
+				style={[
+					styles.actionText,
+					primary ? styles.actionTextPrimary : null,
+					danger ? styles.actionTextDanger : null,
+				]}
+			>
+				{label}
+			</Text>
+		</Pressable>
+	);
+}
+
+function ChatRow({
+	item,
+	preview,
+	userId,
+	token,
+	pinning,
+	onOpen,
+	onTogglePin,
+}: {
+	item: Chat;
+	preview: { text?: string; kind?: string } | undefined;
+	userId: string;
+	token: string | undefined;
+	pinning: boolean;
+	onOpen: () => void;
+	onTogglePin: () => void;
+}) {
+	const { t } = useI18n();
+	const title = chatTitle(item, userId);
+	const pinned = item.pinnedAt !== undefined && item.pinnedAt !== null;
+	return (
+		<Pressable
+			style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+			accessibilityRole="button"
+			accessibilityLabel={title}
+			onPress={onOpen}
+		>
+			<MobileAvatar
+				avatarUrl={
+					item.type === "private"
+						? item.members.find((member) => member.id !== userId)?.avatarUrl
+						: item.avatarUrl
+				}
+				token={token}
+				label={title}
+				size={46}
+			/>
+			<View style={styles.rowBody}>
+				<View style={styles.rowTop}>
+					<Text style={styles.chatName} numberOfLines={1}>
+						{title}
+					</Text>
+					<Text style={styles.time}>
+						{formatChatTime(item.lastMessage?.createdAt ?? item.createdAt)}
+					</Text>
+				</View>
+				<View style={styles.rowTop}>
+					<Text style={styles.preview} numberOfLines={1}>
+						{previewOf(item, preview)}
+					</Text>
+					{pinned ? (
+						<Ionicons name="pin" size={13} color={colors.accent} />
+					) : null}
+					{(item.unreadCount ?? 0) > 0 ? (
+						<View style={styles.badge}>
+							<Text style={styles.badgeText}>{item.unreadCount}</Text>
+						</View>
+					) : null}
+					<Pressable
+						testID={`chat-pin-${item.id}`}
+						style={styles.pinButton}
+						disabled={pinning}
+						hitSlop={8}
+						accessibilityRole="button"
+						accessibilityLabel={pinned ? t("Unpin") : t("Pin")}
+						onPress={onTogglePin}
+					>
+						<Ionicons
+							name={pinned ? "pin" : "pin-outline"}
+							size={15}
+							color={pinned ? colors.accent : colors.muted}
+						/>
+					</Pressable>
+				</View>
+			</View>
+		</Pressable>
+	);
+}
+
 export function ChatListScreen({
 	platform,
 	session,
@@ -111,6 +236,13 @@ export function ChatListScreen({
 		}
 	}
 
+	const syncLabel =
+		syncState === "syncing"
+			? t("sync.syncing")
+			: syncState === "error"
+				? t("sync.error")
+				: t("sync.online");
+
 	return (
 		<View style={styles.root}>
 			{incomingCall !== undefined ? (
@@ -119,38 +251,54 @@ export function ChatListScreen({
 			<View style={styles.header}>
 				<View style={styles.headerText}>
 					<Text style={styles.title}>{t("Chats")}</Text>
-					<Text style={styles.subtitle}>
-						{nick} · {t(syncState === "syncing" ? "syncing…" : syncState)}
+					<Text style={styles.subtitle} numberOfLines={1}>
+						{nick} · {syncLabel}
 					</Text>
 				</View>
-				<Pressable style={styles.headerButton} onPress={onProfile}>
-					<Text style={styles.headerButtonText}>{t("Profile")}</Text>
+				<Pressable
+					style={styles.profileButton}
+					accessibilityRole="button"
+					accessibilityLabel={t("Profile")}
+					onPress={onProfile}
+				>
+					<Ionicons
+						name="person-circle-outline"
+						size={24}
+						color={colors.text}
+					/>
 				</Pressable>
 			</View>
 			<View style={styles.actionsRow}>
-				<Pressable style={styles.headerButton} onPress={onNewChat}>
-					<Text style={styles.headerButtonText}>{t("New chat")}</Text>
-				</Pressable>
-				<Pressable style={styles.headerButton} onPress={onSearch}>
-					<Text style={styles.headerButtonText}>{t("Search")}</Text>
-				</Pressable>
-				<Pressable
-					style={styles.headerButton}
+				<HeaderAction
+					icon="add-circle-outline"
+					label={t("New chat")}
+					onPress={onNewChat}
+					primary
+				/>
+				<HeaderAction
+					icon="search-outline"
+					label={t("Search")}
+					onPress={onSearch}
+				/>
+				<HeaderAction
+					icon="sync-outline"
+					label={t("Sync")}
 					onPress={() => {
 						scheduleSync();
 					}}
-				>
-					<Text style={styles.headerButtonText}>{t("Sync")}</Text>
-				</Pressable>
-				<Pressable style={styles.headerButton} onPress={onLogout}>
-					<Text style={styles.headerButtonText}>{t("Logout")}</Text>
-				</Pressable>
+				/>
+				<HeaderAction
+					icon="log-out-outline"
+					label={t("Logout")}
+					onPress={onLogout}
+					danger
+				/>
 			</View>
 			{pinError !== null ? (
 				<Text style={styles.pinError}>{pinError}</Text>
 			) : null}
 			{loading ? (
-				<ActivityIndicator style={styles.loader} color="#7aa2ff" />
+				<ActivityIndicator style={styles.loader} color={colors.accent} />
 			) : (
 				<FlatList
 					data={chats}
@@ -158,6 +306,13 @@ export function ChatListScreen({
 					contentContainerStyle={styles.list}
 					ListEmptyComponent={
 						<View style={styles.empty}>
+							<View style={styles.emptyIcon}>
+								<Ionicons
+									name="chatbubbles-outline"
+									size={26}
+									color={colors.accent}
+								/>
+							</View>
 							<Text style={styles.emptyTitle}>{t("No chats yet")}</Text>
 							<Text style={styles.emptyHint}>
 								{t("Tap Sync to refresh from the server.")}
@@ -165,56 +320,21 @@ export function ChatListScreen({
 						</View>
 					}
 					renderItem={({ item }) => (
-						<Pressable style={styles.row} onPress={() => onOpenChat(item)}>
-							<MobileAvatar
-								avatarUrl={
-									item.type === "private"
-										? item.members.find((m) => m.id !== userId)?.avatarUrl
-										: item.avatarUrl
-								}
-								token={token}
-								label={chatTitle(item, userId)}
-								size={44}
-							/>
-							<View style={styles.rowBody}>
-								<View style={styles.rowTop}>
-									<Text style={styles.chatName} numberOfLines={1}>
-										{chatTitle(item, userId)}
-									</Text>
-									<Pressable
-										style={styles.pinButton}
-										disabled={pinningId !== null}
-										onPress={() => {
-											void togglePin(item);
-										}}
-									>
-										<Text style={styles.pinButtonText}>
-											{item.pinnedAt ? "📌" : t("Pin")}
-										</Text>
-									</Pressable>
-									<Text style={styles.time}>
-										{formatChatTime(
-											item.lastMessage?.createdAt ?? item.createdAt,
-										)}
-									</Text>
-								</View>
-								<View style={styles.rowTop}>
-									<Text style={styles.preview} numberOfLines={1}>
-										{previewOf(
-											item,
-											item.lastMessage === undefined
-												? undefined
-												: previews.get(item.lastMessage.id),
-										)}
-									</Text>
-									{(item.unreadCount ?? 0) > 0 ? (
-										<View style={styles.badge}>
-											<Text style={styles.badgeText}>{item.unreadCount}</Text>
-										</View>
-									) : null}
-								</View>
-							</View>
-						</Pressable>
+						<ChatRow
+							item={item}
+							preview={
+								item.lastMessage === undefined
+									? undefined
+									: previews.get(item.lastMessage.id)
+							}
+							userId={userId}
+							token={token}
+							pinning={pinningId !== null}
+							onOpen={() => onOpenChat(item)}
+							onTogglePin={() => {
+								void togglePin(item);
+							}}
+						/>
 					)}
 				/>
 			)}
@@ -225,7 +345,7 @@ export function ChatListScreen({
 						count: session.getSnapshot().accounts.length,
 					})}
 				</Text>
-				<Text style={styles.sessionText}>
+				<Text style={styles.sessionText} numberOfLines={1}>
 					{t("user: {{id}}", { id: userId })}
 				</Text>
 			</View>
@@ -234,91 +354,121 @@ export function ChatListScreen({
 }
 
 const styles = StyleSheet.create({
-	root: { flex: 1, backgroundColor: "#0f1115" },
+	root: { flex: 1, backgroundColor: colors.bg },
 	header: {
 		flexDirection: "row",
 		alignItems: "center",
-		paddingHorizontal: 16,
-		paddingTop: 12,
-		paddingBottom: 12,
-		gap: 8,
-		borderBottomWidth: 1,
-		borderBottomColor: "#222632",
+		paddingHorizontal: spacing.lg,
+		paddingTop: spacing.md,
+		paddingBottom: spacing.sm,
+		gap: spacing.sm,
 	},
 	headerText: { flex: 1 },
-	title: { color: "#f4f6fb", fontSize: 24, fontWeight: "700" },
-	subtitle: { color: "#8f98ab", fontSize: 12, marginTop: 2 },
+	title: { color: colors.text, fontSize: fontSizes.title, fontWeight: "700" },
+	subtitle: { color: colors.mutedSoft, fontSize: fontSizes.xs, marginTop: 2 },
+	profileButton: {
+		width: 44,
+		height: 44,
+		borderRadius: radii.pill,
+		alignItems: "center",
+		justifyContent: "center",
+		backgroundColor: colors.surface,
+	},
 	actionsRow: {
 		flexDirection: "row",
 		flexWrap: "wrap",
-		gap: 8,
-		paddingHorizontal: 16,
-		paddingVertical: 10,
+		gap: spacing.sm,
+		paddingHorizontal: spacing.lg,
+		paddingBottom: spacing.md,
 		borderBottomWidth: 1,
-		borderBottomColor: "#222632",
+		borderBottomColor: colors.borderSoft,
 	},
-	headerButton: {
-		backgroundColor: "#1f2430",
-		borderRadius: 8,
-		paddingHorizontal: 10,
-		paddingVertical: 8,
-	},
-	headerButtonText: { color: "#cdd5e4", fontSize: 12, fontWeight: "600" },
-	loader: { marginTop: 40 },
-	pinError: {
-		color: "#ff8a8a",
-		fontSize: 12,
-		paddingHorizontal: 16,
-		paddingTop: 8,
-	},
-	pinButton: {
-		backgroundColor: "#1f2430",
-		borderRadius: 6,
-		paddingHorizontal: 6,
-		paddingVertical: 2,
-	},
-	pinButtonText: { color: "#b9c6de", fontSize: 10, fontWeight: "600" },
-	list: { padding: 12, gap: 8 },
-	empty: { alignItems: "center", paddingVertical: 60, gap: 6 },
-	emptyTitle: { color: "#d6dce8", fontSize: 17, fontWeight: "600" },
-	emptyHint: { color: "#8f98ab", fontSize: 13 },
-	row: {
+	actionButton: {
 		flexDirection: "row",
 		alignItems: "center",
-		backgroundColor: "#1a1d24",
-		borderRadius: 12,
-		padding: 12,
-		gap: 12,
+		gap: 6,
+		minHeight: 40,
+		backgroundColor: colors.surface,
+		borderRadius: radii.pill,
+		paddingHorizontal: spacing.md,
 	},
-	avatar: {
-		width: 44,
-		height: 44,
-		borderRadius: 22,
-		backgroundColor: "#2b3445",
+	actionPrimary: { backgroundColor: colors.accentStrong },
+	actionDanger: { backgroundColor: "rgba(224,49,49,0.12)" },
+	pressed: { opacity: 0.75 },
+	actionText: { color: colors.text, fontSize: fontSizes.sm, fontWeight: "600" },
+	actionTextPrimary: { color: "#fff" },
+	actionTextDanger: { color: colors.dangerSoft },
+	loader: { marginTop: 40 },
+	pinError: {
+		color: colors.dangerSoft,
+		fontSize: fontSizes.xs,
+		paddingHorizontal: spacing.lg,
+		paddingTop: spacing.sm,
+	},
+	list: { padding: spacing.md, gap: spacing.sm },
+	empty: { alignItems: "center", paddingVertical: 56, gap: spacing.sm },
+	emptyIcon: {
+		width: 56,
+		height: 56,
+		borderRadius: radii.lg,
+		backgroundColor: colors.surfaceRaised,
 		alignItems: "center",
 		justifyContent: "center",
 	},
-	avatarText: { color: "#dbe5ff", fontSize: 17, fontWeight: "700" },
-	rowBody: { flex: 1, gap: 4 },
-	rowTop: { flexDirection: "row", alignItems: "center", gap: 8 },
-	chatName: { color: "#f4f6fb", fontSize: 16, fontWeight: "600", flex: 1 },
-	time: { color: "#7f899c", fontSize: 11 },
-	preview: { color: "#9aa5b8", fontSize: 13, flex: 1 },
+	emptyTitle: { color: colors.text, fontSize: fontSizes.lg, fontWeight: "700" },
+	emptyHint: {
+		color: colors.mutedSoft,
+		fontSize: fontSizes.sm,
+		textAlign: "center",
+		paddingHorizontal: spacing.lg,
+	},
+	row: {
+		flexDirection: "row",
+		alignItems: "center",
+		backgroundColor: colors.surface,
+		borderRadius: radii.lg,
+		borderWidth: 1,
+		borderColor: colors.borderSoft,
+		padding: spacing.md,
+		gap: spacing.md,
+	},
+	rowPressed: {
+		backgroundColor: colors.surfaceRaised,
+		borderColor: colors.border,
+	},
+	rowBody: { flex: 1, gap: 4, minWidth: 0 },
+	rowTop: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+	chatName: {
+		color: colors.text,
+		fontSize: fontSizes.md,
+		fontWeight: "600",
+		flex: 1,
+	},
+	time: { color: colors.mutedSoft, fontSize: fontSizes.xs },
+	preview: { color: colors.muted, fontSize: fontSizes.sm, flex: 1 },
+	pinButton: {
+		width: 30,
+		height: 30,
+		borderRadius: radii.pill,
+		alignItems: "center",
+		justifyContent: "center",
+	},
 	badge: {
 		backgroundColor: "#3b82f6",
-		borderRadius: 10,
+		borderRadius: radii.pill,
 		minWidth: 20,
 		paddingHorizontal: 6,
 		paddingVertical: 2,
 		alignItems: "center",
 	},
-	badgeText: { color: "#fff", fontSize: 11, fontWeight: "700" },
+	badgeText: { color: "#fff", fontSize: fontSizes.xs, fontWeight: "700" },
 	sessionRow: {
 		padding: 10,
 		borderTopWidth: 1,
-		borderTopColor: "#222632",
+		borderTopColor: colors.borderSoft,
 		flexDirection: "row",
 		justifyContent: "space-between",
+		gap: spacing.sm,
 	},
-	sessionText: { color: "#6f7a8f", fontSize: 11 },
+	sessionText: { color: "#6f7a8f", fontSize: fontSizes.xs, flexShrink: 1 },
 });

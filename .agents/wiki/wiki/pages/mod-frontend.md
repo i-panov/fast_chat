@@ -5,7 +5,7 @@ summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очер
 tags: [module, frontend, react, pwa, indexeddb]
 sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx, raw/frontend-identity-change-banner-2026-12-06.tsx, raw/frontend-thread-view-2026-12-06.tsx, raw/frontend-identity-fingerprint-2026-12-06.tsx, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts, frontend/src/hooks/chatPageAssembly.ts, packages/shared/src/chat/forward.ts]
 created: 2026-11-30
-updated: 2026-12-16
+updated: 2026-12-24
 ---
 
 # Frontend (React SPA)
@@ -154,6 +154,30 @@ updated: 2026-12-16
   лежат в одном `Stack gap="sm"`, поэтому отступы не зависят от условных
   кнопок вроде админской.[^29][^30][^33]
 
+## Визуальный слой и UX (дизайн-пасс)
+
+- `frontend/src/styles.css` вводит семантические CSS-переменные (`--fc-surface*`,
+  `--fc-border*`, `--fc-accent`, `--fc-motion-*`, `--fc-ease-out`) поверх
+  Mantine dark-палитры, общий `:focus-visible`-контур, `prefers-reduced-motion`
+  (обнуляет анимации/переходы и smooth-scroll) и переиспользуемые классы
+  `.fc-empty`, `.fc-empty-icon`, `.fc-skeleton`, `.fc-context-menu`.
+- Контекстное меню сообщения (`MessageContextMenu.tsx`) группирует безопасные
+  действия и destructive-блок (`Block`/`Delete`, красные, за разделителем),
+  получает класс `.fc-context-menu`, transition `pop` с длительностью 0 при
+  reduced motion, автофокус первого доступного пункта и возврат фокуса на
+  opener при закрытии; `ReactionBar` и `AttachToolbar` используют тот же
+  reduced-motion transition.
+- Пустые состояния списка чатов и сообщений получили иконку в тонированном
+  контейнере (`.fc-empty`); первичная загрузка чатов показывает skeleton-строки
+  (`ChatListSkeleton`, `role="status"`) вместо одинокого спиннера.
+- `AppHeader` показывает текстовую подпись статуса синхронизации рядом с
+  индикатором (online/offline/error/syncing), а не только цветную точку с
+  tooltip; `MessageForm` и `VoiceRecorderButton` используют токены и пульсацию
+  индикатора записи, отключаемую reduced motion.
+- `frontend/src/hooks/useReducedMotion.ts` читает `prefers-reduced-motion` и
+  подписывается на изменения; покрыт тестом вместе с input/voice/context-menu
+  сценариями.
+
 ## Build & tooling
 
 Сборка, линт и тесты идут через `make`: `make build`, `make lint`, `make test`,
@@ -259,3 +283,5 @@ updated: 2026-12-16
 [^39]: package.json §workspaces; packages/shared/package.json; frontend/src/platform/runtime.ts; Makefile §shared:lint, §shared:test, §shared:typecheck — корневой workspace и адаптеры `@fastchat/shared`.
 
 [^40]: frontend/src/platform/cryptoOffload.ts; frontend/src/platform/cryptoWorker.ts; frontend/src/platform/cryptoOffload.test.ts; frontend/src/platform/cryptoOffload.worker.test.ts; frontend/src/hooks/chatPageAssembly.ts; frontend/src/hooks/useChatInteraction.ts; packages/shared/src/chat/forward.ts — worker-offload файловой криптографии с fallback и проверка maxFileBytes при выборе/пересылке вложений.
+
+[^41]: frontend/src/styles.css, frontend/src/hooks/useReducedMotion.ts, frontend/src/hooks/useReducedMotion.test.tsx, frontend/src/components/chat/bubble/MessageContextMenu.tsx, frontend/src/components/chat/ChatListSkeleton.tsx, frontend/src/components/chat/AppHeader.tsx, frontend/src/components/chat/input/MessageForm.tsx — токены, focus-visible, reduced motion, группировка меню, skeleton/empty состояния и статус синхронизации.

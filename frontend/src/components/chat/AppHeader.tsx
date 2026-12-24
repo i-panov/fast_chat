@@ -1,4 +1,4 @@
-import { ActionIcon, Group, Loader, Paper, Tooltip } from "@mantine/core";
+import { ActionIcon, Group, Loader, Paper, Text, Tooltip } from "@mantine/core";
 import { Lock, Menu, Search } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -6,6 +6,11 @@ import { requestLocalLock } from "../../e2ee/localLock.ts";
 import { useLocalLockState } from "../../hooks/useLocalLockState.ts";
 import { useNetworkStatus } from "../../hooks/useNetworkStatus.ts";
 import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
+
+const SYNC_SYNCING_KEY = "sync.syncing";
+const SYNC_OFFLINE_KEY = "sync.offline";
+const SYNC_ERROR_KEY = "sync.error";
+const SYNC_ONLINE_KEY = "sync.online";
 
 interface Props {
 	accountKey: string;
@@ -44,21 +49,21 @@ export function AppHeader({
 	let indicator: ReactNode;
 	if (syncState === "syncing") {
 		indicator = (
-			<Tooltip label={t("sync.syncing")} withArrow>
-				<Loader size={14} aria-label={t("sync.syncing")} />
+			<Tooltip label={t(SYNC_SYNCING_KEY)} withArrow>
+				<Loader size={14} aria-label={t(SYNC_SYNCING_KEY)} />
 			</Tooltip>
 		);
 	} else if (!isOnline) {
 		indicator = (
-			<Dot color="var(--mantine-color-red-6)" label={t("sync.offline")} />
+			<Dot color="var(--mantine-color-red-6)" label={t(SYNC_OFFLINE_KEY)} />
 		);
 	} else if (syncState === "error") {
 		indicator = (
-			<Dot color="var(--mantine-color-red-6)" label={t("sync.error")} />
+			<Dot color="var(--mantine-color-red-6)" label={t(SYNC_ERROR_KEY)} />
 		);
 	} else {
 		indicator = (
-			<Dot color="var(--mantine-color-green-6)" label={t("sync.online")} />
+			<Dot color="var(--mantine-color-green-6)" label={t(SYNC_ONLINE_KEY)} />
 		);
 	}
 
@@ -107,6 +112,15 @@ export function AppHeader({
 						</ActionIcon>
 					)}
 					{indicator}
+					<Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
+						{syncState === "syncing"
+							? t(SYNC_SYNCING_KEY)
+							: isOnline
+								? syncState === "error"
+									? t(SYNC_ERROR_KEY)
+									: t(SYNC_ONLINE_KEY)
+								: t(SYNC_OFFLINE_KEY)}
+					</Text>
 				</Group>
 			</Group>
 		</Paper>

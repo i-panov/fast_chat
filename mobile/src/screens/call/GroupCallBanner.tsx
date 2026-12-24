@@ -4,6 +4,7 @@ import type { GroupCall } from "@fastchat/shared/types/api";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { MobileGroupCall } from "../../app/hooks/call/useMobileGroupCall.ts";
 import { useI18n } from "../../i18n/store.ts";
+import { colors, radii } from "../../platform/theme.ts";
 
 interface GroupCallBannerProps {
 	state: MobileGroupCall;
@@ -74,7 +75,7 @@ export function GroupCallBanner({
 	return (
 		<View style={styles.banner}>
 			<View style={styles.info}>
-				<Ionicons name="call" size={16} color="#7aa2ff" />
+				<Ionicons name="call" size={16} color={colors.accent} />
 				<Text style={styles.title} numberOfLines={1}>
 					{t("call.inProgress")}
 				</Text>
@@ -90,7 +91,7 @@ export function GroupCallBanner({
 						accessibilityLabel={t("call.return")}
 						onPress={onRestore}
 					>
-						<Ionicons name="expand-outline" size={16} color="#7aa2ff" />
+						<Ionicons name="expand-outline" size={16} color={colors.accent} />
 					</Pressable>
 				) : null}
 				<Pressable
@@ -134,22 +135,22 @@ const styles = StyleSheet.create({
 		paddingHorizontal: 12,
 		paddingVertical: 8,
 		borderTopWidth: 1,
-		borderTopColor: "#2c2e33",
-		backgroundColor: "#1f2430",
+		borderTopColor: colors.border,
+		backgroundColor: colors.surfaceRaised,
 	},
 	errorBanner: { backgroundColor: "#3b1d1d" },
 	warnBanner: { backgroundColor: "#3b321d" },
-	errorText: { color: "#ff8a8a", fontSize: 12 },
-	warnText: { color: "#f3b562", fontSize: 12 },
+	errorText: { color: colors.dangerSoft, fontSize: 12 },
+	warnText: { color: colors.warning, fontSize: 12 },
 	info: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 },
-	title: { color: "#f1f3f5", fontSize: 13, fontWeight: "600" },
-	count: { color: "#9aa5b8", fontSize: 12 },
+	title: { color: colors.text, fontSize: 13, fontWeight: "600" },
+	count: { color: colors.muted, fontSize: 12 },
 	actions: { flexDirection: "row", alignItems: "center", gap: 6 },
 	smallButton: {
 		width: 32,
 		height: 32,
-		borderRadius: 16,
-		backgroundColor: "#2c2e33",
+		borderRadius: radii.pill,
+		backgroundColor: colors.input,
 		alignItems: "center",
 		justifyContent: "center",
 	},
@@ -157,11 +158,11 @@ const styles = StyleSheet.create({
 		flexDirection: "row",
 		alignItems: "center",
 		gap: 4,
-		borderRadius: 16,
+		borderRadius: radii.pill,
 		paddingHorizontal: 10,
 		paddingVertical: 7,
 	},
-	joinButton: { backgroundColor: "#2f9e44" },
-	leaveButton: { backgroundColor: "#e03131" },
+	joinButton: { backgroundColor: colors.success },
+	leaveButton: { backgroundColor: colors.danger },
 	actionText: { color: "#fff", fontSize: 12, fontWeight: "600" },
 });

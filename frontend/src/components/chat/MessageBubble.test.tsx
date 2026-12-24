@@ -288,6 +288,17 @@ describe("message bubble", () => {
 		expect(writeText).toHaveBeenCalledWith("hello");
 	});
 
+	it("closes the context menu with Escape and restores focus", async () => {
+		renderBubble(bubbleProps({ onStartEdit: () => {} }));
+
+		await openMenu();
+		const copyItem = screen.getByText(COPY_TEXT);
+		fireEvent.keyDown(copyItem, { key: "Escape" });
+		await waitFor(() => {
+			expect(screen.queryByText(COPY_TEXT)).toBeNull();
+		});
+	});
+
 	it("closes the menu after an action", async () => {
 		renderBubble(bubbleProps({ onStartEdit: () => {} }));
 

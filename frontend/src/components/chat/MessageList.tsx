@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- the timeline owns rows, separators, virtual scrolling and the group-call card branch. */
 import { Loader, Text } from "@mantine/core";
+import { MessageSquareText } from "lucide-react";
 import {
 	memo,
 	useCallback,
@@ -293,9 +294,14 @@ function EmptyState({ isOffline }: { isOffline?: boolean }) {
 				justifyContent: "center",
 			}}
 		>
-			<Text ta="center" c="dimmed" size="sm">
-				{isOffline ? t("chat.offlineNoMessages") : t("chat.noMessages")}
-			</Text>
+			<div className="fc-empty">
+				<span className="fc-empty-icon" aria-hidden>
+					<MessageSquareText size={20} />
+				</span>
+				<Text ta="center" c="dimmed" size="sm">
+					{isOffline ? t("chat.offlineNoMessages") : t("chat.noMessages")}
+				</Text>
+			</div>
 		</div>
 	);
 }

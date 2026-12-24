@@ -13,8 +13,9 @@ import {
 	SquareX,
 	Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useReducedMotion } from "../../../hooks/useReducedMotion.ts";
 
 interface Props {
 	opened: boolean;
@@ -127,13 +128,30 @@ export function MessageContextMenu({
 	firstMenuItemRef,
 }: Props) {
 	const { t } = useTranslation();
+	const reducedMotion = useReducedMotion();
 	const [confirmingDelete, setConfirmingDelete] = useState(false);
 	const [deleting, setDeleting] = useState(false);
 	const [deleteError, setDeleteError] = useState<string | null>(null);
+	const openerRef = useRef<HTMLElement | null>(null);
 
-	// The focus target must be the first item that is actually rendered: a
-	// message without text or an image used to render no "Copy" item and the
-	// menu opened without focus, so arrow keys did nothing until Tab.
+	useEffect(() => {
+		if (!opened) {
+			const opener = openerRef.current;
+			openerRef.current = null;
+			if (opener?.isConnected) opener.focus();
+			return;
+		}
+		if (document.activeElement instanceof HTMLElement) {
+			openerRef.current = document.activeElement;
+		}
+		const timer = window.setTimeout(() => {
+			firstMenuItemRef.current?.focus();
+		}, 10);
+		return () => window.clearTimeout(timer);
+	}, [opened, firstMenuItemRef]);
+
+	// The focus target must be the first item that is actually rendered. Danger
+	// actions live in the last group, so the order here mirrors the JSX below.
 	const firstShownIndex = [
 		hasText || hasImage,
 		canEdit,
@@ -142,14 +160,11 @@ export function MessageContextMenu({
 		canReply,
 		canCreateThread,
 		canForward,
-		canBlock,
 		canPin,
 		canSelect,
+		canBlock,
 		canDelete,
 	].indexOf(true);
-	const firstRef = (index: number) =>
-		index === firstShownIndex ? firstMenuItemRef : undefined;
-
 	return (
 		<>
 			<Menu
@@ -157,6 +172,10 @@ export function MessageContextMenu({
 				onClose={onClose}
 				withinPortal
 				closeOnItemClick={false}
+				transitionProps={{
+					transition: "pop",
+					duration: reducedMotion ? 0 : 120,
+				}}
 			>
 				<Menu.Target>
 					<div
@@ -170,10 +189,10 @@ export function MessageContextMenu({
 						}}
 					/>
 				</Menu.Target>
-				<Menu.Dropdown>
+				<Menu.Dropdown className="fc-context-menu">
 					{(hasText || hasImage) && (
 						<Menu.Item
-							ref={firstRef(0)}
+							ref={firstShownIndex === 0 ? firstMenuItemRef : undefined}
 							leftSection={<Copy size={14} />}
 							onClick={onCopy}
 						>
@@ -182,7 +201,7 @@ export function MessageContextMenu({
 					)}
 					{canEdit && (
 						<Menu.Item
-							ref={firstRef(1)}
+							ref={firstShownIndex === 1 ? firstMenuItemRef : undefined}
 							leftSection={<Pencil size={14} />}
 							onClick={onEdit}
 						>
@@ -191,7 +210,7 @@ export function MessageContextMenu({
 					)}
 					{canCancelSend && (
 						<Menu.Item
-							ref={firstRef(2)}
+							ref={firstShownIndex === 2 ? firstMenuItemRef : undefined}
 							leftSection={<SquareX size={14} />}
 							onClick={onCancelSend}
 						>
@@ -200,7 +219,7 @@ export function MessageContextMenu({
 					)}
 					{status === "failed" && (
 						<Menu.Item
-							ref={firstRef(3)}
+							ref={firstShownIndex === 3 ? firstMenuItemRef : undefined}
 							leftSection={<RotateCcw size={14} />}
 							onClick={() => {
 								void onRetry();
@@ -211,7 +230,7 @@ export function MessageContextMenu({
 					)}
 					{canReply && (
 						<Menu.Item
-							ref={firstRef(4)}
+							ref={firstShownIndex === 4 ? firstMenuItemRef : undefined}
 							leftSection={<CornerUpLeft size={14} />}
 							onClick={onReply}
 						>
@@ -220,7 +239,7 @@ export function MessageContextMenu({
 					)}
 					{canCreateThread && (
 						<Menu.Item
-							ref={firstRef(5)}
+							ref={firstShownIndex === 5 ? firstMenuItemRef : undefined}
 							leftSection={<MessageCircle size={14} />}
 							onClick={onCreateThread}
 						>
@@ -229,25 +248,16 @@ export function MessageContextMenu({
 					)}
 					{canForward && (
 						<Menu.Item
-							ref={firstRef(6)}
+							ref={firstShownIndex === 6 ? firstMenuItemRef : undefined}
 							leftSection={<Forward size={14} />}
 							onClick={onForward}
 						>
 							{t("message.forward")}
 						</Menu.Item>
 					)}
-					{canBlock && (
-						<Menu.Item
-							ref={firstRef(7)}
-							leftSection={<Ban size={14} />}
-							onClick={onBlock}
-						>
-							{t("message.block")}
-						</Menu.Item>
-					)}
 					{canPin && (
 						<Menu.Item
-							ref={firstRef(8)}
+							ref={firstShownIndex === 7 ? firstMenuItemRef : undefined}
 							leftSection={isPinned ? <PinOff size={14} /> : <Pin size={14} />}
 							onClick={onPin}
 						>
@@ -256,7 +266,7 @@ export function MessageContextMenu({
 					)}
 					{canSelect && (
 						<Menu.Item
-							ref={firstRef(9)}
+							ref={firstShownIndex === 8 ? firstMenuItemRef : undefined}
 							leftSection={<SquareDashedMousePointer size={14} />}
 							onClick={() => {
 								onClose();
@@ -266,9 +276,21 @@ export function MessageContextMenu({
 							{t("message.select")}
 						</Menu.Item>
 					)}
+					{(canBlock || canDelete) && <Menu.Divider />}
+					{canBlock && (
+						<Menu.Item
+							ref={firstShownIndex === 9 ? firstMenuItemRef : undefined}
+							color="red"
+							leftSection={<Ban size={14} />}
+							onClick={onBlock}
+						>
+							{t("message.block")}
+						</Menu.Item>
+					)}
 					{canDelete && (
 						<Menu.Item
-							ref={firstRef(10)}
+							ref={firstShownIndex === 10 ? firstMenuItemRef : undefined}
+							color="red"
 							leftSection={<Trash2 size={14} />}
 							onClick={() => {
 								onClose();

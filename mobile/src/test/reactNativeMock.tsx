@@ -48,6 +48,11 @@ const StyleSheet = {
 	absoluteFillObject: {},
 };
 
+export const AccessibilityInfo = {
+	isReduceMotionEnabled: async () => false,
+	addEventListener: () => ({ remove: () => undefined }),
+};
+
 export const ActivityIndicator = host("ActivityIndicator");
 export const Alert = { alert: () => undefined, prompt: () => undefined };
 export const Animated = {

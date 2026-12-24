@@ -1,7 +1,10 @@
+import { AccessibilityInfo } from "react-native";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../../../../app/hooks/useLiveData.ts";
 import {
 	findAllByText,
+	findByTestId,
+	pressByTestId,
 	renderScreen,
 	textContent,
 } from "../../../../test/renderScreen.tsx";
@@ -91,6 +94,34 @@ describe("MessageActionSheet actions", () => {
 			expect(content).not.toContain("Block user");
 			expect(content).not.toContain("Select");
 		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("renders a modal bottom sheet with accessible actions and respects reduced motion", async () => {
+		const motionSpy = vi
+			.spyOn(AccessibilityInfo, "isReduceMotionEnabled")
+			.mockResolvedValue(true);
+		const props = baseProps();
+		const rendered = await renderScreen(
+			<MessageActionSheet {...props} canCopy onCopy={vi.fn()} />,
+		);
+		try {
+			const modal = findByTestId(
+				rendered.container,
+				"message-action-sheet-modal",
+			);
+			expect(modal.props.animationType).toBe("none");
+			expect(
+				findByTestId(rendered.container, "message-action-sheet"),
+			).toBeDefined();
+			const copy = findByTestId(rendered.container, "message-action-copy");
+			expect(copy.props.accessibilityRole).toBe("button");
+			expect(copy.props.accessibilityLabel).toBe("Copy");
+			await pressByTestId(rendered.container, "message-action-close");
+			expect(props.onClose).toHaveBeenCalledTimes(1);
+		} finally {
+			motionSpy.mockRestore();
 			await rendered.unmount();
 		}
 	});

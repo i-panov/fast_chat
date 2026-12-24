@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import { formatTime } from "@fastchat/shared/utils/chat";
 import { collectIdentityChangeEvents } from "@fastchat/shared/utils/identityTimeline";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +12,7 @@ import {
 } from "react-native";
 import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import { useI18n } from "../../i18n/store.ts";
+import { colors, radii, spacing } from "../../platform/theme.ts";
 import { MessageBubble } from "./MessageBubble.tsx";
 import {
 	collectIdentityChanges,
@@ -132,7 +134,16 @@ export function ChatMessageList({
 				keyExtractor={(message) => message.id}
 				contentContainerStyle={styles.list}
 				ListEmptyComponent={
-					<Text style={styles.empty}>{t("No messages yet")}</Text>
+					<View style={styles.emptyState}>
+						<View style={styles.emptyIcon}>
+							<Ionicons
+								name="chatbubbles-outline"
+								size={22}
+								color={colors.accent}
+							/>
+						</View>
+						<Text style={styles.empty}>{t("No messages yet")}</Text>
+					</View>
 				}
 				ListFooterComponent={
 					hasMore ? (
@@ -217,7 +228,21 @@ const styles = StyleSheet.create({
 		zIndex: 1,
 	},
 	list: { padding: 12, gap: 8 },
-	empty: { color: "#8f98ab", textAlign: "center", marginTop: 40 },
+	emptyState: {
+		alignItems: "center",
+		justifyContent: "center",
+		paddingTop: 48,
+		gap: spacing.sm,
+	},
+	emptyIcon: {
+		width: 48,
+		height: 48,
+		borderRadius: radii.lg,
+		backgroundColor: colors.surfaceRaised,
+		alignItems: "center",
+		justifyContent: "center",
+	},
+	empty: { color: colors.muted, textAlign: "center" },
 	loadOlder: { alignItems: "center", paddingVertical: 8 },
 	loadOlderText: { color: "#7aa2ff", fontSize: 12, fontWeight: "600" },
 });

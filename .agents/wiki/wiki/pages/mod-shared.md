@@ -392,6 +392,32 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   декодирование AAC через MediaCodec даёт разно-высотные синие полосы, без
   fallback-иконки.
 
+### Мобильный дизайн-пасс (токены, bottom sheets, reduced motion)
+
+- `mobile/src/platform/theme.ts` — общие токены цветов/отступов/радиусов/
+  типографики/motion и `useReducedMotion` на `AccessibilityInfo`
+  (`reduceMotionChanged`); ключевые экраны и компоненты переведены с
+  разрозненных hex-литералов на токены.
+- `MessageActionSheet` переделан в modal bottom sheet: затемнение фона, карточка
+  превью сообщения, ряд быстрых реакций, вертикальный список действий с
+  иконками и отдельной destructive-группой (`Delete`, `Block`), min-height 48,
+  `accessibilityRole="button"`/labels, `animationType="none"` при reduced motion.
+- `AttachMenu` (`ChatComposerMenu.tsx`) — bottom sheet с сеткой вложений 2×N,
+  иконками Ionicons, заголовком/закрытием и доступными подписями; `ChatComposer`
+  получил focus-ring поля ввода, 44px touch-targets, токены и запись голоса в
+  виде pill-строки с доступными кнопками.
+- `ChatListScreen` — иерархия действий (primary `New chat`, иконки
+  Search/Sync/Logout/Profile), локализованный статус синхронизации вместо
+  сырого `idle`, иконка pin вместо текста, empty-state с иконкой и карточки
+  чатов на токенах; `ChatMessageList` получил empty-state с иконкой.
+- `CallBar` в `ChatBottom`, `IncomingCallBanner`, `GroupCallBanner` и
+  `AudioAttachment` переведены на токены; CallBar показывает аватар-иконку,
+  имя/статус, Return и Hangup; waveform аудио подсвечивает проигранные полосы
+  по `currentTime/duration`.
+- Тесты mobile: 93 (добавлены проверки accessible bottom sheet, reduced motion
+  и AttachMenu); web: новый тест `useReducedMotion` и Escape-закрытие
+  контекстного меню.
+
 ### Фоновые звонки и CallKeep (граница веб-паритета)
 
 - Входящий direct/group call в фоне покрыт push-уведомлением: `FastChatNotice`
@@ -542,3 +568,5 @@ subscribePush, logout чистит подписку и prefs. До фикса ф
 - Версии: клиент — `app.json` version (`mobileClientVersion`), сервер —
   `buildNumber` из `/api/config`; выводятся в профиле и на экране адреса
   (`formatVersionFooter`, аналог web VersionFooter).
+
+[^41]: mobile/src/platform/theme.ts, mobile/src/screens/chat/MessageActionSheet.tsx, mobile/src/screens/chat/parts/ChatComposerMenu.tsx, mobile/src/screens/chat/ChatComposer.tsx, mobile/src/screens/chats/ChatListScreen.tsx, mobile/src/screens/chat/parts/ChatBottom.tsx, mobile/src/screens/chat/media/AudioAttachment.tsx, mobile/src/screens/call/IncomingCallBanner.tsx, mobile/src/screens/call/GroupCallBanner.tsx — токены, доступные bottom sheets, reduced motion, persistent call bar и прогресс waveform.

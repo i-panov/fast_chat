@@ -314,6 +314,7 @@ export function VoiceRecorderButton({
 			>
 				<Group gap="xs" align="center" wrap="nowrap">
 					<span
+						className="fc-recording-dot"
 						style={{
 							width: 10,
 							height: 10,

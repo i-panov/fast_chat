@@ -7,6 +7,7 @@ import { messagesRepo } from "../../../db/messagesRepo.ts";
 import { outboxRepo } from "../../../db/outboxRepo.ts";
 import { threadMessagesRepo } from "../../../db/threadMessagesRepo.ts";
 import { useAuth } from "../../../hooks/useAuth.tsx";
+import { useReducedMotion } from "../../../hooks/useReducedMotion.ts";
 import { webCrypto } from "../../../platform/crypto.ts";
 import { scheduleSync } from "../../../sync/syncEngine.ts";
 import type { ReactionSummary } from "../../../types/api.ts";
@@ -30,6 +31,7 @@ export function ReactionBar({
 }: Props) {
 	const { t } = useTranslation();
 	const { activeAccount } = useAuth();
+	const reducedMotion = useReducedMotion();
 	const [items, setItems] = useState<ReactionSummary[]>(reactions ?? []);
 	const [open, setOpen] = useState(false);
 	// Two fast taps on one emoji used to compute "mine" from the same snapshot
@@ -142,6 +144,10 @@ export function ReactionBar({
 				position="top-start"
 				withArrow
 				shadow="md"
+				transitionProps={{
+					transition: "pop",
+					duration: reducedMotion ? 0 : 120,
+				}}
 			>
 				<Popover.Target>
 					<ActionIcon
@@ -155,7 +161,7 @@ export function ReactionBar({
 						<SmilePlus size={14} />
 					</ActionIcon>
 				</Popover.Target>
-				<Popover.Dropdown p={4}>
+				<Popover.Dropdown p={4} className="fc-context-menu">
 					<Group gap={2} wrap="nowrap">
 						{EMOJIS.map((emoji) => (
 							<ActionIcon
