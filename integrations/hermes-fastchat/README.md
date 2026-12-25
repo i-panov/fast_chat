@@ -131,7 +131,9 @@ hermes gateway
 - typing indicators (`send_chat_action`);
 - chat lookup;
 - dangerous-command approvals as inline buttons, with the same
-  `once` / `session` / `always` / `deny` choices as the text flow;
+  `once` / `session` / `always` / `deny` choices as the text flow; the card
+  uses Fast Chat's full 10000-rune message budget so commands are not cut with
+  `...`, and longer outgoing text is split into multiple messages;
 - optional rename on connect from `FASTCHAT_BOT_DISPLAY_NAME`;
 - incoming files are downloaded to temporary local paths and exposed to Hermes
   as `media_urls` / `media_types`; image/video/audio/document message types are
@@ -170,3 +172,14 @@ block the gateway event loop during long polling or file upload.
 - Approval buttons stay valid for the Hermes approval window
   (`approvals.timeout`). After a press the card is edited with the result and
   its keyboard is removed; an expired tap gets an `Approval expired` answer.
+  If a command is longer than one Fast Chat message, Hermes sends the full
+  command in a separate message before the card and the card keeps the
+  approve/deny buttons limited to the safe choice set.
+- After updating this plugin, validate and restart the gateway; otherwise a
+  running Hermes process keeps the old adapter and may still show the manual
+  `/approve` fallback instead of inline buttons:
+
+  ```bash
+  hermes plugins validate ~/.hermes/plugins/fastchat
+  # restart the running `hermes gateway` process
+  ```

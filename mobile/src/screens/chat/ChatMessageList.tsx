@@ -130,6 +130,7 @@ export function ChatMessageList({
 			<FlatList
 				ref={listRef}
 				inverted
+				nestedScrollEnabled
 				data={ordered}
 				keyExtractor={(message) => message.id}
 				contentContainerStyle={styles.list}

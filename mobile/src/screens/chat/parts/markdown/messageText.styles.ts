@@ -1,7 +1,7 @@
 import { StyleSheet } from "react-native";
 
 export const styles = StyleSheet.create({
-	wrap: { gap: 4 },
+	wrap: { gap: 4, minWidth: 0, maxWidth: "100%" },
 	text: { color: "#f4f6fb", fontSize: 15 },
 	h1: { fontSize: 20, fontWeight: "700" },
 	h2: { fontSize: 18, fontWeight: "700" },
@@ -27,6 +27,7 @@ export const styles = StyleSheet.create({
 	},
 	quoteText: { color: "#c7d0df" },
 	rule: { height: 1, backgroundColor: "#2b3140", marginVertical: 4 },
+	tableScroll: { minWidth: 0, maxWidth: "100%" },
 	table: { borderWidth: 1, borderColor: "#2b3140", borderRadius: 6 },
 	tableRow: { flexDirection: "row" },
 	tableCell: {
@@ -47,17 +48,40 @@ export const styles = StyleSheet.create({
 		paddingHorizontal: 3,
 		borderRadius: 3,
 	},
+	codeBlockContainer: { minWidth: 0, width: "100%", maxWidth: "100%" },
 	codeWrap: {
 		backgroundColor: "#11141a",
 		borderRadius: 8,
-		padding: 8,
 		marginTop: 2,
+		minWidth: 0,
+		width: "100%",
+		maxWidth: "100%",
+		alignSelf: "stretch",
+		overflow: "hidden",
 	},
+	codeHeader: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
+		gap: 8,
+		paddingHorizontal: 8,
+		paddingTop: 5,
+		paddingBottom: 3,
+	},
+	codeLang: { color: "#9aa5b8", fontSize: 10, flexShrink: 1 },
+	codeCopyButton: {
+		paddingHorizontal: 6,
+		paddingVertical: 2,
+		borderRadius: 5,
+		backgroundColor: "#1f2430",
+	},
+	codeCopy: { color: "#9fc0ff", fontSize: 10, fontWeight: "600" },
+	codeScrollX: { width: "100%", minWidth: 0, maxWidth: "100%" },
+	codeScrollContent: { paddingHorizontal: 8, paddingBottom: 8, paddingTop: 2 },
+	codeTextWrap: { flexShrink: 0 },
 	codeText: {
 		color: "#e7edfa",
 		fontFamily: "monospace",
 		fontSize: 12,
 	},
-	codeLang: { color: "#9aa5b8", fontSize: 10, marginBottom: 2 },
-	codeMore: { color: "#7aa2ff", fontSize: 12, marginTop: 4 },
 });

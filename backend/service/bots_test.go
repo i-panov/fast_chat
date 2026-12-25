@@ -197,9 +197,15 @@ func TestBotEditAndDeleteOwnMessage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := s.SendBotMessage(ctx, created.User.ID, view.ID, "before", nil)
+	markup := &model.InlineKeyboardMarkup{InlineKeyboard: [][]model.InlineKeyboardButton{{
+		{Text: "Approve", CallbackData: "ea:once:1"},
+	}}}
+	msg, err := s.SendBotMessage(ctx, created.User.ID, view.ID, "before", markup)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if msg.ReplyMarkup == nil {
+		t.Fatal("markup not stored")
 	}
 	updated, err := s.EditBotMessage(ctx, created.User.ID, view.ID, msg.ID, "after", nil, false, "")
 	if err != nil {
@@ -207,6 +213,16 @@ func TestBotEditAndDeleteOwnMessage(t *testing.T) {
 	}
 	if updated.Text != "after" {
 		t.Fatalf("edited text = %q", updated.Text)
+	}
+	if updated.ReplyMarkup != nil {
+		t.Fatal("edit without reply_markup must clear the keyboard")
+	}
+	stored, err := s.store.GetMessage(ctx, view.ID, msg.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.ReplyMarkup != nil {
+		t.Fatal("cleared keyboard still stored")
 	}
 	if err := s.DeleteBotMessage(ctx, created.User.ID, view.ID, msg.ID); err != nil {
 		t.Fatal(err)

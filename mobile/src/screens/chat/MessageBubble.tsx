@@ -169,6 +169,21 @@ function MessageLocation({
 	);
 }
 
+function bubbleAppearance(
+	own: boolean,
+	hasCodeBlock: boolean,
+	selected: boolean,
+	focused: boolean,
+) {
+	return [
+		styles.bubble,
+		hasCodeBlock ? styles.bubbleCode : null,
+		own ? styles.bubbleOwn : styles.bubbleOther,
+		selected ? styles.selected : null,
+		focused ? styles.focused : null,
+	];
+}
+
 export function MessageBubble({
 	item,
 	own,
@@ -189,6 +204,7 @@ export function MessageBubble({
 	const { t } = useI18n();
 	const { lightboxPhotos, photoOpenId, setPhotoOpenId, setPhotoUris } =
 		useMessagePhotos(item);
+	const hasCodeBlock = item.text.includes("```");
 
 	return (
 		<View style={[styles.row, own ? styles.rowOwn : styles.rowOther]}>
@@ -201,12 +217,7 @@ export function MessageBubble({
 				/>
 			) : null}
 			<Pressable
-				style={[
-					styles.bubble,
-					own ? styles.bubbleOwn : styles.bubbleOther,
-					selected ? styles.selected : null,
-					focused ? styles.focused : null,
-				]}
+				style={bubbleAppearance(own, hasCodeBlock, selected, focused)}
 				onPress={onPress}
 			>
 				{selectionMode ? (
@@ -310,6 +321,7 @@ export function MessageBubble({
 const styles = StyleSheet.create({
 	bubble: {
 		maxWidth: "82%",
+		minWidth: 0,
 		borderRadius: radii.lg,
 		paddingHorizontal: spacing.md,
 		paddingVertical: spacing.sm,
@@ -317,6 +329,7 @@ const styles = StyleSheet.create({
 		borderWidth: 1,
 		borderColor: "transparent",
 	},
+	bubbleCode: { width: "82%" },
 	row: {
 		flexDirection: "row",
 		alignItems: "flex-end",

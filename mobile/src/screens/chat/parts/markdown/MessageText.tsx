@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { View } from "react-native";
 import { useI18n } from "../../../../i18n/store.ts";
-import { CodeBlock, MarkdownChunk } from "./MessageMarkdown.tsx";
+import { CodeBlock } from "./CodeBlock.tsx";
+import { MarkdownChunk } from "./MessageMarkdown.tsx";
 import { styles } from "./messageText.styles.ts";
 
 const FENCE_RE = /```([A-Za-z0-9_+-]*)\r?\n([\s\S]*?)```/g;
@@ -13,7 +13,6 @@ const FENCE_RE = /```([A-Za-z0-9_+-]*)\r?\n([\s\S]*?)```/g;
 // read-receipt protection.
 export function MessageText({ text }: { text: string }) {
 	const { t } = useI18n();
-	const [expanded, setExpanded] = useState(false);
 	if (text === "") return null;
 	const blocks: React.ReactNode[] = [];
 	let last = 0;
@@ -33,28 +32,11 @@ export function MessageText({ text }: { text: string }) {
 		}
 		const code = match[2] ?? "";
 		const lang = match[1] ?? "";
-		const long = code.split("\n").length > 12;
-		if (long && !expanded) {
-			blocks.push(
-				<Pressable
-					key={`code-${index}`}
-					testID={`message-code-collapsed-${index}`}
-					onPress={() => setExpanded(true)}
-				>
-					<View style={styles.codeWrap}>
-						<Text style={styles.codeLang}>{lang || "code"}</Text>
-						<Text style={styles.codeMore}>…</Text>
-					</View>
-				</Pressable>,
-			);
-		} else {
-			blocks.push(
-				<View key={`code-${index}`}>
-					{lang !== "" ? <Text style={styles.codeLang}>{lang}</Text> : null}
-					<CodeBlock code={code} />
-				</View>,
-			);
-		}
+		blocks.push(
+			<View key={`code-${index}`} style={styles.codeBlockContainer}>
+				<CodeBlock code={code} lang={lang} />
+			</View>,
+		);
 		last = match.index + match[0].length;
 		index += 1;
 		match = FENCE_RE.exec(text);

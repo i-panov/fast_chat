@@ -10,6 +10,44 @@ const nativeSetTimeout = globalThis.setTimeout.bind(globalThis);
 import { resetAllDBs, setActiveAccountKey } from "./src/db/init.ts";
 import "./src/platform/runtime.ts";
 
+// Node 26 exposes a global `localStorage` accessor that returns undefined
+// without --localstorage-file and shadows jsdom's implementation. Install a
+// small in-memory Web Storage shim when jsdom's own stores are unavailable.
+function createMemoryStorage(): Storage {
+	const values = new Map<string, string>();
+	return {
+		get length() {
+			return values.size;
+		},
+		clear() {
+			values.clear();
+		},
+		getItem(key: string) {
+			return values.has(key) ? (values.get(key) ?? null) : null;
+		},
+		key(index: number) {
+			return [...values.keys()][index] ?? null;
+		},
+		removeItem(key: string) {
+			values.delete(key);
+		},
+		setItem(key: string, value: string) {
+			values.set(key, String(value));
+		},
+	};
+}
+
+if (typeof window !== "undefined") {
+	for (const name of ["localStorage", "sessionStorage"] as const) {
+		if (window[name] === undefined) {
+			Object.defineProperty(globalThis, name, {
+				configurable: true,
+				value: createMemoryStorage(),
+			});
+		}
+	}
+}
+
 // jsdom's/node:util's TextEncoder produce Uint8Arrays from a different
 // realm, breaking `instanceof Uint8Array` checks inside
 // libsodium-wrappers. Shims allocate in the test realm instead.

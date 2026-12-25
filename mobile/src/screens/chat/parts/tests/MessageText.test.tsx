@@ -1,7 +1,9 @@
+import * as Clipboard from "expo-clipboard";
 import { act } from "react";
 import { Linking } from "react-native";
 import { describe, expect, it, vi } from "vitest";
 import {
+	findAllByTestId,
 	findAllByText,
 	findByTestId,
 	pressByTestId,
@@ -9,6 +11,12 @@ import {
 	textContent,
 } from "../../../../test/renderScreen.tsx";
 import { MessageText } from "../markdown/MessageText.tsx";
+
+async function flush(): Promise<void> {
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+	});
+}
 
 describe("MessageText", () => {
 	it("renders fenced code blocks and inline formatting", async () => {
@@ -79,6 +87,49 @@ describe("MessageText", () => {
 			expect(content).toContain("Value");
 			expect(content).toContain("2");
 		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("renders long fenced code immediately with scrollable code block", async () => {
+		const lines = Array.from(
+			{ length: 30 },
+			(_, index) => `line ${index + 1}: ${"x".repeat(120)}`,
+		);
+		const rendered = await renderScreen(
+			<MessageText text={`\`\`\`bash\n${lines.join("\n")}\n\`\`\``} />,
+		);
+		try {
+			const content = textContent(rendered.container);
+			expect(content).toContain("line 1:");
+			expect(content).toContain("line 30:");
+			expect(findAllByTestId(rendered.container, "code-block")).toHaveLength(1);
+			const horizontal = findByTestId(rendered.container, "code-scroll-x");
+			expect(horizontal.props.horizontal).toBe(true);
+			expect(
+				findAllByTestId(rendered.container, "message-code-collapsed-0"),
+			).toHaveLength(0);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("copies the whole fenced code block", async () => {
+		const copySpy = vi
+			.spyOn(Clipboard, "setStringAsync")
+			.mockResolvedValue(true);
+		const rendered = await renderScreen(
+			<MessageText text={"```ts\nconst a = 1;\nconst b = 2;\n```"} />,
+		);
+		try {
+			await pressByTestId(rendered.container, "code-copy");
+			await flush();
+			expect(copySpy).toHaveBeenCalledWith("const a = 1;\nconst b = 2;\n");
+			expect(
+				findAllByText(rendered.container, "Copied").length,
+			).toBeGreaterThan(0);
+		} finally {
+			copySpy.mockRestore();
 			await rendered.unmount();
 		}
 	});

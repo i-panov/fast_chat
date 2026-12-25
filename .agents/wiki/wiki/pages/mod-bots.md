@@ -60,7 +60,15 @@ inline-кнопками `once` / `session` / `always` / `deny`: callback `ea:<ch
 проверяет чат и сообщение, вызывает `resolve_gateway_approval_card`, отвечает на
 callback и редактирует карточку, убирая клавиатуру. Срок задаёт
 `approvals.timeout` Hermes, локальный pending ограничен 64 записями; истёкшее
-нажатие получает `Approval expired`.[^15]
+нажатие получает `Approval expired`.[^15] Адаптер явно заявляет
+`supports_exec_approval_buttons() == True`, поэтому Hermes не уходит в
+текстовый fallback с ручным `/approve`. Карточка использует реальный лимит
+Fast Chat в 10000 рун (как `MaxMessageLen` backend), а не старые 4096, поэтому
+команда не обрезается с `...`; сообщения длиннее лимита адаптер режет на
+markdown-safe чанки (через `truncate_message` Hermes с fallback-сплиттером), а
+длинная команда в approval сначала отправляется отдельным полным сообщением.
+После обновления плагина gateway нужно перезапустить — иначе старый процесс
+продолжит слать текстовый `/approve`.[^16]
 
 ## Identity and E2EE
 
@@ -127,3 +135,4 @@ keyboards and locations are not supported for federated bot chats»). Подде
 [^13]: raw/bots-profile-2026-12-01b.md §Soft-deleted bot L11-22 — "the chat keeps the history but is read-only … `CountBotsByOwner` counts soft-deleted rows too … writes a `bot.deleted` audit entry"
 [^14]: raw/hermes-fastchat-readme-2026-12-02.md §E2EE and key backup L91-110 — "E2EE is enabled by default" … "`~/.hermes/fastchat/keys/`" … "`e2ee_key_missing`"; raw/hermes-fastchat-adapter-2026-12-02.py §connect L286-330 — "keys = _load_bot_keys(me.id)" … "client.enable_e2ee"
 [^15]: raw/hermes-fastchat-adapter-2026-12-04.py §_send_exec_approval_prompt L805-844 — "inline_keyboard" с `ea:<choice>:<id>`; §_dispatch_callback L873-929 — проверка `chat_id`/`message_id`/offered choice, `resolve_gateway_approval_card`, `answer_callback_query`, `edit_message_text` и возврат typing; §_poll_loop L949-953 — callback_query обрабатывается до message.
+[^16]: integrations/hermes-fastchat/adapter.py §FastChatAdapter — `MAX_MESSAGE_LENGTH = 10000`, `_EA_CARD_CAP = MAX_MESSAGE_LENGTH`, `_EA_REASON_BUDGET = 0`, явный `supports_exec_approval_buttons`; §send/`_split_outgoing` — чанки длинных исходящих; integrations/hermes-fastchat/README.md §What works/Limitations — полный текст команды и перезапуск gateway; backend/service/messages.go §MaxMessageLen — 10000.

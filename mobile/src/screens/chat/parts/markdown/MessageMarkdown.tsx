@@ -41,18 +41,6 @@ function openUrl(url: string): void {
 	if (isSafeUrl(url)) void Linking.openURL(url.trim());
 }
 
-export function CodeBlock({ code }: { code: string }) {
-	return (
-		<View style={styles.codeWrap}>
-			<ScrollView horizontal showsHorizontalScrollIndicator>
-				<Text selectable style={styles.codeText}>
-					{code}
-				</Text>
-			</ScrollView>
-		</View>
-	);
-}
-
 function MarkdownImage({
 	alt,
 	src,
@@ -401,8 +389,14 @@ function MarkdownTable({
 		);
 	}
 	return (
-		<ScrollView horizontal showsHorizontalScrollIndicator>
-			<View style={styles.table}>
+		<ScrollView
+			horizontal
+			nestedScrollEnabled
+			showsHorizontalScrollIndicator
+			style={styles.tableScroll}
+			testID="markdown-table-scroll"
+		>
+			<View onStartShouldSetResponder={() => true} style={styles.table}>
 				<View style={styles.tableRow}>{headerCells}</View>
 				{nodes}
 			</View>

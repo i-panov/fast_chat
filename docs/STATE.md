@@ -5,10 +5,10 @@
 точки входа и грабли. Историю сессий и отчёты ревью не храним — они отработаны.
 
 - Обновлено: 2026-12-25.
-- Ветка: `master`, последний запушенный коммит — `b3b7669`
-  (`feat(mobile): redesign profile and fix back navigation`); текущая
-  документация и план работ ещё не закоммичены.
-- Счётчики сборок: `backend/VERSION` = 43, `frontend/VERSION` = 37.
+- Ветка: `master`, последний запушенный коммит — `ae34d80`
+  (`chore: refresh docs, add load-test baseline and fix edit validation`);
+  правки по code blocks/approval ещё не закоммичены.
+- Счётчики сборок: `backend/VERSION` = 44, `frontend/VERSION` = 37.
   Оба файла принадлежат pre-commit хуку — руками не править.
 
 ## Первый запуск на новом компьютере
@@ -59,6 +59,8 @@ make test    # go test -race + vitest
 | Мобильный профиль: grouped-настройки, аватар-шит, inline-редактирование имени, копирование ID, язык-шит, аккаунты/подтверждения, отдельный экран уведомлений, исправленные возвраты back | готово (APK 59, тесты 119) | `mod-shared`, `mobile/README.md` |
 | Локальный нагрузочный стенд: `backend/cmd/loadtest` (seed/run сценариев smoke/read/write/mixed/sse/files/limits, JSON-отчёт, метрики SSE и CPU/RSS), `config/loadtest.yaml` и `config/loadtest-limits.yaml`, цели `make backend:loadtest:*`, защитный монитор `scripts/loadtest-monitor.sh` | полный прогон 2026-12-25 (~57 мин, 150 users/17 chats/8000 msgs) выполнен: read-100 1193 rps (read-150 плато 1191 rps, p95 110 мс), write-75 1168 rps (send p95 58 мс), mixed-50 20 мин 328 rps (send p95 815 мс), soak-50 20 мин 275 rps (send p95 1055 мс), SSE-1024 2 отправителя p99 21.5 мс/3.23 млн событий, 0 сетевых ошибок/OOM; БД max 369 MiB, WAL max 146 MiB; ограничения (один инстанс, без федерации/звонков/HTTPS/push) и следующие шаги — в `docs/LOADTEST.md` | `docs/LOADTEST.md` |
 | Багфикс по итогам loadtest: `PATCH /api/chats/{id}/messages/{messageId}` принимает text-only тело (`omitempty` в `DecodedEditRequest`) | готово, регрессионный тест `TestEditMessageAcceptsTextOnlyBody` | `mod-backend` |
+| Mobile code blocks: длинный fenced-код всегда виден (без заглушки `…`), горизонтальный скролл в пузыре фиксированной ширины 82%, вертикально прокручивается общим списком сообщений, кнопка копирования (`expo-clipboard`), таблицы тоже скроллятся | готово (тесты mobile 121, APK 62) | `mod-shared`, `mobile/README.md` |
+| Hermes approval: карточка использует лимит Fast Chat 10000 рун (без `...`), длинные сообщения режутся на чанки, кнопки подтверждения заявлены явно; очистка `replyMarkup` после нажатия покрыта тестом | готово в репозитории; `[manual]` обновить плагин и перезапустить gateway на машине с Hermes | `mod-bots` |
 | Мобильные вложения и композер: `MobileFileBlob` (uri-backed вместо `new Blob`), потоковые hash/encrypt/decrypt и нативное скачивание без OOM, лимит 2 загрузок, lazy-превью, окна сообщений SQLite по `julianday` и инвертированный список, композер с Ionicons/меню вложений/галереей фото и видео/Mic-заглушкой | готово (проверено на эмуляторе: выбор и отправка фото, пузырь без ошибок расшифровки) | `mod-shared`, `mobile/README.md` |
 | Мобильный Unified Push + нативные уведомления: локальный Expo-модуль `modules/fastchat-unified-push` (Gradle-файл в `android/`, autolinking работает), `PushService`, авторегистрация у ntfy/дистрибьютора без Activity, endpoint-кэш и перерегистрация при старте/возврате, прием `?up=1` на бэкенде (нужен сервер ≥v40), `expo-notifications` канал/permission/handler, карточка в профиле (статус сервера отдельно от темы, Install/Open ntfy, Allow/Connect/Retry/Send test/Disconnect/Refresh, красные ошибки 400/таймаут/сеть, Refresh реально синхронизирует), реальный тестовый push `POST /api/push/test` (синхронная доставка по подпискам, карточка показывает ноль подписок/ошибку доставки), остановка SSE в фоне (`applyAppStateToSse`), тап по уведомлению → чат/invite, logout cleanup | готово (проверено на эмуляторах Pixel_4 API 31 и Pixel_7 API 37 с реальным ntfy 1.25.2 в release: тема, подписка, SSE закрывается в фоне (`online:false`), доставка push фоновому живому процессу и убитому процессу, гонка «Home → сообщение сразу», кнопка тестового push доставляет системное уведомление, тап открывает чат, возврат в foreground переподключает SSE, disconnect/reconnect, ошибка v38→Refresh после обновления сервера; реальное устройство и iOS — вручную) | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
 ## Что осталось сделать
@@ -77,7 +79,7 @@ make test    # go test -race + vitest
     звонок и iOS ещё не проверялись;
   - проверка permissions UI и доставки push на реальном устройстве с
     дистрибьютором;
-  - компонентные/рендер-тесты экранов (сейчас 119 тестов в `mobile`: платформа,
+  - компонентные/рендер-тесты экранов (сейчас 121 тест в `mobile`: платформа,
     SQLite+shared optimistic writes/reactions, валидация, deep-links, реакции,
     локализация и её полнота, персистентность языка, render-тесты
     Login/Lock/NotificationsCard/InlineKeyboard/MobileAvatar/ProfileScreen,

@@ -109,9 +109,12 @@ logger = logging.getLogger(__name__)
 class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
     """Hermes gateway adapter backed by the Fast Chat Python Bot SDK."""
 
-    MAX_MESSAGE_LENGTH = 4096
+    # Fast Chat accepts up to 10000 runes per message (backend MaxMessageLen).
+    # The old 4096 cap made Hermes truncate long exec-approval commands with
+    # "..." even though they fit in one message.
+    MAX_MESSAGE_LENGTH = 10000
     _EA_CARD_CAP = MAX_MESSAGE_LENGTH
-    _EA_REASON_BUDGET = 500
+    _EA_REASON_BUDGET = 0
 
     def __init__(self, config: PlatformConfig):
         super().__init__(config=config, platform=Platform("fastchat"))
@@ -139,6 +142,11 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
     @property
     def name(self) -> str:
         return "Fast Chat"
+
+    @classmethod
+    def supports_exec_approval_buttons(cls) -> bool:
+        """Fast Chat renders exec approvals with inline keyboard buttons."""
+        return True
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         if not self._token:
@@ -298,6 +306,42 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
         self._temp_files.clear()
         self._mark_disconnected()
 
+    @staticmethod
+    def _split_outgoing_fallback(content: str, limit: int) -> list[str]:
+        """Split plain text on line boundaries when Hermes has no splitter."""
+        chunks: list[str] = []
+        current = ""
+        for line in content.splitlines(keepends=True):
+            while len(line) > limit:
+                if current:
+                    chunks.append(current)
+                    current = ""
+                chunks.append(line[:limit])
+                line = line[limit:]
+            if current and len(current) + len(line) > limit:
+                chunks.append(current)
+                current = line
+            else:
+                current += line
+        if current or not chunks:
+            chunks.append(current)
+        return chunks
+
+    def _split_outgoing(self, content: str) -> list[str]:
+        if len(content) <= self.MAX_MESSAGE_LENGTH:
+            return [content]
+        truncate = getattr(self, "truncate_message", None)
+        if callable(truncate):
+            try:
+                chunks = truncate(content, self.MAX_MESSAGE_LENGTH)
+            except TypeError:
+                chunks = truncate(content, max_length=self.MAX_MESSAGE_LENGTH)
+            if isinstance(chunks, list) and all(
+                isinstance(chunk, str) and chunk for chunk in chunks
+            ):
+                return chunks
+        return self._split_outgoing_fallback(content, self.MAX_MESSAGE_LENGTH)
+
     async def send(
         self,
         chat_id: str,
@@ -307,16 +351,17 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
     ) -> SendResult:
         if self._client is None:
             return SendResult(success=False, error="Fast Chat is not connected")
-        try:
-            message = await asyncio.to_thread(
-                self._client.send_message, chat_id, str(content)
-            )
-        except Exception as exc:  # noqa: BLE001 - transport failure
-            return SendResult(success=False, error=str(exc))
-        return SendResult(
-            success=True,
-            message_id=message.message_id or uuid.uuid4().hex,
-        )
+        chunks = self._split_outgoing(str(content))
+        last_message_id = ""
+        for chunk in chunks:
+            try:
+                message = await asyncio.to_thread(
+                    self._client.send_message, chat_id, chunk
+                )
+            except Exception as exc:  # noqa: BLE001 - transport failure
+                return SendResult(success=False, error=str(exc))
+            last_message_id = message.message_id or uuid.uuid4().hex
+        return SendResult(success=True, message_id=last_message_id)
 
     async def send_document(
         self,

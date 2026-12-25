@@ -117,16 +117,25 @@ class DispatchMixin:
             logger.debug("Fast Chat callback answer failed", exc_info=True)
 
     async def _edit_approval_card(
-        self, pending: _PendingApproval, text: str
+        self, pending: _PendingApproval, label: str
     ) -> None:
         if self._client is None or not pending.message_id:
             return
+        # A card can sit at the platform limit; keep the result label visible
+        # instead of letting the edit fail with "message too long".
+        suffix = f"\n\n{label}" if label else ""
+        limit = getattr(self, "MAX_MESSAGE_LENGTH", 10000)
+        base = pending.text
+        room = max(0, limit - len(suffix))
+        if len(base) > room:
+            base = base[:room]
+        body = base + suffix
         try:
             await asyncio.to_thread(
                 self._client.edit_message_text,
                 pending.chat_id,
                 pending.message_id,
-                text,
+                body,
             )
         except Exception:  # the approval is already resolved
             logger.warning("Fast Chat approval card update failed", exc_info=True)
@@ -186,7 +195,7 @@ class DispatchMixin:
 
         label = _approval_result_text(choice, count)
         await self._answer_callback(query, label)
-        await self._edit_approval_card(pending, f"{pending.text}\n\n{label}")
+        await self._edit_approval_card(pending, label)
         resume_typing = getattr(self, "resume_typing_for_chat", None)
         if count and callable(resume_typing):
             resume_typing(pending.chat_id)

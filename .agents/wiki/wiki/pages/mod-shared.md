@@ -300,7 +300,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   очищается в `useChatPreviews`, plaintext — в `previewOf`/`chatPreview`.
 - Проверено на эмуляторе в авиарежиме: локальные чаты появляются сразу,
   статус `Offline`; после выключения авиарежима статус переходит в `Online`.
-  Тесты mobile: 119 (добавлены `useChats` offline-first/cache,
+  Тесты mobile: 121 (добавлены `useChats` offline-first/cache,
   `createMobileNetwork` refresh/status и `ChatListActionSheet`); shared 71
   (`markdownPreview`).
 
@@ -435,11 +435,15 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 ## Мобильный паритет: второй проход (чат, медиа, звонки)
 
 - Текст сообщений: `parts/markdown/MessageText.tsx` + `MessageMarkdown.tsx` +
-  `messageText.styles.ts` — GFM-рендер без новых зависимостей: fenced code
-  blocks (сворачивание длинных), заголовки h1–h6, маркированные/нумерованные
-  списки, цитаты, таблицы, горизонтальные правила, inline code,
-  bold/strikethrough, markdown-ссылки и голые http(s)/mailto-ссылки через
-  `Linking.openURL` (небезопасные схемы не кликабельны), markdown-картинки
+  `CodeBlock.tsx` + `messageText.styles.ts` — GFM-рендер без новых зависимостей:
+  fenced code blocks всегда рендерятся как код (без схлопывания в `…`): пузырь
+  с кодом получает фиксированную ширину 82%, блок скроллится горизонтально
+  (`ScrollView` с `nestedScrollEnabled`), по вертикали код идёт в полную высоту
+  и прокручивается общим списком сообщений; есть кнопка копирования через
+  `expo-clipboard`; таблицы тоже горизонтально скроллятся. Также заголовки
+  h1–h6, маркированные/нумерованные списки, цитаты, горизонтальные правила,
+  inline code, bold/strikethrough, markdown-ссылки и голые http(s)/mailto-ссылки
+  через `Linking.openURL` (небезопасные схемы не кликабельны), markdown-картинки
   (block-level `![alt](url)`: remote `http(s)` грузятся только по тапу
   «Load external image» — защита read-receipt как в вебе, `data:` до 200 КБ
   рендерится сразу). Вместо `[encrypted message]` показываются причины
@@ -490,7 +494,8 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   остаются Accept/Decline.
 - Админка: в `AdminChats` сообщения чата листаются курсором («Load older
   messages») с prepend старой страницы.
-- Тесты mobile: 119 (добавлены `MessageText` (GFM-блоки/таблицы/картинки),
+- Тесты mobile: 121 (добавлены `MessageText` (GFM-блоки/таблицы/картинки,
+  длинный код без схлопывания и копирование кода),
   `MessageActionSheet` (Copy/Block/Select), `SelectedMessageActions`, `useMessageSelection`,
   `IdentityChange`, `PinnedMessagesModal`, `ImageLightbox`, `ChatComposer`
   editing, snooze/minimize в `CallScreen`, join-action в `links`,
@@ -542,7 +547,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `AudioAttachment` переведены на токены; CallBar показывает аватар-иконку,
   имя/статус, Return и Hangup; waveform аудио подсвечивает проигранные полосы
   по `currentTime/duration`.
-- Тесты mobile: 119 (доступные bottom sheet, reduced motion, AttachMenu,
+- Тесты mobile: 121 (доступные bottom sheet, reduced motion, AttachMenu,
   отложенное открытие чата после sync в `openStoredChat`, менеджер загрузок
   вложений, E2EE-файл с ciphertext-размером, APK MIME поверх `application/zip`,
   fallback open/share, профиль/аккаунты/уведомления и back-stack); web: новый

@@ -602,9 +602,74 @@ class AdapterHelpersTest(unittest.TestCase):
         )
 
     def test_exec_approval_card_limits(self) -> None:
-        self.assertEqual(self.adapter.FastChatAdapter.MAX_MESSAGE_LENGTH, 4096)
-        self.assertEqual(self.adapter.FastChatAdapter._EA_CARD_CAP, 4096)
-        self.assertEqual(self.adapter.FastChatAdapter._EA_REASON_BUDGET, 500)
+        self.assertEqual(self.adapter.FastChatAdapter.MAX_MESSAGE_LENGTH, 10000)
+        self.assertEqual(self.adapter.FastChatAdapter._EA_CARD_CAP, 10000)
+        self.assertEqual(self.adapter.FastChatAdapter._EA_REASON_BUDGET, 0)
+        self.assertTrue(
+            self.adapter.FastChatAdapter.supports_exec_approval_buttons()
+        )
+
+    def test_long_outgoing_message_is_split_without_losing_text(self) -> None:
+        class ChunkClient:
+            def __init__(self) -> None:
+                self.sent: list[str] = []
+
+            def send_message(
+                self,
+                chat_id: str,
+                text: str,
+                *,
+                reply_markup: object = None,
+            ) -> SimpleNamespace:
+                self.sent.append(text)
+                return SimpleNamespace(message_id=f"m-{len(self.sent)}")
+
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        client = ChunkClient()
+        adapter._client = client
+        content = "".join(f"line {index:04d} " + "x" * 80 + "\n" for index in range(200))
+
+        result = asyncio.run(adapter.send("c1", content))
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.message_id, f"m-{len(client.sent)}")
+        self.assertGreater(len(client.sent), 1)
+        self.assertTrue(all(len(chunk) <= 10000 for chunk in client.sent))
+        self.assertEqual("".join(client.sent), content)
+
+    def test_approval_card_edit_keeps_result_within_message_limit(self) -> None:
+        class EditClient:
+            def __init__(self) -> None:
+                self.edited: str | None = None
+
+            def edit_message_text(
+                self,
+                chat_id: str,
+                message_id: str,
+                text: str,
+                *,
+                reply_markup: object = None,
+            ) -> SimpleNamespace:
+                self.edited = text
+                return SimpleNamespace(message_id=message_id)
+
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        client = EditClient()
+        adapter._client = client
+        pending = self.adapter._PendingApproval(
+            chat_id="c1",
+            choices=("once", "deny"),
+            message_id="m-1",
+            session_key="s1",
+            request_id="req-1",
+            text="x" * 10000,
+        )
+
+        asyncio.run(adapter._edit_approval_card(pending, "Approved"))
+
+        self.assertIsNotNone(client.edited)
+        self.assertEqual(len(client.edited), 10000)
+        self.assertTrue(client.edited.endswith("\n\nApproved"))
 
     def test_approval_result_can_be_localized(self) -> None:
         adapter, client, approval_id = self._approval_setup()
