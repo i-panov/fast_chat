@@ -252,6 +252,43 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `recordAsync/stopRecording`, переключение камеры и режима Photo/Video),
   пункт Camera в меню вложения; снимок/видео уходят в `addLocalFiles`.
 
+## Offline-first список чатов и статус сети (mobile)
+
+- Причина ложного «No chats yet»: `useChats` (дочерний эффект) читал SQLite
+  раньше, чем `useMobileClient` выставлял `setActiveAccountKey` в своём
+  эффекте; `getAll()` шёл в пустую служебную БД. Онлайн список появлялся
+  только после первой записи синка (`notify`), оффлайн не появлялся вовсе.
+- Исправление: `MobileSessionController` синхронно синхронизирует
+  `platform.storage.setActiveAccountKey(...)` в конструкторе и `emit()`;
+  `sqliteStorage.setActiveAccountKey` вызывает `notify()` при смене ключа;
+  `useChats` перед чтением гарантирует активный ключ аккаунта, держит
+  module-level кэш последнего локального списка по `accountKey` (мгновенный
+  возврат из чата/профиля), разделяет `hydrated` и сетевой синк и не отдаёт
+  `loading=false` с пустым списком до локального чтения. «No chats yet»
+  показывается только после завершённого локального чтения.
+- Статус сети: `netInfoSource.subscribe` теперь передаёт первое событие
+  NetInfo; `createMobileNetwork` стартует консервативно с `online=false`,
+  `refresh()` уведомляет `onStatusChange`; `createMobilePlatform` делает
+  `await network.refresh()` до первого рендера. `useMobileClient` отдаёт
+  `online` через `useSyncExternalStore`, `ChatListScreen` показывает
+  `Offline`/`Нет сети` при отсутствии сети и только при `online` —
+  `Syncing…`/`Sync error`/`Online`.
+- Ручная кнопка `Sync` убрана из шапки списка чатов (автосинк уже
+  запускается на старте, foreground, SSE, push, reconnect и после действий).
+  Вместо неё у `FlatList` добавлен `RefreshControl` (pull-to-refresh),
+  который вызывает `runSync()` без debounce и показывает системный индикатор;
+  при оффлайне синк сразу выходит, статус остаётся `Offline`.
+- Превью последнего сообщения в списке чатов (и веб, и mobile) прогоняется
+  через shared `markdownPreview`: снимает разметку GFM (`**`, `_`, `` ` ``,
+  ссылки/картинки, заголовки, цитаты, списки, таблицы, fenced code) и
+  схлопывает в одну читаемую строку; encrypted-превью из локальной истории
+  очищается в `useChatPreviews`, plaintext — в `previewOf`/`chatPreview`.
+- Проверено на эмуляторе в авиарежиме: локальные чаты появляются сразу,
+  статус `Offline`; после выключения авиарежима статус переходит в `Online`.
+  Тесты mobile: 110 (добавлены `useChats` offline-first/cache,
+  `createMobileNetwork` refresh/status и `ChatListActionSheet`); shared 71
+  (`markdownPreview`).
+
 ## Вложения: скачивание, прогресс и открытие (mobile)
 
 - `mobileAttachmentManager.ts` — единый менеджер загрузок вложений: состояние
@@ -259,7 +296,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `indeterminate`; один in-flight запрос на файл; очередь с ограничением
   конкурентности. Файлы пишутся атомарно в `cache/fastchat-<key>/<originalName>`
   через `.part`-временные файлы (отдельные для шифртекста и расшифровки),
-  проверяется `file.size`, битый/частичный кэш перекачивается. Для E2EE
+  проверяется полнота plaintext-файла, битый/частичный кэш перекачивается. Для E2EE
   прогресс комбинирует скачивание шифртекста (0..85%) и расшифровку чанков
   `decryptFileToFile(..., onProgress)` (85..100%).
 - `MessageAttachment` — компактная карточка файла (иконка типа, имя, размер)
@@ -472,8 +509,12 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   (back, call, select, settings) и бейдж закреплённых; `MessageBubble`,
   `ChatComposerTop`, `PinnedMessagesModal`, `OsmMap` и `MessageActionSheet`
   переведены на Ionicons и токены (замок/глаз/вложения/location/статусы
-  доставки). Иконка закрепления оставлена прежней `📌` (в списке чатов,
-  шапке, бейдже пузыря и меню действий): Ionicons `pin` читался как геометка.
+  доставки). Иконка закрепления оставлена прежней `📌` (в шапке, бейдже
+  пузыря и меню действий): Ionicons `pin` читался как геометка. В списке
+  чатов нет inline-кнопок Pin/Unpin: у закреплённых только статичный маркер
+  `📌`, а долгое нажатие (350 мс) на строку открывает bottom sheet
+  `ChatListActionSheet` с пунктом `Закрепить`/`Открепить` (задел под будущие
+  действия над чатом).
 - Дизайн входа: `ServerAddressScreen` и `LoginScreen` — общий auth-макет с
   логотипом-бейджем, иконками в полях, подписями, токенами и состояниями
   disabled/pressed.
@@ -485,7 +526,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `AudioAttachment` переведены на токены; CallBar показывает аватар-иконку,
   имя/статус, Return и Hangup; waveform аудио подсвечивает проигранные полосы
   по `currentTime/duration`.
-- Тесты mobile: 105 (доступные bottom sheet, reduced motion, AttachMenu,
+- Тесты mobile: 110 (доступные bottom sheet, reduced motion, AttachMenu,
   отложенное открытие чата после sync в `openStoredChat`, менеджер загрузок
   вложений, E2EE-файл с ciphertext-размером, APK MIME поверх `application/zip`,
   fallback open/share); web: новый тест `useReducedMotion` и Escape-закрытие

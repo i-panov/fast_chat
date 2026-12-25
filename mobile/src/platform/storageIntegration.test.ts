@@ -23,6 +23,7 @@ beforeEach(() => {
 		},
 	});
 	storage.setActiveAccountKey("alice:test");
+	notify.mockClear();
 });
 
 describe("mobile shared-storage integration scenarios", () => {

@@ -373,6 +373,16 @@ describe("ChatList: Telegram-like row", () => {
 		expect(screen.getByText("3")).toBeInTheDocument();
 	});
 
+	it("renders markdown as readable plain text in the preview", () => {
+		renderChat(
+			aliceBob({
+				lastMessage: lastMessage({ text: "**Привет** _мир_ `код`" }),
+			}),
+		);
+
+		expect(screen.getByText("Привет мир код")).toBeInTheDocument();
+	});
+
 	it("prefixes a group message with its author", () => {
 		renderChat(
 			aliceBob({

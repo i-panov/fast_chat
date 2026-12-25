@@ -14,43 +14,79 @@ import type {
 import type { StoredMessage } from "@fastchat/shared/types/storage";
 import { compareChats } from "@fastchat/shared/utils/chatOrder";
 import { stripMeta } from "@fastchat/shared/utils/helpers";
+import { markdownPreview } from "@fastchat/shared/utils/markdownPreview";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 import { useLocalLockRevision } from "./useLocalLockRevision.ts";
 
 const INITIAL_WINDOW = 30;
 
+interface ChatsState {
+	accountKey: string | null;
+	chats: Chat[];
+	hydrated: boolean;
+}
+
+// Keep the last local list per account so returning from a chat/profile
+// paints immediately instead of showing a spinner or an empty state.
+const chatsCache = new Map<string, Chat[]>();
+
+export function clearChatsCache(): void {
+	chatsCache.clear();
+}
+
 export function useChats(
 	platform: MobilePlatform,
 	accountKey: string | null,
 ): { chats: Chat[]; loading: boolean } {
-	const [chats, setChats] = useState<Chat[]>([]);
-	const [loading, setLoading] = useState(true);
 	const lockRevision = useLocalLockRevision();
+	const [state, setState] = useState<ChatsState>(() => {
+		if (accountKey === null) {
+			return { accountKey: null, chats: [], hydrated: true };
+		}
+		const cached = chatsCache.get(accountKey);
+		return {
+			accountKey,
+			chats: cached ?? [],
+			hydrated: cached !== undefined,
+		};
+	});
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: lockRevision reloads decrypted content after an unlock/lock transition.
 	useEffect(() => {
 		let alive = true;
+		if (accountKey === null) {
+			setState({ accountKey: null, chats: [], hydrated: true });
+			return;
+		}
+		// Passive effects run child-first, so ChatListScreen can mount before
+		// useMobileClient's effect. Point SQLite at this account before reading
+		// the local list, otherwise cold start reads the wrong (empty) DB and
+		// flashes "No chats yet" until the first sync write.
+		if (platform.storage.getActiveAccountKey() !== accountKey) {
+			platform.storage.setActiveAccountKey(accountKey);
+		}
 		const load = async () => {
-			if (accountKey === null) {
-				if (alive) {
-					setChats([]);
-					setLoading(false);
-				}
-				return;
-			}
 			try {
 				const rows = await platform.storage.chats.getAll();
 				if (!alive) return;
-				setChats(rows.map((row) => stripMeta(row)).sort(compareChats));
+				const next = rows.map((row) => stripMeta(row)).sort(compareChats);
+				chatsCache.set(accountKey, next);
+				setState({ accountKey, chats: next, hydrated: true });
 			} catch {
-				// Offline-first: keep the last known list instead of
-				// flashing an empty state on a transient DB lock/error.
-			} finally {
-				if (alive) setLoading(false);
+				if (!alive) return;
+				setState((previous) => {
+					if (previous.accountKey === accountKey) {
+						return { ...previous, hydrated: true };
+					}
+					return {
+						accountKey,
+						chats: chatsCache.get(accountKey) ?? [],
+						hydrated: true,
+					};
+				});
 			}
 		};
-		setLoading(true);
 		void load();
 		const unsubscribe = platform.subscribeChanges(() => {
 			void load();
@@ -61,6 +97,18 @@ export function useChats(
 		};
 	}, [platform, accountKey, lockRevision]);
 
+	const cachedForAccount =
+		accountKey === null ? undefined : chatsCache.get(accountKey);
+	const sameAccount = state.accountKey === accountKey;
+	const chats =
+		accountKey === null
+			? []
+			: sameAccount
+				? state.chats
+				: (cachedForAccount ?? []);
+	const loading =
+		accountKey !== null &&
+		!(sameAccount ? state.hydrated : cachedForAccount !== undefined);
 	return { chats, loading };
 }
 
@@ -312,7 +360,7 @@ export function useChatPreviews(
 					if (stored === undefined || !alive) continue;
 					const decrypted = await decryptMessage(stored, userId, key);
 					if (decrypted.undecryptable === true) continue;
-					const text = decrypted.text.trim();
+					const text = markdownPreview(decrypted.text);
 					if (text !== "") {
 						next.set(id, { id, text });
 						continue;

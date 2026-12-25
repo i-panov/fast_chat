@@ -1,13 +1,15 @@
 import { Ionicons } from "@expo/vector-icons";
 import { toggleChatPin } from "@fastchat/shared/chat/pin";
-import { scheduleSync } from "@fastchat/shared/sync/syncEngine";
+import { runSync } from "@fastchat/shared/sync/syncEngine";
 import type { Chat } from "@fastchat/shared/types/api";
 import { chatTitle, formatChatTime } from "@fastchat/shared/utils/chat";
+import { markdownPreview } from "@fastchat/shared/utils/markdownPreview";
 import { useState } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
 	Pressable,
+	RefreshControl,
 	StyleSheet,
 	Text,
 	View,
@@ -21,6 +23,7 @@ import { colors, fontSizes, radii, spacing } from "../../platform/theme.ts";
 import { IncomingCallBanner } from "../call/IncomingCallBanner.tsx";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { KeySetupModal } from "../settings/KeySetupModal.tsx";
+import { ChatListActionSheet } from "./ChatListActionSheet.tsx";
 
 interface ChatListScreenProps {
 	platform: MobilePlatform;
@@ -32,6 +35,7 @@ interface ChatListScreenProps {
 	onNewChat: () => void;
 	onProfile: () => void;
 	syncState: "idle" | "syncing" | "error";
+	online: boolean;
 	incomingCall?: MobileCall;
 	onRestoreIncoming?: () => void;
 }
@@ -43,7 +47,7 @@ function previewOf(
 	const last = chat.lastMessage;
 	if (last === undefined) return translate("No messages yet");
 	if (last.encrypted) {
-		if (preview?.text !== undefined) return preview.text;
+		if (preview?.text !== undefined) return markdownPreview(preview.text);
 		if (preview?.kind !== undefined) {
 			switch (preview.kind) {
 				case "photo":
@@ -61,8 +65,10 @@ function previewOf(
 		return translate("Encrypted message");
 	}
 	switch (last.kind) {
-		case "text":
-			return last.text ?? "";
+		case "text": {
+			const text = markdownPreview(last.text ?? "");
+			return text === "" ? translate("Message") : text;
+		}
 		case "photo":
 			return translate("Photo");
 		case "video":
@@ -111,19 +117,16 @@ function ChatRow({
 	preview,
 	userId,
 	token,
-	pinning,
 	onOpen,
-	onTogglePin,
+	onLongPress,
 }: {
 	item: Chat;
 	preview: { text?: string; kind?: string } | undefined;
 	userId: string;
 	token: string | undefined;
-	pinning: boolean;
 	onOpen: () => void;
-	onTogglePin: () => void;
+	onLongPress: () => void;
 }) {
-	const { t } = useI18n();
 	const title = chatTitle(item, userId);
 	const pinned = item.pinnedAt !== undefined && item.pinnedAt !== null;
 	return (
@@ -132,6 +135,8 @@ function ChatRow({
 			accessibilityRole="button"
 			accessibilityLabel={title}
 			onPress={onOpen}
+			onLongPress={onLongPress}
+			delayLongPress={350}
 		>
 			<MobileAvatar
 				avatarUrl={
@@ -162,24 +167,6 @@ function ChatRow({
 							<Text style={styles.badgeText}>{item.unreadCount}</Text>
 						</View>
 					) : null}
-					<Pressable
-						testID={`chat-pin-${item.id}`}
-						style={styles.pinButton}
-						disabled={pinning}
-						hitSlop={8}
-						accessibilityRole="button"
-						accessibilityLabel={pinned ? t("Unpin") : t("Pin")}
-						onPress={onTogglePin}
-					>
-						<Text
-							style={[
-								styles.pinButtonText,
-								pinned ? styles.pinButtonTextActive : null,
-							]}
-						>
-							{pinned ? "📌" : t("Pin")}
-						</Text>
-					</Pressable>
 				</View>
 			</View>
 		</Pressable>
@@ -196,6 +183,7 @@ export function ChatListScreen({
 	onNewChat,
 	onProfile,
 	syncState,
+	online,
 	incomingCall,
 	onRestoreIncoming,
 }: ChatListScreenProps) {
@@ -205,6 +193,8 @@ export function ChatListScreen({
 	const token = session.getSnapshot().activeAccount?.token;
 	const [pinningId, setPinningId] = useState<string | null>(null);
 	const [pinError, setPinError] = useState<string | null>(null);
+	const [menuChat, setMenuChat] = useState<Chat | null>(null);
+	const [refreshing, setRefreshing] = useState(false);
 
 	async function togglePin(chat: Chat): Promise<void> {
 		if (token === undefined || pinningId !== null) return;
@@ -219,8 +209,19 @@ export function ChatListScreen({
 		}
 	}
 
-	const syncLabel =
-		syncState === "syncing"
+	async function refreshChats(): Promise<void> {
+		if (refreshing) return;
+		setRefreshing(true);
+		try {
+			await runSync();
+		} finally {
+			setRefreshing(false);
+		}
+	}
+
+	const syncLabel = !online
+		? t("sync.offline")
+		: syncState === "syncing"
 			? t("sync.syncing")
 			: syncState === "error"
 				? t("sync.error")
@@ -238,11 +239,13 @@ export function ChatListScreen({
 						<View
 							style={[
 								styles.syncDot,
-								syncState === "error"
-									? styles.syncDotError
-									: syncState === "syncing"
-										? styles.syncDotSyncing
-										: styles.syncDotOnline,
+								!online
+									? styles.syncDotOffline
+									: syncState === "error"
+										? styles.syncDotError
+										: syncState === "syncing"
+											? styles.syncDotSyncing
+											: styles.syncDotOnline,
 							]}
 						/>
 						<Text style={styles.subtitle} numberOfLines={1}>
@@ -261,13 +264,6 @@ export function ChatListScreen({
 						icon="search-outline"
 						label={t("Search")}
 						onPress={onSearch}
-					/>
-					<HeaderAction
-						icon="sync-outline"
-						label={t("Sync")}
-						onPress={() => {
-							scheduleSync();
-						}}
 					/>
 					<Pressable
 						style={({ pressed }) => [
@@ -297,6 +293,17 @@ export function ChatListScreen({
 					data={chats}
 					keyExtractor={(chat) => chat.id}
 					contentContainerStyle={styles.list}
+					refreshControl={
+						<RefreshControl
+							refreshing={refreshing}
+							onRefresh={() => {
+								void refreshChats();
+							}}
+							colors={[colors.accent]}
+							tintColor={colors.accent}
+							progressBackgroundColor={colors.surface}
+						/>
+					}
 					ListEmptyComponent={
 						<View style={styles.empty}>
 							<View style={styles.emptyIcon}>
@@ -322,16 +329,26 @@ export function ChatListScreen({
 							}
 							userId={userId}
 							token={token}
-							pinning={pinningId !== null}
 							onOpen={() => onOpenChat(item)}
-							onTogglePin={() => {
-								void togglePin(item);
-							}}
+							onLongPress={() => setMenuChat(item)}
 						/>
 					)}
 				/>
 			)}
 			<KeySetupModal activeToken={token ?? null} activeScope={userId} />
+			<ChatListActionSheet
+				chat={menuChat}
+				userId={userId}
+				pinned={menuChat?.pinnedAt !== undefined && menuChat.pinnedAt !== null}
+				pinning={pinningId !== null}
+				onPin={() => {
+					if (menuChat === null) return;
+					const target = menuChat;
+					setMenuChat(null);
+					void togglePin(target);
+				}}
+				onClose={() => setMenuChat(null)}
+			/>
 		</View>
 	);
 }
@@ -360,6 +377,7 @@ const styles = StyleSheet.create({
 	syncDotOnline: { backgroundColor: colors.success },
 	syncDotSyncing: { backgroundColor: colors.accent },
 	syncDotError: { backgroundColor: colors.danger },
+	syncDotOffline: { backgroundColor: colors.mutedSoft },
 	subtitle: { color: colors.mutedSoft, fontSize: fontSizes.xs, flexShrink: 1 },
 	headerActions: { flexDirection: "row", alignItems: "center", gap: 6 },
 	iconButton: {
@@ -379,7 +397,7 @@ const styles = StyleSheet.create({
 		paddingHorizontal: spacing.lg,
 		paddingTop: spacing.sm,
 	},
-	list: { paddingVertical: 0 },
+	list: { paddingVertical: 0, flexGrow: 1 },
 	empty: { alignItems: "center", paddingVertical: 56, gap: spacing.sm },
 	emptyIcon: {
 		width: 56,
@@ -417,20 +435,6 @@ const styles = StyleSheet.create({
 	time: { color: colors.mutedSoft, fontSize: fontSizes.xs },
 	preview: { color: colors.muted, fontSize: fontSizes.sm, flex: 1 },
 	pinMark: { fontSize: 12 },
-	pinButton: {
-		minWidth: 28,
-		height: 28,
-		paddingHorizontal: 4,
-		borderRadius: radii.pill,
-		alignItems: "center",
-		justifyContent: "center",
-	},
-	pinButtonText: {
-		color: colors.muted,
-		fontSize: fontSizes.xs,
-		fontWeight: "600",
-	},
-	pinButtonTextActive: { fontSize: 12 },
 	badge: {
 		backgroundColor: colors.accentStrong,
 		borderRadius: radii.pill,

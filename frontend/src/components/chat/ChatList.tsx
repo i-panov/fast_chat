@@ -1,3 +1,4 @@
+import { markdownPreview } from "@fastchat/shared/utils/markdownPreview";
 import {
 	Avatar,
 	Badge,
@@ -87,7 +88,7 @@ function chatPreview(
 
 	if (last.encrypted) {
 		if (local?.text !== undefined) {
-			return { text: withAuthor(prefix, local.text) };
+			return { text: withAuthor(prefix, markdownPreview(local.text)) };
 		}
 		if (local?.kind !== undefined) {
 			return {
@@ -102,7 +103,7 @@ function chatPreview(
 	}
 
 	if (last.kind === "text") {
-		const text = last.text?.trim() ?? "";
+		const text = markdownPreview(last.text ?? "");
 		return {
 			text: withAuthor(prefix, text === "" ? t(UNKNOWN_MESSAGE_KEY) : text),
 		};

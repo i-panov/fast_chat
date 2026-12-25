@@ -15,7 +15,7 @@ import {
 	setTokenProvider,
 	subscribeSyncState,
 } from "@fastchat/shared/sync/syncEngine";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 import type { MobilePlatform } from "../platform/runtime.ts";
 import { applyAppStateToSse } from "../platform/sse.ts";
@@ -29,6 +29,7 @@ export function useMobileClient(platform: MobilePlatform): {
 	session: MobileSessionController;
 	snapshot: ReturnType<MobileSessionController["getSnapshot"]>;
 	syncState: SyncState;
+	online: boolean;
 	typingUsers: ReturnType<typeof useMobileTyping>["typingUsers"];
 	handleTyping: ReturnType<typeof useMobileTyping>["handleTyping"];
 	call: ReturnType<typeof useMobileCall>;
@@ -41,6 +42,15 @@ export function useMobileClient(platform: MobilePlatform): {
 		session.getSnapshot,
 	);
 	const syncState = useSyncExternalStore(subscribeSyncState, getSyncState);
+	const subscribeNetwork = useCallback(
+		(listener: () => void) => {
+			const unsubscribe = platform.network.onStatusChange(listener);
+			return unsubscribe ?? (() => undefined);
+		},
+		[platform],
+	);
+	const getOnline = useCallback(() => platform.network.isOnline(), [platform]);
+	const online = useSyncExternalStore(subscribeNetwork, getOnline, getOnline);
 
 	const activeToken = snapshot.activeAccount?.token;
 	const activeUserId = snapshot.activeAccount?.user.id;
@@ -146,6 +156,7 @@ export function useMobileClient(platform: MobilePlatform): {
 		session,
 		snapshot,
 		syncState,
+		online,
 		typingUsers: typing.typingUsers,
 		handleTyping: typing.handleTyping,
 		call,

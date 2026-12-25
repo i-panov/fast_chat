@@ -30,6 +30,7 @@ describe("mobile network port", () => {
 	it("refreshes online state and notifies status listeners", async () => {
 		const fake = fakeSource(false);
 		const network = createMobileNetwork(fake.source);
+		expect(network.isOnline()).toBe(false);
 		await network.refresh();
 		expect(network.isOnline()).toBe(false);
 
@@ -43,5 +44,15 @@ describe("mobile network port", () => {
 		fake.emit(false);
 		expect(status).toHaveLength(2);
 		expect(network.isOnline()).toBe(false);
+	});
+
+	it("notifies status listeners when refresh discovers connectivity", async () => {
+		const fake = fakeSource(true);
+		const network = createMobileNetwork(fake.source);
+		const status: boolean[] = [];
+		network.onStatusChange(() => status.push(network.isOnline()));
+		await network.refresh();
+		expect(network.isOnline()).toBe(true);
+		expect(status).toEqual([true]);
 	});
 });

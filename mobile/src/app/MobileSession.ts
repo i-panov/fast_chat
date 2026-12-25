@@ -57,6 +57,7 @@ export class MobileSessionController {
 		this.accounts = readAccounts();
 		this.activeToken = resolveActiveToken(this.accounts);
 		this.snapshot = this.buildSnapshot();
+		this.syncActiveStorageKey();
 		configureApi({
 			onUnauthorized: (token) => {
 				this.handleUnauthorized(token);
@@ -87,8 +88,15 @@ export class MobileSessionController {
 		};
 	}
 
+	private syncActiveStorageKey(): void {
+		this.platform.storage.setActiveAccountKey(
+			this.snapshot.activeAccount?.user.id ?? null,
+		);
+	}
+
 	private emit(): void {
 		this.snapshot = this.buildSnapshot();
+		this.syncActiveStorageKey();
 		for (const listener of this.listeners) listener();
 	}
 

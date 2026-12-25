@@ -7,17 +7,11 @@ export const netInfoSource: NetworkSource = {
 		return state.isConnected === true && state.isInternetReachable !== false;
 	},
 	subscribe(listener) {
-		let first = true;
-		let last = true;
+		let last: boolean | null = null;
 		return NetInfo.addEventListener((state) => {
 			const online =
 				state.isConnected === true && state.isInternetReachable !== false;
-			if (first) {
-				first = false;
-				last = online;
-				return;
-			}
-			if (online === last) return;
+			if (last === online) return;
 			last = online;
 			listener(online);
 		});

@@ -1602,7 +1602,9 @@ export function createSqliteStorage(
 			return activeKey;
 		},
 		setActiveAccountKey(key) {
+			if (activeKey === key) return;
 			activeKey = key;
+			notify();
 		},
 		async readBackgroundSession() {
 			const db = await backgroundDatabase();

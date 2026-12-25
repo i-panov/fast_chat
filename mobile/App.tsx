@@ -1,5 +1,3 @@
-import type { Chat } from "@fastchat/shared/types/api";
-import { chatTitle } from "@fastchat/shared/utils/chat";
 import { useEffect, useState } from "react";
 import { StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -22,7 +20,7 @@ import {
 } from "./src/platform/runtime.ts";
 import { loadServerAddress } from "./src/platform/serverAddress.ts";
 import { AdminScreen } from "./src/screens/admin/AdminScreen.tsx";
-import { CallScreen } from "./src/screens/call/CallScreen.tsx";
+import { activeCallScreen } from "./src/screens/call/activeCallScreen.tsx";
 import { MobileChatScreen } from "./src/screens/chat/parts/MobileChatScreen.tsx";
 import {
 	openStoredChat,
@@ -121,29 +119,6 @@ function KeyRecoveryGate({
 	return <RecoveryScreen token={token} onBack={onDone} onDone={onDone} />;
 }
 
-function callPeerName(
-	call: ReturnType<typeof useMobileClient>["call"],
-	chat: Chat | null,
-	userId: string,
-	fallback: string,
-): string {
-	if (call.state.peerNick !== undefined && call.state.peerNick !== "") {
-		return call.state.peerNick;
-	}
-	if (
-		chat !== null &&
-		(chat.id === call.state.chatId ||
-			chat.members.some((member) => member.id === call.state.peerId))
-	) {
-		const peer =
-			chat.members.find((member) => member.id === call.state.peerId) ??
-			chat.members.find((member) => member.id !== userId);
-		if (peer !== undefined) return peer.nick;
-		return chatTitle(chat, userId);
-	}
-	return fallback;
-}
-
 function ProfilePanelGate(props: {
 	panel: ProfilePanel;
 	platform: MobilePlatform;
@@ -190,34 +165,6 @@ function useMobileNotificationLinks(
 	});
 }
 
-function activeCallScreen(
-	call: ReturnType<typeof useMobileClient>["call"],
-	activeChat: Chat | null,
-	userId: string,
-	t: ReturnType<typeof useI18n>["t"],
-	callMinimized: boolean,
-	snoozedCallId: string | null,
-	onMinimize: () => void,
-	onSnoozeIncoming: () => void,
-) {
-	const phase = call.state.phase;
-	if (phase === "incoming" && snoozedCallId === call.state.callId) return null;
-	if (
-		!callMinimized &&
-		(phase === "active" || phase === "outgoing" || phase === "incoming")
-	) {
-		return (
-			<CallScreen
-				call={call}
-				peerName={callPeerName(call, activeChat, userId, t("call.unknownPeer"))}
-				onMinimize={onMinimize}
-				onSnoozeIncoming={onSnoozeIncoming}
-			/>
-		);
-	}
-	return null;
-}
-
 function useCallPresentationReset(
 	phase: string,
 	setCallMinimized: (value: boolean) => void,
@@ -236,12 +183,12 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		session,
 		snapshot,
 		syncState,
+		online,
 		typingUsers,
 		handleTyping,
 		call,
 		groupCallBus,
 	} = useMobileClient(platform);
-	const { t } = useI18n();
 	const activeAccount = snapshot.activeAccount;
 	const recovery = useKeyRecovery(activeAccount?.token);
 	const localLock = useMobileLocalLock(activeAccount?.token ?? null);
@@ -324,7 +271,6 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		call,
 		activeChat,
 		activeAccount.user.id,
-		t,
 		callMinimized,
 		incomingSnoozedCallId,
 		() => setCallMinimized(true),
@@ -426,6 +372,7 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 			userId={activeAccount.user.id}
 			nick={activeAccount.user.nick}
 			syncState={syncState}
+			online={online}
 			onOpenChat={setActiveChat}
 			onSearch={() => setSearchOpen(true)}
 			onNewChat={() => setNewChatOpen(true)}

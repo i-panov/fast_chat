@@ -34,7 +34,7 @@ import {
 } from "./localNotifications.ts";
 import { createMobileLocks } from "./locks.ts";
 import { netInfoSource } from "./netInfoSource.ts";
-import { createMobileNetwork } from "./network.ts";
+import { createMobileNetwork, type MobileNetworkPort } from "./network.ts";
 import {
 	createMobileNotifications,
 	setMobileNotificationPresenter,
@@ -136,6 +136,14 @@ export async function createMobilePlatform(
 		},
 	);
 	const network = options.network ?? createMobileNetwork(netInfoSource);
+	const refreshable = network as Partial<MobileNetworkPort>;
+	if (typeof refreshable.refresh === "function") {
+		try {
+			await refreshable.refresh();
+		} catch {
+			// Keep the conservative offline default until NetInfo reports.
+		}
+	}
 	const crypto = options.crypto ?? mobileCrypto;
 	const events = createMobileEvents(`mobile-${crypto.randomUUID()}`);
 	const locks = createMobileLocks();
