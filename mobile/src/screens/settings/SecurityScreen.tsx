@@ -1,9 +1,12 @@
 import { hasPinLock } from "@fastchat/shared/e2ee/keys";
 import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text } from "react-native";
 import { useLocalLockRevision } from "../../app/hooks/useLocalLockRevision.ts";
 import { useMobileLocalLock } from "../../app/hooks/useMobileLocalLock.ts";
+import { useSystemBack } from "../../app/navigation/useSystemBack.ts";
 import { useI18n } from "../../i18n/store.ts";
+import { colors, fontSizes, radii, spacing } from "../../platform/theme.ts";
+import { SettingsHeader } from "./components/SettingsList.tsx";
 import { RecoveryScreen } from "./RecoveryScreen.tsx";
 import { BackupSection } from "./security/BackupSection.tsx";
 import { IdentitySection } from "./security/IdentitySection.tsx";
@@ -33,6 +36,11 @@ export function SecurityScreen({ token, onBack }: SecurityScreenProps) {
 			alive = false;
 		};
 	}, [lockRevision]);
+	useSystemBack(true, () => {
+		if (!recoveryOpen) return false;
+		setRecoveryOpen(false);
+		return true;
+	});
 
 	if (recoveryOpen) {
 		return (
@@ -46,12 +54,7 @@ export function SecurityScreen({ token, onBack }: SecurityScreenProps) {
 
 	return (
 		<ScrollView style={styles.root} contentContainerStyle={styles.content}>
-			<View style={styles.header}>
-				<Pressable style={styles.backButton} onPress={onBack}>
-					<Text style={styles.backText}>{t("‹ Profile")}</Text>
-				</Pressable>
-				<Text style={styles.title}>{t("Security & backup")}</Text>
-			</View>
+			<SettingsHeader title={t("Security & backup")} onBack={onBack} />
 			<Pressable
 				style={styles.recoveryButton}
 				onPress={() => setRecoveryOpen(true)}
@@ -69,26 +72,19 @@ export function SecurityScreen({ token, onBack }: SecurityScreenProps) {
 }
 
 const styles = StyleSheet.create({
-	root: { flex: 1, backgroundColor: "#0f1115" },
-	content: { paddingBottom: 30, gap: 12 },
-	header: {
-		flexDirection: "row",
-		alignItems: "center",
-		gap: 8,
-		paddingHorizontal: 12,
-		paddingVertical: 12,
-		borderBottomWidth: 1,
-		borderBottomColor: "#222632",
-	},
-	backButton: { paddingVertical: 4, paddingRight: 6 },
-	backText: { color: "#7aa2ff", fontSize: 16 },
-	title: { color: "#f4f6fb", fontSize: 18, fontWeight: "700" },
+	root: { flex: 1, backgroundColor: colors.bg },
+	content: { paddingBottom: spacing.xl + spacing.sm },
 	recoveryButton: {
-		marginHorizontal: 12,
-		backgroundColor: "#1f2430",
-		borderRadius: 10,
-		paddingVertical: 11,
+		marginHorizontal: spacing.lg,
+		marginTop: spacing.lg,
+		backgroundColor: colors.surfaceRaised,
+		borderRadius: radii.md,
+		paddingVertical: spacing.md - 1,
 		alignItems: "center",
 	},
-	recoveryButtonText: { color: "#cdd5e4", fontSize: 14, fontWeight: "600" },
+	recoveryButtonText: {
+		color: colors.text,
+		fontSize: fontSizes.sm,
+		fontWeight: "600",
+	},
 });

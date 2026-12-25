@@ -1,20 +1,10 @@
 import { groupCallAvailability } from "@fastchat/shared/calls/groupCallAvailability";
 import type { Chat, TypingPayload } from "@fastchat/shared/types/api";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import type { GroupCallBus } from "../../app/hooks/call/groupCallBus.ts";
 import type { MobileCall } from "../../app/hooks/call/useMobileCall.ts";
-import { useMobileGroupCall } from "../../app/hooks/call/useMobileGroupCall.ts";
-import { useChatComposerState } from "../../app/hooks/useChatComposerState.ts";
-import {
-	type ChatMessage,
-	useChatMessages,
-} from "../../app/hooks/useLiveData.ts";
-import { useMobileMessageActions } from "../../app/hooks/useMobileMessageActions.ts";
-import {
-	useMarkLoadedAsRead,
-	useMobileReadStatuses,
-} from "../../app/hooks/useMobileReadStatuses.ts";
-import { useMobileThreadOpener } from "../../app/hooks/useMobileThreadOpener.ts";
+import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
+import type { useMobileMessageActions } from "../../app/hooks/useMobileMessageActions.ts";
 import { useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
@@ -26,7 +16,9 @@ import {
 	renderChatSubscreen,
 } from "./parts/ChatScreenChrome.tsx";
 import { PinnedMessagesModal } from "./parts/PinnedMessagesModal.tsx";
-import { useMessageSelection } from "./parts/useMessageSelection.ts";
+import { useChatLocalBack } from "./parts/useChatLocalBack.ts";
+import { useChatScreenState } from "./parts/useChatScreenState.ts";
+import type { useMessageSelection } from "./parts/useMessageSelection.ts";
 
 interface ChatScreenProps {
 	platform: MobilePlatform;
@@ -227,46 +219,36 @@ export function ChatScreen({
 	onRestoreIncoming,
 }: ChatScreenProps) {
 	const { t } = useI18n();
-	const { messages, loading, hasMore, loadingOlder, loadOlder } =
-		useChatMessages({ platform, token, chatId: chat.id, userId });
-	const actions = useMobileMessageActions({
+	const {
+		messages,
+		loading,
+		hasMore,
+		loadingOlder,
+		loadOlder,
+		actions,
+		composer,
+		selection,
+		activeThread,
+		threadsByParent,
+		openThread,
+		clearThread,
+		groupCall,
+		selectedId,
+		setSelectedId,
+		settingsOpen,
+		setSettingsOpen,
+		groupCallMinimized,
+		setGroupCallMinimized,
+		pinsOpen,
+		setPinsOpen,
+	} = useChatScreenState({
 		platform,
+		chat,
 		token,
 		userId,
 		userNick,
-		chatId: chat.id,
-	});
-	const { markVisibleAsRead } = useMobileReadStatuses({
-		token,
-		chatId: chat.id,
-		userId,
-	});
-	useMarkLoadedAsRead(messages, userId, markVisibleAsRead);
-	const composer = useChatComposerState({
-		platform,
-		actions,
-		chatId: chat.id,
 		onTyping,
-	});
-	const selection = useMessageSelection({
-		chatId: chat.id,
-		userId,
-		onDelete: actions.remove,
-		onError: composer.setError,
-	});
-	const { activeThread, threadsByParent, openThread, clearThread } =
-		useMobileThreadOpener({
-			platform,
-			chatId: chat.id,
-			token,
-			onError: composer.setError,
-		});
-	const groupCall = useMobileGroupCall({
-		token,
-		chatId: chat.id,
-		userId,
-		memberIds: chat.members.map((member) => member.id),
-		bus: groupCallBus,
+		groupCallBus,
 	});
 	useGroupJoinRequest(
 		groupJoinRequest,
@@ -282,10 +264,6 @@ export function ChatScreen({
 		loadingOlder,
 		loadOlder,
 	);
-	const [selectedId, setSelectedId] = useState<string | null>(null);
-	const [settingsOpen, setSettingsOpen] = useState(false);
-	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
-	const [pinsOpen, setPinsOpen] = useState(false);
 	const canPost = canPostInChat(chat, userId);
 	const pinnedIds = new Set(chat.pinnedMessageIds ?? []);
 	const typingText = typingLabel(typingUsers, userId, chat.id);
@@ -293,6 +271,17 @@ export function ChatScreen({
 	const callBusy = isCallBusyPhase(call.state.phase);
 	const groupInCall = isGroupCallPhase(groupCall.phase);
 	const groupAvailable = groupCallAvailability(chat, groupCall.livekitEnabled);
+	useChatLocalBack({
+		settingsOpen,
+		onCloseSettings: () => setSettingsOpen(false),
+		threadOpen: activeThread !== null,
+		onCloseThread: clearThread,
+		selection,
+		selectedId,
+		onCloseSelected: () => setSelectedId(null),
+		pinsOpen,
+		onClosePins: () => setPinsOpen(false),
+	});
 	const subscreen = renderChatSubscreen({
 		groupCall,
 		groupCallMinimized,

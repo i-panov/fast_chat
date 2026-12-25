@@ -5,7 +5,7 @@ summary: Платформенно-нейтральная библиотека д
 tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox, session, realtime, chat, calls, push]
 sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, packages/shared/src/realtime/sseEvents.ts, packages/shared/src/session/activeToken.ts, packages/shared/src/session/controller.ts, packages/shared/src/chat/, packages/shared/src/search/messageSearch.ts, packages/shared/src/utils/chat.ts, packages/shared/src/calls/callAvailability.ts, packages/shared/src/calls/callSwitch.ts, packages/shared/src/calls/callSignaling.ts, packages/shared/src/calls/groupCallKeyExchange.ts, packages/shared/src/realtime/sseTransport.ts, packages/shared/src/notifications/pushSetup.ts, packages/shared/src/e2ee/file-crypto.ts, packages/shared/src/e2ee/fileMaps.ts, packages/shared/src/chat/forward.ts, packages/shared/src/ports/crypto.ts, frontend/src/platform/runtime.ts, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts]
 created: 2026-12-15
-updated: 2026-12-17
+updated: 2026-12-25
 ---
 
 # Shared core (`@fastchat/shared`)
@@ -190,9 +190,22 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 
 ## Mobile UI (профиль, новые чаты, группы)
 
-- `mobile/src/screens/ProfileScreen.tsx` — активный профиль (display name через
-  `getMyProfile`/`updateProfile`), список аккаунтов с переключением/удалением,
-  добавление аккаунта и logout all.
+- `mobile/src/screens/settings/profile/ProfileScreen.tsx` — профиль в
+  grouped-настройках: `SettingsHeader`/`SettingsSection`/`SettingsRow` +
+  `SettingsActionSheet` из `settings/components/`, шапка профиля с аватаром
+  (upload/remove), inline-редактированием display name (`getMyProfile`/
+  `updateProfile`), копированием ID, секциями Security/Notifications/App,
+  списком аккаунтов (переключение/удаление с подтверждением, добавление,
+  logout/logout all с подтверждением) и компактным footer сервера/версий.
+- Уведомления в профиле — строка статуса `NotificationsSummaryRow`; детальная
+  диагностика и действия открываются на отдельном экране
+  `mobile/src/screens/settings/profile/NotificationsScreen.tsx`.
+- Системный back (`mobile/src/app/navigation/useSystemBack.ts`,
+  `useMobileBackStack`) образует двухуровневый стек панелей профиля: из
+  Security/Sessions/Blocked/Admin/Notifications — обратно в профиль, из
+  профиля — в список чатов. Вложенные состояния (recovery внутри Security,
+  inline-редактирование имени в профиле, настройки/тред/выбор сообщений/меню
+  в `ChatScreen`) перехватывают back раньше родительского стека.
 - `mobile/src/screens/NewChatScreen.tsx` — поиск пользователей
   (`searchUsers` + debounce), приватный чат (`createChat` или offline intent
   `createPrivate`) и создание группы (`createGroupOrQueue`).
@@ -635,8 +648,8 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   переподключает его с `scheduleSync` при возврате. Без этого открытый в фоне
   SSE держал сессию онлайн на сервере, и `SendPushForMessage` пропускал все
   Unified Push-подписки — ntfy-уведомления в фон не приходили.
-- Карточка «Notifications» в профиле (`NotificationsCard` +
-  `usePushNotificationsCard`): строки permission/дистрибьютор/тема и отдельный
+- Экран «Notifications» из профиля (`NotificationsCard` +
+  `usePushNotificationsCard`, сводная строка статуса в профиле): строки permission/дистрибьютор/тема и отдельный
   статус сервера (`Checking...`/`Subscription confirmed`/ошибка). Сервер
   проверяется идемпотентным `POST /api/push/subscribe`; пока он не подтвердил
   подписку, строка «connected» не показывается. 400 (старый сервер без

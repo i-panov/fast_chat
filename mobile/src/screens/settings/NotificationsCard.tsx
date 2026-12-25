@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useI18n } from "../../i18n/store.ts";
 import type { UnifiedPushDiagnostics } from "../../platform/push.ts";
+import { colors, fontSizes, radii, spacing } from "../../platform/theme.ts";
 import {
 	distributorOf,
 	NO_DISTRIBUTOR_KEY,
@@ -61,7 +62,11 @@ function CardButton({
 	return (
 		<Pressable
 			testID={testID}
-			style={styles.secondaryButton}
+			style={({ pressed }) => [
+				styles.secondaryButton,
+				disabled ? styles.buttonDisabled : null,
+				pressed && !disabled ? styles.buttonPressed : null,
+			]}
 			disabled={disabled}
 			onPress={onPress}
 		>
@@ -184,23 +189,36 @@ export function NotificationsCard({ token }: { token?: string }) {
 
 const styles = StyleSheet.create({
 	card: {
-		marginHorizontal: 12,
-		backgroundColor: "#1a1d24",
-		borderRadius: 14,
-		padding: 16,
-		gap: 10,
+		marginHorizontal: spacing.lg,
+		marginTop: spacing.lg,
+		backgroundColor: colors.surface,
+		borderRadius: radii.lg,
+		borderWidth: 1,
+		borderColor: colors.borderSoft,
+		padding: spacing.lg,
+		gap: spacing.sm,
 	},
-	cardTitle: { color: "#f4f6fb", fontSize: 16, fontWeight: "700" },
-	meta: { color: "#8f98ab", fontSize: 12 },
-	metaError: { color: "#fca5a5", fontSize: 12 },
-	hint: { color: "#8f98ab", fontSize: 13 },
+	cardTitle: {
+		color: colors.text,
+		fontSize: fontSizes.lg,
+		fontWeight: "700",
+	},
+	meta: { color: colors.muted, fontSize: fontSizes.sm },
+	metaError: { color: colors.dangerSoft, fontSize: fontSizes.sm },
+	hint: { color: colors.muted, fontSize: fontSizes.sm },
 	secondaryButton: {
-		backgroundColor: "#1f2430",
-		borderRadius: 10,
-		paddingVertical: 11,
+		backgroundColor: colors.surfaceRaised,
+		borderRadius: radii.md,
+		paddingVertical: spacing.md - 1,
 		alignItems: "center",
 	},
-	secondaryButtonText: { color: "#cdd5e4", fontSize: 14, fontWeight: "600" },
-	notice: { color: "#8fd19e", fontSize: 13 },
-	errorNotice: { color: "#fca5a5", fontSize: 13 },
+	buttonPressed: { backgroundColor: colors.border },
+	buttonDisabled: { opacity: 0.5 },
+	secondaryButtonText: {
+		color: colors.text,
+		fontSize: fontSizes.sm,
+		fontWeight: "600",
+	},
+	notice: { color: colors.success, fontSize: fontSizes.sm },
+	errorNotice: { color: colors.dangerSoft, fontSize: fontSizes.sm },
 });

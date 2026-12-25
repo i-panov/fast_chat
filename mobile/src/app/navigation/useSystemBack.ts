@@ -64,7 +64,12 @@ export function useMobileBackStack<Panel, Chat>(
 	useSystemBack(enabled, () => {
 		const s = ref.current;
 		if (s.panel !== null) {
-			s.setPanel(null);
+			// Panels form a two-level stack: profile is the root panel and
+			// every settings subpanel returns to it; back from profile goes
+			// back to the chat list.
+			s.setPanel(
+				s.panel === ("profile" as Panel) ? null : ("profile" as Panel),
+			);
 			return true;
 		}
 		if (s.addAccountOpen) {

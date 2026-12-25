@@ -3,8 +3,8 @@ import type { Chat } from "@fastchat/shared/types/api";
 import { stripMeta } from "@fastchat/shared/utils/helpers";
 import { useEffect, useRef, useState } from "react";
 import type { MobileSessionSnapshot } from "../../../app/MobileSession.ts";
+import { useMobileBackStack } from "../../../app/navigation/useSystemBack.ts";
 import { useInviteLink } from "../../../app/useInviteLink.ts";
-import { useMobileBackStack } from "../../../app/useSystemBack.ts";
 import type { MobilePlatform } from "../../../platform/runtime.ts";
 
 // Notification and invite links can arrive before the chat row is synced
@@ -50,6 +50,7 @@ export function openStoredChat(
 
 export type ProfilePanel =
 	| "profile"
+	| "notifications"
 	| "security"
 	| "sessions"
 	| "admin"

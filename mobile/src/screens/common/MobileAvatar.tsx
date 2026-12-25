@@ -6,6 +6,8 @@ interface MobileAvatarProps {
 	token?: string;
 	label: string;
 	size?: number;
+	testID?: string;
+	onPress?: () => void;
 }
 
 export function MobileAvatar({
@@ -13,23 +15,36 @@ export function MobileAvatar({
 	token,
 	label,
 	size = 44,
+	testID,
+	onPress,
 }: MobileAvatarProps) {
 	const { uri, error, retry } = useMobileFileUri(avatarUrl, token);
 	if (uri !== null) {
-		return (
+		const image = (
 			<Image
 				source={{ uri }}
 				style={{ width: size, height: size, borderRadius: size / 2 }}
 			/>
 		);
+		if (onPress === undefined) return image;
+		return (
+			<Pressable testID={testID} onPress={onPress}>
+				{image}
+			</Pressable>
+		);
 	}
 	return (
 		<Pressable
+			testID={testID}
 			style={[
 				styles.fallback,
 				{ width: size, height: size, borderRadius: size / 2 },
 			]}
 			onPress={() => {
+				if (onPress !== undefined) {
+					onPress();
+					return;
+				}
 				if (error !== null) retry();
 			}}
 		>

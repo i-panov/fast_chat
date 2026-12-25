@@ -6,10 +6,10 @@ import type {
 	MobileSessionController,
 	MobileSessionSnapshot,
 } from "./src/app/MobileSession.ts";
+import { installSystemBackHandler } from "./src/app/navigation/useSystemBack.ts";
 import { useKeyRecovery } from "./src/app/useKeyRecovery.ts";
 import { useMobileClient } from "./src/app/useMobileClient.ts";
 import { useNotificationDeepLinks } from "./src/app/useNotificationDeepLinks.ts";
-import { installSystemBackHandler } from "./src/app/useSystemBack.ts";
 import { loadLocalePreference } from "./src/i18n/persistence.ts";
 import { useI18n } from "./src/i18n/store.ts";
 import { expoSecureValueStore } from "./src/platform/expoSecureStore.ts";
@@ -35,7 +35,8 @@ import { LockScreen } from "./src/screens/LockScreen.tsx";
 import { LoginScreen } from "./src/screens/LoginScreen.tsx";
 import { ServerAddressScreen } from "./src/screens/ServerAddressScreen.tsx";
 import { BlockedUsersScreen } from "./src/screens/settings/BlockedUsersScreen.tsx";
-import { ProfileScreen } from "./src/screens/settings/ProfileScreen.tsx";
+import { NotificationsScreen } from "./src/screens/settings/profile/NotificationsScreen.tsx";
+import { ProfileScreen } from "./src/screens/settings/profile/ProfileScreen.tsx";
 import { RecoveryScreen } from "./src/screens/settings/RecoveryScreen.tsx";
 import { SecurityScreen } from "./src/screens/settings/SecurityScreen.tsx";
 import { SessionsScreen } from "./src/screens/settings/SessionsScreen.tsx";
@@ -69,27 +70,27 @@ function ProfilePanelView({
 	onAddAccount: () => void;
 	onPanel: (panel: ProfilePanel | null) => void;
 }) {
+	const backToProfile = () => onPanel("profile");
+	if (panel === "notifications") {
+		return <NotificationsScreen token={token} onBack={backToProfile} />;
+	}
 	if (panel === "security") {
-		return <SecurityScreen token={token} onBack={() => onPanel(null)} />;
+		return <SecurityScreen token={token} onBack={backToProfile} />;
 	}
 	if (panel === "sessions") {
 		return (
-			<SessionsScreen
-				session={session}
-				token={token}
-				onBack={() => onPanel(null)}
-			/>
+			<SessionsScreen session={session} token={token} onBack={backToProfile} />
 		);
 	}
 	if (panel === "admin") {
-		return <AdminScreen token={token} onBack={() => onPanel(null)} />;
+		return <AdminScreen token={token} onBack={backToProfile} />;
 	}
 	if (panel === "blocked") {
 		return (
 			<BlockedUsersScreen
 				token={token}
 				userId={userId}
-				onBack={() => onPanel(null)}
+				onBack={backToProfile}
 			/>
 		);
 	}
@@ -100,6 +101,7 @@ function ProfilePanelView({
 			snapshot={snapshot}
 			onBack={() => onPanel(null)}
 			onAddAccount={onAddAccount}
+			onNotifications={() => onPanel("notifications")}
 			onSecurity={() => onPanel("security")}
 			onSessions={() => onPanel("sessions")}
 			onBlocked={() => onPanel("blocked")}

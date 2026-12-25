@@ -364,5 +364,20 @@
 	"Could not capture": "Не удалось снять",
 	"Allow camera": "Разрешить камеру",
 	"Allow the camera to take photos and videos.": "Разрешите доступ к камере, чтобы снимать фото и видео.",
-	"Microphone access is blocked. Allow it in the settings and try again.": "Доступ к микрофону запрещён. Разрешите его в настройках и попробуйте снова."
+	"Microphone access is blocked. Allow it in the settings and try again.": "Доступ к микрофону запрещён. Разрешите его в настройках и попробуйте снова.",
+	"Connected": "Подключено",
+	"Permission required": "Нужно разрешение",
+	"Server error": "Ошибка сервера",
+	"Copy ID": "Скопировать ID",
+	"Copied": "Скопировано",
+	"Change avatar": "Сменить аватар",
+	"Active": "Активный",
+	"App": "Приложение",
+	"Log out?": "Выйти из аккаунта?",
+	"You will need to sign in again on this device.": "Понадобится снова войти на этом устройстве.",
+	"Log out all accounts?": "Выйти из всех аккаунтов?",
+	"All accounts on this device will be signed out.": "Все аккаунты на этом устройстве будут разлогинены.",
+	"Remove account?": "Удалить аккаунт?",
+	"This account will be removed from this device.": "Аккаунт будет удалён с этого устройства.",
+	"Display name must be 1..64 characters": "Имя должно быть от 1 до 64 символов"
 }
