@@ -2,7 +2,7 @@
 title: Overview
 tags: [overview, synthesis]
 sources: [raw/readme-2026-11-30.md, raw/session-state-2026-11-30.md]
-updated: 2026-12-10
+updated: 2026-12-25
 ---
 
 # fast_chat — Overview
@@ -30,10 +30,12 @@ Ed25519). Сервер хранит конверты, публичные клю�
 отставшим устройством получают 409. Цена решения — критическая важность бэкапа и
 жёсткий разрыв совместимости при переходе на v3.
 
-Клиент — PWA с офлайн-очередью: IndexedDB на аккаунт, outbox (в том числе фоновый,
-через Service Worker), дельта-синк с tombstone'ами и Web Push для полностью
-офлайн-устройств. Конфликты решаются в пользу серверного удаления: tombstone
-снимает локальные операции, а `unauthorized` не считается провалом.
+Клиент — PWA с офлайн-очередью (IndexedDB на аккаунт, outbox, в том числе
+фоновый через Service Worker, дельта-синк с tombstone'ами, Web Push) и нативный
+Android-клиент на React Native (SQLite offline-first, Unified Push/ntfy,
+SQLite/SecureStore/JSI-адаптеры и те же shared-порты). Конфликты решаются в
+пользу серверного удаления: tombstone снимает локальные операции, а
+`unauthorized` не считается провалом.
 
 Поверх мессенджера живут две подсистемы, не описанные в README: боты (root-бот,
 bot-чаты 1-1, Bot API, presence, федеративные бот-чаты) и админка (флаги
@@ -46,10 +48,10 @@ keys и закрытием SSE).
   `bot_chats`, он не читает группу и лишь открывает доступ к файлам). Но проверка
   смотрит только на локального бота: для удалённого участника тип не запрашивается
   — нужно ли явно запретить и это?
-- Реакции и read-status не входят в клиентскую дельту отдельными списками: реакции
-  прикрепляются только к сообщениям, попавшим на страницу, read-статусы приходят
-  лишь по SSE. Достаточно ли этого, или нужна отдельная дельта — иначе реакция на
-  старое сообщение не доедет до следующей правки?
+- Открытые продуктовые приоритеты (2026-12-25): Telegram-подобные inline-кнопки
+  ботов, окно информации о чате, личные отображаемые имена, @упоминания,
+  screen sharing, рефакторинг SQLite/store и inline-клавиатуры/геолокация в
+  федеративных бот-чатах; подробности — в `docs/STATE.md`.
 - Union STUN/TURN работает только у callee: caller создаёт
   `RTCPeerConnection` до получения конфига собеседника. Готовы ли менять порядок
   на клиенте, чтобы union был с обеих сторон?
@@ -78,8 +80,8 @@ keys и закрытием SSE).
 - [[dec-sqlite-pragmas](pages/dec-sqlite-pragmas.md)] — WAL/immediate/NORMAL и пул из четырёх соединений с замерами.
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — keyset-страницы дельты, отдельные списки тредов и tombstone'ов.
 - [[mod-sse-hub](pages/mod-sse-hub.md)] — реестр SSE-потоков, индексы по пользователю/сессии, капы и эвикция.
-- [[mod-reactions](pages/mod-reactions.md)] — реакции: LWW по времени, tombstone'ы, дельта для федерации.
-- [[mod-read-status](pages/mod-read-status.md)] — delivered/read, приоритет read и отчёты отправителю.
+- [[mod-reactions](pages/mod-reactions.md)] — реакции: LWW по времени, tombstone'ы, дельта для федерации и `/api/sync`.
+- [[mod-read-status](pages/mod-read-status.md)] — delivered/read, приоритет read, отчёты отправителю и дельта `readUpdates`.
 - [[mod-chat-domain](pages/mod-chat-domain.md)] — чаты: приватные, группы, членство, presence при блокировке, репликация.
 - [[dec-bots-are-1-1-only](pages/dec-bots-are-1-1-only.md)] — почему бот не может быть в группе и что осталось непроверенным.
 - [[mod-e2ee-crypto](pages/mod-e2ee-crypto.md)] — конверты, sender-binding, XChaCha20-контейнер сообщения.

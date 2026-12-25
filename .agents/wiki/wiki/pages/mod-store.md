@@ -1,11 +1,11 @@
 ---
 title: Store (SQLite persistence)
 category: Modules
-summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, 14 goose-миграций, индексы под дельту и статистика планировщика, durable dead letters и in-memory presence.
+summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, 22 goose-миграции, индексы под дельту и статистика планировщика, durable dead letters и in-memory presence.
 tags: [module, store, sqlite, gorm, migrations, presence]
 sources: [raw/backend-store-db-2026-11-30.go, raw/backend-store-migrations-2026-11-30.go, raw/backend-store-store-2026-11-30.go, raw/backend-store-group_calls-2026-12-02.go]
 created: 2026-11-30
-updated: 2026-12-12
+updated: 2026-12-25
 ---
 
 # Store (SQLite persistence)
@@ -30,7 +30,7 @@ updated: 2026-12-12
 
 ## Schema and migrations
 
-Схема версионируется через goose (`backend/store/migrations`, 14 версий,
+Схема версионируется через goose (`backend/store/migrations`, 22 версии,
 `goose_db_version`): 00001 — переименование legacy-колонки `users.nick` →
 `users.username`, 00002 — baseline (весь AutoMigrate-список ниже + индексы),
 далее one-way шаги. `InitDB(ctx, dsn)` делает только `goose.Up` — повторный
@@ -51,7 +51,24 @@ updated: 2026-12-12
 11. индексы авторизации: `sessions(prev_token_hash)`, дроп `sessions(revoked_at)`;
 12. partial index правок `messages(edited_at, id, chat_id) WHERE edited_at IS NOT NULL`;
 13. durable dead letters: таблица `federation_dead_letters`;
-14. дроп избыточных индексов (дубли `chat_id`, `next_attempt_at`, `chat_updated`).
+14. дроп избыточных индексов (дубли `chat_id`, `next_attempt_at`, `chat_updated`);
+15. роли участников чатов и поля каналов;
+16. `chat_invites` (инвайты в каналы и группы);
+17. `channel_handles` (уникальные `@handle` каналов);
+18. `peer_keys` (TOFU-пины федеративных ключей);
+19. `federation_policy` (политика федерации);
+20. `channel_keys` (версии ключей E2EE-каналов);
+21. `messages.view_count` (просмотры каналов вместо per-reader `readBy`);
+22. `channel_handle_reservations` (30-дневный резерв старых ников при переименовании).
+
+Следующая свободная миграция — `00023`. Архитектурный долг (2026-12-25):
+`Store` — большой фасад, разбиение на доменные репозитории запланировано;
+интерфейсы репозиториев сразу проектируются как контракт под две реализации —
+SQLite (сейчас) и будущий PostgreSQL для крупных инстансов (позже; сейчас
+PostgreSQL-драйвер/миграции не добавляются, SQLite остаётся дефолтом).
+Схема пока не объявляет `REFERENCES` (см.
+[[dec-sqlite-pragmas](pages/dec-sqlite-pragmas.md)), целостность держат
+store/service; PostgreSQL — опциональная альтернатива, не обязательный стек.
 
 Тела past-миграций — и есть исполняемый код: они заморожены в пакете
 `store/migrations` и экспортированы (`MigrateLegacyUserColumns`,
@@ -231,7 +248,7 @@ EXPLAIN без БД не гонялся сознательно: код и инд
 [^15]: raw/backend-store-store-2026-11-30.go §Store L30-32 — "refreshMu guards lastRotations" ... "mint two different tokens and kill each other."
 [^16]: raw/backend-store-group_calls-2026-12-02.go §CreateGroupCall L32-70 — транзакция звонка и карточки; partial index — `backend/store/migrations.go`.
 
-[^17]: backend/store/migrations/migrations.go §LatestVersion L29 — "const LatestVersion = 14"; backend/store/db.go §InitDB L108-137 — сигнатура `InitDB(ctx, dsn)` и только `goose.Up`; тесты — backend/store/store_test.go §newTestStore.
+[^17]: backend/store/migrations/migrations.go §LatestVersion — "const LatestVersion = 22" (следующая свободная — `00023`); backend/store/db.go §InitDB — сигнатура `InitDB(ctx, dsn)` и только `goose.Up`; тесты — backend/store/store_test.go §newTestStore.
 [^18]: backend/store/sync.go §messagesChangedSince L70-100 — "The index is named on purpose." ... "340ms for one page and a quadratic full-history sync"; backend/store/migrations/00010_messages_cursor_index.go.
 [^19]: backend/store/planner.go §RunPlannerStatistics/refreshPlannerStatistics L27-100 — условия прохода и "PRAGMA analysis_limit must not be used here".
 [^20]: backend/store/federation.go §AddFederationDeadLetter/ListFederationDeadLetters L97-160 — ретенция "newest 1000"; backend/federation/outbox.go §DeadLetterStore; backend/transport/admin.go §admin-replay-federation-dead-letter.

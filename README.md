@@ -1,6 +1,6 @@
 # Fast Chat
 
-**Self-hosted, end-to-end encrypted messenger with federation, bots, PWA and WebRTC calls.**  
+**Self-hosted, end-to-end encrypted messenger with federation, bots, PWA, Android app and WebRTC calls.**
 Go + React + SQLite.
 
 [![CI](https://github.com/i-panov/fast_chat/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/i-panov/fast_chat/actions/workflows/ci.yml)
@@ -18,8 +18,8 @@ Go + React + SQLite.
 - **End-to-end encryption by default.** Messages and attachments are encrypted in the browser; the server stores ciphertext and cannot read them.
 - **Federated like email.** Users are `nick:domain`. Your server talks to other servers through signed requests, so people on different instances can chat without an account on yours.
 - **Bots are first-class.** A long-polling Bot API, TypeScript and Python SDKs, and ready-made Hermes/DSH plugins.
-- **Works offline.** A PWA with IndexedDB, an outbox, background sync and Web Push.
-- **Calls included.** 1-1 WebRTC and E2EE group calls on a self-hosted LiveKit SFU, with configurable STUN/TURN and federated 1-1 signalling.
+- **Works offline.** A PWA with IndexedDB and outbox, a native Android app with an offline-first SQLite store, background sync and Web Push/Unified Push.
+- **Calls included.** 1-1 WebRTC and E2EE group calls on a self-hosted LiveKit SFU, with configurable STUN/TURN, federated 1-1 signalling and federated owner-hosted group calls.
 - **Familiar where it matters.** Slack-style threads («Обсуждения»), GFM Markdown with copyable code blocks, forwarding, reactions and read receipts.
 
 ## Features
@@ -28,9 +28,9 @@ Go + React + SQLite.
 - **Federation** — RSA-SHA256 signed server-to-server requests with nonce/timestamp, a durable outbox, catch-up sync, federated groups, federated bot chats and streamed federated files. Protocol v2 is published at `/.well-known/fast-chat`.
 - **Messaging** — private and group chats, threads, reactions, read statuses, pins, edits, deletions, message search, attachments (photos, video, audio, voice, documents), location sharing, blocks.
 - **Bots** — root bot with menus, 1-1 bot chats, inline keyboards, callback answers, files and locations; server-mode bots (plaintext) and E2EE bots.
-- **Client** — React 19 + Mantine, TanStack Router, Tailwind, English/Russian UI, dark theme, responsive mobile layout.
+- **Clients** — React 19 + Mantine PWA (TanStack Router, Tailwind, English/Russian UI, dark theme, responsive layout) and a native Android React Native app (`mobile/`) with SQLite offline-first storage, Unified Push/ntfy, local lock/backup and E2EE group calls.
 - **Operations** — health/readiness probes, structured logs, rate limits, SSRF guards, admin panel with audit log, bans that revoke sessions, push subscriptions and device keys.
-- **Quality gates** — 622 Go tests, 986 frontend tests, 19 Playwright scenarios (including two real browsers in a call and a federated stand), CI across three time zones.
+- **Quality gates** — `go test -race`, shared/frontend/mobile Vitest suites, Playwright e2e (including two real browsers in calls and a federated stand), CI across three time zones.
 
 ## How it compares
 
@@ -44,14 +44,16 @@ federation. The short version:
 | E2EE | Default for messages and files | Secret Chats only | No | Per-room; client-dependent | No for text |
 | Federation | Native | No | Slack Connect (cross-org, not open) | Native | No |
 | Bots | Bot API + TypeScript/Python SDKs | Large bot platform | Apps and marketplace | Appservices and widgets | Large bot platform |
-| Calls | 1-1 WebRTC + E2EE group calls (LiveKit) | 1-1 + group video chats | Huddles + screen sharing | 1-1/group via Element Call | Voice channels + screen sharing |
-| Native apps | PWA; mobile apps planned | All major platforms | All major platforms | Element on all major platforms | All major platforms |
-| Channels | Planned; groups today | Channels | Channels | Rooms and spaces | Servers and channels |
+| Calls | 1-1 WebRTC + E2EE group calls (LiveKit); screen sharing planned | 1-1 + group video chats | Huddles + screen sharing | 1-1/group via Element Call | Voice channels + screen sharing |
+| Native apps | PWA + Android (React Native); iOS planned | All major platforms | All major platforms | Element on all major platforms | All major platforms |
+| Channels | E2EE channels, including federated `@handle@domain` | Channels | Channels | Rooms and spaces | Servers and channels |
 | Scale model | Federation across instances; SQLite per instance | Central cloud | SaaS | Federation of homeservers | Central cloud |
 
-**Planned, not shipped:** federated group calls, screen sharing/recording, native mobile apps and channels.
+**Planned, not shipped:** screen sharing/recording, native iOS/desktop apps,
+@mentions, personal contact names, inline keyboards/locations in federated bot
+chats and the SQLite/store refactor.
 The [full comparison](docs/COMPARISON.md) covers the details, the honest gaps and
-the storage/scaling caveats (SQLite single writer, no published load tests yet).
+the storage/scaling caveats (SQLite single writer, load-test results tracked in `docs/LOADTEST.md`).
 
 ## Who it is for
 
@@ -160,10 +162,10 @@ The backend is one Go process with strict layers:
 | `store` | GORM + SQLite, presence counters, durable federation outbox |
 | `federation` | RSA signatures, peer discovery, retries and catch-up |
 | `sse` | Real-time hub with heartbeats and authorized connections |
-| `push` | Web Push (RFC 8030) with VAPID |
+| `push` | Web Push (RFC 8030) with VAPID, plus Unified Push/ntfy for Android |
 | `email`, `config`, `model` | SMTP delivery, YAML/env configuration, data models |
 
-The frontend is a React PWA backed by the platform-neutral `@fastchat/shared` core (`packages/shared`, npm workspaces). The E2EE protocol and key lifecycle live in `packages/shared/src/e2ee` (web adapters and re-exports in `frontend/src/e2ee`), the browser database/outbox adapters in `frontend/src/db` and `frontend/src/platform`, and calls in `frontend/src/calls`. Real-time updates arrive over SSE; WebRTC handles media.
+The web frontend is a React PWA backed by the platform-neutral `@fastchat/shared` core (`packages/shared`, npm workspaces); the native Android client lives in `mobile/` and reuses the same shared core. The E2EE protocol and key lifecycle live in `packages/shared/src/e2ee` (web adapters and re-exports in `frontend/src/e2ee`), the browser database/outbox adapters in `frontend/src/db` and `frontend/src/platform`, the mobile adapters in `mobile/src/platform`, and calls in `frontend/src/calls` and `mobile/src/calls`. Real-time updates arrive over SSE; WebRTC/LiveKit handle media.
 
 Deeper architecture, federation and operations notes: [ARCHITECTURE.ru.md](ARCHITECTURE.ru.md) (in Russian; an English translation is planned).
 
@@ -203,7 +205,7 @@ Federated group calls are hosted by the server that owns the chat. That server n
 
 Fast Chat is **pre-1.0**. The core is in production on a self-hosted instance, but APIs, storage details and the federation protocol may still change.
 
-Next: public English documentation, release packaging, and a stable federation compatibility policy. Longer term: native mobile apps, screen sharing/recording, channels and load testing.
+Next: public English documentation, release packaging, stable federation compatibility policy and a long soak / separate-host load-test pass. Longer term: screen sharing/recording, native iOS/desktop apps, @mentions, personal contact names and the SQLite/store refactor.
 
 ## Contributing
 

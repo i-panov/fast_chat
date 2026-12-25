@@ -4,9 +4,11 @@
 (на любом компьютере) поднимается по нему за один ход: здесь состояние, планы,
 точки входа и грабли. Историю сессий и отчёты ревью не храним — они отработаны.
 
-- Обновлено: 2026-12-17.
-- Ветка: `master`, **всё запушено** (`origin/master` = HEAD).
-- Счётчики сборок: `backend/VERSION` = 36, `frontend/VERSION` = 24.
+- Обновлено: 2026-12-25.
+- Ветка: `master`, последний запушенный коммит — `b3b7669`
+  (`feat(mobile): redesign profile and fix back navigation`); текущая
+  документация и план работ ещё не закоммичены.
+- Счётчики сборок: `backend/VERSION` = 43, `frontend/VERSION` = 37.
   Оба файла принадлежат pre-commit хуку — руками не править.
 
 ## Первый запуск на новом компьютере
@@ -54,7 +56,9 @@ make test    # go test -race + vitest
 | Мобильный Android: `expo prebuild`, debug APK на эмуляторе Pixel_4 (API 31), синхронизация версий Expo SDK 58 (`react-native@0.88.2`, `react-native-safe-area-context`), экран подтверждения создания ключа E2EE, исправлены safe-area/edge-to-edge и AES AAD-строка для libsodium JSI, Maestro smoke `make e2e:maestro:android` (регистрация → ключ → «Избранное» → сообщение) | готово | `mod-build-deploy`, `mobile/README.md` |
 | Мобильный recovery ключей: shared pending-replay recovery-needed, мобильный RecoveryScreen при первом входе без локального ключа и вход из Security | готово |
 | Мобильный адрес сервера без хардкода: экран ввода адреса при первом запуске, адрес в SecureStore, проверка `/api/config`, смена адреса в профиле, версии клиент/сервер в UI | готово | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
-| Локальный нагрузочный стенд: `backend/cmd/loadtest` (seed/run сценариев smoke/read/write/mixed/sse/files/limits, JSON-отчёт, метрики SSE и CPU/RSS), `config/loadtest.yaml` и `config/loadtest-limits.yaml`, цели `make backend:loadtest:*` | подготовлен, замеры ещё не запускались; инструкция в `docs/LOADTEST.md` | `docs/LOADTEST.md` |
+| Мобильный профиль: grouped-настройки, аватар-шит, inline-редактирование имени, копирование ID, язык-шит, аккаунты/подтверждения, отдельный экран уведомлений, исправленные возвраты back | готово (APK 59, тесты 119) | `mod-shared`, `mobile/README.md` |
+| Локальный нагрузочный стенд: `backend/cmd/loadtest` (seed/run сценариев smoke/read/write/mixed/sse/files/limits, JSON-отчёт, метрики SSE и CPU/RSS), `config/loadtest.yaml` и `config/loadtest-limits.yaml`, цели `make backend:loadtest:*`, защитный монитор `scripts/loadtest-monitor.sh` | полный прогон 2026-12-25 (~57 мин, 150 users/17 chats/8000 msgs) выполнен: read-100 1193 rps (read-150 плато 1191 rps, p95 110 мс), write-75 1168 rps (send p95 58 мс), mixed-50 20 мин 328 rps (send p95 815 мс), soak-50 20 мин 275 rps (send p95 1055 мс), SSE-1024 2 отправителя p99 21.5 мс/3.23 млн событий, 0 сетевых ошибок/OOM; БД max 369 MiB, WAL max 146 MiB; ограничения (один инстанс, без федерации/звонков/HTTPS/push) и следующие шаги — в `docs/LOADTEST.md` | `docs/LOADTEST.md` |
+| Багфикс по итогам loadtest: `PATCH /api/chats/{id}/messages/{messageId}` принимает text-only тело (`omitempty` в `DecodedEditRequest`) | готово, регрессионный тест `TestEditMessageAcceptsTextOnlyBody` | `mod-backend` |
 | Мобильные вложения и композер: `MobileFileBlob` (uri-backed вместо `new Blob`), потоковые hash/encrypt/decrypt и нативное скачивание без OOM, лимит 2 загрузок, lazy-превью, окна сообщений SQLite по `julianday` и инвертированный список, композер с Ionicons/меню вложений/галереей фото и видео/Mic-заглушкой | готово (проверено на эмуляторе: выбор и отправка фото, пузырь без ошибок расшифровки) | `mod-shared`, `mobile/README.md` |
 | Мобильный Unified Push + нативные уведомления: локальный Expo-модуль `modules/fastchat-unified-push` (Gradle-файл в `android/`, autolinking работает), `PushService`, авторегистрация у ntfy/дистрибьютора без Activity, endpoint-кэш и перерегистрация при старте/возврате, прием `?up=1` на бэкенде (нужен сервер ≥v40), `expo-notifications` канал/permission/handler, карточка в профиле (статус сервера отдельно от темы, Install/Open ntfy, Allow/Connect/Retry/Send test/Disconnect/Refresh, красные ошибки 400/таймаут/сеть, Refresh реально синхронизирует), реальный тестовый push `POST /api/push/test` (синхронная доставка по подпискам, карточка показывает ноль подписок/ошибку доставки), остановка SSE в фоне (`applyAppStateToSse`), тап по уведомлению → чат/invite, logout cleanup | готово (проверено на эмуляторах Pixel_4 API 31 и Pixel_7 API 37 с реальным ntfy 1.25.2 в release: тема, подписка, SSE закрывается в фоне (`online:false`), доставка push фоновому живому процессу и убитому процессу, гонка «Home → сообщение сразу», кнопка тестового push доставляет системное уведомление, тап открывает чат, возврат в foreground переподключает SSE, disconnect/reconnect, ошибка v38→Refresh после обновления сервера; реальное устройство и iOS — вручную) | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
 ## Что осталось сделать
@@ -73,16 +77,36 @@ make test    # go test -race + vitest
     звонок и iOS ещё не проверялись;
   - проверка permissions UI и доставки push на реальном устройстве с
     дистрибьютором;
-  - расширенные компонентные/рендер-тесты экранов (сейчас 93 теста: платформа,
-    SQLite+shared optimistic writes/reactions, валидация, deep-link, реакции,
-    локализация и её полнота, персистентность языка + render-тесты
-    Login/Lock/NotificationsCard/InlineKeyboard/MobileAvatar на test-renderer с моками
-    react-native/expo в `mobile/src/test/`);
+  - компонентные/рендер-тесты экранов (сейчас 119 тестов в `mobile`: платформа,
+    SQLite+shared optimistic writes/reactions, валидация, deep-links, реакции,
+    локализация и её полнота, персистентность языка, render-тесты
+    Login/Lock/NotificationsCard/InlineKeyboard/MobileAvatar/ProfileScreen,
+    back-stack навигации; моки react-native/expo в `mobile/src/test/`);
   - сборка и проверка на реальном Android-устройстве и на iOS (`expo run:ios`,
     Xcode); iOS-часть и реальные устройства — ручной/внешний шаг.
   Остальные экраны и сценарии (чаты, сообщения, треды, вложения-просмотр,
   каналы, группы, профиль/секьюрити/бэкап/ротация, сессии, блокировки, инвайты,
   админка) реализованы.
+
+### Продуктовые и технические приоритеты (2026-12-25)
+
+Подробный план — в `~/.opencode/plan/fastchat-backlog.md`; кратко:
+
+1. Инлайн-кнопки ботов в web и mobile в стиле Telegram (крупные, адаптивные,
+   панель у поля ввода).
+2. Окно информации/опций чата по тапу на заголовок, вкладки файлов/видео/
+   аудио/геолокаций/ссылок.
+3. Личное отображаемое имя собеседника (локально + синхронизация, в идеале
+   шифрованное на сервере).
+4. @упоминания и уведомления о них.
+5. Screen sharing в звонках; запись звонков — отдельным решением.
+6. Архитектурный долг SQLite/store: разбиение `Store` на доменные репозитории
+   (интерфейсы + SQLite-реализация + контрактные тесты) и FK/`REFERENCES`.
+   Интерфейсы сразу проектировать как контракт под будущую PostgreSQL-реализацию
+   (без протекания GORM/`*sql.DB`/диалекта), но сам PostgreSQL сейчас не
+   добавлять: только как опциональная альтернатива для крупных инстансов, не
+   замена SQLite по умолчанию.
+7. Федеративные бот-чаты: поддержка inline-клавиатур и геолокации.
 - Остальное — по новым задачам и результатам ревью.
 
 ## Правила работы

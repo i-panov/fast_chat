@@ -5,7 +5,7 @@ summary: Модель сборки и эксплуатации — Makefile с �
 tags: [module, build, ci, deployment, docker, baremetal, ops]
 sources: [raw/Makefile-2026-12-05.mk, raw/Makefile-2026-12-03.mk, raw/deslop-allow-2026-12-03.txt, raw/Makefile-2026-12-01.mk, raw/Makefile-2026-11-30b.mk, raw/ci-2026-12-01.yml, raw/ci-2026-11-30b.yml, raw/codeql-2026-12-01.yml, raw/dependabot-2026-12-01b.yml, raw/dependabot-2026-12-01.yml, raw/ruff-2026-12-01.toml, raw/sdk-typescript-package-2026-12-01.json, raw/sdk-typescript-biome-2026-12-01.json, raw/go-mod-2026-12-01.mod, raw/dockerfile-2026-12-01, raw/dockerfile-2026-11-30, raw/docker-compose-2026-11-30b.yml, raw/docker-compose-2026-12-03.yml, raw/livekit-config-2026-12-02.yaml, raw/livekit-config-2026-12-03.yaml, raw/livekit-config-2026-12-06.yaml, raw/livekit-readme-2026-12-03.md, raw/deploy-ru-2026-12-03.md, raw/ci-docker-2026-11-30.yml, raw/prod-yaml-example-2026-11-30b.yaml, raw/prod-yaml-example-2026-12-02.yaml, raw/docker-yaml-2026-11-30.yaml, raw/docker-prod-yaml-example-2026-11-30b.yaml, raw/docker-prod-yaml-example-2026-12-02.yaml, raw/baremetal-service-2026-11-30, raw/baremetal-caddyfile-2026-11-30, raw/baremetal-readme-2026-11-30.md, raw/coturn-2026-12-02.conf, raw/coturn-compose-2026-12-02.yml, raw/coturn-readme-2026-12-02.md, raw/coturn-entrypoint-2026-12-02.sh, raw/docker-compose-2026-12-06.yml, raw/docker-compose-override-example-2026-12-06.yml, raw/coturn-compose-2026-12-06.yml, raw/coturn-entrypoint-2026-12-06.sh, raw/coturn-readme-2026-12-06.md, raw/coturn-override-example-2026-12-06.yml, raw/deploy-ru-2026-12-06b.md, raw/docker-prod-yaml-example-2026-12-06b.yaml, raw/livekit-readme-2026-12-06.md, raw/baremetal-caddyfile-2026-12-06, raw/codeql-2026-12-12.yml, raw/codeql-go-alert-suppression-2026-12-12.qls]
 created: 2026-11-30
-updated: 2026-12-22
+updated: 2026-12-25
 ---
 
 # Build, CI and deployment
@@ -56,9 +56,17 @@ username генерируются по правилам `NormalizeUsername`) и 
 лимитами и доверенным loopback для `X-Forwarded-For` (push-подписки не
 создаются, реальная доставка push не выполняется); `config/loadtest-limits.yaml`
 использует ту же БД и наследует production-дефолты `rate_limits`. Цели
-`make backend:loadtest:seed`, `:run`, `:server`, `:reset` и инструкция —
-в `docs/LOADTEST.md`. Реальных нагрузочных замеров пока нет, числа в
-`docs/COMPARISON.md` не обновлялись.[^39]
+`make backend:loadtest:seed`, `:run`, `:server`, `:reset`, защитный монитор
+`scripts/loadtest-monitor.sh` и инструкция — в `docs/LOADTEST.md`. Полный
+локальный прогон 2026-12-25 (~57 мин): read-100 — 1193 rps (p95
+list_messages 52 мс), read-150 — плато 1191 rps (p95 110 мс); write-75 —
+1168 rps (send p95 58 мс); mixed-50 20 мин — 328 rps (send p95 815 мс);
+soak-50 20 мин — 275 rps (send p95 1055 мс); SSE-1024 с 2 отправителями —
+p99 доставки 21.5 мс, 3.23 млн событий, resync 0; 0 сетевых ошибок/OOM, RAM
+не ниже 9.5 GiB, бэкенд RSS max 158 MiB, БД max 369 MiB/WAL 146 MiB. Это
+baseline одного инстанса на одной машине с харнессом, без федерации, звонков,
+HTTPS и push-доставки; числа в `docs/COMPARISON.md` обновлены как
+предварительные.[^39]
 
 ## Test timezone
 

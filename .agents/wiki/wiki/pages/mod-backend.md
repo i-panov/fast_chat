@@ -5,7 +5,7 @@ summary: Монолитный Go-сервер fast_chat — слои transport/s
 tags: [module, backend, go, huma, sqlite, sse]
 sources: [raw/readme-2026-11-30.md, backend/transport/files.go, backend/transport/bots_files.go, backend/internal/filestage/filestage.go, backend/config/config.go, backend/server/run.go, backend/server/middleware.go]
 created: 2026-11-30
-updated: 2026-12-16
+updated: 2026-12-25
 ---
 
 # Backend (Go service)
@@ -35,7 +35,7 @@ fallback-хендлер.[^3] По отношению к другим серве�
 | `store` | Доступ к данным (GORM + SQLite), presence-счётчики |
 | `federation` | RSA-подписи, `Manager` (verify/well-known) и `Client` (исходящие запросы с ретраями и фоновой очередью) |
 | `sse` | Hub SSE-соединений, heartbeat, авторизация подключений |
-| `push` | Web Push (RFC 8030), VAPID-ключи |
+| `push` | Web Push (RFC 8030) с VAPID + Unified Push/ntfy для Android |
 | `ratelimit` | In-memory rate limiter + извлечение клиентского IP |
 | `internal/httputil` | Request ID, JSON-ответы |
 | `internal/filestage` | Staging загрузок: MIME-сниффинг, хеширование, атомарный rename; потоковый multipart без `os.TempDir` |
@@ -54,7 +54,8 @@ fallback-хендлер.[^3] По отношению к другим серве�
 - **Федерация.** Входящие запросы приходят на `/api/federated/*` только
   сервер-сервер, с подписью RSA-SHA256; тело ограничено 1 МиБ.[^9]
 - **Push.** Офлайн-сессиям получателя уходит Web Push через их браузерный
-  push-сервис.[^10]
+  push-сервис; подписки под `push.ntfy_url` (Android Unified Push/ntfy)
+  доставляются HTTP POST на topic-endpoint с `X-UnifiedPush: 1`.[^10]
 
 ## Files and transfer limits
 

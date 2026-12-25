@@ -1,7 +1,7 @@
 ---
 title: Shared core (@fastchat/shared)
 category: Modules
-summary: Платформенно-нейтральная библиотека для веба и будущего React Native клиента — API-клиент, типы, утилиты, крипто-протокол, ключи, message/file pipeline, storage/repositories, optimisticWrites, delta/sync/outbox, session-контроллер, чат-контроллеры, SSE-транспорт, логика звонков и мелкие контроллеры.
+summary: Платформенно-нейтральная библиотека для веба и React Native клиента — API-клиент, типы, утилиты, крипто-протокол, ключи, message/file pipeline, storage/repositories, optimisticWrites, delta/sync/outbox, session-контроллер, чат-контроллеры, SSE-транспорт, логика звонков и мелкие контроллеры.
 tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox, session, realtime, chat, calls, push]
 sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, packages/shared/src/realtime/sseEvents.ts, packages/shared/src/session/activeToken.ts, packages/shared/src/session/controller.ts, packages/shared/src/chat/, packages/shared/src/search/messageSearch.ts, packages/shared/src/utils/chat.ts, packages/shared/src/calls/callAvailability.ts, packages/shared/src/calls/callSwitch.ts, packages/shared/src/calls/callSignaling.ts, packages/shared/src/calls/groupCallKeyExchange.ts, packages/shared/src/realtime/sseTransport.ts, packages/shared/src/notifications/pushSetup.ts, packages/shared/src/e2ee/file-crypto.ts, packages/shared/src/e2ee/fileMaps.ts, packages/shared/src/chat/forward.ts, packages/shared/src/ports/crypto.ts, frontend/src/platform/runtime.ts, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts]
 created: 2026-12-15
@@ -15,14 +15,15 @@ updated: 2026-12-25
 Корень репозитория — npm workspaces `frontend` и `packages/shared`; lock-файл
 поднят в корень (`package-lock.json`). Пакет `@fastchat/shared` поставляется
 исходниками TypeScript без сборки (`main`/`types` → `src/index.ts`), его
-транспилируют Vite и будущий Metro. В `tsconfig` только `lib: ["ES2022"]` без `@types/node`, плюс минимальный `host.d.ts`
+транспилируют Vite и Metro. В `tsconfig` только `lib: ["ES2022"]` без `@types/node`, плюс минимальный `host.d.ts`
 (fetch/Headers/FormData/Blob/File, таймеры, `structuredClone`), а
 ESLint-конфиг пакета запрещает DOM-глобалы, React, Mantine, `idb`,
 `libsodium-wrappers`, `livekit-client` и workbox.[^1]
 
 Границы проверяются технически: платформенный код живёт в
 `frontend/src/platform/` и подключается через `configureShared()`;
-мобильное приложение позже принесёт свои реализации тех же портов.
+мобильное приложение использует те же порты через свои адаптеры в
+`mobile/src/platform/` (SQLite, SecureStore, JSI-крипто, fetch-SSE, Unified Push).
 
 ## Что уже в shared
 
@@ -153,10 +154,11 @@ ESLint-конфиг пакета запрещает DOM-глобалы, React, M
 (`callPeer.ts`, медиа-часть `callManager.ts`), LiveKit room
 (`groupCallManager.ts`), Web Audio (`ringtone.ts`), UI-маппинг
 `callParticipants.ts`, браузерный tab-reconcile `useCall.ts`, IndexedDB,
-Workbox, passkey и browser service worker. Каркас React Native заведён в
-`mobile/` (Expo dev builds, SQLite `StoragePort`, SecureStore `AuthStoragePort`,
-JSI `CryptoPort`, fetch-SSE); дальше — экраны, Unified Push/ntfy-мост и
-адаптеры звонков, см. `mobile/README.md`.
+Workbox, passkey и browser service worker. В `mobile/` работает React Native-клиент Android (Expo dev builds, SQLite
+`StoragePort`, SecureStore `AuthStoragePort`, JSI `CryptoPort`, fetch-SSE,
+экраны чатов/профиля/настроек, Unified Push/ntfy-мост, локальный PIN/бэкап,
+1-1 и групповые LiveKit-звонки); iOS-путь (APNs/сборка) остаётся ручным/
+запланированным, см. `mobile/README.md`.
 
 ## Build & tooling
 
@@ -298,7 +300,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   очищается в `useChatPreviews`, plaintext — в `previewOf`/`chatPreview`.
 - Проверено на эмуляторе в авиарежиме: локальные чаты появляются сразу,
   статус `Offline`; после выключения авиарежима статус переходит в `Online`.
-  Тесты mobile: 110 (добавлены `useChats` offline-first/cache,
+  Тесты mobile: 119 (добавлены `useChats` offline-first/cache,
   `createMobileNetwork` refresh/status и `ChatListActionSheet`); shared 71
   (`markdownPreview`).
 
@@ -378,7 +380,8 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   ended-сообщения (not answered/missed/peer left/declined + Close). В
   `ChatScreen` для private-чата кнопка звонка (кроме чата с самим собой и
   каналов), `ChatScreen`/`ThreadScreen` передают `call`. В `MobileApp`
-  активный вызов заменяет экран (свёрнутого CallBar пока нет).
+  активный вызов заменяет экран; его можно свернуть в компактный CallBar в
+  `ChatBottom`.
 - Проверено на эмуляторе Pixel_7 (API 37, release x86_64): исходящий звонок
   создаёт offer/`POST /api/calls` 201, шлёт ICE, показывает экран вызова,
   hangup → 200 и возврат в чат; входящий (созданный API) показывает Accept/
@@ -487,7 +490,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   остаются Accept/Decline.
 - Админка: в `AdminChats` сообщения чата листаются курсором («Load older
   messages») с prepend старой страницы.
-- Тесты mobile: 91 (добавлены `MessageText` (GFM-блоки/таблицы/картинки),
+- Тесты mobile: 119 (добавлены `MessageText` (GFM-блоки/таблицы/картинки),
   `MessageActionSheet` (Copy/Block/Select), `SelectedMessageActions`, `useMessageSelection`,
   `IdentityChange`, `PinnedMessagesModal`, `ImageLightbox`, `ChatComposer`
   editing, snooze/minimize в `CallScreen`, join-action в `links`,
@@ -539,11 +542,11 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `AudioAttachment` переведены на токены; CallBar показывает аватар-иконку,
   имя/статус, Return и Hangup; waveform аудио подсвечивает проигранные полосы
   по `currentTime/duration`.
-- Тесты mobile: 110 (доступные bottom sheet, reduced motion, AttachMenu,
+- Тесты mobile: 119 (доступные bottom sheet, reduced motion, AttachMenu,
   отложенное открытие чата после sync в `openStoredChat`, менеджер загрузок
   вложений, E2EE-файл с ciphertext-размером, APK MIME поверх `application/zip`,
-  fallback open/share); web: новый тест `useReducedMotion` и Escape-закрытие
-  контекстного меню.
+  fallback open/share, профиль/аккаунты/уведомления и back-stack); web: новый
+  тест `useReducedMotion` и Escape-закрытие контекстного меню.
 
 ### Фоновые звонки и CallKeep (граница веб-паритета)
 

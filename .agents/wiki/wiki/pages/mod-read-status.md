@@ -1,11 +1,11 @@
 ---
 title: Read and delivery statuses
 category: Modules
-summary: Статусы сообщений — delivered и read с приоритетом read, bulk-upsert пачками, отчёты для отправителя и проверка владения сообщением перед отметкой.
+summary: Статусы сообщений — delivered и read с приоритетом read, bulk-upsert пачками, отчёты для отправителя, проверка владения сообщением перед отметкой и дельта readUpdates в /api/sync.
 tags: [module, read-status, receipts, store]
 sources: [raw/backend-store-read-statuses-2026-11-30.go, raw/session-state-2026-11-30b.md]
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-25
 ---
 
 # Read and delivery statuses
@@ -43,12 +43,14 @@ upsert'ом, поэтому переход `delivered → read` не созда�
 - Перед отметкой прочтения сервер проверяет, что сообщение принадлежит чату, а не
   только существует: `GetMessagesByIDs` фильтрует по `chat_id`.[^7]
 
-## Not in the client delta
+## Client delta
 
-Клиентский `/api/sync` не отдаёт read-статусы отдельным списком, и дельты
-`*ChangedSince` для них в store нет вовсе. Это второе (после реакций) известное
-ограничение: офлайн-клиент узнаёт о прочтении только из SSE-событий и при
-перезагрузке страницы, но не из догоняющей синхронизации.[^8]
+Клиентский `/api/sync` отдаёт изменения read/delivery-статусов отдельным
+списком `readUpdates`: `ReadStatusesChangedSince` листает строки по keyset-
+курсору `(read_at, message_id, user_id)`, а ответ несёт
+`(messageId, chatId, userId, status, readAt)`. Shared `deltaApplier` вливает их
+в `readBy` сообщений, поэтому офлайн-клиент догоняет и прочтения, а не только
+SSE-события.[^8]
 
 ## Appearances in Sources
 
@@ -58,7 +60,7 @@ upsert'ом, поэтому переход `delivered → read` не созда�
 
 ## Related Concepts
 
-- [[mod-reactions](pages/mod-reactions.md)] — второй клиентский пробел того же рода.
+- [[mod-reactions](pages/mod-reactions.md)] — реакции с такой же отдельной дельтой в `/api/sync`.
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — какие списки дельта отдаёт и чего в них нет.
 - [[mod-store](pages/mod-store.md)] — таблицы и индексы статусов.
 
@@ -69,4 +71,4 @@ upsert'ом, поэтому переход `delivered → read` не созда�
 [^5]: raw/backend-store-read-statuses-2026-11-30.go §GetMessageReadStatusesForSender L131-133 — "returns the list of user IDs who read" ... "Returns map[messageID][]userID."
 [^6]: raw/backend-store-read-statuses-2026-11-30.go §GetMessageDeliveryStatuses L186-191 — "For each message, returns the highest status achieved" ... "Returns map[messageID]status."
 [^7]: raw/backend-store-read-statuses-2026-11-30.go §GetMessagesByIDs L257-259 — "returns messages by their IDs filtered by chat ID." ... "before marking as read."
-[^8]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L72-73 — "Important: реакции/readBy в клиентском delta-sync"
+[^8]: backend/store/read_statuses.go §ReadStatusesChangedSince; backend/service/sync.go §buildReadUpdates; packages/shared/src/sync/deltaApplier.ts §applyReadUpdates.

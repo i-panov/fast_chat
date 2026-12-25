@@ -5,7 +5,7 @@ summary: Настоящая анонимность автора в E2EE-кана
 tags: [module, e2ee, channels, anonymity, crypto_box_seal]
 sources: [raw/backend-service-channel-keys-2026-12-14.go, raw/backend-service-channel-anonymity-2026-12-14.go, raw/backend-store-channel-keys-2026-12-14.go, raw/backend-model-channel-keys-2026-12-14.go, raw/frontend-e2ee-chat-encrypt-2026-12-14.ts, raw/frontend-e2ee-channelKeys-2026-12-14.ts, raw/frontend-e2ee-crypto-2026-12-14.ts, raw/sdk-python-crypto-2026-12-14.py, raw/backend-service-messages-2026-12-14.go]
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-25
 ---
 
 # True author anonymity in channels (variant B)
@@ -62,10 +62,11 @@ best-effort делаются после смены ролей в настрой�
 
 ## Что осталось
 
-- Федерация каналов и масштабирование `readBy` — отдельные пункты плана в
-  `docs/STATE.md`.
 - Старые `v = 3` посты сохраняют видимого автора в payload; если история канала
-  должна быть полностью анонимной, её нужно публиковать заново.
+  должна быть полностью анонимной, её нужно публиковать заново. Новые посты
+  принимаются только в `v = 4`.
+- Федерация каналов (`@handle@domain`, реплики) и замена per-reader `readBy` на
+  `view_count` уже реализованы; см. [[mod-channels](pages/mod-channels.md)].
 
 ## Связанное
 

@@ -53,6 +53,31 @@ func TestSendMessageRetryAnswersOK(t *testing.T) {
 	}
 }
 
+// Editing with only {"text": "..."} must not require optional location/encryption fields.
+func TestEditMessageAcceptsTextOnlyBody(t *testing.T) {
+	ts := newDomainTestServer(t)
+	alice := createTestUser(t, ts.Store)
+	chatID := privateChatWithBob(t, ts, alice)
+
+	rec := httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPost, "/api/chats/"+chatID+"/messages", alice.Token,
+		`{"id":"m-edit-1","text":"hello"}`))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("send: status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	ts.Handler.ServeHTTP(rec, bearerReq(t, http.MethodPatch, "/api/chats/"+chatID+"/messages/m-edit-1", alice.Token,
+		`{"text":"edited"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("edit: status = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	msg, ok := decodeBody(t, rec)["message"].(map[string]any)
+	if !ok || msg["text"] != "edited" {
+		t.Fatalf("edited message = %v", decodeBody(t, rec)["message"])
+	}
+}
+
 // The client message id is bounded before it becomes a primary key.
 func TestSendMessageRejectsAnOverlongID(t *testing.T) {
 	ts := newDomainTestServer(t)

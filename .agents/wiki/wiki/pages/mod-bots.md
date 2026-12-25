@@ -5,7 +5,7 @@ summary: Бот-платформа fast_chat — root-бот как единст
 tags: [module, bots, bot-api, root-bot, federation]
 sources: [raw/session-state-2026-11-30b.md, raw/readme-2026-11-30.md, raw/backend-service-bots-2026-11-30.go, raw/hermes-fastchat-readme-2026-12-02.md, raw/hermes-fastchat-adapter-2026-12-02.py, raw/hermes-fastchat-adapter-2026-12-04.py]
 created: 2026-11-30
-updated: 2026-12-04
+updated: 2026-12-25
 ---
 
 # Bots (root bot and external bots)
@@ -88,6 +88,12 @@ Hermes home (`~/.hermes` по умолчанию) с режимом 0600 и вы
 возвращается один раз: в базе лежат только SHA-256 хеш и 12-символьный префикс.[^10]
 Бан владельца закрывает боту доступ к Bot API, даже если админ включит бота
 обратно.[^11]
+
+**Ограничение федеративных бот-чатов (на 2026-12-25):** inline-клавиатуры и
+геолокация в федеративных бот-чатах пока не поддерживаются — `backend/service/bots.go`
+и `backend/transport/bots.go` возвращают `ErrBotAttachmentRemote` («inline
+keyboards and locations are not supported for federated bot chats»). Поддержка
+запланирована приоритетом 7 в `docs/STATE.md`.
 
 ## Appearances in Sources
 

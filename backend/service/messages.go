@@ -149,10 +149,10 @@ type DecodedEditRequest struct {
 	Text             string          `json:"text"`
 	FileIDs          []string        `json:"fileIDs,omitempty"`
 	FileHashes       []string        `json:"fileHashes,omitempty"`
-	Location         json.RawMessage `json:"location"`
-	ClearLocation    bool            `json:"clearLocation"`
-	Encrypted        *bool           `json:"encrypted"`
-	EncryptedPayload *string         `json:"encryptedPayload"`
+	Location         json.RawMessage `json:"location,omitempty"`
+	ClearLocation    bool            `json:"clearLocation,omitempty"`
+	Encrypted        *bool           `json:"encrypted,omitempty"`
+	EncryptedPayload *string         `json:"encryptedPayload,omitempty"`
 }
 
 // ParseEditPayload applies the effective encryption fields, keeping stored

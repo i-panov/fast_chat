@@ -1,11 +1,11 @@
 ---
 title: Reactions
 category: Modules
-summary: Реакции на сообщения — идемпотентная запись, last-write-wins по timestamp с tombstone'ами, дельта для федерации и агрегаты Count/Me для ленты.
+summary: Реакции на сообщения — идемпотентная запись, last-write-wins по timestamp с tombstone'ами, дельта для федерации и клиентского /api/sync, агрегаты Count/Me для ленты.
 tags: [module, reactions, store, last-write-wins, federation]
 sources: [raw/backend-store-reactions-2026-11-30.go, raw/backend-service-reactions-2026-11-30.go, raw/backend-service-sync-2026-11-30.go]
 created: 2026-11-30
-updated: 2026-12-12
+updated: 2026-12-25
 ---
 
 # Reactions
@@ -50,11 +50,14 @@ Tombstone'ы живут дольше самого медленного курс�
 одного сообщения — сервис строит из них SSE-пейлоад для каждого участника без
 запроса на участника.[^10]
 
-Клиентский `/api/sync` **не отдаёт отдельного списка реакций**: реакции
-прикрепляются к тем сообщениям, которые попали в страницу.[^11] Отсюда
-известное ограничение: реакция на старое сообщение, пока клиент был офлайн, не
-доедет до следующей правки этого сообщения — на сервере дельта реакций есть
-только для федерации.
+Клиентский `/api/sync` отдаёт реакции двумя путями: агрегаты прикрепляются к
+сообщениям, попавшим в страницу,[^11] а изменения по уже существующим
+сообщениям приходят отдельным списком `reactionUpdates` — пересчитанные
+агрегаты `(message_id, chat_id, reactions, updatedAt)` по курсору
+`ReactionAggregatesChangedSince`. Это authoritative REPLACE без tombstone'ов:
+полное удаление реакций приходит пустым массивом, а `Me` пересчитывается для
+зрителя. Shared `deltaApplier` применяет `reactionUpdates` к локальным
+сообщениям, поэтому офлайн-клиент догоняет реакции на старые сообщения.[^12]
 
 ## Appearances in Sources
 
@@ -72,7 +75,7 @@ catch-up).[^9]
 
 ## Related Concepts
 
-- [[mod-read-status](pages/mod-read-status.md)] — вторая «социальная» подсистема, которая тоже не входит в клиентскую дельту.
+- [[mod-read-status](pages/mod-read-status.md)] — вторая «социальная» подсистема, которая тоже отдаёт отдельную дельту в `/api/sync`.
 - [[dec-sync-page-cursor](pages/dec-sync-page-cursor.md)] — общая схема страниц и курсоров.
 - [[mod-store](pages/mod-store.md)] — слой, где живут эти таблицы и индексы.
 
@@ -87,5 +90,7 @@ catch-up).[^9]
 [^9]: raw/backend-store-reactions-2026-11-30.go §GetReactionsForMessages L239-240 — "for start := 0; start < len(messageIDs); start += 500 {" ... "end := min(start+500, len(messageIDs))"
 [^10]: raw/backend-store-reactions-2026-11-30.go §GetMessageReactionRows L215-223 — "returns the raw rows of one message" и "GetMessageReactionRows"
 [^11]: raw/backend-service-sync-2026-11-30.go §attachReactions L135-136 — "s.attachReactions(ctx, messages, userID)" ... "s.attachReactions(ctx, threadMessages, userID)"
+
+[^12]: backend/service/sync.go §buildReactionUpdates; backend/store/reactions.go §ReactionAggregatesChangedSince; packages/shared/src/sync/deltaApplier.ts §applyReactionUpdates.
 
 [^9]: backend/service/reactions.go §toggleReaction/ApplyFederatedReaction — "A reaction is a way to reach the other side"; backend/service/block_channels_test.go §TestBlockSilencesReactions.
