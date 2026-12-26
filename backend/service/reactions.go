@@ -56,21 +56,21 @@ func (s *Service) ApplyFederatedReaction(
 	if err := s.ensureNotBlocked(ctx, chat, userID); err != nil {
 		return nil, err
 	}
-	if _, err := s.store.GetMessage(ctx, chat.ID, messageID); err != nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, chat.ID, messageID); err != nil {
 		return nil, ErrMessageNotFound
 	}
 
 	var err error
 	if add {
-		err = s.store.AddMessageReactionAt(ctx, messageID, userID, emoji, at)
+		err = s.repos.Reactions.AddMessageReactionAt(ctx, messageID, userID, emoji, at)
 	} else {
-		err = s.store.RemoveMessageReactionAt(ctx, messageID, userID, emoji, at)
+		err = s.repos.Reactions.RemoveMessageReactionAt(ctx, messageID, userID, emoji, at)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := s.store.GetMessageReactionRows(ctx, messageID)
+	rows, err := s.repos.Reactions.GetMessageReactionRows(ctx, messageID)
 	if err != nil {
 		return nil, err
 	}
@@ -95,21 +95,21 @@ func (s *Service) toggleReaction(
 	if err := s.ensureNotBlocked(ctx, chat, userID); err != nil {
 		return nil, err
 	}
-	if _, err := s.store.GetMessage(ctx, chat.ID, messageID); err != nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, chat.ID, messageID); err != nil {
 		return nil, ErrMessageNotFound
 	}
 
 	var err error
 	if add {
-		err = s.store.AddMessageReaction(ctx, messageID, userID, emoji)
+		err = s.repos.Reactions.AddMessageReaction(ctx, messageID, userID, emoji)
 	} else {
-		err = s.store.RemoveMessageReaction(ctx, messageID, userID, emoji)
+		err = s.repos.Reactions.RemoveMessageReaction(ctx, messageID, userID, emoji)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	rows, err := s.store.GetMessageReactionRows(ctx, messageID)
+	rows, err := s.repos.Reactions.GetMessageReactionRows(ctx, messageID)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func (s *Service) attachReactions(ctx context.Context, messages []model.Message,
 	if len(messages) == 0 {
 		return
 	}
-	reactions, err := s.store.GetReactionsForMessages(ctx, messageIDsOf(messages), viewerID)
+	reactions, err := s.repos.Reactions.GetReactionsForMessages(ctx, messageIDsOf(messages), viewerID)
 	if err != nil {
 		return
 	}
@@ -219,7 +219,7 @@ func (s *Service) reactionRowsFor(ctx context.Context, message *model.Message) (
 		return nil, false
 	}
 
-	rows, err := s.store.GetMessageReactionRows(ctx, message.ID)
+	rows, err := s.repos.Reactions.GetMessageReactionRows(ctx, message.ID)
 	if err != nil {
 		log().Warn("failed to reload reactions for the broadcast", "messageID", message.ID, "err", err)
 

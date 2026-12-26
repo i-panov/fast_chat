@@ -460,6 +460,7 @@ describe("chat page", () => {
 			}),
 		);
 
+		fireEvent.click(await screen.findByRole("tab", { name: "Profile" }));
 		expect(await screen.findByText("@root_bot")).toBeTruthy();
 		expect(screen.getByText(i18n.t("chat.botPlaintext"))).toBeTruthy();
 	});

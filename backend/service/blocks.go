@@ -16,28 +16,28 @@ func (s *Service) BlockUser(ctx context.Context, blockerID, blockedID string) er
 	if blockerID == blockedID {
 		return ErrCannotBlockSelf
 	}
-	return s.store.BlockUser(ctx, blockerID, blockedID)
+	return s.repos.Blocks.BlockUser(ctx, blockerID, blockedID)
 }
 
 func (s *Service) UnblockUser(ctx context.Context, blockerID, blockedID string) error {
-	return s.store.UnblockUser(ctx, blockerID, blockedID)
+	return s.repos.Blocks.UnblockUser(ctx, blockerID, blockedID)
 }
 
 // BlockedUsers returns the list shown in the account settings.
 func (s *Service) BlockedUsers(ctx context.Context, userID string) []model.PublicUser {
-	ids, err := s.store.BlockedIDs(ctx, userID)
+	ids, err := s.repos.Blocks.BlockedIDs(ctx, userID)
 	if err != nil || len(ids) == 0 {
 		return []model.PublicUser{}
 	}
 	out := make([]model.PublicUser, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, s.store.PublicUserByID(ctx, id))
+		out = append(out, s.repos.Users.PublicUserByID(ctx, id))
 	}
 	return out
 }
 
 func (s *Service) IsBlockedBetween(ctx context.Context, firstID, secondID string) bool {
-	return s.store.IsBlockedBetween(ctx, firstID, secondID)
+	return s.repos.Blocks.IsBlockedBetween(ctx, firstID, secondID)
 }
 
 // blockedPeerSet returns every account related to userID by a block in
@@ -47,7 +47,7 @@ func (s *Service) IsBlockedBetween(ctx context.Context, firstID, secondID string
 func (s *Service) blockedPeerSet(ctx context.Context, userID string) map[string]struct{} {
 	out := make(map[string]struct{})
 
-	blocked, err := s.store.BlockedIDs(ctx, userID)
+	blocked, err := s.repos.Blocks.BlockedIDs(ctx, userID)
 	if err != nil {
 		log().Warn("failed to load the blocked accounts", "userID", userID, "err", err)
 	}
@@ -55,7 +55,7 @@ func (s *Service) blockedPeerSet(ctx context.Context, userID string) map[string]
 		out[id] = struct{}{}
 	}
 
-	blockedBy, err := s.store.BlockedByIDs(ctx, userID)
+	blockedBy, err := s.repos.Blocks.BlockedByIDs(ctx, userID)
 	if err != nil {
 		log().Warn("failed to load the accounts that blocked the user", "userID", userID, "err", err)
 	}

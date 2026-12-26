@@ -180,6 +180,7 @@ function useCallPresentationReset(
 	}, [phase, setCallMinimized, setIncomingSnoozedCallId]);
 }
 
+// eslint-disable-next-line max-lines-per-function -- top-level mobile router owns all screen switches; splitting would duplicate navigation state.
 function MobileApp({ platform }: { platform: MobilePlatform }) {
 	const {
 		session,
@@ -344,27 +345,30 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 	}
 
 	if (activeChat !== null) {
-		return MobileChatScreen({
-			platform,
-			chat: activeChat,
-			account: activeAccount,
-			call,
-			groupCallBus,
-			typingUsers,
-			handleTyping,
-			onBack: () => setActiveChat(null),
-			onChatUpdated: setActiveChat,
-			callMinimized,
-			onRestoreCall: () => setCallMinimized(false),
-			incomingSnoozed:
-				call.state.phase === "incoming" &&
-				incomingSnoozedCallId === call.state.callId,
-			onRestoreIncoming: () => setIncomingSnoozedCallId(null),
-			groupJoinChatId,
-			onGroupJoinDone: () => setGroupJoinChatId(null),
-			focusMessage,
-			onFocusConsumed: () => setFocusMessage(null),
-		});
+		return (
+			<MobileChatScreen
+				platform={platform}
+				chat={activeChat}
+				account={activeAccount}
+				call={call}
+				groupCallBus={groupCallBus}
+				typingUsers={typingUsers}
+				handleTyping={handleTyping}
+				onBack={() => setActiveChat(null)}
+				onChatUpdated={setActiveChat}
+				callMinimized={callMinimized}
+				onRestoreCall={() => setCallMinimized(false)}
+				incomingSnoozed={
+					call.state.phase === "incoming" &&
+					incomingSnoozedCallId === call.state.callId
+				}
+				onRestoreIncoming={() => setIncomingSnoozedCallId(null)}
+				groupJoinChatId={groupJoinChatId}
+				onGroupJoinDone={() => setGroupJoinChatId(null)}
+				focusMessage={focusMessage}
+				onFocusConsumed={() => setFocusMessage(null)}
+			/>
+		);
 	}
 
 	return (

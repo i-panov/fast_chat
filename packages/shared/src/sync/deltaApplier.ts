@@ -15,6 +15,7 @@ import type {
 	SyncResponse,
 } from "../types/api.ts";
 import type { OutboxOp, OutboxOpPin } from "../types/storage.ts";
+import { replaceContactAliasCache } from "./contactAliasCache.ts";
 import { applyReactionsState, applyReadState } from "./messageStateMerges.ts";
 import { avatarIntentChatIds } from "./outbox/chatIntents.ts";
 import {
@@ -57,6 +58,11 @@ export async function applyDelta(
 	const deletedMessages = delta.deletedMessages ?? [];
 	const reactionUpdates = delta.reactionUpdates ?? [];
 	const readUpdates = delta.readUpdates ?? [];
+
+	if (Array.isArray(delta.contactAliases)) {
+		ensure();
+		await replaceContactAliasCache(delta.contactAliases);
+	}
 
 	// The removals are applied before the chat list: a member who left a
 	// group and came back is in the list again, and the chat must survive the

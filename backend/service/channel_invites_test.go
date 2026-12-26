@@ -19,12 +19,12 @@ func channelFixture(t *testing.T, mode string) (*Service, string, string) {
 	svc := newTestService(t)
 	ctx := context.Background()
 
-	owner, err := svc.store.CreateUser(ctx, "owner@example.com", "owner", "", time.Hour)
+	owner, err := svc.repos.Users.CreateUser(ctx, "owner@example.com", "owner", "", time.Hour)
 	if err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
 
-	chat, err := svc.store.CreateChannel(ctx, "News", owner.ID, "", mode, "")
+	chat, err := svc.repos.Chats.CreateChannel(ctx, "News", owner.ID, "", mode, "")
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
@@ -35,7 +35,7 @@ func channelFixture(t *testing.T, mode string) (*Service, string, string) {
 func newSubscriber(t *testing.T, svc *Service, name string) string {
 	t.Helper()
 
-	user, err := svc.store.CreateUser(
+	user, err := svc.repos.Users.CreateUser(
 		context.Background(), name+"@example.com", name, "", time.Hour,
 	)
 	if err != nil {
@@ -63,7 +63,7 @@ func TestInviteJoinAddsASubscriber(t *testing.T) {
 		t.Fatalf("joined role = %q, want subscriber", view.MyRole)
 	}
 
-	chat, ok := svc.store.GetChat(ctx, chatID)
+	chat, ok := svc.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		t.Fatal("channel missing")
 	}
@@ -75,7 +75,7 @@ func TestInviteJoinAddsASubscriber(t *testing.T) {
 	}
 	// Joining is a membership change, not a chat creation: the subscriber's
 	// list must contain the channel only, with no new private dialog.
-	chats := svc.store.GetUserChats(ctx, sub)
+	chats := svc.repos.Users.GetUserChats(ctx, sub)
 	if len(chats) != 1 || chats[0].ID != chatID || chats[0].Type != chatTypeChannel {
 		t.Fatalf("subscriber chats after join = %+v, want only the channel", chats)
 	}
@@ -102,7 +102,7 @@ func TestJoinAsExistingMemberDoesNotConsumeTheInvite(t *testing.T) {
 		t.Fatalf("owner rejoin: %v", err)
 	}
 
-	stored, ok := svc.store.GetInvite(ctx, invite.Token)
+	stored, ok := svc.repos.Invites.GetInvite(ctx, invite.Token)
 	if !ok {
 		t.Fatal("invite missing")
 	}
@@ -164,7 +164,7 @@ func TestRevokedAndExpiredInvitesAreRefused(t *testing.T) {
 	// The service refuses a non-positive TTL, so an already-expired row is
 	// minted straight through the store, as a clock skew would leave it.
 	past := time.Now().UTC().Add(-time.Minute)
-	expired, err := svc.store.CreateInvite(ctx, chatID, ownerID, &past, nil)
+	expired, err := svc.repos.Invites.CreateInvite(ctx, chatID, ownerID, &past, nil)
 	if err != nil {
 		t.Fatalf("create expired invite: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestPreviewInviteDoesNotConsume(t *testing.T) {
 		t.Fatalf("preview chat = %q, want %q", preview.ChatID, chatID)
 	}
 
-	stored, ok := svc.store.GetInvite(ctx, invite.Token)
+	stored, ok := svc.repos.Invites.GetInvite(ctx, invite.Token)
 	if !ok {
 		t.Fatal("invite missing")
 	}
@@ -222,7 +222,7 @@ func TestConcurrentUseInviteRespectsMaxUses(t *testing.T) {
 
 	for range racers {
 		wg.Go(func() {
-			if _, err := svc.store.UseInvite(ctx, invite.Token); err == nil {
+			if _, err := svc.repos.Invites.UseInvite(ctx, invite.Token); err == nil {
 				mu.Lock()
 				succeeded++
 				mu.Unlock()
@@ -254,7 +254,7 @@ func TestChannelHandleSharesTheUserNamespace(t *testing.T) {
 	// The reverse direction: a new user must not register a channel's handle.
 	//nolint:dogsled // registering a user returns a user, a session and a
 	// token; only the error matters here.
-	_, _, _, err = svc.store.CreateUserWithSession(
+	_, _, _, err = svc.repos.Users.CreateUserWithSession(
 		ctx, "clash@example.com", "news", "Clash", "", "dev", "dev", "", time.Hour,
 	)
 	if !errors.Is(err, store.ErrNicknameTaken) {
@@ -279,7 +279,7 @@ func TestBotInAChannelBecomesAdminAndIsRefusedInAGroup(t *testing.T) {
 		Username: "helper",
 		IsBot:    true,
 	}
-	if err := svc.store.CreateBotUser(ctx, bot); err != nil {
+	if err := svc.repos.Bots.CreateBotUser(ctx, bot); err != nil {
 		t.Fatalf("create bot user: %v", err)
 	}
 
@@ -287,7 +287,7 @@ func TestBotInAChannelBecomesAdminAndIsRefusedInAGroup(t *testing.T) {
 		t.Fatalf("add bot to channel: %v", err)
 	}
 
-	chat, ok := svc.store.GetChat(ctx, chatID)
+	chat, ok := svc.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		t.Fatal("channel missing")
 	}
@@ -295,7 +295,7 @@ func TestBotInAChannelBecomesAdminAndIsRefusedInAGroup(t *testing.T) {
 		t.Fatalf("bot role = %q, want admin", chat.Roles[bot.ID])
 	}
 
-	group, err := svc.store.CreateGroupChat(ctx, "Group", ownerID, nil, "")
+	group, err := svc.repos.Chats.CreateGroupChat(ctx, "Group", ownerID, nil, "")
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}

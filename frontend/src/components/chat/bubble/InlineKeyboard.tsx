@@ -1,24 +1,34 @@
-import { Button, Group, Stack } from "@mantine/core";
+import {
+	inlineKeyboardButtonKind,
+	inlineKeyboardButtonWeight,
+	inlineKeyboardRows,
+} from "@fastchat/shared/utils/inlineKeyboard";
+import { Button, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { pressBotCallback } from "../../../api.ts";
 import { useAuth } from "../../../hooks/useAuth.tsx";
-import type {
-	InlineKeyboardButton,
-	InlineKeyboardMarkup,
-} from "../../../types/api.ts";
+import type { InlineKeyboardMarkup } from "../../../types/api.ts";
 
 interface Props {
 	chatId: string;
 	messageId: string;
 	markup: InlineKeyboardMarkup;
+	variant?: "bubble" | "panel";
 }
 
-export function InlineKeyboard({ chatId, messageId, markup }: Props) {
+export function InlineKeyboard({
+	chatId,
+	messageId,
+	markup,
+	variant = "bubble",
+}: Props) {
 	const { activeAccount } = useAuth();
 	const { t } = useTranslation();
 	const [busy, setBusy] = useState<string | null>(null);
+	const rows = inlineKeyboardRows(markup);
+	const isPanel = variant === "panel";
 
 	async function press(key: string, data: string) {
 		if (activeAccount === null || busy !== null) return;
@@ -38,32 +48,52 @@ export function InlineKeyboard({ chatId, messageId, markup }: Props) {
 		}
 	}
 
-	const rows: InlineKeyboardButton[][] = Array.isArray(markup?.inline_keyboard)
-		? markup.inline_keyboard
-		: [];
-
 	return (
-		<Stack gap={4} mt={6} aria-busy={busy !== null}>
+		<Stack
+			gap={isPanel ? 8 : 6}
+			mt={isPanel ? 0 : 8}
+			aria-busy={busy !== null}
+			data-testid={isPanel ? "inline-keyboard-panel-buttons" : undefined}
+			style={{ width: "100%" }}
+		>
 			{rows.map((row) => (
-				<Group
+				<div
 					key={row
 						.map(
 							(button) =>
 								`${button.text}:${button.callback_data ?? button.url ?? ""}`,
 						)
 						.join("|")}
-					gap={4}
-					grow
+					style={{
+						display: "flex",
+						flexWrap: "wrap",
+						alignItems: "stretch",
+						gap: 6,
+						width: "100%",
+					}}
 				>
 					{row.map((button) => {
 						const key = `${button.text}:${button.callback_data ?? button.url ?? ""}`;
 						const disabled = busy !== null;
-						const isUrl =
-							button.url !== undefined &&
-							(button.url.startsWith("http://") ||
-								button.url.startsWith("https://"));
+						const kind = inlineKeyboardButtonKind(button);
+						const buttonStyles = {
+							flexGrow: inlineKeyboardButtonWeight(button.text),
+							flexBasis: isPanel ? 160 : 0,
+							minWidth: isPanel ? 120 : 96,
+							minHeight: isPanel ? 44 : 40,
+							height: "auto",
+							paddingInline: isPanel ? 16 : 12,
+							paddingBlock: isPanel ? 10 : 8,
+							whiteSpace: "normal" as const,
+						};
+						const labelStyles = {
+							whiteSpace: "normal" as const,
+							overflowWrap: "anywhere" as const,
+							lineHeight: 1.25,
+							textAlign: "center" as const,
+						};
 
-						if (isUrl) {
+						if (kind === "url") {
 							return (
 								<Button
 									key={key}
@@ -71,10 +101,11 @@ export function InlineKeyboard({ chatId, messageId, markup }: Props) {
 									href={disabled ? undefined : button.url}
 									target="_blank"
 									rel="noopener noreferrer"
-									size="xs"
+									size="sm"
 									variant="light"
 									disabled={disabled}
 									aria-disabled={disabled}
+									styles={{ root: buttonStyles, label: labelStyles }}
 									onClick={(event) => {
 										if (disabled) event.preventDefault();
 									}}
@@ -87,10 +118,11 @@ export function InlineKeyboard({ chatId, messageId, markup }: Props) {
 						return (
 							<Button
 								key={key}
-								size="xs"
+								size="sm"
 								variant="light"
-								disabled={disabled}
+								disabled={disabled || kind === "none"}
 								loading={busy === key}
+								styles={{ root: buttonStyles, label: labelStyles }}
 								onClick={() => {
 									if (button.callback_data !== undefined) {
 										void press(key, button.callback_data);
@@ -101,7 +133,7 @@ export function InlineKeyboard({ chatId, messageId, markup }: Props) {
 							</Button>
 						);
 					})}
-				</Group>
+				</div>
 			))}
 		</Stack>
 	);

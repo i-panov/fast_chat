@@ -78,7 +78,7 @@ type channelKeyEvent struct {
 // and admins may publish; every envelope recipient must be an admin too, so a
 // malicious admin cannot hand the channel private key to a subscriber.
 func (s *Service) PutChannelKey(ctx context.Context, actorID, chatID string, input *ChannelKeyInput) error {
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ErrChatNotFound
 	}
@@ -100,7 +100,7 @@ func (s *Service) PutChannelKey(ctx context.Context, actorID, chatID string, inp
 		return ErrInvalidChannelKey
 	}
 
-	if err := s.store.PutChannelKey(ctx, &model.ChannelKey{
+	if err := s.repos.ChannelKeys.PutChannelKey(ctx, &model.ChannelKey{
 		ChatID:               chatID,
 		Version:              input.Version,
 		SignPublicKey:        input.SignPublicKey,
@@ -132,7 +132,7 @@ func (s *Service) PutChannelKey(ctx context.Context, actorID, chatID string, inp
 // Subscribers get only the public halves; admins get the envelopes too so they
 // can open the private channel signing key.
 func (s *Service) ChannelKeys(ctx context.Context, viewerID, chatID string) ([]ChannelKeyView, error) {
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return nil, ErrChatNotFound
 	}
@@ -143,7 +143,7 @@ func (s *Service) ChannelKeys(ctx context.Context, viewerID, chatID string) ([]C
 		return nil, ErrNotParticipant
 	}
 
-	rows, err := s.store.ChannelKeys(ctx, chatID)
+	rows, err := s.repos.ChannelKeys.ChannelKeys(ctx, chatID)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +273,7 @@ func (s *Service) validateChannelMessagePayload(ctx context.Context, chat *model
 		return ErrChannelPayloadRequired
 	}
 
-	latest, ok := s.store.LatestChannelKey(ctx, chat.ID)
+	latest, ok := s.repos.ChannelKeys.LatestChannelKey(ctx, chat.ID)
 	if !ok {
 		return ErrChannelKeyNotFound
 	}

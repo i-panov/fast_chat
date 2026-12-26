@@ -311,6 +311,30 @@ describe("endpoint helpers", () => {
 		expect(body.encryptedPayload).toBe("cipher");
 	});
 
+	it("editMessage sends the mention ids and an explicit empty list", async () => {
+		fetchMock.mockResolvedValue(jsonResponse(200, { message: {} }));
+
+		await editMessage("tok", {
+			chatId: "chat-1",
+			messageId: "m1",
+			text: "hi @bob",
+			mentions: ["bob"],
+		});
+		expect(
+			parseBody(fetchMock.mock.calls[0]?.[1] as RequestInit).mentions,
+		).toEqual(["bob"]);
+
+		await editMessage("tok", {
+			chatId: "chat-1",
+			messageId: "m1",
+			text: "hi",
+			mentions: [],
+		});
+		expect(
+			parseBody(fetchMock.mock.calls[1]?.[1] as RequestInit).mentions,
+		).toEqual([]);
+	});
+
 	it("deleteMessage issues a DELETE", async () => {
 		fetchMock.mockResolvedValue(jsonResponse(200, { status: "ok" }));
 

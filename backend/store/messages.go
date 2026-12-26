@@ -676,3 +676,16 @@ func (s *Store) DeleteRawMessage(ctx context.Context, chatID, messageID string) 
 		return s.deleteMessageRowsTx(tx, chatID, messageID)
 	})
 }
+
+func (s *Store) SetMessageMentions(ctx context.Context, messageID string, mentions []string) error {
+	if mentions == nil {
+		mentions = []string{}
+	}
+	data, err := json.Marshal(mentions)
+	if err != nil {
+		return err
+	}
+	return s.db.WithContext(ctx).Model(&model.Message{}).
+		Where("id = ?", messageID).
+		Update("mentions", string(data)).Error
+}

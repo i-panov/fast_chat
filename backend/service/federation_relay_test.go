@@ -56,7 +56,7 @@ func TestSendFederatedMessageRejectsUnsafeID(t *testing.T) {
 		ID: "c1", Members: []string{"a:localhost:8080", "b:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -71,7 +71,7 @@ func TestSendFederatedMessageRejectsUnsafeID(t *testing.T) {
 	}
 
 	var stored int64
-	if err := s.store.DB().Model(&model.Message{}).Where("chat_id = ?", chat.ID).Count(&stored).Error; err != nil {
+	if err := s.testDB().Model(&model.Message{}).Where("chat_id = ?", chat.ID).Count(&stored).Error; err != nil {
 		t.Fatal(err)
 	}
 	if stored != 0 {
@@ -94,7 +94,7 @@ func TestCreateFederatedChatRejectsUnsafeChatID(t *testing.T) {
 		t.Fatalf("CreateFederatedGroup err = %v, want ErrFederatedIDInvalid", err)
 	}
 
-	if _, ok := s.store.GetChat(ctx, "c?1"); ok {
+	if _, ok := s.repos.Chats.GetChat(ctx, "c?1"); ok {
 		t.Fatal("a chat with an unsafe id was stored")
 	}
 }
@@ -112,7 +112,7 @@ func TestRelayPathsEscapeIdentifiers(t *testing.T) {
 		ID: "c?1", Members: []string{"a:localhost:8080", "b:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -155,13 +155,13 @@ func TestCatchupSkipsAMessageWithUnsafeID(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	if _, err := s.store.GetMessage(ctx, "chat-1", "V?x"); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, "chat-1", "V?x"); err == nil {
 		t.Fatal("the message with an unsafe id was stored")
 	}
-	if _, err := s.store.GetMessage(ctx, "chat-1", "msg-1"); err != nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, "chat-1", "msg-1"); err != nil {
 		t.Fatalf("the row after the poisoned one was not applied: %v", err)
 	}
-	if cursor := s.store.GetFederationCursor(ctx, "remote.test"); !cursor.After(created) {
+	if cursor := s.repos.Federation.GetFederationCursor(ctx, "remote.test"); !cursor.After(created) {
 		t.Fatalf("cursor = %v, want it past the page with the poisoned row", cursor)
 	}
 }
@@ -172,7 +172,7 @@ func TestBotEncryptedMessageRejectsUnsafeID(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -69,6 +69,7 @@ export function useChatScreenState(params: {
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
 	const [pinsOpen, setPinsOpen] = useState(false);
+	const [infoOpen, setInfoOpen] = useState(false);
 	return {
 		messages,
 		loading,
@@ -91,5 +92,7 @@ export function useChatScreenState(params: {
 		setGroupCallMinimized,
 		pinsOpen,
 		setPinsOpen,
+		infoOpen,
+		setInfoOpen,
 	};
 }

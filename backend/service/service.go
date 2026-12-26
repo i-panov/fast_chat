@@ -17,6 +17,7 @@ import (
 	"fast_chat/push"
 	"fast_chat/sse"
 	"fast_chat/store"
+	"fast_chat/store/repository"
 )
 
 // log returns the process default logger at call time, so a logger configured
@@ -37,7 +38,7 @@ type pushSender interface {
 // has to hold a single reference. Fields are unexported: they are wired once
 // by New and cannot be swapped afterwards.
 type Service struct {
-	store *store.Store
+	repos repository.Repositories
 	// hub is the realtime hub. It stays concrete: the typing state and the
 	// federation tests work with the connections themselves.
 	hub *sse.Hub
@@ -84,8 +85,16 @@ type Service struct {
 // sender is derived from the config each time so constructor callers never
 // have to reason about SMTP vs debug mode.
 func New(s *store.Store, cfg *config.Config, hub *sse.Hub, ps *push.Service) *Service {
+	repos := s.Repositories()
+	return NewWithRepositories(&repos, cfg, hub, ps)
+}
+
+// NewWithRepositories wires the service from domain contracts, so a future
+// PostgreSQL storage implementation can be injected without touching the
+// business logic.
+func NewWithRepositories(repos *repository.Repositories, cfg *config.Config, hub *sse.Hub, ps *push.Service) *Service {
 	svc := &Service{
-		store:       s,
+		repos:       *repos,
 		hub:         hub,
 		cfg:         cfg,
 		email:       newEmailSender(cfg),

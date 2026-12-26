@@ -124,12 +124,12 @@ func TestSendMessageRejectsEmptyAfterResolve(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	foreign, err := s.store.SaveFile(ctx, "h-foreign", "image/png", 10, "f.png", "p/1", "bob:local")
+	foreign, err := s.repos.Files.SaveFile(ctx, "h-foreign", "image/png", 10, "f.png", "p/1", "bob:local")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateChat(ctx, "alice:local", "bob:local", "")
+	chat, err := s.repos.Chats.CreateChat(ctx, "alice:local", "bob:local", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,12 +145,12 @@ func TestEditMessageRejectsEmptyAfterResolve(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	foreign, err := s.store.SaveFile(ctx, "h-foreign", "image/png", 10, "f.png", "p/1", "bob:local")
+	foreign, err := s.repos.Files.SaveFile(ctx, "h-foreign", "image/png", 10, "f.png", "p/1", "bob:local")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateChat(ctx, "alice:local", "bob:local", "")
+	chat, err := s.repos.Chats.CreateChat(ctx, "alice:local", "bob:local", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,18 +175,18 @@ func TestNotifyMessageSentSingleReceiptOnlineOnly(t *testing.T) {
 	ctx := context.Background()
 
 	for _, nick := range []string{"alice", "bob", "carol"} {
-		if _, err := svc.store.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
+		if _, err := svc.repos.Users.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	chat, err := svc.store.CreateGroupChat(ctx, "G", "alice:test", []string{"bob:test", "carol:test"}, "")
+	chat, err := svc.repos.Chats.CreateGroupChat(ctx, "G", "alice:test", []string{"bob:test", "carol:test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Only bob is online; carol stays offline.
-	svc.store.AddConnectionForSession("bob:test", "")
+	svc.repos.Presence.AddConnectionForSession("bob:test", "")
 
 	aliceEvents := subscribe(t, hub, "alice:test")
 	subscribe(t, hub, "bob:test")
@@ -200,7 +200,7 @@ func TestNotifyMessageSentSingleReceiptOnlineOnly(t *testing.T) {
 		t.Fatalf("sender got %d delivery receipts, want a single aggregated one", got)
 	}
 
-	statuses, err := svc.store.GetMessageDeliveryStatuses(ctx, []string{msg.ID}, "alice:test")
+	statuses, err := svc.repos.Reads.GetMessageDeliveryStatuses(ctx, []string{msg.ID}, "alice:test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,12 +245,12 @@ func TestNotifyMessageSentOfflineStaysSent(t *testing.T) {
 	ctx := context.Background()
 
 	for _, nick := range []string{"alice", "bob"} {
-		if _, err := svc.store.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
+		if _, err := svc.repos.Users.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	chat, err := svc.store.CreateChat(ctx, "alice:test", "bob:test", "")
+	chat, err := svc.repos.Chats.CreateChat(ctx, "alice:test", "bob:test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestNotifyMessageSentOfflineStaysSent(t *testing.T) {
 	}
 
 checked:
-	statuses, err := svc.store.GetMessageDeliveryStatuses(ctx, []string{msg.ID}, "alice:test")
+	statuses, err := svc.repos.Reads.GetMessageDeliveryStatuses(ctx, []string{msg.ID}, "alice:test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,12 +293,12 @@ func TestCreateThreadRejectsThreadMessage(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	chat, err := s.store.CreateChat(ctx, "alice:local", "bob:local", "")
+	chat, err := s.repos.Chats.CreateChat(ctx, "alice:local", "bob:local", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	parent, _, err := s.store.AddMessage(ctx, chat.ID, "", "alice:local", "alice", "parent", "", "", nil, false, "")
+	parent, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", "alice:local", "alice", "parent", "", "", nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +308,7 @@ func TestCreateThreadRejectsThreadMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	child, _, err := s.store.AddMessage(ctx, chat.ID, thread.ID, "bob:local", "bob", "in thread", "", "", nil, false, "")
+	child, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, thread.ID, "bob:local", "bob", "in thread", "", "", nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestSendFederatedMessageAcceptsLocationOnly(t *testing.T) {
 	ctx := context.Background()
 
 	chat := &model.Chat{ID: "c1", Members: []string{"a:loc", "b:rem"}, RemoteServer: "rem", CreatedAt: time.Now().UTC()}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -359,28 +359,28 @@ func TestEditFederatedMessageKeepsReplyAndThread(t *testing.T) {
 	ctx := context.Background()
 
 	chat := &model.Chat{ID: "c1", Members: []string{"a:loc", "b:rem"}, RemoteServer: "rem", CreatedAt: time.Now().UTC()}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
 	parent := &model.Message{ID: "p1", ChatID: "c1", FromID: "a:loc", FromNick: "a", Text: "parent", CreatedAt: time.Now().UTC()}
-	if err := s.store.AddRawMessage(ctx, parent); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
 
 	threadMsg := &model.Message{ID: "t1", ChatID: "c1", ThreadID: "th1", FromID: "b:rem", FromNick: "b", Text: "in thread", CreatedAt: time.Now().UTC()}
 	thread := &model.Thread{ID: "th1", ChatID: "c1", ParentMessageID: "p1", ParentMessageText: "parent", ParentMessageFrom: "a", CreatedAt: time.Now().UTC()}
-	if err := s.store.DB().Create(thread).Error; err != nil {
+	if err := s.testDB().Create(thread).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.store.AddRawMessage(ctx, threadMsg); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, threadMsg); err != nil {
 		t.Fatal(err)
 	}
 
 	replyChild := &model.Message{ID: "r1", ChatID: "c1", FromID: "b:rem", FromNick: "b", Text: "reply", CreatedAt: time.Now().UTC(),
 		ReplyTo: &model.ReplyToInfo{MessageID: "p1", Text: "parent", FromNick: "a"}}
-	if err := s.store.AddRawMessage(ctx, replyChild); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, replyChild); err != nil {
 		t.Fatal(err)
 	}
 
@@ -408,21 +408,21 @@ func TestEditFederatedMessageClearsFilesOnEmptyList(t *testing.T) {
 	ctx := context.Background()
 
 	chat := &model.Chat{ID: "c1", Members: []string{"a:loc", "b:rem"}, RemoteServer: "rem", CreatedAt: time.Now().UTC()}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
-	file, err := s.store.SaveFile(ctx, "h1", "image/png", 10, "a.png", "p/1", "b:rem")
+	file, err := s.repos.Files.SaveFile(ctx, "h1", "image/png", 10, "a.png", "p/1", "b:rem")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	msg := &model.Message{ID: "m1", ChatID: "c1", FromID: "b:rem", FromNick: "b", Text: "hi", CreatedAt: time.Now().UTC()}
-	if err := s.store.AddRawMessage(ctx, msg); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, msg); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.store.SetMessageFiles(ctx, "m1", []string{file.ID}); err != nil {
+	if err := s.repos.Messages.SetMessageFiles(ctx, "m1", []string{file.ID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -445,17 +445,17 @@ func TestSyncFederatedIncludesThreadMessages(t *testing.T) {
 	ctx := context.Background()
 
 	chat := &model.Chat{ID: "c1", Members: []string{"a:loc", "b:rem"}, RemoteServer: "rem", CreatedAt: time.Now().UTC()}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
 	thread := &model.Thread{ID: "th1", ChatID: "c1", ParentMessageID: "p1", ParentMessageText: "p", ParentMessageFrom: "a", CreatedAt: time.Now().UTC()}
-	if err := s.store.DB().Create(thread).Error; err != nil {
+	if err := s.testDB().Create(thread).Error; err != nil {
 		t.Fatal(err)
 	}
 
 	threadMsg := &model.Message{ID: "tm1", ChatID: "c1", ThreadID: "th1", FromID: "b:rem", FromNick: "b", Text: "in thread", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
-	if err := s.store.AddRawMessage(ctx, threadMsg); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, threadMsg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -489,11 +489,11 @@ func TestCatchupAppliesReplyContext(t *testing.T) {
 	parent := &model.Message{ID: "p1", ChatID: "chat-1", FromID: "alice:localhost:8080", FromNick: "alice", Text: "parent", CreatedAt: created}
 	chat := &model.Chat{ID: "chat-1", Members: []string{"alice:localhost:8080", "bob:remote.test"}, RemoteServer: "remote.test", CreatedAt: created}
 
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.store.AddRawMessage(ctx, parent); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -517,7 +517,7 @@ func TestCatchupAppliesReplyContext(t *testing.T) {
 	s.SetFederationClient(client)
 	s.catchupPeer(ctx, "remote.test")
 
-	stored, err := s.store.GetMessage(ctx, "chat-1", "msg-1")
+	stored, err := s.repos.Messages.GetMessage(ctx, "chat-1", "msg-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,12 +531,12 @@ func TestCatchupSendsTombstoneToRemovedMembers(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +579,7 @@ func TestStartCallAcceptsLegacyIDWithoutDomain(t *testing.T) {
 	s, _ := newCallService(t)
 	ctx := context.Background()
 
-	chat, err := s.store.CreateChat(ctx, "alice", "bob", "")
+	chat, err := s.repos.Chats.CreateChat(ctx, "alice", "bob", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +618,7 @@ func TestSendCodeStoredOnlyAfterSuccessfulSend(t *testing.T) {
 		t.Fatal("sender did not receive a code")
 	}
 
-	if s.store.VerifyCode("alice@example.com", failing.code) {
+	if s.repos.Auth.VerifyCode("alice@example.com", failing.code) {
 		t.Fatal("code from a failed send must not be stored")
 	}
 
@@ -634,7 +634,7 @@ func TestSendCodeStoredOnlyAfterSuccessfulSend(t *testing.T) {
 		t.Fatalf("debug code mismatch: %+v captured %q", res, ok.code)
 	}
 
-	if !s.store.VerifyCode("alice@example.com", res.DebugCode) {
+	if !s.repos.Auth.VerifyCode("alice@example.com", res.DebugCode) {
 		t.Fatal("code from a successful send must verify")
 	}
 }

@@ -42,7 +42,7 @@ func TestGroupCallForChatReturnsLiveView(t *testing.T) {
 		t.Fatalf("view = %+v, found=%v", view, found)
 	}
 
-	carol, err := s.store.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
+	carol, err := s.repos.Users.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,11 +59,11 @@ func TestGroupCallByIDReturnsEndedCallToMembersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok {
 		t.Fatal("call is not active")
 	}
-	if _, ok := s.store.EndGroupCall(ctx, call.ID, "empty", time.Now().UTC()); !ok {
+	if _, ok := s.repos.GroupCalls.EndGroupCall(ctx, call.ID, "empty", time.Now().UTC()); !ok {
 		t.Fatal("end failed")
 	}
 
@@ -75,7 +75,7 @@ func TestGroupCallByIDReturnsEndedCallToMembersOnly(t *testing.T) {
 		t.Fatalf("view = %+v", view)
 	}
 
-	carol, err := s.store.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
+	carol, err := s.repos.Users.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestChatViewCarriesActiveGroupCall(t *testing.T) {
 	s, _, alice, bob, chatID := newGroupCallService(t)
 	ctx := context.Background()
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		t.Fatal("chat not found")
 	}
@@ -111,8 +111,8 @@ func TestChatViewCarriesActiveGroupCall(t *testing.T) {
 		t.Fatalf("active call in view = %+v", view.ActiveGroupCall)
 	}
 
-	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
-	if _, ok := s.store.EndGroupCall(ctx, call.ID, "empty", time.Now().UTC()); !ok {
+	call, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
+	if _, ok := s.repos.GroupCalls.EndGroupCall(ctx, call.ID, "empty", time.Now().UTC()); !ok {
 		t.Fatal("end failed")
 	}
 	view = s.ChatViewFor(ctx, chat, bob.ID)
@@ -133,7 +133,7 @@ func TestStartCallRejectsUserInGroupCall(t *testing.T) {
 	}
 	markGroupParticipant(admin, groupChatID, alice.ID)
 
-	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestStartCallRejectsCalleeInGroupCall(t *testing.T) {
 	}
 	markGroupParticipant(admin, groupChatID, bob.ID)
 
-	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestJoinGroupCallRejectsUserInDirectCall(t *testing.T) {
 	s.SetCallManager(calls.NewManager(nil))
 	ctx := context.Background()
 
-	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestAcceptCallRejectsUserInGroupCall(t *testing.T) {
 	s.SetCallManager(calls.NewManager(nil))
 	ctx := context.Background()
 
-	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestAcceptCallRejectsUserInGroupCall(t *testing.T) {
 	// JoinGroupCall itself refuses a user with a ringing call, so the race
 	// is simulated by creating the group call row and the SFU participant
 	// directly.
-	if _, _, err := s.store.CreateGroupCall(ctx, groupChatID, bob.ID, "group-call", "card"); err != nil {
+	if _, _, err := s.repos.GroupCalls.CreateGroupCall(ctx, groupChatID, bob.ID, "group-call", "card"); err != nil {
 		t.Fatal(err)
 	}
 	markGroupParticipant(admin, groupChatID, bob.ID)
@@ -224,7 +224,7 @@ func TestFederatedInviteRejectsCalleeInGroupCall(t *testing.T) {
 	}
 	markGroupParticipant(admin, groupChatID, bob.ID)
 
-	privateChat, err := s.store.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestJoinGroupCallRejectsRingingFederatedCall(t *testing.T) {
 	s.SetFederationClient(&fakeFed{})
 	ctx := context.Background()
 
-	privateChat, err := s.store.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestAcceptFederatedCallRejectsUserInGroupCall(t *testing.T) {
 	s.SetFederationClient(&fakeFed{})
 	ctx := context.Background()
 
-	privateChat, err := s.store.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +270,7 @@ func TestAcceptFederatedCallRejectsUserInGroupCall(t *testing.T) {
 
 	// The callee enters a group call after the invite was sent; simulating
 	// the membership directly keeps the invite path itself out of the way.
-	if _, _, err := s.store.CreateGroupCall(ctx, groupChatID, bob.ID, "group-fed", "card"); err != nil {
+	if _, _, err := s.repos.GroupCalls.CreateGroupCall(ctx, groupChatID, bob.ID, "group-fed", "card"); err != nil {
 		t.Fatal(err)
 	}
 	markGroupParticipant(admin, groupChatID, bob.ID)
@@ -319,7 +319,7 @@ func TestAttachGroupCallViewsUsesLiveCountForLocalCall(t *testing.T) {
 	s, admin, alice, bob, chatID := newGroupCallService(t)
 	ctx := context.Background()
 
-	call, _, err := s.store.CreateGroupCall(ctx, chatID, alice.ID, "call-local", "card-local")
+	call, _, err := s.repos.GroupCalls.CreateGroupCall(ctx, chatID, alice.ID, "call-local", "card-local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestReplicaBusyCheckRequiresChatMembership(t *testing.T) {
 			Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
 			ParticipantIDs: []string{"bob:remote.test"},
 		}
-		if err := s.store.UpsertFederatedGroupCall(ctx, replica); err != nil {
+		if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, replica); err != nil {
 			t.Fatal(err)
 		}
 
@@ -362,7 +362,7 @@ func TestReplicaBusyCheckRequiresChatMembership(t *testing.T) {
 	t.Run("user is not a member", func(t *testing.T) {
 		s, replica := newReplicaCallService(t, ctx)
 		replica.ParticipantIDs = []string{"erin:remote.test"}
-		if err := s.store.UpsertFederatedGroupCall(ctx, replica); err != nil {
+		if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, replica); err != nil {
 			t.Fatal(err)
 		}
 
@@ -377,7 +377,7 @@ func TestReplicaBusyCheckAcceptsLocalParticipant(t *testing.T) {
 	s, replica := newReplicaCallService(t, ctx)
 
 	replica.ParticipantIDs = []string{"alice:localhost:8080"}
-	if err := s.store.UpsertFederatedGroupCall(ctx, replica); err != nil {
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, replica); err != nil {
 		t.Fatal(err)
 	}
 
@@ -408,7 +408,7 @@ func TestGroupCallMembershipChangedIgnoresReplica(t *testing.T) {
 		t.Fatalf("events = %+v, want none for a replica", events)
 	}
 
-	stored, ok := s.store.GetGroupCall(ctx, replica.ID)
+	stored, ok := s.repos.GroupCalls.GetGroupCall(ctx, replica.ID)
 	if !ok || !slices.Equal(stored.ParticipantIDs, []string{"bob:remote.test"}) {
 		t.Fatalf("replica snapshot was overwritten: %+v", stored)
 	}
@@ -429,10 +429,10 @@ func TestRemoveChatMemberSkipsReplicaSFU(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -481,10 +481,10 @@ func TestAdminDeleteChatDoesNotCloseReplicaRoom(t *testing.T) {
 	s, admin, chat := newReplicaDeleteService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(ctx, "admin@test.local", "admin", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "admin@test.local", "admin", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.AdminSetUserAdmin(ctx, "admin:localhost:8080", true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, "admin:localhost:8080", true, nil); err != nil {
 		t.Fatal(err)
 	}
 

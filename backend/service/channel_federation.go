@@ -110,7 +110,7 @@ func (s *Service) FederatedChannelCard(ctx context.Context, handle string) (Fede
 	if !validHandle(handle) {
 		return FederatedChannelCard{}, ErrChannelHandleInvalid
 	}
-	chat, err := s.store.GetChannelByUsername(ctx, handle)
+	chat, err := s.repos.Chats.GetChannelByUsername(ctx, handle)
 	if err != nil || chat.Type != chatTypeChannel || chat.RemoteServer != "" {
 		return FederatedChannelCard{}, ErrChatNotFound
 	}
@@ -131,7 +131,7 @@ func (s *Service) SubscribeFederatedChannel(
 	if !validHandle(handle) {
 		return FederatedChannelSnapshot{}, ErrChannelHandleInvalid
 	}
-	chat, err := s.store.GetChannelByUsername(ctx, handle)
+	chat, err := s.repos.Chats.GetChannelByUsername(ctx, handle)
 	if err != nil || chat.Type != chatTypeChannel || chat.RemoteServer != "" {
 		return FederatedChannelSnapshot{}, ErrChatNotFound
 	}
@@ -143,7 +143,7 @@ func (s *Service) SubscribeFederatedChannel(
 			return FederatedChannelSnapshot{}, err
 		}
 	}
-	updated, ok := s.store.GetChat(ctx, chat.ID)
+	updated, ok := s.repos.Chats.GetChat(ctx, chat.ID)
 	if !ok {
 		return FederatedChannelSnapshot{}, ErrChatNotFound
 	}
@@ -164,14 +164,14 @@ func (s *Service) CreateFederatedChannel(
 		return ChatView{}, false, err
 	}
 
-	if existing, ok := s.store.GetChat(ctx, snapshot.ChatID); ok {
+	if existing, ok := s.repos.Chats.GetChat(ctx, snapshot.ChatID); ok {
 		if existing.Type != chatTypeChannel || existing.RemoteServer != ownerServer || existing.OwnerID != snapshot.OwnerID {
 			return ChatView{}, false, ErrFederatedMembersNotValid
 		}
-		if err := s.store.UpdateChannelMetadata(ctx, existing.ID, name, snapshot.Description, snapshot.EncryptionMode, fullHandle); err != nil {
+		if err := s.repos.Chats.UpdateChannelMetadata(ctx, existing.ID, name, snapshot.Description, snapshot.EncryptionMode, fullHandle); err != nil {
 			return ChatView{}, false, err
 		}
-		updated, ok := s.store.GetChat(ctx, existing.ID)
+		updated, ok := s.repos.Chats.GetChat(ctx, existing.ID)
 		if !ok {
 			return ChatView{}, false, ErrChatNotFound
 		}
@@ -202,10 +202,10 @@ func (s *Service) CreateFederatedChannel(
 	if chat.CreatedAt.IsZero() {
 		chat.CreatedAt = time.Now().UTC()
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		return ChatView{}, false, err
 	}
-	if reloaded, ok := s.store.GetChat(ctx, chat.ID); ok {
+	if reloaded, ok := s.repos.Chats.GetChat(ctx, chat.ID); ok {
 		chat = reloaded
 	}
 	s.announceRemoteChat(ctx, chat)
@@ -245,7 +245,7 @@ func (s *Service) validateFederatedChannelSnapshot(
 		}
 		if UserIDBelongsToServer(memberID, localServer) {
 			local = true
-			if _, ok := s.store.GetUserByID(ctx, memberID); !ok {
+			if _, ok := s.repos.Users.GetUserByID(ctx, memberID); !ok {
 				return "", "", ErrFederatedMembersNotValid
 			}
 		}
@@ -269,7 +269,7 @@ func (s *Service) UpdateFederatedChannel(
 	description, username, encryptionMode *string,
 ) (ChatView, error) {
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -305,10 +305,10 @@ func (s *Service) UpdateFederatedChannel(
 		}
 		nextUsername = trimmed
 	}
-	if err := s.store.UpdateChannelMetadata(ctx, chatID, name, nextDescription, nextMode, nextUsername); err != nil {
+	if err := s.repos.Chats.UpdateChannelMetadata(ctx, chatID, name, nextDescription, nextMode, nextUsername); err != nil {
 		return ChatView{}, err
 	}
-	updated, ok := s.store.GetChat(ctx, chatID)
+	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -329,14 +329,14 @@ func (s *Service) GetChannelByHandle(ctx context.Context, viewerID, handle strin
 		return ChatView{}, err
 	}
 	if domain == "" {
-		chat, err := s.store.GetChannelByUsername(ctx, name)
+		chat, err := s.repos.Chats.GetChannelByUsername(ctx, name)
 		if err != nil {
 			return ChatView{}, ErrChatNotFound
 		}
 		return s.channelViewForHandle(ctx, chat, viewerID), nil
 	}
 	fullHandle := name + "@" + domain
-	if chat, err := s.store.GetChannelByUsername(ctx, fullHandle); err == nil {
+	if chat, err := s.repos.Chats.GetChannelByUsername(ctx, fullHandle); err == nil {
 		return s.channelViewForHandle(ctx, chat, viewerID), nil
 	}
 	if s.fed == nil {
@@ -391,7 +391,7 @@ func (s *Service) SubscribeChannelByHandle(ctx context.Context, userID, handle s
 		return ChatView{}, err
 	}
 	if domain == "" {
-		chat, err := s.store.GetChannelByUsername(ctx, name)
+		chat, err := s.repos.Chats.GetChannelByUsername(ctx, name)
 		if err != nil || chat.Type != chatTypeChannel || chat.RemoteServer != "" {
 			return ChatView{}, ErrChatNotFound
 		}
@@ -404,7 +404,7 @@ func (s *Service) SubscribeChannelByHandle(ctx context.Context, userID, handle s
 		if _, err := s.AddChatMember(ctx, chat.ID, userID); err != nil {
 			return ChatView{}, err
 		}
-		updated, ok := s.store.GetChat(ctx, chat.ID)
+		updated, ok := s.repos.Chats.GetChat(ctx, chat.ID)
 		if !ok {
 			return ChatView{}, ErrChatNotFound
 		}
@@ -451,7 +451,7 @@ func (s *Service) subscribeRemoteChannel(
 	if _, _, err := s.CreateFederatedChannel(ctx, &snapshot, domain, s.ServerDomain()); err != nil {
 		return ChatView{}, err
 	}
-	chat, ok := s.store.GetChat(ctx, snapshot.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, snapshot.ChatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}

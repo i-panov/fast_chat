@@ -38,7 +38,7 @@ func (f *channelFederationClient) Request(_ context.Context, _, urlStr string, b
 func TestRemoteChannelCardAndSubscription(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestRemoteChannelCardAndSubscription(t *testing.T) {
 	if view.ID != "chan-remote" || view.MyRole != "subscriber" || view.Username != "news@remote.test" {
 		t.Fatalf("subscribed view = %+v", view)
 	}
-	chat, ok := s.store.GetChat(ctx, "chan-remote")
+	chat, ok := s.repos.Chats.GetChat(ctx, "chan-remote")
 	if !ok || chat.Type != chatTypeChannel || chat.RemoteServer != "remote.test" || chat.Roles[alice.ID] != "subscriber" {
 		t.Fatalf("replica = %+v ok=%v", chat, ok)
 	}
@@ -105,15 +105,15 @@ func TestRemoteChannelCardAndSubscription(t *testing.T) {
 func TestSubscribeLocalPublicChannelByHandle(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub, err := s.store.CreateUser(ctx, "sub@test.local", "sub", "localhost:8080", time.Hour)
+	sub, err := s.repos.Users.CreateUser(ctx, "sub@test.local", "sub", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.CreateChannel(ctx, "News", owner.ID, "daily", ChannelModeServer, "news"); err != nil {
+	if _, err := s.repos.Chats.CreateChannel(ctx, "News", owner.ID, "daily", ChannelModeServer, "news"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,11 +136,11 @@ func TestFederatedChannelSubscribeAddsRemoteSubscriber(t *testing.T) {
 	rec := &recordingFederation{}
 	s.SetFederationClient(rec)
 
-	owner, err := s.store.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateChannel(ctx, "News", owner.ID, "daily", ChannelModeServer, "news")
+	chat, err := s.repos.Chats.CreateChannel(ctx, "News", owner.ID, "daily", ChannelModeServer, "news")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestFederatedChannelSubscribeAddsRemoteSubscriber(t *testing.T) {
 	if !containsMember(snapshot.Members, "bob:remote.test") || snapshot.ChatID != chat.ID {
 		t.Fatalf("snapshot = %+v", snapshot)
 	}
-	updated, ok := s.store.GetChat(ctx, chat.ID)
+	updated, ok := s.repos.Chats.GetChat(ctx, chat.ID)
 	if !ok || updated.Roles["bob:remote.test"] != "subscriber" {
 		t.Fatalf("owner chat after subscribe = %+v", updated)
 	}
@@ -164,7 +164,7 @@ func TestFederatedChannelSubscribeAddsRemoteSubscriber(t *testing.T) {
 func TestCreateFederatedChannelReplicaAndCatchup(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestCreateFederatedChannelReplicaAndCatchup(t *testing.T) {
 	if _, already, err := s.CreateFederatedChannel(ctx, snapshot, "remote.test", "localhost:8080"); err != nil || already {
 		t.Fatalf("CreateFederatedChannel already=%v err=%v", already, err)
 	}
-	chat, ok := s.store.GetChat(ctx, "chan-1")
+	chat, ok := s.repos.Chats.GetChat(ctx, "chan-1")
 	if !ok || chat.Username != "news@remote.test" || chat.Description != "daily" ||
 		chat.Roles[alice.ID] != "subscriber" {
 
@@ -207,7 +207,7 @@ func TestCreateFederatedChannelReplicaAndCatchup(t *testing.T) {
 	if !s.ensureRemoteChat(ctx, "remote.test", delta) {
 		t.Fatal("ensureRemoteChat rejected a valid channel report")
 	}
-	replica, ok := s.store.GetChat(ctx, "chan-catchup")
+	replica, ok := s.repos.Chats.GetChat(ctx, "chan-catchup")
 	if !ok || replica.Type != chatTypeChannel || replica.Username != "catchup@remote.test" ||
 		replica.EncryptionMode != ChannelModeE2EE || replica.Roles[alice.ID] != "subscriber" {
 
@@ -218,7 +218,7 @@ func TestCreateFederatedChannelReplicaAndCatchup(t *testing.T) {
 func TestFederatedChannelRejectsInvalidReport(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

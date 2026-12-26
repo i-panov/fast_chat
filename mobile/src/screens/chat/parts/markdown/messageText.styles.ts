@@ -9,6 +9,7 @@ export const styles = StyleSheet.create({
 	bold: { fontWeight: "700" },
 	strike: { textDecorationLine: "line-through" },
 	link: { color: "#7aa2ff", textDecorationLine: "underline" },
+	mention: { color: "#8fb4ff", backgroundColor: "#233352", borderRadius: 3 },
 	imageLoad: {
 		color: "#7aa2ff",
 		fontSize: 13,

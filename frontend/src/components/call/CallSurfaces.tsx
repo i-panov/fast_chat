@@ -100,6 +100,9 @@ function GroupCallOverlaySurface({
 	const { t } = useTranslation();
 	const media = useCallMediaControls(groupCall);
 	const { toggleAudioOnly: toggleGroupAudioOnly } = groupCall;
+	const toggleScreenShare = () => {
+		void groupCall.setScreenShareEnabled?.(!groupCall.screenShareEnabled);
+	};
 	const toggleAudioOnly = useCallback(() => {
 		void toggleGroupAudioOnly();
 	}, [toggleGroupAudioOnly]);
@@ -117,6 +120,9 @@ function GroupCallOverlaySurface({
 			encryption={groupCall.encrypted ? "e2ee" : "none"}
 			micEnabled={groupCall.micEnabled}
 			cameraEnabled={groupCall.cameraEnabled}
+			canScreenShare
+			screenShareEnabled={groupCall.screenShareEnabled === true}
+			onToggleScreenShare={toggleScreenShare}
 			mediaWarning={groupCall.mediaWarning}
 			audioOnly={groupCall.audioOnly}
 			canSwitchCamera={groupCall.canSwitchCamera === true}

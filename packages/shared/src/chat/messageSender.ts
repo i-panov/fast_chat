@@ -33,6 +33,7 @@ import type {
 	MessageStatus,
 } from "../types/api.ts";
 import type { StoredMessage, StoredThreadMessage } from "../types/storage.ts";
+import { parseMentions } from "../utils/mentions.ts";
 
 export interface PendingFileForSend {
 	id: string;
@@ -170,6 +171,8 @@ export async function doSendMessage(
 	if (user === null) return false;
 	if (rejectOversizedFiles(pendingFiles, deps.maxFileBytes)) return false;
 	const chat = await chatsRepo.getById(chatId);
+	const mentions = parseMentions(text, chat?.members ?? [], user.id).mentionIds;
+	const mentionField = mentions.length > 0 ? mentions : undefined;
 
 	if (
 		chat?.isBotChat === true &&
@@ -208,6 +211,7 @@ export async function doSendMessage(
 			createdAt: plainNow,
 			files: fileInfos.length > 0 ? fileInfos : undefined,
 			location,
+			mentions: mentionField,
 		};
 		// One commit for the row, the staged blobs and the op: a crash in
 		// between can no longer strand blobs without a message or a queued
@@ -228,6 +232,7 @@ export async function doSendMessage(
 				pendingFileClientIds: uploadClientIds,
 				fileHashes,
 				location,
+				mentions: mentionField,
 				createdAt: plainNow,
 				attempts: 0,
 				threadId: inThreadId,
@@ -290,6 +295,7 @@ export async function doSendMessage(
 		replyTo: undefined,
 		files: fileInfos.length > 0 ? fileInfos : undefined,
 		location: undefined, // location is now inside encrypted content
+		mentions: mentionField,
 	};
 
 	await writeOptimisticMessage({
@@ -308,6 +314,7 @@ export async function doSendMessage(
 			replyToId,
 			pendingFileClientIds: uploadClientIds,
 			fileHashes,
+			mentions: mentionField,
 			createdAt: now,
 			attempts: 0,
 			threadId: inThreadId,
@@ -374,6 +381,12 @@ export async function doEditMessage(
 	const target = await resolveEditTarget(chatId, messageId, threadId);
 	if (target === null) return false;
 	const { current, storageThreadId } = target;
+	const mentionIds = parseMentions(
+		text,
+		chat?.members ?? [],
+		user?.id ?? current.fromId,
+	).mentionIds;
+	const mentionField = mentionIds.length > 0 ? mentionIds : [];
 
 	const filesForEdit = isPlaintextChat(chat)
 		? (pendingFiles ?? []).map((file) => ({ ...file, encrypted: false }))
@@ -444,6 +457,7 @@ export async function doEditMessage(
 			encryptedPayload: undefined,
 			files: mergedFiles,
 			location: nextLocation,
+			mentions: mentionField,
 			editedAt: now,
 		};
 		await writeOptimisticMessage({
@@ -463,6 +477,7 @@ export async function doEditMessage(
 				keptFileIds,
 				filesToRemove: filesToRemove ?? [],
 				clearLocation: clearLocation === true,
+				mentions: mentionField,
 				clientEditedAt: now,
 				createdAt: now,
 				attempts: 0,
@@ -499,6 +514,7 @@ export async function doEditMessage(
 		encryptedPayload: payload,
 		files: mergedFiles,
 		location: undefined, // location is now inside encrypted content
+		mentions: mentionField,
 		editedAt: now,
 	};
 
@@ -520,6 +536,7 @@ export async function doEditMessage(
 			keptFileIds,
 			filesToRemove: filesToRemove ?? [],
 			clearLocation: clearLocation === true,
+			mentions: mentionField,
 			clientEditedAt: now,
 			createdAt: now,
 			attempts: 0,

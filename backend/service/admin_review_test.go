@@ -21,7 +21,7 @@ func TestAdminAuditRecordsTheRequestMetadata(t *testing.T) {
 	alice, _ := newAdminUser(t, s, "alice")
 	bob, _ := newAdminUser(t, s, "bob")
 
-	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -76,7 +76,7 @@ func TestSyncConfiguredAdminsAuditsAndRespectsTheDemotion(t *testing.T) {
 	}
 
 	// Another administrator revokes bob's role in the panel.
-	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.AdminSetUserAdmin(ctx, alice.ID, bob.ID, false); err != nil {
@@ -88,7 +88,7 @@ func TestSyncConfiguredAdminsAuditsAndRespectsTheDemotion(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bobUser, err := s.store.AdminGetUser(ctx, bob.ID)
+	bobUser, err := s.repos.Admin.AdminGetUser(ctx, bob.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,10 +147,10 @@ func TestAdminDeleteChatQueuesTheFederationDelete(t *testing.T) {
 	ctx := context.Background()
 
 	admin := "admin:test"
-	if _, err := s.store.CreateUser(ctx, "admin@example.test", "admin", "test", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "admin@example.test", "admin", "test", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.AdminSetUserAdmin(ctx, admin, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, admin, true, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -165,11 +165,11 @@ func TestAdminDeleteChatQueuesTheFederationDelete(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 		Members:   []string{"alice:peer.test", admin},
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 	// A replication of the group on this server: the peer owns it.
-	if err := s.store.DB().Model(&model.Chat{}).Where("id = ?", chat.ID).
+	if err := s.testDB().Model(&model.Chat{}).Where("id = ?", chat.ID).
 		Update("remote_server", "peer.test").Error; err != nil {
 		t.Fatal(err)
 	}

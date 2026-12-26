@@ -19,11 +19,11 @@ func TestApplyFederatedStartedEventStoresCardAndNotifies(t *testing.T) {
 	ctx := context.Background()
 	started := time.Now().UTC().Add(-10 * time.Second)
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.AddPushSubscriptionForSession(
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(
 		ctx, alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestApplyFederatedStartedEventStoresCardAndNotifies(t *testing.T) {
 		Members:      []string{alice.ID, "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 	card := &model.Message{
@@ -62,17 +62,17 @@ func TestApplyFederatedStartedEventStoresCardAndNotifies(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.store.GetMessage(ctx, chat.ID, "card-1"); err != nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, chat.ID, "card-1"); err != nil {
 		t.Fatalf("card missing: %v", err)
 	}
-	call, ok := s.store.GetGroupCall(ctx, "call-1")
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !ok || call.PeakParticipants != 1 || !slices.Equal(call.ParticipantIDs, []string{"bob:remote.test"}) ||
 		call.RekeyBy != "bob:remote.test" {
 
 		t.Fatalf("a repeated start overwrote the snapshot: %+v", call)
 	}
 	var cards int64
-	if err := s.store.DB().Model(&model.Message{}).
+	if err := s.testDB().Model(&model.Message{}).
 		Where("chat_id = ? AND call_id = ? AND kind = ?", chat.ID, "call-1", model.MessageKindGroupCall).
 		Count(&cards).Error; err != nil {
 		t.Fatal(err)
@@ -116,10 +116,10 @@ func TestApplyFederatedStartedAnnouncesJoinCachedCall(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, "bob:localhost:8080", chatID); err != nil {
 		t.Fatal(err)
 	}
-	if cached, ok := s.store.GetActiveGroupCall(ctx, chatID); !ok || cached.StartAnnounced {
+	if cached, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); !ok || cached.StartAnnounced {
 		t.Fatalf("join cache = %+v, want an unannounced replica", cached)
 	}
-	if _, err := s.store.AddPushSubscriptionForSession(
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(
 		ctx, "bob:localhost:8080", "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestApplyFederatedStartedAnnouncesJoinCachedCall(t *testing.T) {
 		}
 	}
 
-	stored, ok := s.store.GetGroupCall(ctx, "call-1")
+	stored, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !ok || !stored.StartAnnounced {
 		t.Fatalf("stored call = %+v, want start announced", stored)
 	}
@@ -172,7 +172,7 @@ func TestApplyFederatedStartedAnnouncesCatchupRow(t *testing.T) {
 		ID: "chat-1", Type: chatTypeGroup, Members: members,
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 	view := GroupCallView{
@@ -212,10 +212,10 @@ func TestApplyFederatedStartedEndedCallDoesNotAnnounce(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: started, EndedAt: &endedAt,
 		Status: model.GroupCallStatusEnded, OwnerServer: "remote.test",
@@ -238,14 +238,14 @@ func TestApplyFederatedStartedEndedCallDoesNotAnnounce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stored, ok := s.store.GetGroupCall(ctx, "call-1")
+	stored, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !ok || stored.Status != model.GroupCallStatusEnded || stored.StartAnnounced {
 		t.Fatalf("stored call = %+v, want an ended unannounced call", stored)
 	}
 	if events := recorder.all(); len(events) != 0 {
 		t.Fatalf("events = %+v, want none", events)
 	}
-	if _, err := s.store.GetMessage(ctx, chat.ID, "card-1"); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, chat.ID, "card-1"); err == nil {
 		t.Fatal("an ended call created a card")
 	}
 }
@@ -264,10 +264,10 @@ func TestApplyFederatedStaleStartedUsesUpdated(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.AddPushSubscriptionForSession(
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(
 		ctx, "alice:localhost:8080", "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
@@ -323,10 +323,10 @@ func TestApplyFederatedEndedEventIsIdempotent(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -348,7 +348,7 @@ func TestApplyFederatedEndedEventIsIdempotent(t *testing.T) {
 		}
 	}
 
-	call, ok := s.store.GetGroupCall(ctx, "call-1")
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !ok || call.Status != model.GroupCallStatusEnded || call.EndReason != "empty" {
 		t.Fatalf("call = %+v", call)
 	}
@@ -374,17 +374,17 @@ func TestApplyFederatedEndedRetriesStoreFailure(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.DB().Exec(`
+	if err := s.testDB().Exec(`
 		CREATE TRIGGER fail_group_call_end
 		BEFORE UPDATE ON group_calls
 		WHEN NEW.status = 'ended'
@@ -403,17 +403,17 @@ func TestApplyFederatedEndedRetriesStoreFailure(t *testing.T) {
 	if err := s.ApplyFederatedGroupCallEvent(ctx, "remote.test", event); err == nil {
 		t.Fatal("a transient store failure must be returned for a retry")
 	}
-	if call, ok := s.store.GetGroupCall(ctx, "call-1"); !ok || call.Status != model.GroupCallStatusActive {
+	if call, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1"); !ok || call.Status != model.GroupCallStatusActive {
 		t.Fatalf("call = %+v, want it still active after the failed end", call)
 	}
 
-	if err := s.store.DB().Exec("DROP TRIGGER fail_group_call_end").Error; err != nil {
+	if err := s.testDB().Exec("DROP TRIGGER fail_group_call_end").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ApplyFederatedGroupCallEvent(ctx, "remote.test", event); err != nil {
 		t.Fatalf("retry after the transient failure: %v", err)
 	}
-	if call, ok := s.store.GetGroupCall(ctx, "call-1"); !ok || call.Status != model.GroupCallStatusEnded {
+	if call, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1"); !ok || call.Status != model.GroupCallStatusEnded {
 		t.Fatalf("call = %+v, want it ended after the retry", call)
 	}
 }
@@ -423,14 +423,14 @@ func TestApplyFederatedUpdatedIgnoresEndedReplica(t *testing.T) {
 	ctx := context.Background()
 	ended := time.Now().UTC()
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup,
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: ended.Add(-time.Minute),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: "bob:remote.test", StartedAt: ended.Add(-time.Minute),
 		EndedAt: &ended, Status: model.GroupCallStatusEnded, OwnerServer: "remote.test",
@@ -449,7 +449,7 @@ func TestApplyFederatedUpdatedIgnoresEndedReplica(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	call, ok := s.store.GetGroupCall(ctx, "call-1")
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !ok || call.Status != model.GroupCallStatusEnded {
 		t.Fatalf("call = %+v", call)
 	}
@@ -467,10 +467,10 @@ func TestApplyFederatedUpdatedBroadcastsToMembers(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -492,7 +492,7 @@ func TestApplyFederatedUpdatedBroadcastsToMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	stored, ok := s.store.GetGroupCall(ctx, "call-1")
+	stored, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !ok || !slices.Equal(stored.ParticipantIDs, participants) || stored.RekeyBy != "bob:remote.test" {
 		t.Fatalf("stored participants = %+v", stored)
 	}

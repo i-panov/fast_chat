@@ -368,3 +368,19 @@ describe("message bubble", () => {
 		expect(screen.getByText("10.000000, 20.000000")).toBeTruthy();
 	});
 });
+
+describe("message bubble keyboard suppression", () => {
+	it("hides the bubble keyboard when the composer panel owns it", () => {
+		renderBubble(
+			bubbleProps({
+				replyMarkup: {
+					inline_keyboard: [[{ text: "Approve", callback_data: "approve" }]],
+				},
+				hideInlineKeyboard: true,
+			}),
+		);
+		expect(
+			screen.queryByRole("button", { name: "Approve" }),
+		).not.toBeInTheDocument();
+	});
+});

@@ -29,6 +29,7 @@ type SyncChatDTO struct {
 	CreatedAt         time.Time          `json:"createdAt"`
 	LastMessage       *model.LastMessage `json:"lastMessage,omitempty"`
 	UnreadCount       int                `json:"unreadCount"`
+	MentionCount      int                `json:"mentionCount,omitempty"`
 	PinnedAt          *time.Time         `json:"pinnedAt,omitempty"`
 	ActiveGroupCall   *GroupCallView     `json:"activeGroupCall,omitempty"`
 	HostedRemotely    bool               `json:"hostedRemotely,omitempty"`
@@ -97,6 +98,7 @@ type SyncResponse struct {
 	ReactionUpdates []SyncReactionDTO       `json:"reactionUpdates,omitempty"`
 	ReadUpdates     []SyncReadDTO           `json:"readUpdates,omitempty"`
 	OnlineStatus    map[string]bool         `json:"onlineStatus,omitempty"`
+	ContactAliases  []model.ContactAlias    `json:"contactAliases"`
 	// NextSince continues the delta when a list hit the page limit
 	// (RFC3339, empty when the delta is complete); NextSinceID is its id
 	// tiebreaker. The client loops on them; the (time, id) keyset never
@@ -116,7 +118,7 @@ type SyncResponse struct {
 // Storage failures are returned, never an empty page: emptiness means "end
 // of history" to the client, which could then wrongly discard its cache.
 func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinceID string, limit int) (SyncResponse, error) {
-	if _, err := s.store.EnsureSelfChat(ctx, userID); err != nil {
+	if _, err := s.repos.Chats.EnsureSelfChat(ctx, userID); err != nil {
 		log().Error("failed to ensure self-chat", "err", err)
 	}
 
@@ -135,7 +137,7 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		return SyncResponse{}, err
 	}
 
-	chats, err := s.store.GetUserChatsE(ctx, userID)
+	chats, err := s.repos.Users.GetUserChatsE(ctx, userID)
 	if err != nil {
 		return SyncResponse{}, err
 	}
@@ -162,10 +164,10 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 
 			continue
 		}
-		onlineStatus[id] = s.store.IsOnline(id)
+		onlineStatus[id] = s.repos.Presence.IsOnline(id)
 	}
 
-	msgPage, err := s.store.MessagesChangedSince(ctx, chatIDs, since, sinceID, limit)
+	msgPage, err := s.repos.Messages.MessagesChangedSince(ctx, chatIDs, since, sinceID, limit)
 	if err != nil {
 		return SyncResponse{}, err
 	}
@@ -174,7 +176,7 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		messages = []model.Message{}
 	}
 
-	threadPage, err := s.store.ThreadMessagesChangedSince(ctx, chatIDs, since, sinceID, limit)
+	threadPage, err := s.repos.Threads.ThreadMessagesChangedSince(ctx, chatIDs, since, sinceID, limit)
 	if err != nil {
 		return SyncResponse{}, err
 	}
@@ -234,6 +236,10 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		return SyncResponse{}, err
 	}
 	maskBlockedSyncPresence(chatViews, blocked)
+	aliases, err := s.repos.Aliases.ListContactAliases(ctx, userID)
+	if err != nil {
+		return SyncResponse{}, err
+	}
 
 	return SyncResponse{
 		ServerNow:       serverNow,
@@ -245,6 +251,7 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 		ReactionUpdates: reactionUpdates,
 		ReadUpdates:     readUpdates,
 		OnlineStatus:    onlineStatus,
+		ContactAliases:  aliases,
 		NextSince:       nextSince,
 		NextSinceID:     nextSinceID,
 	}, nil
@@ -348,7 +355,7 @@ func (s *Service) buildChats(
 	for id := range memberIDs {
 		ids = append(ids, id)
 	}
-	users := s.store.GetUsersFullByIDs(ctx, ids)
+	users := s.repos.Users.GetUsersFullByIDs(ctx, ids)
 	botIDs := make([]string, 0)
 	fileIDs := make([]string, 0)
 	chatIDs := make([]string, 0, len(chats))
@@ -361,9 +368,9 @@ func (s *Service) buildChats(
 			fileIDs = append(fileIDs, chat.AvatarFileID)
 		}
 	}
-	bots := s.store.GetBotsByUserIDs(ctx, botIDs)
-	files := s.store.GetFilesByIDs(ctx, fileIDs)
-	pins := s.store.GetPinnedMessageIDsByChats(ctx, chatIDs)
+	bots := s.repos.Bots.GetBotsByUserIDs(ctx, botIDs)
+	files := s.repos.Files.GetFilesByIDs(ctx, fileIDs)
+	pins := s.repos.Pins.GetPinnedMessageIDsByChats(ctx, chatIDs)
 
 	// A private row shows when the peer was last around. Groups keep the
 	// member count, so only peers of direct chats need the trail.
@@ -373,7 +380,7 @@ func (s *Service) buildChats(
 			privateMemberIDs = append(privateMemberIDs, chat.Members...)
 		}
 	}
-	lastSeen := s.store.LastSeenByUserIDs(ctx, privateMemberIDs)
+	lastSeen := s.repos.Presence.LastSeenByUserIDs(ctx, privateMemberIDs)
 
 	state, err := s.loadChatListState(ctx, viewerID, chatIDs)
 	if err != nil {
@@ -427,7 +434,7 @@ func (s *Service) enrichSyncChat(
 		nick := ""
 		online := onlineStatus[memberID]
 		if onlineStatus == nil {
-			online = s.store.IsOnline(memberID)
+			online = s.repos.Presence.IsOnline(memberID)
 		}
 		memberView := MemberView{ID: memberID, Nick: nick, Online: online, Role: chat.Roles[memberID]}
 		if user, ok := users[memberID]; ok {
@@ -471,7 +478,7 @@ func (s *Service) buildDeletedMessages(
 	limit int,
 ) ([]SyncDeletedMessageDTO, store.DeltaPage[model.DeletedMessage], error) {
 
-	page, err := s.store.DeletedMessagesSince(ctx, chatIDs, since, sinceID, limit)
+	page, err := s.repos.Messages.DeletedMessagesSince(ctx, chatIDs, since, sinceID, limit)
 	if err != nil {
 		return nil, store.DeltaPage[model.DeletedMessage]{}, err
 	}
@@ -501,7 +508,7 @@ func (s *Service) buildDeletedChats(
 	limit int,
 ) ([]SyncDeletedChatDTO, store.DeltaPage[model.DeletedChat], error) {
 
-	page, err := s.store.DeletedChatsSince(ctx, userID, since, sinceID, limit)
+	page, err := s.repos.Chats.DeletedChatsSince(ctx, userID, since, sinceID, limit)
 	if err != nil {
 		return nil, store.DeltaPage[model.DeletedChat]{}, err
 	}
@@ -536,7 +543,7 @@ func (s *Service) buildReactionUpdates(
 	limit int,
 ) ([]SyncReactionDTO, store.DeltaPage[store.ReactionAggregateChange], error) {
 
-	page, err := s.store.ReactionAggregatesChangedSince(ctx, chatIDs, since, sinceID, limit)
+	page, err := s.repos.Reactions.ReactionAggregatesChangedSince(ctx, chatIDs, since, sinceID, limit)
 	if err != nil {
 		return nil, store.DeltaPage[store.ReactionAggregateChange]{}, fmt.Errorf("reaction updates: %w", err)
 	}
@@ -548,7 +555,7 @@ func (s *Service) buildReactionUpdates(
 	for i, row := range page.Rows {
 		ids[i] = row.MessageID
 	}
-	aggregates, err := s.store.GetReactionsForMessages(ctx, ids, viewerID)
+	aggregates, err := s.repos.Reactions.GetReactionsForMessages(ctx, ids, viewerID)
 	if err != nil {
 		return nil, store.DeltaPage[store.ReactionAggregateChange]{}, fmt.Errorf("reaction updates: %w", err)
 	}
@@ -580,7 +587,7 @@ func (s *Service) buildReadUpdates(
 	limit int,
 ) ([]SyncReadDTO, store.DeltaPage[store.ReadStatusChange], error) {
 
-	page, err := s.store.ReadStatusesChangedSince(ctx, chatIDs, since, sinceID, limit)
+	page, err := s.repos.Reads.ReadStatusesChangedSince(ctx, chatIDs, since, sinceID, limit)
 	if err != nil {
 		return nil, store.DeltaPage[store.ReadStatusChange]{}, fmt.Errorf("read updates: %w", err)
 	}

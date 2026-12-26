@@ -83,9 +83,10 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
   `@livekit/react-native` + `@livekit/react-native-webrtc`: `RNKeyProvider` +
   `RNE2EEManager` вместо Web Worker, `AudioSession`, shared key
   exchange/`joinGroupCall`, `useMobileGroupCall` через `GroupCallBus` из SSE,
-  `GroupCallBanner` над композером и `GroupCallScreen` с `VideoTrack`,
-  mic/camera/switch/audio-only/leave и сворачиванием; `registerGlobals()` в
-  `index.ts` и `LiveKitReactNative.setup` в `MainApplication.kt`);
+  `GroupCallBanner` над композером и `GroupCallScreen` с `VideoTrack` камеры и
+  `Track.Source.ScreenShare`, mic/camera/screen share/switch/audio-only/leave и
+  сворачиванием; `registerGlobals()` в `index.ts` и `LiveKitReactNative.setup` в
+  `MainApplication.kt`);
 - фоновые звонки: при заблокированном/свёрнутом приложении сервер присылает
   call-push через Unified Push (`callId`/`callKind`/`chatId`), нативный
   `FastChatNotice` показывает системное уведомление с действиями:
@@ -98,6 +99,9 @@ Postinstall `react-native-libsodium` (распаковка libsodium перед 
   звонилки (CallKeep/ConnectionService) и foreground-service для звонка —
   мобильная платформенная возможность вне веб-паритета (в вебе её нет);
   при открытом приложении звонок показывается полноэкранным `CallScreen`.
+- алиасы контактов в push: расшифрованная карта зеркалится в нативный
+  `FastChatUnifiedPush` (`setContactAliases`), `FastChatNotice` подменяет
+  `title` отправителя по `data.fromId` даже при убитом приложении;
 - локальные уведомления (`src/platform/localNotifications.ts`, `expo-notifications`):
   handler, Android-канал `fastchat_messages`, разрешение `POST_NOTIFICATIONS`,
   представление shared-событий локальным уведомлением с fallback в `Alert`;
@@ -221,3 +225,35 @@ npm run typecheck -w @fastchat/mobile
 npm run lint -w @fastchat/mobile
 npm run test -w @fastchat/mobile
 ```
+
+## Screen sharing
+
+- **Android (работает в сборке):** `GroupCallManager.setScreenShareEnabled`
+  вызывает LiveKit `setScreenShareEnabled`, который через
+  `@livekit/react-native-webrtc` `getDisplayMedia` открывает системный диалог
+  `MediaProjection` и публикует `Track.Source.ScreenShare` под тем же
+  E2EE-провайдером (`RNKeyProvider`). Библиотека сама запускает foreground
+  service типа `mediaProjection`; в `AndroidManifest.xml` (и `app.json` для
+  `expo prebuild`) объявлены `FOREGROUND_SERVICE` и
+  `FOREGROUND_SERVICE_MEDIA_PROJECTION`. В `GroupCallScreen` есть кнопка
+  `group-call-screen-share` (on/off, при audio-only шаринг останавливается и
+  кнопка неактивна), а `ParticipantTile` показывает экранный трек любого
+  участника (`contain`, на всю ширину ряда).
+- **iOS (интеграция в репозитории, сборка — на macOS/Xcode):** Expo config
+  plugin `plugins/withIosScreenBroadcast.js` при `expo prebuild --platform ios`
+  создаёт и встраивает в Xcode-проект Broadcast Upload Extension
+  `FastChatBroadcast` (`com.fastchat.mobile.broadcast`): Swift-файлы
+  `SampleHandler`/`SampleUploader`/`SocketConnection`/`Atomic` из
+  `plugins/ios-screen-broadcast/`, `FastChatBroadcast-Info.plist` с
+  `NSExtensionPointIdentifier=com.apple.broadcast-services-upload`, App Group
+  entitlement `group.com.fastchat.mobile`, `RTCAppGroupIdentifier` и
+  `RTCScreenSharingExtension` в `Info.plist` основного приложения, embed
+  `.appex` в Copy Files. Расширение поднимает Unix-сокет `<AppGroup>/rtc_SSFD`
+  и шлёт ReplayKit-кадры в `LKRNScreenCapturer` из
+  `@livekit/react-native-webrtc`; кнопка в `GroupCallScreen` показывает
+  `ScreenCapturePickerView` и вызывает
+  `LKRNScreenCapturePickerViewManager.show` перед
+  `setScreenShareEnabled(true)`. Для подписи нужен App Group capability в
+  Apple Developer/Expo credentials; в Linux-окружении iOS-цель не собирается
+  (проверка — `expo run:ios` на macOS).
+- **Direct 1-1 звонки:** screen share не добавлялся (только групповые).

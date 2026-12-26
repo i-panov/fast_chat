@@ -5,8 +5,10 @@ import type { GroupCallBus } from "../../app/hooks/call/groupCallBus.ts";
 import type { MobileCall } from "../../app/hooks/call/useMobileCall.ts";
 import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import type { useMobileMessageActions } from "../../app/hooks/useMobileMessageActions.ts";
+import { useContactAliases } from "../../app/settings/useContactAliases.ts";
 import { useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { ChatInfoModal } from "../chatInfo/ChatInfoModal.tsx";
 import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 import { ChatMessageList } from "./ChatMessageList.tsx";
 import { ChatBottom } from "./parts/ChatBottom.tsx";
@@ -147,6 +149,7 @@ function ChatScreenHeader({
 	groupInCall,
 	pinnedCount,
 	onOpenPins,
+	onOpenInfo,
 	onGroupCall,
 	onBack,
 	onSettings,
@@ -162,6 +165,7 @@ function ChatScreenHeader({
 	groupInCall: boolean;
 	pinnedCount: number;
 	onOpenPins: () => void;
+	onOpenInfo: () => void;
 	onGroupCall: () => void;
 	onBack: () => void;
 	onSettings: () => void;
@@ -187,6 +191,7 @@ function ChatScreenHeader({
 			groupInCall={groupInCall}
 			pinnedCount={pinnedCount}
 			onOpenPins={onOpenPins}
+			onOpenInfo={onOpenInfo}
 			onStartSelection={() => selection.startSelection()}
 			onGroupCall={onGroupCall}
 			onBack={onBack}
@@ -196,6 +201,7 @@ function ChatScreenHeader({
 	);
 }
 
+// eslint-disable-next-line max-lines-per-function -- the screen wires header, list, composer and modals; splitting would duplicate callback plumbing.
 export function ChatScreen({
 	platform,
 	chat,
@@ -219,6 +225,7 @@ export function ChatScreen({
 	onRestoreIncoming,
 }: ChatScreenProps) {
 	const { t } = useI18n();
+	const { aliases } = useContactAliases(token);
 	const {
 		messages,
 		loading,
@@ -241,6 +248,8 @@ export function ChatScreen({
 		setGroupCallMinimized,
 		pinsOpen,
 		setPinsOpen,
+		infoOpen,
+		setInfoOpen,
 	} = useChatScreenState({
 		platform,
 		chat,
@@ -281,6 +290,8 @@ export function ChatScreen({
 		onCloseSelected: () => setSelectedId(null),
 		pinsOpen,
 		onClosePins: () => setPinsOpen(false),
+		infoOpen,
+		onCloseInfo: () => setInfoOpen(false),
 	});
 	const subscreen = renderChatSubscreen({
 		groupCall,
@@ -313,6 +324,7 @@ export function ChatScreen({
 				groupInCall={groupInCall}
 				pinnedCount={pinnedIds.size}
 				onOpenPins={() => setPinsOpen(true)}
+				onOpenInfo={() => setInfoOpen(true)}
 				onGroupCall={() => {
 					if (groupInCall) {
 						setGroupCallMinimized(false);
@@ -327,6 +339,7 @@ export function ChatScreen({
 			<ChatMessageList
 				chatId={chat.id}
 				authorAvatarById={avatarByMemberId(chat)}
+				contactAliases={aliases}
 				messages={messages}
 				loading={loading}
 				hasMore={hasMore}
@@ -381,6 +394,14 @@ export function ChatScreen({
 				onStartSelection={(messageId) => selection.startSelection(messageId)}
 				onCloseSelected={() => setSelectedId(null)}
 				onChatUpdated={onChatUpdated}
+			/>
+			<ChatInfoModal
+				visible={infoOpen}
+				onClose={() => setInfoOpen(false)}
+				chat={chat}
+				messages={messages}
+				userId={userId}
+				token={token}
 			/>
 			<PinnedModalSection
 				visible={pinsOpen}

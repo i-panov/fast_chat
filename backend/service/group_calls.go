@@ -211,7 +211,7 @@ func (s *Service) joinGroupCall(ctx context.Context, chat *model.Chat, userID, d
 		return GroupCallJoin{}, ErrGroupCallFull
 	}
 
-	call, card, created, err := s.store.CreateGroupCallWithCreated(ctx, chat.ID, userID, displayName, newGroupCallID(), newGroupCallCardID())
+	call, card, created, err := s.repos.GroupCalls.CreateGroupCallWithCreated(ctx, chat.ID, userID, displayName, newGroupCallID(), newGroupCallCardID())
 	if err != nil {
 		return GroupCallJoin{}, err
 	}
@@ -232,10 +232,10 @@ func (s *Service) joinGroupCall(ctx context.Context, chat *model.Chat, userID, d
 		view.PeakParticipants = view.ParticipantCount
 	}
 	view.RekeyBy = groupCallRekeyBy(participants, call.StartedBy)
-	if err := s.store.MergeGroupCallParticipants(ctx, call.ID, ids, view.PeakParticipants); err != nil {
+	if err := s.repos.GroupCalls.MergeGroupCallParticipants(ctx, call.ID, ids, view.PeakParticipants); err != nil {
 		log().Warn("failed to merge group call participants", "call", call.ID, "err", err)
 	}
-	if err := s.store.SetGroupCallRekeyBy(ctx, call.ID, view.RekeyBy); err != nil {
+	if err := s.repos.GroupCalls.SetGroupCallRekeyBy(ctx, call.ID, view.RekeyBy); err != nil {
 		log().Warn("failed to persist group call rekey owner", "call", call.ID, "err", err)
 	}
 
@@ -301,7 +301,7 @@ func (s *Service) userInGroupCall(ctx context.Context, userID string) bool {
 // userInGroupCallExcept is userInGroupCall with one chat already resolved by
 // the caller. Skipping it avoids repeating an SFU round trip for that room.
 func (s *Service) userInGroupCallExcept(ctx context.Context, userID, exceptChatID string) bool {
-	callsList, err := s.store.ActiveGroupCalls(ctx)
+	callsList, err := s.repos.GroupCalls.ActiveGroupCalls(ctx)
 	if err != nil {
 		log().Warn("failed to list group calls for the busy check", "err", err)
 
@@ -323,7 +323,7 @@ func (s *Service) userInGroupCallExcept(ctx context.Context, userID, exceptChatI
 		// is checked here too: the owner filtered its own members, and this
 		// server may have removed one since.
 		if s.groupCallIsReplica(groupCall) {
-			chat, ok := s.store.GetChat(ctx, groupCall.ChatID)
+			chat, ok := s.repos.Chats.GetChat(ctx, groupCall.ChatID)
 			if !ok || !IsMember(chat, userID) {
 				continue
 			}
@@ -336,7 +336,7 @@ func (s *Service) userInGroupCallExcept(ctx context.Context, userID, exceptChatI
 			continue
 		}
 
-		chat, ok := s.store.GetChat(ctx, groupCall.ChatID)
+		chat, ok := s.repos.Chats.GetChat(ctx, groupCall.ChatID)
 		if !ok || !IsMember(chat, userID) {
 			continue
 		}
@@ -363,7 +363,7 @@ func (s *Service) userInGroupCallExcept(ctx context.Context, userID, exceptChatI
 // owner issues their token and the card stores their supplied display name.
 func (s *Service) ensureGroupCallable(ctx context.Context, chat *model.Chat) error {
 	for _, memberID := range chat.Members {
-		if profile, ok := s.store.GetUserByID(ctx, memberID); ok && profile.IsBot {
+		if profile, ok := s.repos.Users.GetUserByID(ctx, memberID); ok && profile.IsBot {
 			return ErrGroupCallBotMember
 		}
 	}
@@ -418,7 +418,7 @@ func (s *Service) groupCallLiveParticipants(ctx context.Context, chat *model.Cha
 }
 
 func (s *Service) groupCallIdentity(ctx context.Context, userID string) (string, string) {
-	user, ok := s.store.GetUserByID(ctx, userID)
+	user, ok := s.repos.Users.GetUserByID(ctx, userID)
 	if !ok {
 		return userID, ""
 	}
@@ -487,7 +487,7 @@ type groupCallKeyEvent struct {
 // caller must be a chat member; a LiveKit connection is not required yet,
 // because version 1 is published before anyone connects.
 func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, version int, envelopes string) error {
-	call, ok := s.store.GetGroupCall(ctx, callID)
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, callID)
 	if !ok {
 		return ErrGroupCallNotFound
 	}
@@ -495,7 +495,7 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 		return ErrGroupCallNotActive
 	}
 
-	chat, ok := s.store.GetChat(ctx, call.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
 	if !ok {
 		return ErrChatNotFound
 	}
@@ -519,7 +519,7 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 		return s.putFederatedGroupCallKey(ctx, userID, call, version, envelopes)
 	}
 
-	if err := s.store.PutGroupCallKey(ctx, &model.GroupCallKey{
+	if err := s.repos.GroupCalls.PutGroupCallKey(ctx, &model.GroupCallKey{
 		CallID:    callID,
 		Version:   version,
 		Envelopes: envelopes,
@@ -543,12 +543,12 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 // already be ended: reading ciphertext is harmless and keeps the card view
 // simple, but only members of its chat may do it.
 func (s *Service) LatestGroupCallKey(ctx context.Context, userID, callID string) (*model.GroupCallKey, error) {
-	call, ok := s.store.GetGroupCall(ctx, callID)
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, callID)
 	if !ok {
 		return nil, ErrGroupCallNotFound
 	}
 
-	chat, ok := s.store.GetChat(ctx, call.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
 	if !ok {
 		return nil, ErrChatNotFound
 	}
@@ -563,7 +563,7 @@ func (s *Service) LatestGroupCallKey(ctx context.Context, userID, callID string)
 		return s.getFederatedGroupCallKey(ctx, userID, call)
 	}
 
-	key, ok := s.store.LatestGroupCallKey(ctx, callID)
+	key, ok := s.repos.GroupCalls.LatestGroupCallKey(ctx, callID)
 	if !ok {
 		return nil, ErrGroupCallKeyNotFound
 	}
@@ -593,7 +593,7 @@ func validateGroupCallEnvelopes(envelopes string) error {
 // owner snapshot; a failed owner read is logged and reported as "no call"
 // instead of an HTTP error, so the card still renders.
 func (s *Service) GroupCallForChat(ctx context.Context, userID, chatID string) (*GroupCallView, bool, error) {
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return nil, false, ErrChatNotFound
 	}
@@ -604,7 +604,7 @@ func (s *Service) GroupCallForChat(ctx context.Context, userID, chatID string) (
 		return nil, false, ErrNotParticipant
 	}
 
-	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok {
 		if chat.Type == chatTypeGroup && chat.RemoteServer != "" && chat.RemoteServer != s.ServerDomain() {
 			view, found, err := s.federatedGroupCallForChat(ctx, userID, chat)
@@ -628,12 +628,12 @@ func (s *Service) GroupCallForChat(ctx context.Context, userID, chatID string) (
 
 // GroupCallByID returns any call, active or ended, to the members of its chat.
 func (s *Service) GroupCallByID(ctx context.Context, userID, callID string) (*GroupCallView, error) {
-	call, ok := s.store.GetGroupCall(ctx, callID)
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, callID)
 	if !ok {
 		return nil, ErrGroupCallNotFound
 	}
 
-	chat, ok := s.store.GetChat(ctx, call.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
 	if !ok {
 		return nil, ErrChatNotFound
 	}
@@ -658,7 +658,7 @@ func (s *Service) groupCallViewWithLive(ctx context.Context, call *model.GroupCa
 		return view
 	}
 
-	chat, ok := s.store.GetChat(ctx, call.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
 	if !ok {
 		return view
 	}
@@ -689,7 +689,7 @@ func (s *Service) attachGroupCallViews(ctx context.Context, messages []model.Mes
 		return
 	}
 
-	callsByID, err := s.store.GroupCallsByIDs(ctx, ids)
+	callsByID, err := s.repos.GroupCalls.GroupCallsByIDs(ctx, ids)
 	if err != nil {
 		log().Warn("failed to load the calls of cards", "err", err)
 		return

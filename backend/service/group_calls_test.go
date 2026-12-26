@@ -154,16 +154,16 @@ func newGroupCallService(t *testing.T) (*Service, *fakeLiveKitAdmin, *model.User
 
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{bob.ID}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{bob.ID}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,19 +194,19 @@ func TestJoinGroupCallRejectsBotMember(t *testing.T) {
 	s.cfg.LiveKit = config.LiveKitConfig{Enabled: true, URL: "wss://livekit.example.com", APIKey: "k", APISecret: "s"}
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bot, err := s.store.CreateUser(ctx, "bot@test.local", "bot", "localhost:8080", time.Hour)
+	bot, err := s.repos.Users.CreateUser(ctx, "bot@test.local", "bot", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.DB().Model(&model.User{}).Where("id = ?", bot.ID).Update("is_bot", true).Error; err != nil {
+	if err := s.testDB().Model(&model.User{}).Where("id = ?", bot.ID).Update("is_bot", true).Error; err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{bot.ID}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{bot.ID}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,15 +224,15 @@ func TestJoinGroupCallAllowsRemoteMembersAndHidesAvatar(t *testing.T) {
 		APIKey: "k", APISecret: "0123456789abcdef0123456789abcdef",
 	}
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.DB().Model(&model.User{}).Where("id = ?", alice.ID).
+	if err := s.testDB().Model(&model.User{}).Where("id = ?", alice.ID).
 		Update("avatar_file_id", "avatar-1").Error; err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestJoinGroupCallRejoinWithStaleSnapshot(t *testing.T) {
 	// A concurrent join can overwrite the snapshot with its own id after this
 	// user already persisted theirs. The SFU knows the truth, so the rejoin
 	// must still refresh the token.
-	if err := s.store.UpdateGroupCallParticipants(ctx, first.Call.ID, []string{bob.ID}, 2); err != nil {
+	if err := s.repos.GroupCalls.UpdateGroupCallParticipants(ctx, first.Call.ID, []string{bob.ID}, 2); err != nil {
 		t.Fatal(err)
 	}
 
@@ -283,7 +283,7 @@ func TestJoinGroupCallRejectsUserInAnotherGroupCall(t *testing.T) {
 	s, admin, alice, bob, chatID := newGroupCallService(t)
 	ctx := context.Background()
 
-	second, err := s.store.CreateGroupChat(ctx, "second", alice.ID, []string{bob.ID}, "")
+	second, err := s.repos.Chats.CreateGroupChat(ctx, "second", alice.ID, []string{bob.ID}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestJoinGroupCallRejoinRejectsAnotherLiveCall(t *testing.T) {
 	s, admin, alice, bob, firstChatID := newGroupCallService(t)
 	ctx := context.Background()
 
-	second, err := s.store.CreateGroupChat(ctx, "second", alice.ID, []string{bob.ID}, "")
+	second, err := s.repos.Chats.CreateGroupChat(ctx, "second", alice.ID, []string{bob.ID}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestJoinGroupCallConcurrentCreateNotifiesOnce(t *testing.T) {
 	s, _, alice, bob, chatID := newGroupCallService(t)
 	// The in-memory SQLite database is per connection. Pinning the pool to one
 	// connection lets the two goroutines share the same tables.
-	sqlDB, err := s.store.DB().DB()
+	sqlDB, err := s.testDB().DB()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestJoinGroupCallIncludesAvatarForLocalGroup(t *testing.T) {
 	s, _, alice, _, chatID := newGroupCallService(t)
 	ctx := context.Background()
 
-	if err := s.store.DB().Model(&model.User{}).Where("id = ?", alice.ID).
+	if err := s.testDB().Model(&model.User{}).Where("id = ?", alice.ID).
 		Update("avatar_file_id", "avatar-1").Error; err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestJoinGroupCallCreatesOnceAndReturnsToken(t *testing.T) {
 	}
 
 	var callsCount int64
-	if err := s.store.DB().Model(&model.GroupCall{}).Count(&callsCount).Error; err != nil {
+	if err := s.testDB().Model(&model.GroupCall{}).Count(&callsCount).Error; err != nil {
 		t.Fatal(err)
 	}
 	if callsCount != 1 {
@@ -470,7 +470,7 @@ func TestJoinGroupCallRejectsNonGroupAndNonMember(t *testing.T) {
 	s, _, alice, bob, _ := newGroupCallService(t)
 	ctx := context.Background()
 
-	private, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	private, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,18 +483,18 @@ func TestJoinGroupCallRejectsNonGroupAndNonMember(t *testing.T) {
 		Members:      []string{alice.ID, "carol:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, remotePrivate); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, remotePrivate); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.JoinGroupCall(ctx, alice.ID, remotePrivate.ID); !errors.Is(err, ErrGroupCallNotGroup) {
 		t.Fatalf("remote private chat error = %v, want ErrGroupCallNotGroup", err)
 	}
 
-	carol, err := s.store.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
+	carol, err := s.repos.Users.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{bob.ID}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{bob.ID}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,11 +507,11 @@ func TestChannelCallsAreForbidden(t *testing.T) {
 	s, _, alice, bob, _ := newGroupCallService(t)
 	ctx := context.Background()
 
-	channel, err := s.store.CreateChannel(ctx, "News", alice.ID, "", ChannelModeServer, "channel_calls_forbidden")
+	channel, err := s.repos.Chats.CreateChannel(ctx, "News", alice.ID, "", ChannelModeServer, "channel_calls_forbidden")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.AddChatMember(ctx, channel.ID, bob.ID, 0); err != nil {
+	if err := s.repos.Chats.AddChatMember(ctx, channel.ID, bob.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -525,7 +525,7 @@ func TestChannelCallsAreForbidden(t *testing.T) {
 		t.Fatalf("federated join error = %v, want ErrGroupCallNotGroup", err)
 	}
 
-	if _, _, err := s.store.CreateGroupCall(ctx, channel.ID, alice.ID, "call-channel", "card-channel"); err != nil {
+	if _, _, err := s.repos.GroupCalls.CreateGroupCall(ctx, channel.ID, alice.ID, "call-channel", "card-channel"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.GroupCallByID(ctx, alice.ID, "call-channel"); !errors.Is(err, ErrGroupCallNotGroup) {
@@ -547,7 +547,7 @@ func TestChannelCallsAreForbidden(t *testing.T) {
 		RemoteServer: "remote.test",
 		CreatedAt:    time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, replica); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, replica); err != nil {
 		t.Fatal(err)
 	}
 	event := &FederatedGroupCallEvent{
@@ -608,11 +608,11 @@ func TestJoinGroupCallUnavailableWhenDisabled(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, nil, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -633,7 +633,7 @@ func TestJoinGroupCallFailsWhenLiveKitIsDown(t *testing.T) {
 	}
 
 	var count int64
-	if err := s.store.DB().Model(&model.GroupCall{}).Count(&count).Error; err != nil {
+	if err := s.testDB().Model(&model.GroupCall{}).Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 0 {
@@ -651,7 +651,7 @@ func TestPutGroupCallKeyStaleAndBroadcast(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	join, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	join, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok {
 		t.Fatal("call is not active")
 	}
@@ -693,9 +693,9 @@ func TestPutGroupCallKeyRequiresMembership(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	call, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 
-	carol, err := s.store.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
+	carol, err := s.repos.Users.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +709,7 @@ func TestPutGroupCallKeyRequiresMembership(t *testing.T) {
 		t.Fatalf("latest outsider error = %v", err)
 	}
 
-	if _, ok := s.store.EndGroupCall(ctx, call.ID, "empty", time.Now().UTC()); !ok {
+	if _, ok := s.repos.GroupCalls.EndGroupCall(ctx, call.ID, "empty", time.Now().UTC()); !ok {
 		t.Fatal("end failed")
 	}
 	if err := s.PutGroupCallKey(ctx, alice.ID, call.ID, 1, "[]"); !errors.Is(err, ErrGroupCallNotActive) {
@@ -724,7 +724,7 @@ func TestPutGroupCallKeyValidatesEnvelopes(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	call, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 
 	cases := map[string]string{
 		"not json":       "not-json",
@@ -754,7 +754,7 @@ func TestLatestGroupCallKeyBeforeFirstVersion(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	call, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 
 	if _, err := s.LatestGroupCallKey(ctx, alice.ID, call.ID); !errors.Is(err, ErrGroupCallKeyNotFound) {
 		t.Fatalf("error = %v, want ErrGroupCallKeyNotFound", err)
@@ -794,7 +794,7 @@ func newReplicaCallService(t *testing.T, ctx context.Context) (*Service, *model.
 		},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -804,7 +804,7 @@ func newReplicaCallService(t *testing.T, ctx context.Context) (*Service, *model.
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
 		ParticipantIDs: []string{"bob:remote.test"},
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, replica); err != nil {
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, replica); err != nil {
 		t.Fatal(err)
 	}
 
@@ -827,10 +827,10 @@ func newReplicaDeleteService(t *testing.T) (*Service, *fakeLiveKitAdmin, *model.
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(context.Background(), chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(context.Background(), chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(context.Background(), &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(context.Background(), &model.GroupCall{
 		ID: "call-replica", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",

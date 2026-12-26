@@ -169,7 +169,7 @@ func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chat
 		}
 	}
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ErrCallNotFound
 	}

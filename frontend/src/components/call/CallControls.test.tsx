@@ -65,6 +65,17 @@ describe("CallControls", () => {
 		).toBeNull();
 	});
 
+	it("toggles screen sharing when the transport supports it", () => {
+		const onToggleScreenShare = vi.fn();
+		renderControls({
+			canScreenShare: true,
+			screenShareEnabled: false,
+			onToggleScreenShare,
+		});
+		fireEvent.click(screen.getByRole("button", { name: "call.screenShareOn" }));
+		expect(onToggleScreenShare).toHaveBeenCalledTimes(1);
+	});
+
 	it("ends a direct call", () => {
 		const onEnd = vi.fn();
 		renderControls({ onEnd });

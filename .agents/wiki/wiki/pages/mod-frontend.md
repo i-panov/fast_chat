@@ -5,7 +5,7 @@ summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очер
 tags: [module, frontend, react, pwa, indexeddb]
 sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx, raw/frontend-identity-change-banner-2026-12-06.tsx, raw/frontend-thread-view-2026-12-06.tsx, raw/frontend-identity-fingerprint-2026-12-06.tsx, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts, frontend/src/hooks/chatPageAssembly.ts, packages/shared/src/chat/forward.ts]
 created: 2026-11-30
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # Frontend (React SPA)
@@ -123,9 +123,14 @@ updated: 2026-12-24
   футером, без двойной линии под последним аккаунтом. Версия клиента/сервера
   показывается только в `VersionFooter` внизу списка чатов.[^38]
 - **Inline-кнопки ботов:** `url` и `callback_data` рисуются одинаковыми кнопками,
-  а не ссылкой и кнопкой. Пока callback не завершился, вся клавиатура disabled;
-  технического toast «Callback sent» нет — ответ бота приходит отдельным
-  SSE-уведомлением.[^25]
+  а не ссылкой и кнопкой; кнопки адаптивные — flex-вес зависит от длины подписи
+  (Telegram-подобная панель активной клавиатуры последнего сообщения над
+  композером: `activeInlineKeyboard` из shared, `InlineKeyboard variant="panel"`,
+  пузырь этого сообщения клавиатуру не дублирует; у остальных сообщений
+  кнопки остаются адаптивными в пузыре), строки переносятся, минимальная
+  высота 40 px, длинные подписи переносятся по словам. Пока callback не
+  завершился, вся клавиатура disabled; технического toast «Callback sent» нет —
+  ответ бота приходит отдельным SSE-уведомлением.[^25][^39]
 - **Файловый кэш:** до 200 записей и 200 МБ, LRU по последнему доступу; файлы
   крупнее 50 МБ не кэшируются автоматически, для видео есть «Сохранить офлайн».[^11]
 - **Офлайн-отправка:** outbox с возможностью отменить отправку (cancel-send) и
@@ -241,6 +246,26 @@ updated: 2026-12-24
 - [[mod-build-deploy](pages/mod-build-deploy.md)] — сборка, линт и e2e этого клиента.
 - [[mod-shared](pages/mod-shared.md)] — платформенно-нейтральная библиотека `@fastchat/shared` и порты для мобильного клиента.
 
+
+### Инфо чата, алиасы, упоминания и screen share (2026-12-25)
+
+- `ChatInfoModal` открывается по тапу на заголовок (`ChatHeader`/`ChatHeaderSlot`)
+  и показывает вкладки Файлы/Видео/Аудио/Геолокации/Ссылки + участники/профиль
+  (данные из локально загруженных сообщений; `collectChatInfo`).
+- `useContactAliases` кэширует зашифрованные алиасы через shared `contactAliases`,
+  расшифровывает их мастер-ключом, показывает личное имя в списке чатов, шапке,
+  сообщениях и даёт редактировать его в профиле/информации о чате. Service
+  worker в push-событии читает `backgroundSession` и расшифрованный кэш алиасов
+  (`readCachedContactAliasesFor` + `pushTitleWithAlias`), поэтому push тоже
+  показывает личное имя (сервер отдаёт `data.fromId` только для не-каналов).
+- Упоминания подсвечиваются в `MessageBody` (`@handle`), серверный
+  `mentionCount` показывает `@`-бейдж в списке чатов; при редактировании
+  сообщения клиент заново парсит `@` и отправляет `mentions` (включая `[]` для
+  очистки) через `editMessage`/outbox.
+- В групповом звонке `CallControls`/`CallOverlay` добавлена кнопка Screen Share
+  (`GroupCallManager.setScreenShareEnabled`, LiveKit `Track.Source.ScreenShare`,
+  E2EE); при audio-only шаринг останавливается. В direct 1-1 кнопки нет.
+
 [^1]: raw/readme-2026-11-30.md §Стек L18 — "**Фронтенд:** React 19 + Mantine v9 + TanStack Router (file-based) + Tailwind v4 + react-i18next."
 [^2]: raw/readme-2026-11-30.md §Стек L20 — "Новый язык добавляется JSON-файлом в `frontend/src/locales` и записью в `RESOURCES` в `frontend/src/i18n.ts`."
 [^3]: frontend/src/sw.ts L110-114 — `registerRoute(matchesKind("api"), new NetworkOnly())` и `new CacheFirst({ cacheName: runtimeCacheName })`; raw/readme-2026-11-30.md §PWA L361 описывает более ранний вариант (NetworkFirst).
@@ -279,6 +304,7 @@ updated: 2026-12-24
 [^35]: frontend/src/components/chat/ChannelBotAdminsSection.tsx; frontend/src/components/chat/ChannelSettingsModal.tsx; frontend/src/hooks/useGroupSettings.ts §handleAddGroupMember — поиск и добавление бота-админа в канале.
 [^36]: frontend/src/routes/_chat.tsx; frontend/src/routes/_chat/chat.tsx; frontend/src/routes/_chat/chat.$chatRef.tsx; frontend/src/routes/_chat/group.$groupId.tsx; frontend/src/routes/_chat/channel.$channelId.tsx; frontend/src/routes/_chat/favorite.tsx; frontend/src/components/chat/MultiDeviceKeyModal.tsx; frontend/src/components/chat/BackupSetupGate.tsx — общий layout чат-маршрутов и закрытие key modal без reload.
 [^37]: packages/shared/src/e2ee/message.ts §senderIdentityKey; frontend/src/utils/identityTimeline.ts §collectIdentityChangeEvents; frontend/src/components/chat/MessageList.tsx; frontend/src/components/chat/IdentityChangeNotice.tsx — маркер смены ключа подписи в хронологии.
+[^39]: frontend/src/components/chat/bubble/InlineKeyboard.tsx — адаптивные flex-кнопки (`minHeight: 40`, `minWidth: 96`, `whiteSpace: normal`, `overflowWrap: anywhere`, вес из `inlineKeyboardButtonWeight`); packages/shared/src/utils/inlineKeyboard.ts — общие `inlineKeyboardRows`/`inlineKeyboardButtonKind`/`inlineKeyboardButtonWeight`; frontend/src/components/chat/InlineKeyboard.test.tsx — тесты весов и переноса.
 [^38]: frontend/src/AccountSwitcher.tsx §Drawer, §AccountList, §AccountRow, §MenuRow — полноэкранный Drawer, внутренний скролл списка, подменю разделов, одиночные разделители и ник без `@`; frontend/src/components/VersionFooter.tsx — единственное место показа версии.
 [^39]: package.json §workspaces; packages/shared/package.json; frontend/src/platform/runtime.ts; Makefile §shared:lint, §shared:test, §shared:typecheck — корневой workspace и адаптеры `@fastchat/shared`.
 

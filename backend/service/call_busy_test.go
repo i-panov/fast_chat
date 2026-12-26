@@ -18,7 +18,7 @@ func newDirectRingingService(t *testing.T) (*Service, string, string, string) {
 	s, _, alice, bob, _ := newGroupCallService(t)
 	s.SetCallManager(calls.NewManager(nil))
 
-	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,11 +54,11 @@ func newShadowRingingService(t *testing.T) (*Service, string) {
 	s.SetCallManager(calls.NewManager(nil))
 	s.SetFederationClient(&fakeFed{})
 
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	privateChat, err := s.store.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, bob.ID, "carol:remote.test", "remote.test")
 	if err != nil {
 		t.Fatal(err)
 	}

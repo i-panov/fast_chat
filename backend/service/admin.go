@@ -77,7 +77,7 @@ type AdminBotView struct {
 // context: a demotion must take effect on the next request, not after a new
 // login.
 func (s *Service) requireAdmin(ctx context.Context, actorID string) error {
-	actor, ok := s.store.GetUserByID(ctx, actorID)
+	actor, ok := s.repos.Users.GetUserByID(ctx, actorID)
 	if !ok || !actor.IsAdmin || actor.Banned {
 		return ErrAdminRequired
 	}
@@ -108,7 +108,7 @@ func (s *Service) configuredAdminEmail(email string) bool {
 // in /admin wins over the configuration, and the caller must not assume the
 // account is an administrator afterwards.
 func (s *Service) grantConfiguredAdmin(ctx context.Context, userID, email string) (bool, error) {
-	revoked, err := s.store.AdminRoleRevokedInPanel(ctx, userID)
+	revoked, err := s.repos.Admin.AdminRoleRevokedInPanel(ctx, userID)
 	if err != nil {
 		return false, err
 	}
@@ -120,7 +120,7 @@ func (s *Service) grantConfiguredAdmin(ctx context.Context, userID, email string
 	// The grant is logged like a manual one, with the configuration as
 	// the actor: a silent role change cannot be audited afterwards.
 	entry := newAuditEntry("config", "user.admin", "user", userID, "granted from configuration")
-	if err := s.store.AdminSetUserAdmin(ctx, userID, true, entry); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, userID, true, entry); err != nil {
 		return false, err
 	}
 	log().Info("granted the administrator role from the configuration", "email", email)
@@ -141,7 +141,7 @@ func (s *Service) SyncConfiguredAdmins(ctx context.Context) error {
 	}
 	for _, configured := range s.cfg.Server.Admins {
 		email := normalizeEmail(configured)
-		user, ok := s.store.GetUserByEmail(ctx, email)
+		user, ok := s.repos.Users.GetUserByEmail(ctx, email)
 		if !ok {
 			log().Warn("configured administrator has no account yet", "email", email)
 			continue
@@ -245,7 +245,7 @@ func (s *Service) AdminListUsers(ctx context.Context, actorID, query string, lim
 		return AdminUserPage{}, err
 	}
 
-	users, total, err := s.store.AdminListUsers(ctx, query, limit, offset)
+	users, total, err := s.repos.Admin.AdminListUsers(ctx, query, limit, offset)
 	if err != nil {
 		return AdminUserPage{}, err
 	}
@@ -262,7 +262,7 @@ func (s *Service) AdminSetUserAdmin(ctx context.Context, actorID, targetID strin
 		return ErrAdminSelfAction
 	}
 
-	target, err := s.store.AdminGetUser(ctx, targetID)
+	target, err := s.repos.Admin.AdminGetUser(ctx, targetID)
 	if err != nil {
 		return mapAdminStoreError(err)
 	}
@@ -272,7 +272,7 @@ func (s *Service) AdminSetUserAdmin(ctx context.Context, actorID, targetID strin
 
 	entry := auditEntry(ctx, actorID, "user.admin", "user", targetID,
 		map[bool]string{true: "granted", false: "revoked"}[admin])
-	if err := s.store.AdminSetUserAdmin(ctx, targetID, admin, entry); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, targetID, admin, entry); err != nil {
 		return mapAdminStoreError(err)
 	}
 	// A signed-in client must not keep rendering an admin panel (or hide the
@@ -296,7 +296,7 @@ func (s *Service) AdminSetUserBanned(ctx context.Context, actorID, targetID stri
 		return ErrAdminSelfAction
 	}
 
-	target, err := s.store.AdminGetUser(ctx, targetID)
+	target, err := s.repos.Admin.AdminGetUser(ctx, targetID)
 	if err != nil {
 		return mapAdminStoreError(err)
 	}
@@ -306,7 +306,7 @@ func (s *Service) AdminSetUserBanned(ctx context.Context, actorID, targetID stri
 
 	entry := auditEntry(ctx, actorID, "user.ban", "user", targetID,
 		map[bool]string{true: "banned", false: "unbanned"}[banned])
-	if err := s.store.AdminSetUserBanned(ctx, targetID, banned, entry); err != nil {
+	if err := s.repos.Admin.AdminSetUserBanned(ctx, targetID, banned, entry); err != nil {
 		return mapAdminStoreError(err)
 	}
 	if banned && s.hub != nil {
@@ -324,7 +324,7 @@ func (s *Service) AdminListChats(ctx context.Context, actorID, query string, lim
 		return AdminChatPage{}, err
 	}
 
-	chats, total, err := s.store.AdminListChats(ctx, query, limit, offset)
+	chats, total, err := s.repos.Admin.AdminListChats(ctx, query, limit, offset)
 	if err != nil {
 		return AdminChatPage{}, err
 	}
@@ -339,7 +339,7 @@ func (s *Service) AdminDeleteChat(ctx context.Context, actorID, chatID string) e
 		return err
 	}
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ErrChatNotFound
 	}
@@ -356,7 +356,7 @@ func (s *Service) AdminDeleteChat(ctx context.Context, actorID, chatID string) e
 	}
 
 	entry := auditEntry(ctx, actorID, "chat.delete", "chat", chatID, chatDetail(chat))
-	if call, ok := s.store.GetActiveGroupCall(ctx, chatID); ok &&
+	if call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); ok &&
 		!s.groupCallIsReplica(call) &&
 		s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
 
@@ -364,7 +364,7 @@ func (s *Service) AdminDeleteChat(ctx context.Context, actorID, chatID string) e
 			log().Warn("failed to close the group call room", "room", call.Room, "err", err)
 		}
 	}
-	if err := s.store.DeleteChatAsAdmin(ctx, chatID, entry); err != nil {
+	if err := s.repos.Admin.DeleteChatAsAdmin(ctx, chatID, entry); err != nil {
 		return mapAdminStoreError(err)
 	}
 
@@ -386,7 +386,7 @@ func (s *Service) AdminListMessages(ctx context.Context, actorID, chatID string,
 	if err := s.requireAdmin(ctx, actorID); err != nil {
 		return nil, "", false, err
 	}
-	if _, ok := s.store.GetChat(ctx, chatID); !ok {
+	if _, ok := s.repos.Chats.GetChat(ctx, chatID); !ok {
 		return nil, "", false, ErrChatNotFound
 	}
 	// GORM treats a negative limit as "no limit", which would return the
@@ -395,7 +395,7 @@ func (s *Service) AdminListMessages(ctx context.Context, actorID, chatID string,
 		limit = 50
 	}
 
-	return s.store.GetMessagesPaginatedE(ctx, chatID, limit, before)
+	return s.repos.Messages.GetMessagesPaginatedE(ctx, chatID, limit, before)
 }
 
 // AdminDeleteMessage removes a message regardless of its author.
@@ -404,15 +404,15 @@ func (s *Service) AdminDeleteMessage(ctx context.Context, actorID, chatID, messa
 		return err
 	}
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ErrChatNotFound
 	}
-	if _, err := s.store.GetMessage(ctx, chatID, messageID); err != nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, chatID, messageID); err != nil {
 		return ErrMessageNotFound
 	}
 	entry := auditEntry(ctx, actorID, "message.delete", "message", messageID, "chat="+chatID)
-	if err := s.store.DeleteMessageAsAdmin(ctx, chatID, messageID, entry); err != nil {
+	if err := s.repos.Admin.DeleteMessageAsAdmin(ctx, chatID, messageID, entry); err != nil {
 		return mapAdminStoreError(err)
 	}
 
@@ -439,17 +439,17 @@ func (s *Service) AdminListBots(ctx context.Context, actorID string) ([]AdminBot
 		return nil, err
 	}
 
-	bots, err := s.store.AdminListBots(ctx)
+	bots, err := s.repos.Admin.AdminListBots(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]AdminBotView, 0, len(bots))
 	for idx := range bots {
-		user, ok := s.store.GetUserByID(ctx, bots[idx].UserID)
+		user, ok := s.repos.Users.GetUserByID(ctx, bots[idx].UserID)
 		if !ok {
 			continue
 		}
-		owner, _ := s.store.GetUserByID(ctx, bots[idx].OwnerID)
+		owner, _ := s.repos.Users.GetUserByID(ctx, bots[idx].OwnerID)
 		ownerName := bots[idx].OwnerID
 		if owner != nil {
 			ownerName = owner.Username
@@ -472,13 +472,13 @@ func (s *Service) AdminSetBotActive(ctx context.Context, actorID, botUserID stri
 	if err := s.requireAdmin(ctx, actorID); err != nil {
 		return err
 	}
-	if _, ok := s.store.GetBot(ctx, botUserID); !ok {
+	if _, ok := s.repos.Bots.GetBot(ctx, botUserID); !ok {
 		return ErrUserNotFound
 	}
 	entry := auditEntry(ctx, actorID, "bot.active", "bot", botUserID,
 		map[bool]string{true: "enabled", false: "disabled"}[active])
 
-	return mapAdminStoreError(s.store.SetBotActive(ctx, botUserID, active, entry))
+	return mapAdminStoreError(s.repos.Bots.SetBotActive(ctx, botUserID, active, entry))
 }
 
 // AdminListFederationPeers returns the peers this instance has data from.
@@ -487,7 +487,7 @@ func (s *Service) AdminListFederationPeers(ctx context.Context, actorID string) 
 		return nil, err
 	}
 
-	return s.store.AdminFederationPeers(ctx)
+	return s.repos.Admin.AdminFederationPeers(ctx)
 }
 
 // AdminDeadLetterView is one dropped federation operation the outbox gave
@@ -532,7 +532,7 @@ func (s *Service) AdminListFederationDeadLetters(ctx context.Context, actorID st
 		return AdminDeadLettersPage{}, err
 	}
 
-	letters, err := s.store.ListFederationDeadLetters(ctx, 0)
+	letters, err := s.repos.Federation.ListFederationDeadLetters(ctx, 0)
 	if err != nil {
 		return AdminDeadLettersPage{}, err
 	}
@@ -568,7 +568,7 @@ func (s *Service) AdminReplayFederationDeadLetter(ctx context.Context, actorID, 
 		return err
 	}
 
-	letter, err := s.store.GetFederationDeadLetter(ctx, letterID)
+	letter, err := s.repos.Federation.GetFederationDeadLetter(ctx, letterID)
 	if err != nil {
 		return mapAdminStoreError(err)
 	}
@@ -580,13 +580,13 @@ func (s *Service) AdminReplayFederationDeadLetter(ctx context.Context, actorID, 
 
 	replayer.EnqueueRaw(ctx, letter.RemoteServer, letter.Method, letter.Path, []byte(letter.Body))
 
-	if err := s.store.DeleteFederationDeadLetter(ctx, letterID); err != nil {
+	if err := s.repos.Federation.DeleteFederationDeadLetter(ctx, letterID); err != nil {
 		return mapAdminStoreError(err)
 	}
 
 	entry := auditEntry(ctx, actorID, "federation.dead_letter.replay", "federation_dead_letter", letterID,
 		letter.RemoteServer+" "+letter.Method+" "+letter.Path)
-	if err := s.store.AddAdminAudit(ctx, entry); err != nil {
+	if err := s.repos.Admin.AddAdminAudit(ctx, entry); err != nil {
 		log().Warn("failed to record the dead-letter replay", "letterID", letterID, "err", err)
 	}
 
@@ -599,5 +599,5 @@ func (s *Service) AdminListAudit(ctx context.Context, actorID string, limit int)
 		return nil, err
 	}
 
-	return s.store.AdminListAudit(ctx, limit)
+	return s.repos.Admin.AdminListAudit(ctx, limit)
 }

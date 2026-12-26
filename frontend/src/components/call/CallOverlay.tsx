@@ -35,6 +35,9 @@ export interface CallOverlayProps {
 	// Direct calls have no audio-only mode; hide the headphone control.
 	canAudioOnly?: boolean;
 	canSwitchCamera: boolean;
+	canScreenShare?: boolean;
+	screenShareEnabled?: boolean;
+	onToggleScreenShare?: () => void;
 	localFront: boolean;
 	endKind: "hangup" | "leave";
 	onToggleMic: () => void;
@@ -62,6 +65,9 @@ export function CallOverlay({
 	audioOnly,
 	canAudioOnly = true,
 	canSwitchCamera,
+	canScreenShare = false,
+	screenShareEnabled = false,
+	onToggleScreenShare,
 	localFront,
 	endKind,
 	onToggleMic,
@@ -194,6 +200,9 @@ export function CallOverlay({
 						onToggleCamera={onToggleCamera}
 						canSwitchCamera={canSwitchCamera && cameraEnabled}
 						onSwitchCamera={onSwitchCamera}
+						canScreenShare={canScreenShare}
+						screenShareEnabled={screenShareEnabled}
+						onToggleScreenShare={onToggleScreenShare}
 						onEnd={leave}
 						endKind={endKind}
 						justify="center"

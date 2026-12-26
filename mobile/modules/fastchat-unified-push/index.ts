@@ -20,6 +20,8 @@ export const FastChatUnifiedPushNative = requireOptionalNativeModule<{
 	register(distributor?: string | null, vapid?: string | null): Promise<void>;
 	openDistributor(distributor?: string | null): Promise<boolean>;
 	unregister(): Promise<void>;
+	setContactAliases?(aliases: Record<string, string>): Promise<void>;
+	clearContactAliases?(): Promise<void>;
 	computeWaveform?(uri: string, bars: number): Promise<number[]>;
 	addListener(
 		eventName: string,
@@ -113,3 +115,25 @@ export const FastChatDownloadsNative = requireOptionalNativeModule<{
 		title: string,
 	): Promise<boolean>;
 }>("FastChatDownloads");
+
+export async function syncNativeContactAliases(
+	aliases: Record<string, string>,
+): Promise<void> {
+	const native = FastChatUnifiedPushNative;
+	if (native === null || typeof native.setContactAliases !== "function") return;
+	try {
+		await native.setContactAliases(aliases);
+	} catch {
+		// Best-effort mirror: the in-app alias map stays authoritative.
+	}
+}
+
+export async function clearNativeContactAliases(): Promise<void> {
+	const native = FastChatUnifiedPushNative;
+	if (native === null || typeof native.clearContactAliases !== "function") return;
+	try {
+		await native.clearContactAliases();
+	} catch {
+		// Best-effort mirror.
+	}
+}

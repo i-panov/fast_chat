@@ -13,7 +13,7 @@ import (
 func TestRenameReservesOldChannelHandle(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	owner, err := svc.store.CreateUser(ctx, "owner@example.com", "owner", "localhost:8080", time.Hour)
+	owner, err := svc.repos.Users.CreateUser(ctx, "owner@example.com", "owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,11 +26,11 @@ func TestRenameReservesOldChannelHandle(t *testing.T) {
 	if _, err := svc.UpdateChannelProfile(ctx, owner.ID, chat.ID, nil, &newHandle); err != nil {
 		t.Fatalf("rename: %v", err)
 	}
-	reservation, ok := svc.store.GetChannelHandleReservation(ctx, oldHandle)
+	reservation, ok := svc.repos.Invites.GetChannelHandleReservation(ctx, oldHandle)
 	if !ok || reservation.ChatID != chat.ID || time.Since(reservation.ReservedAt) > time.Minute {
 		t.Fatalf("reservation = %+v ok=%v", reservation, ok)
 	}
-	if _, _, _, err := svc.store.CreateUserWithSession(
+	if _, _, _, err := svc.repos.Users.CreateUserWithSession(
 		ctx, "new@example.com", oldHandle, "New", "localhost:8080", "dev", "dev", "", time.Hour,
 	); !errors.Is(err, store.ErrNicknameTaken) {
 		t.Fatalf("user with reserved handle error = %v, want ErrNicknameTaken", err)
@@ -44,7 +44,7 @@ func TestRenameReservesOldChannelHandle(t *testing.T) {
 	if _, err := svc.UpdateChannelProfile(ctx, owner.ID, chat.ID, nil, &oldHandle); err != nil {
 		t.Fatalf("reclaim own handle: %v", err)
 	}
-	if _, ok := svc.store.GetChannelHandleReservation(ctx, oldHandle); ok {
+	if _, ok := svc.repos.Invites.GetChannelHandleReservation(ctx, oldHandle); ok {
 		t.Fatal("reclaimed handle left a reservation behind")
 	}
 }
@@ -52,7 +52,7 @@ func TestRenameReservesOldChannelHandle(t *testing.T) {
 func TestExpiredChannelHandleReservationReleasesHandle(t *testing.T) {
 	svc := newTestService(t)
 	ctx := context.Background()
-	owner, err := svc.store.CreateUser(ctx, "owner@example.com", "owner", "localhost:8080", time.Hour)
+	owner, err := svc.repos.Users.CreateUser(ctx, "owner@example.com", "owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestExpiredChannelHandleReservationReleasesHandle(t *testing.T) {
 		t.Fatalf("rename: %v", err)
 	}
 	expired := time.Now().UTC().Add(-ChannelHandleReservationTTL - time.Hour)
-	if err := svc.store.DB().Model(&model.ChannelHandleReservation{}).
+	if err := svc.testDB().Model(&model.ChannelHandleReservation{}).
 		Where("handle = ?", "oldhandle").Update("reserved_at", expired).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestExpiredChannelHandleReservationReleasesHandle(t *testing.T) {
 	if _, err := svc.CreateChannel(ctx, owner.ID, "Other", "", ChannelModeServer, "oldhandle"); err != nil {
 		t.Fatalf("expired handle must be reusable: %v", err)
 	}
-	if _, ok := svc.store.GetChannelHandleReservation(ctx, "oldhandle"); ok {
+	if _, ok := svc.repos.Invites.GetChannelHandleReservation(ctx, "oldhandle"); ok {
 		t.Fatal("expired reservation was not cleaned up")
 	}
 }

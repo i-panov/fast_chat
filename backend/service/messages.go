@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -126,6 +127,7 @@ type SendMessageInput struct {
 	Location         *model.Location
 	Encrypted        bool
 	EncryptedPayload string
+	MentionIDs       []string
 }
 
 // EditPayload holds the resolved fields of a message edit after the request
@@ -141,6 +143,10 @@ type EditPayload struct {
 	EncryptedPayload    string
 	EncryptedPtr        *bool
 	EncryptedPayloadPtr *string
+	ReplyMarkup         *model.InlineKeyboardMarkup
+	SetReplyMarkup      bool
+	Mentions            []string
+	SetMentions         bool
 }
 
 // DecodedEditRequest is the JSON-decoded form of an edit request, before the
@@ -153,6 +159,10 @@ type DecodedEditRequest struct {
 	ClearLocation    bool            `json:"clearLocation,omitempty"`
 	Encrypted        *bool           `json:"encrypted,omitempty"`
 	EncryptedPayload *string         `json:"encryptedPayload,omitempty"`
+	ReplyMarkup      json.RawMessage `json:"replyMarkup,omitempty"`
+	// Mentions is a pointer so an old client omitting it keeps the stored
+	// mentions while an explicit [] clears them on edit.
+	Mentions *[]string `json:"mentions,omitempty"`
 }
 
 // ParseEditPayload applies the effective encryption fields, keeping stored
@@ -206,7 +216,24 @@ func ParseEditPayload(req *DecodedEditRequest, storedEncrypted bool, storedPaylo
 		return nil, ErrTooManyFiles
 	}
 
+	var replyMarkup *model.InlineKeyboardMarkup
+	setReplyMarkup := len(req.ReplyMarkup) > 0
+	if setReplyMarkup && string(req.ReplyMarkup) != "null" {
+		if err := json.Unmarshal(req.ReplyMarkup, &replyMarkup); err != nil {
+			return nil, ErrBotMarkupInvalid
+		}
+		if err := validateInlineKeyboard(replyMarkup); err != nil {
+			return nil, err
+		}
+	}
+	var mentions []string
+	setMentions := req.Mentions != nil
+	if req.Mentions != nil {
+		mentions = *req.Mentions
+	}
 	return &EditPayload{
+		ReplyMarkup:         replyMarkup,
+		SetReplyMarkup:      setReplyMarkup,
 		Text:                text,
 		FileIDs:             req.FileIDs,
 		FileHashes:          req.FileHashes,
@@ -217,6 +244,8 @@ func ParseEditPayload(req *DecodedEditRequest, storedEncrypted bool, storedPaylo
 		EncryptedPayload:    payload,
 		EncryptedPtr:        req.Encrypted,
 		EncryptedPayloadPtr: req.EncryptedPayload,
+		Mentions:            mentions,
+		SetMentions:         setMentions,
 	}, nil
 }
 
@@ -498,7 +527,7 @@ func (s *Service) EnrichMessagesWithStatuses(
 	}
 
 	messageIDs := messageIDsOf(messages)
-	filesByMsg, err := s.store.GetMessageFilesBatch(ctx, messageIDs)
+	filesByMsg, err := s.repos.Messages.GetMessageFilesBatch(ctx, messageIDs)
 	if err == nil {
 		for i := range messages {
 			messages[i].Files = filesByMsg[messages[i].ID]
@@ -530,13 +559,13 @@ func (s *Service) EnrichMessagesWithStatuses(
 		}
 	}
 
-	readStatuses, _ := s.store.GetMessageReadStatusesBatch(ctx, statusIDs, userID)    //nolint:errcheck // best-effort: failure is not actionable
-	deliveryStatuses, _ := s.store.GetMessageDeliveryStatuses(ctx, statusIDs, userID) //nolint:errcheck // best-effort: failure is not actionable
+	readStatuses, _ := s.repos.Reads.GetMessageReadStatusesBatch(ctx, statusIDs, userID)    //nolint:errcheck // best-effort: failure is not actionable
+	deliveryStatuses, _ := s.repos.Reads.GetMessageDeliveryStatuses(ctx, statusIDs, userID) //nolint:errcheck // best-effort: failure is not actionable
 
 	showReadBy := len(chat.Members) <= MaxReadByMembers
 	var readersByMsg map[string][]string
 	if showReadBy {
-		readersByMsg, _ = s.store.GetMessageReadStatusesForSender(ctx, statusIDs, userID) //nolint:errcheck // best-effort: failure is not actionable
+		readersByMsg, _ = s.repos.Reads.GetMessageReadStatusesForSender(ctx, statusIDs, userID) //nolint:errcheck // best-effort: failure is not actionable
 	}
 
 	result := make([]MessageWithStatus, len(messages))
@@ -568,7 +597,7 @@ func (s *Service) GetMessages(
 	missingIDs []string,
 ) ([]MessageWithStatus, string, error) {
 
-	messages, nextCursor, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, limit, before)
+	messages, nextCursor, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, limit, before)
 	if err != nil {
 		return nil, "", err
 	}
@@ -587,7 +616,7 @@ func (s *Service) botChatEncryptionMode(ctx context.Context, chat *model.Chat) (
 	if chat.BotID == "" {
 		return "", nil
 	}
-	if bot, ok := s.store.GetBot(ctx, chat.BotID); ok {
+	if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok {
 		return bot.EncryptionMode, nil
 	}
 	if chat.RemoteServer == "" {
@@ -696,12 +725,20 @@ func (s *Service) SendMessageWithResult(
 		return nil, false, ErrEmptyMessage
 	}
 
-	msg, created, err := s.store.AddMessage(
+	msg, created, err := s.repos.Messages.AddMessage(
 		ctx, chat.ID, threadID, fromID, fromNick, input.Text,
 		input.ID, input.ReplyToID, input.Location, input.Encrypted, input.EncryptedPayload,
 	)
 	if err != nil {
 		return nil, false, err
+	}
+	if len(input.MentionIDs) > 0 {
+		mentions := sanitizeMentions(input.MentionIDs, chat.Members)
+		if len(mentions) > 0 {
+			if err := s.repos.Messages.SetMessageMentions(ctx, msg.ID, mentions); err == nil {
+				msg.Mentions = mentions
+			}
+		}
 	}
 
 	// A retry from the offline outbox reuses the id it already got. The stored
@@ -720,7 +757,7 @@ func (s *Service) SendMessageWithResult(
 	s.notifyMessageSent(ctx, chat, msg, threadID, fromID)
 	if threadID == "" && chat.BotID != "" {
 		s.AppendBotMessageUpdate(ctx, chat.ID, msg)
-		if bot, ok := s.store.GetBot(ctx, chat.BotID); ok && bot.IsMaster {
+		if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok && bot.IsMaster {
 			s.HandleRootBotCommand(ctx, chat, msg)
 		}
 	}
@@ -728,16 +765,43 @@ func (s *Service) SendMessageWithResult(
 	return msg, true, nil
 }
 
+func sanitizeMentions(raw, members []string) []string {
+	if len(raw) == 0 || len(members) == 0 {
+		return nil
+	}
+	allowed := make(map[string]struct{}, len(members))
+	for _, id := range members {
+		allowed[id] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, id := range raw {
+		id = strings.TrimSpace(id)
+		if id == "" || len(out) >= 50 {
+			continue
+		}
+		if _, ok := allowed[id]; !ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
 // linkMessageFiles attaches the resolved uploads to a stored message and
 // returns them for the response. A link failure is logged at Warn: the message
 // is then delivered without attachments, and a retry with the same id repairs
 // the missing links.
 func (s *Service) linkMessageFiles(ctx context.Context, messageID string, fileIDs []string) []model.FileInfo {
-	if err := s.store.AddMessageFiles(ctx, messageID, fileIDs); err != nil {
+	if err := s.repos.Messages.AddMessageFiles(ctx, messageID, fileIDs); err != nil {
 		log().Warn("failed to link files to message", "messageID", messageID, "err", err)
 	}
 
-	files, err := s.store.GetMessageFiles(ctx, messageID)
+	files, err := s.repos.Messages.GetMessageFiles(ctx, messageID)
 	if err != nil {
 		log().Warn("failed to load message files", "messageID", messageID, "err", err)
 
@@ -756,7 +820,7 @@ func (s *Service) notifyMessageSent(ctx context.Context, chat *model.Chat, msg *
 	// A new message brings a chat back to a member who deleted it for
 	// themselves: otherwise the push arrives, but the chat stays hidden and
 	// its history is never synced again.
-	if err := s.store.ClearChatDeletesForChat(ctx, chat.ID); err != nil {
+	if err := s.repos.Chats.ClearChatDeletesForChat(ctx, chat.ID); err != nil {
 		log().Warn("failed to unhide chat after a new message", "chat", chat.ID, "err", err)
 	}
 
@@ -788,12 +852,12 @@ func (s *Service) notifyMessageSent(ctx context.Context, chat *model.Chat, msg *
 			continue
 		}
 
-		if !s.store.IsOnline(memberID) {
+		if !s.repos.Presence.IsOnline(memberID) {
 			continue
 		}
 
 		// Mark as delivered for online members (ignore errors - best effort).
-		_ = s.store.MarkMessagesDelivered(ctx, []string{msg.ID}, memberID) //nolint:errcheck // best-effort: failure is not actionable
+		_ = s.repos.Reads.MarkMessagesDelivered(ctx, []string{msg.ID}, memberID) //nolint:errcheck // best-effort: failure is not actionable
 		delivered = true
 	}
 
@@ -825,7 +889,7 @@ func (s *Service) EditMessage(
 	// chatID is always the real chat: the store resolves the container from
 	// threadID itself, so a thread id from another chat cannot be used to
 	// address a message in this one.
-	msg, err := s.store.GetMessage(ctx, chatID, messageID)
+	msg, err := s.repos.Messages.GetMessage(ctx, chatID, messageID)
 	if err != nil {
 		return model.Message{}, EditPayload{}, ErrMessageNotFound
 	}
@@ -836,7 +900,7 @@ func (s *Service) EditMessage(
 
 	// One read serves the block check and the bot-mode checks below: the chat
 	// cannot change between them, and loading it twice per edit is waste.
-	chat, hasChat := s.store.GetChat(ctx, chatID)
+	chat, hasChat := s.repos.Chats.GetChat(ctx, chatID)
 
 	if hasChat {
 		if err := s.ensureNotBlocked(ctx, chat, userID); err != nil {
@@ -865,7 +929,7 @@ func (s *Service) EditMessage(
 
 	if hasChat && chat.BotID != "" {
 		mode := chat.BotEncryptionMode
-		if bot, found := s.store.GetBot(ctx, chat.BotID); found {
+		if bot, found := s.repos.Bots.GetBot(ctx, chat.BotID); found {
 			mode = bot.EncryptionMode
 		}
 		if mode == EncryptionModeE2EE {
@@ -892,7 +956,7 @@ func (s *Service) EditMessage(
 	fileIDs := s.ResolveMessageFiles(ctx, userID, edit.FileIDs, edit.FileHashes)
 	if hasChat && chat.BotID != "" {
 		mode := chat.BotEncryptionMode
-		if bot, found := s.store.GetBot(ctx, chat.BotID); found {
+		if bot, found := s.repos.Bots.GetBot(ctx, chat.BotID); found {
 			mode = bot.EncryptionMode
 		}
 		if mode == EncryptionModeE2EE && !s.filesEncrypted(ctx, fileIDs) {
@@ -911,7 +975,7 @@ func (s *Service) EditMessage(
 		return model.Message{}, EditPayload{}, ErrEmptyMessage
 	}
 
-	updated, err := s.store.EditMessage(
+	updated, err := s.repos.Messages.EditMessage(
 		ctx, chatID, threadID, messageID, userID, edit.Text,
 		edit.Location, edit.ClearLocation, edit.EncryptedPtr, edit.EncryptedPayloadPtr,
 	)
@@ -922,8 +986,16 @@ func (s *Service) EditMessage(
 	// A client that sends only hashes still replaces the attachments, so the
 	// decision to rewrite them is taken from the request, not from the
 	// resolved list.
+	if edit.SetReplyMarkup {
+		if err := s.repos.Messages.SetMessageReplyMarkup(ctx, messageID, edit.ReplyMarkup); err != nil {
+			log().Info("failed to set message reply markup", "err", err)
+		}
+	}
+	if edit.SetMentions {
+		s.applyEditMentions(ctx, chat, hasChat, &msg, &updated, edit, threadID, userID)
+	}
 	if edit.FileIDs != nil || len(edit.FileHashes) > 0 {
-		if err := s.store.SetMessageFiles(ctx, messageID, fileIDs); err != nil {
+		if err := s.repos.Messages.SetMessageFiles(ctx, messageID, fileIDs); err != nil {
 			log().Info("failed to set message files", "err", err)
 		}
 	}
@@ -931,7 +1003,7 @@ func (s *Service) EditMessage(
 	// The client replaces the whole cached row on message_updated, so the
 	// response must carry the full state. Sending only the fields the edit
 	// touched would erase attachments and reactions downstream.
-	files, ferr := s.store.GetMessageFiles(ctx, messageID)
+	files, ferr := s.repos.Messages.GetMessageFiles(ctx, messageID)
 	if ferr != nil {
 		log().Info("failed to load message files after edit", "err", ferr)
 	} else {
@@ -943,6 +1015,40 @@ func (s *Service) EditMessage(
 	updated.Reactions = reactionSeed[0].Reactions
 
 	return updated, *edit, nil
+}
+
+// applyEditMentions replaces the stored mention ids and notifies newly
+// mentioned members with the same mention push as a fresh message.
+func (s *Service) applyEditMentions(
+	ctx context.Context,
+	chat *model.Chat,
+	hasChat bool,
+	previous *model.Message,
+	updated *model.Message,
+	edit *EditPayload,
+	threadID, userID string,
+) {
+
+	var members []string
+	if hasChat {
+		members = chat.Members
+	}
+	mentions := sanitizeMentions(edit.Mentions, members)
+	if err := s.repos.Messages.SetMessageMentions(ctx, updated.ID, mentions); err != nil {
+		log().Info("failed to set message mentions", "err", err)
+		return
+	}
+	updated.Mentions = mentions
+	edit.Mentions = mentions
+	if !hasChat {
+		return
+	}
+	for _, recipientID := range mentions {
+		if recipientID == userID || slices.Contains(previous.Mentions, recipientID) {
+			continue
+		}
+		s.SendPushForMessage(ctx, chat, updated, threadID, recipientID)
+	}
 }
 
 // BroadcastMessageUpdated fans out an edit/update event to every chat member.
@@ -981,7 +1087,7 @@ func (s *Service) BroadcastMessageUpdated(ctx context.Context, chat *model.Chat,
 // DeleteMessage loads, authorizes and deletes a message, broadcasting the
 // tombstones to every member. The chat is authoritative, as in SendMessage.
 func (s *Service) DeleteMessage(ctx context.Context, chat *model.Chat, messageID, userID string, deleteTTL int) error {
-	msg, err := s.store.GetMessage(ctx, chat.ID, messageID)
+	msg, err := s.repos.Messages.GetMessage(ctx, chat.ID, messageID)
 	if err != nil {
 		return ErrMessageNotFound
 	}
@@ -998,7 +1104,7 @@ func (s *Service) DeleteMessage(ctx context.Context, chat *model.Chat, messageID
 		return ErrDeleteWindowExpired
 	}
 
-	if err := s.store.DeleteMessage(ctx, chat.ID, messageID, userID); err != nil {
+	if err := s.repos.Messages.DeleteMessage(ctx, chat.ID, messageID, userID); err != nil {
 		switch {
 		case errors.Is(err, store.ErrMessageNotFound):
 			// A retry of an already deleted message is "gone", not

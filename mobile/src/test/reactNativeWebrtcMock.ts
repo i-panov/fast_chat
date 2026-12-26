@@ -89,6 +89,7 @@ export class MediaStream {
 
 export const mediaDevices = {
 	getUserMedia: async (_constraints: unknown) => new MediaStream(),
+	getDisplayMedia: async (_constraints: unknown) => new MediaStream(),
 	enumerateDevices: async () => [],
 };
 
@@ -100,4 +101,8 @@ export function registerGlobals(): void {}
 
 export function RTCView(props: Record<string, unknown>) {
 	return React.createElement("RTCView", props);
+}
+
+export function ScreenCapturePickerView(props: Record<string, unknown>) {
+	return React.createElement("ScreenCapturePickerView", props);
 }

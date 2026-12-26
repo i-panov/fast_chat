@@ -1,11 +1,18 @@
 import { act } from "react";
+import { Linking } from "react-native";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	findAllByText,
+	findByTestId,
 	pressByTestId,
 	renderScreen,
 } from "../../../../test/renderScreen.tsx";
 import { InlineKeyboard } from "../../InlineKeyboard.tsx";
+
+const TOKEN = "tok";
+const CHAT_ID = "chat-1";
+const MESSAGE_ID = "msg-1";
+const DOCS_URL = "https://example.com/docs";
 
 const mocks = vi.hoisted(() => ({
 	pressBotCallback: vi.fn(async () => ({
@@ -17,6 +24,21 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@fastchat/shared/api", () => ({
 	pressBotCallback: mocks.pressBotCallback,
 }));
+
+function flattenButtonStyle(
+	container: unknown,
+	testID: string,
+): Record<string, unknown> {
+	const style = findByTestId(container, testID).props.style;
+	const pieces: unknown[] = Array.isArray(style) ? style : [style];
+	const out: Record<string, unknown> = {};
+	for (const piece of pieces) {
+		if (piece !== null && typeof piece === "object") {
+			Object.assign(out, piece as Record<string, unknown>);
+		}
+	}
+	return out;
+}
 
 async function flush(): Promise<void> {
 	await act(async () => {
@@ -36,16 +58,16 @@ describe("InlineKeyboard", () => {
 	it("renders rows and presses a callback button", async () => {
 		const rendered = await renderScreen(
 			<InlineKeyboard
-				token="tok"
-				chatId="chat-1"
-				messageId="msg-1"
+				token={TOKEN}
+				chatId={CHAT_ID}
+				messageId={MESSAGE_ID}
 				markup={{
 					inline_keyboard: [
 						[
 							{ text: "Yes", callback_data: "yes" },
 							{ text: "No", callback_data: "no" },
 						],
-						[{ text: "Docs", url: "https://example.com/docs" }],
+						[{ text: "Docs", url: DOCS_URL }],
 					],
 				}}
 			/>,
@@ -75,9 +97,9 @@ describe("InlineKeyboard", () => {
 		mocks.pressBotCallback.mockRejectedValueOnce(new Error("http 500"));
 		const rendered = await renderScreen(
 			<InlineKeyboard
-				token="tok"
-				chatId="chat-1"
-				messageId="msg-1"
+				token={TOKEN}
+				chatId={CHAT_ID}
+				messageId={MESSAGE_ID}
 				markup={{
 					inline_keyboard: [[{ text: "Retry", callback_data: "again" }]],
 				}}
@@ -94,12 +116,52 @@ describe("InlineKeyboard", () => {
 		}
 	});
 
+	it("sizes buttons adaptively for touch and opens URL actions", async () => {
+		const openSpy = vi.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+		const rendered = await renderScreen(
+			<InlineKeyboard
+				token={TOKEN}
+				chatId={CHAT_ID}
+				messageId={MESSAGE_ID}
+				markup={{
+					inline_keyboard: [
+						[
+							{ text: "No", callback_data: "no" },
+							{ text: "Approve this long session", callback_data: "session" },
+						],
+						[{ text: "Docs", url: DOCS_URL }],
+					],
+				}}
+			/>,
+		);
+		try {
+			const flatNo = flattenButtonStyle(
+				rendered.container,
+				"inline-keyboard-btn-0-0",
+			);
+			const flatLong = flattenButtonStyle(
+				rendered.container,
+				"inline-keyboard-btn-0-1",
+			);
+			expect(flatNo.minHeight).toBe(44);
+			expect(flatNo.minWidth).toBe(92);
+			expect(flatNo.flexGrow).toBe(1);
+			expect(flatLong.flexGrow).toBe(3);
+
+			await pressByTestId(rendered.container, "inline-keyboard-btn-1-0");
+			expect(openSpy).toHaveBeenCalledWith(DOCS_URL);
+		} finally {
+			openSpy.mockRestore();
+			await rendered.unmount();
+		}
+	});
+
 	it("renders nothing for an empty markup", async () => {
 		const rendered = await renderScreen(
 			<InlineKeyboard
-				token="tok"
-				chatId="chat-1"
-				messageId="msg-1"
+				token={TOKEN}
+				chatId={CHAT_ID}
+				messageId={MESSAGE_ID}
 				markup={{ inline_keyboard: [] }}
 			/>,
 		);

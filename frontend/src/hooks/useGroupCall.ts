@@ -56,6 +56,7 @@ export function useGroupCall({
 	const [participants, setParticipants] = useState<Participant[]>([]);
 	const [micEnabled, setMicEnabled] = useState(true);
 	const [cameraEnabled, setCameraEnabled] = useState(true);
+	const [screenShareEnabled, setScreenShareEnabled] = useState(false);
 	const [encrypted, setEncrypted] = useState(false);
 	const [mediaWarning, setMediaWarning] = useState<MediaWarning>(null);
 	const [audioOnly, setAudioOnly] = useState(false);
@@ -112,6 +113,7 @@ export function useGroupCall({
 				setParticipants(manager.participants());
 				setMicEnabled(manager.isMicrophoneEnabled());
 				setCameraEnabled(manager.isCameraEnabled());
+				setScreenShareEnabled(manager.isScreenShareEnabled());
 				setEncrypted(manager.isE2EEEnabled());
 				setAudioOnly(manager.isAudioOnly());
 				setActiveSpeakerIds(manager.getActiveSpeakerIds());
@@ -267,6 +269,7 @@ export function useGroupCall({
 			setParticipants(manager.participants());
 			setMicEnabled(media.micEnabled);
 			setCameraEnabled(media.cameraEnabled);
+			setScreenShareEnabled(manager.isScreenShareEnabled());
 			setMediaWarning(media.warning);
 			setEncrypted(manager.isE2EEEnabled());
 			setAudioOnly(manager.isAudioOnly());
@@ -409,6 +412,15 @@ export function useGroupCall({
 	const setCamera = useCallback(async (enabled: boolean) => {
 		await managerRef.current?.setCameraEnabled(enabled);
 	}, []);
+	const setScreenShare = useCallback(async (enabled: boolean) => {
+		try {
+			await managerRef.current?.setScreenShareEnabled(enabled);
+		} catch (err) {
+			// A denied screen-capture picker is a normal user choice: keep the
+			// call alive and leave the button in its off state.
+			console.warn("screen share failed", err);
+		}
+	}, []);
 
 	const toggleAudioOnly = useCallback(async () => {
 		const manager = managerRef.current;
@@ -423,6 +435,7 @@ export function useGroupCall({
 		participants,
 		micEnabled,
 		cameraEnabled,
+		screenShareEnabled,
 		encrypted,
 		mediaWarning,
 		audioOnly,
@@ -436,6 +449,7 @@ export function useGroupCall({
 		leave,
 		setMicEnabled: setMic,
 		setCameraEnabled: setCamera,
+		setScreenShareEnabled: setScreenShare,
 		switchCamera,
 		handleCallUpdate,
 		handleKeyEvent,

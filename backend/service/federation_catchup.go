@@ -56,7 +56,7 @@ func (s *Service) RunFederationCatchup(ctx context.Context, interval time.Durati
 
 // catchupOnce polls every peer this server has a chat with.
 func (s *Service) catchupOnce(ctx context.Context) {
-	servers, err := s.store.GetFederatedServers(ctx)
+	servers, err := s.repos.Federation.GetFederatedServers(ctx)
 	if err != nil {
 		log().Error("federation peers could not be listed", "err", err)
 		return
@@ -77,7 +77,7 @@ const maxCatchupRounds = 50
 // ServerNow only on a complete drain, otherwise to the pending NextSince
 // so nothing is skipped.
 func (s *Service) catchupPeer(ctx context.Context, peer string) {
-	since := s.store.GetFederationCursor(ctx, peer)
+	since := s.repos.Federation.GetFederationCursor(ctx, peer)
 	cursor := since
 	cursorID := ""
 
@@ -145,7 +145,7 @@ func (s *Service) catchupPeer(ctx context.Context, peer string) {
 	// across ticks may redeliver the boundary tail, which applyFederatedDelta
 	// absorbs idempotently.
 	if cursor.After(since) {
-		if err := s.store.SetFederationCursor(ctx, peer, cursor); err != nil {
+		if err := s.repos.Federation.SetFederationCursor(ctx, peer, cursor); err != nil {
 			log().Error("federation cursor could not be stored", "peer", peer, "err", err)
 		}
 	}
@@ -202,7 +202,7 @@ func (s *Service) applyFederatedDelta(ctx context.Context, peer string, delta *S
 	}
 
 	for _, deleted := range delta.DeletedMessages {
-		chat, ok := s.store.GetChat(ctx, deleted.ChatID)
+		chat, ok := s.repos.Chats.GetChat(ctx, deleted.ChatID)
 		if !ok {
 			continue
 		}
@@ -312,11 +312,11 @@ func (s *Service) applyFederatedReactionChange(
 	at time.Time,
 ) bool {
 
-	msg, err := s.store.GetMessageByID(ctx, messageID)
+	msg, err := s.repos.Messages.GetMessageByID(ctx, messageID)
 	if err != nil {
 		return true
 	}
-	chat, ok := s.store.GetChat(ctx, msg.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, msg.ChatID)
 	if !ok || (chat.RemoteServer != "" && chat.RemoteServer != peer) {
 		return true
 	}
@@ -365,7 +365,7 @@ func (s *Service) applyFederatedMessage(ctx context.Context, peer string, msg *m
 		return true
 	}
 
-	chat, ok := s.store.GetChat(ctx, msg.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, msg.ChatID)
 	if !ok {
 		log().Info("federation message skipped: unknown chat", "peer", peer, "chatID", msg.ChatID)
 		return true
@@ -414,6 +414,7 @@ func (s *Service) applyFederatedMessage(ctx context.Context, peer string, msg *m
 		ReplyToID:        replyToID,
 		ThreadID:         msg.ThreadID,
 		Location:         msg.Location,
+		ReplyMarkup:      msg.ReplyMarkup,
 		Encrypted:        msg.Encrypted,
 		EncryptedPayload: msg.EncryptedPayload,
 		Files:            msg.Files,
@@ -439,7 +440,7 @@ func (s *Service) applyFederatedMessage(ctx context.Context, peer string, msg *m
 // row is dropped as well: the outbox PATCH and the catch-up can arrive in
 // either order.
 func (s *Service) applyFederatedEdit(ctx context.Context, peer string, dto *FederatedEditDTO) bool {
-	chat, ok := s.store.GetChat(ctx, dto.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, dto.ChatID)
 	if !ok {
 		log().Info("federation edit skipped: unknown chat", "peer", peer, "chatID", dto.ChatID)
 		return true
@@ -454,7 +455,7 @@ func (s *Service) applyFederatedEdit(ctx context.Context, peer string, dto *Fede
 		chat = &clone
 	}
 
-	stored, err := s.store.GetMessage(ctx, dto.ChatID, dto.MessageID)
+	stored, err := s.repos.Messages.GetMessage(ctx, dto.ChatID, dto.MessageID)
 	if err != nil {
 		log().Info("federation edit skipped: unknown message", "peer", peer, "messageID", dto.MessageID)
 		return true
@@ -473,6 +474,13 @@ func (s *Service) applyFederatedEdit(ctx context.Context, peer string, dto *Fede
 	req := &DecodedEditRequest{
 		Text: dto.Text, FileIDs: dto.FileIDs,
 		Encrypted: &encrypted, EncryptedPayload: &payload,
+		Mentions: dto.Mentions,
+	}
+	if dto.ReplyMarkup != nil {
+		raw, marshalErr := json.Marshal(dto.ReplyMarkup)
+		if marshalErr == nil {
+			req.ReplyMarkup = raw
+		}
 	}
 	if dto.Location != nil {
 		raw, marshalErr := json.Marshal(dto.Location)
@@ -514,7 +522,7 @@ func (s *Service) ensureRemoteChat(ctx context.Context, peer string, chat *Feder
 // whether an absent active call in the snapshot is allowed to end the local
 // replica.
 func (s *Service) ensureRemoteChatAt(ctx context.Context, peer string, chat *FederatedChatDTO, snapshotAt time.Time) bool {
-	existing, ok := s.store.GetChat(ctx, chat.ID)
+	existing, ok := s.repos.Chats.GetChat(ctx, chat.ID)
 	if err := validFederatedChatReport(chat, peer, s.ServerDomain(), !ok); err != nil {
 		log().Warn("federated chat report rejected", "peer", peer, "chatID", chat.ID, "err", err)
 		return true
@@ -525,7 +533,7 @@ func (s *Service) ensureRemoteChatAt(ctx context.Context, peer string, chat *Fed
 	}
 	mode := chat.BotEncryptionMode
 	if chat.BotID != "" && !UserIDBelongsToServer(chat.BotID, peer) {
-		if bot, ok := s.store.GetBot(ctx, chat.BotID); ok {
+		if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok {
 			mode = bot.EncryptionMode
 		}
 	}
@@ -553,7 +561,7 @@ func (s *Service) ensureRemoteChatAt(ctx context.Context, peer string, chat *Fed
 		CreatedAt:         createdAt,
 	}
 
-	if err := s.store.CreateRemoteChat(ctx, remote); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, remote); err != nil {
 		log().Warn("federated chat could not be created", "peer", peer, "chatID", chat.ID, "err", err)
 		return false
 	}
@@ -596,7 +604,7 @@ func (s *Service) updateRemoteChat(
 
 	applied := true
 	if chat.BotID != "" && (existing.BotID != chat.BotID || existing.BotEncryptionMode != mode) {
-		if err := s.store.SetChatBot(ctx, existing.ID, chat.BotID, mode); err != nil {
+		if err := s.repos.Chats.SetChatBot(ctx, existing.ID, chat.BotID, mode); err != nil {
 			log().Warn("federated bot chat metadata could not be restored", "chatID", chat.ID, "err", err)
 			applied = false
 		} else {
@@ -618,7 +626,7 @@ func (s *Service) updateRemoteChat(
 			existing.EncryptionMode != chat.EncryptionMode ||
 			existing.Username != desiredUsername {
 
-			if err := s.store.UpdateChannelMetadata(ctx, existing.ID, desiredName, chat.Description, chat.EncryptionMode, desiredUsername); err != nil {
+			if err := s.repos.Chats.UpdateChannelMetadata(ctx, existing.ID, desiredName, chat.Description, chat.EncryptionMode, desiredUsername); err != nil {
 				log().Warn("federated channel metadata could not be updated", "peer", peer, "chatID", chat.ID, "err", err)
 				applied = false
 			} else {
@@ -652,7 +660,7 @@ func (s *Service) updateRemoteChat(
 // store miss it returns the value passed in, so the caller keeps the previous
 // membership rather than dropping the chat.
 func (s *Service) chatAfterMemberSync(ctx context.Context, chat *model.Chat) *model.Chat {
-	if updated, ok := s.store.GetChat(ctx, chat.ID); ok {
+	if updated, ok := s.repos.Chats.GetChat(ctx, chat.ID); ok {
 		return updated
 	}
 
@@ -665,14 +673,14 @@ func (s *Service) ensureBotChatReplica(ctx context.Context, chat *model.Chat) {
 	if chat.BotID == "" {
 		return
 	}
-	if _, ok := s.store.GetBot(ctx, chat.BotID); !ok {
+	if _, ok := s.repos.Bots.GetBot(ctx, chat.BotID); !ok {
 		return
 	}
 	for _, memberID := range chat.Members {
 		if memberID == chat.BotID {
 			continue
 		}
-		if err := s.store.CreateBotChat(ctx, chat.BotID, memberID, chat.ID); err != nil {
+		if err := s.repos.Bots.CreateBotChat(ctx, chat.BotID, memberID, chat.ID); err != nil {
 			log().Warn("federated bot chat replica could not be created", "chatID", chat.ID, "err", err)
 		}
 	}
@@ -693,12 +701,12 @@ func (s *Service) syncRemoteChatMembers(ctx context.Context, peer string, existi
 		return true
 	}
 
-	if err := s.store.ReplaceChatMembers(ctx, existing.ID, chat.Members); err != nil {
+	if err := s.repos.Chats.ReplaceChatMembers(ctx, existing.ID, chat.Members); err != nil {
 		log().Warn("federated chat membership could not be updated", "peer", peer, "chatID", chat.ID, "err", err)
 		return false
 	}
 
-	updated, ok := s.store.GetChat(ctx, existing.ID)
+	updated, ok := s.repos.Chats.GetChat(ctx, existing.ID)
 	if !ok {
 		return true
 	}

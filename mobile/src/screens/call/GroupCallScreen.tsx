@@ -1,7 +1,17 @@
 import { Ionicons } from "@expo/vector-icons";
 import { VideoTrack } from "@livekit/react-native";
+import { ScreenCapturePickerView } from "@livekit/react-native-webrtc";
 import { type Participant, Track } from "livekit-client";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useRef } from "react";
+import {
+	findNodeHandle,
+	NativeModules,
+	Platform,
+	Pressable,
+	StyleSheet,
+	Text,
+	View,
+} from "react-native";
 import type { MobileGroupCall } from "../../app/hooks/call/useMobileGroupCall.ts";
 import { useI18n } from "../../i18n/store.ts";
 
@@ -26,23 +36,32 @@ function ParticipantTile({
 	participant: Participant;
 	mirror: boolean;
 }) {
-	const publication = participant.getTrackPublication(Track.Source.Camera);
+	const screenPublication = participant.getTrackPublication(
+		Track.Source.ScreenShare,
+	);
+	const isScreen = screenPublication?.track !== undefined;
+	const publication = isScreen
+		? screenPublication
+		: participant.getTrackPublication(Track.Source.Camera);
+	const source = isScreen ? Track.Source.ScreenShare : Track.Source.Camera;
 	const track = publication?.track;
 	const subscribed =
 		(publication as { isSubscribed?: boolean } | undefined)?.isSubscribed !==
 		false;
 	const showVideo =
-		track !== undefined && subscribed && participant.isCameraEnabled !== false;
+		track !== undefined &&
+		subscribed &&
+		(isScreen || participant.isCameraEnabled !== false);
 	const name = participantName(participant);
 
 	return (
-		<View style={styles.tile}>
+		<View style={[styles.tile, isScreen ? styles.screenTile : null]}>
 			{showVideo && publication !== undefined ? (
 				<VideoTrack
-					trackRef={{ participant, publication, source: Track.Source.Camera }}
+					trackRef={{ participant, publication, source }}
 					style={styles.video}
-					objectFit="cover"
-					mirror={mirror}
+					objectFit={isScreen ? "contain" : "cover"}
+					mirror={!isScreen && mirror}
 				/>
 			) : (
 				<View style={styles.placeholder}>
@@ -71,14 +90,48 @@ export function GroupCallScreen({
 	onMinimize,
 }: GroupCallScreenProps) {
 	const { t } = useI18n();
+	const screenCaptureRef = useRef<unknown>(null);
 	const participants = groupCall.participants;
 	const participantCount = Math.max(
 		participants.length,
 		groupCall.call?.participantCount ?? 0,
 	);
 
+	const toggleScreenShare = () => {
+		if (groupCall.screenShareEnabled) {
+			void groupCall.setScreenShareEnabled(false);
+			return;
+		}
+		if (Platform.OS !== "ios") {
+			void groupCall.setScreenShareEnabled(true);
+			return;
+		}
+		// iOS ReplayKit needs the system broadcast picker before the
+		// LiveKit screen-share track can be created. The native Broadcast
+		// Extension is packaged with the iOS target.
+		void (async () => {
+			try {
+				const picker = NativeModules.LKRNScreenCapturePickerViewManager as
+					| { show?: (tag: number) => Promise<void> | void }
+					| undefined;
+				const tag = findNodeHandle(screenCaptureRef.current as never);
+				if (picker?.show !== undefined && tag !== null && tag !== undefined) {
+					await picker.show(tag);
+				}
+				await groupCall.setScreenShareEnabled(true);
+			} catch (err) {
+				console.warn("screen share picker failed", err);
+			}
+		})();
+	};
+
 	return (
 		<View testID="group-call-screen" style={styles.root}>
+			{Platform.OS === "ios" ? (
+				<View style={styles.screenPicker}>
+					<ScreenCapturePickerView ref={screenCaptureRef as never} />
+				</View>
+			) : null}
 			<View style={styles.header}>
 				<View style={styles.headerInfo}>
 					<Text style={styles.title} numberOfLines={1}>
@@ -149,6 +202,31 @@ export function GroupCallScreen({
 				>
 					<Ionicons
 						name={groupCall.cameraEnabled ? "videocam" : "videocam-off"}
+						size={22}
+						color="#f1f3f5"
+					/>
+				</Pressable>
+				<Pressable
+					testID="group-call-screen-share"
+					style={[
+						styles.controlButton,
+						groupCall.screenShareEnabled ? styles.controlShare : null,
+					]}
+					accessibilityLabel={
+						groupCall.screenShareEnabled
+							? t("call.screenShareOff")
+							: t("call.screenShareOn")
+					}
+					accessibilityState={{ selected: groupCall.screenShareEnabled }}
+					disabled={groupCall.audioOnly && !groupCall.screenShareEnabled}
+					onPress={toggleScreenShare}
+				>
+					<Ionicons
+						name={
+							groupCall.screenShareEnabled
+								? "stop-circle-outline"
+								: "desktop-outline"
+						}
 						size={22}
 						color="#f1f3f5"
 					/>
@@ -241,6 +319,18 @@ const styles = StyleSheet.create({
 		overflow: "hidden",
 		backgroundColor: "#15171c",
 	},
+	screenTile: {
+		width: "100%",
+		flexGrow: 0,
+	},
+	screenPicker: {
+		position: "absolute",
+		width: 1,
+		height: 1,
+		opacity: 0,
+		top: 0,
+		left: 0,
+	},
 	video: { flex: 1, backgroundColor: "#000" },
 	placeholder: {
 		flex: 1,
@@ -287,6 +377,7 @@ const styles = StyleSheet.create({
 	},
 	controlActive: { backgroundColor: "#e03131" },
 	controlSound: { backgroundColor: "#2f9e44" },
+	controlShare: { backgroundColor: "#2f9e44" },
 	leaveButton: { backgroundColor: "#e03131" },
 	hangupIcon: { transform: [{ rotate: "135deg" }] },
 });

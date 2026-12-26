@@ -25,6 +25,7 @@ interface MessageBubbleProps {
 	threadId?: string;
 	threadMessageCount?: number;
 	authorAvatarUrl?: string;
+	contactAliases?: Record<string, string>;
 	onPress: () => void;
 	onToggleReaction: (emoji: string) => void;
 	onOpenThread?: () => void;
@@ -197,6 +198,7 @@ export function MessageBubble({
 	threadId,
 	threadMessageCount,
 	authorAvatarUrl,
+	contactAliases,
 	onPress,
 	onToggleReaction,
 	onOpenThread,
@@ -229,7 +231,11 @@ export function MessageBubble({
 						/>
 					</View>
 				) : null}
-				{!own ? <Text style={styles.author}>{item.fromNick}</Text> : null}
+				{!own ? (
+					<Text style={styles.author}>
+						{contactAliases?.[item.fromId] ?? item.fromNick}
+					</Text>
+				) : null}
 				{item.replyTo !== undefined ? (
 					<ReplyPreview replyTo={item.replyTo} />
 				) : null}

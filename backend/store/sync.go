@@ -14,15 +14,6 @@ import (
 // intentional page overlap at the cursor is harmless.
 const DefaultSyncPageLimit = 500
 
-// DeltaPage is one bounded page of a sync delta list with its keyset
-// continuation cursor. Empty NextSince (via HasMore=false) ends paging.
-type DeltaPage[T any] struct {
-	Rows      []T
-	NextSince time.Time
-	NextID    string
-	HasMore   bool
-}
-
 // The thread filters of the delta compare a function of thread_id on purpose.
 // A plain "thread_id = ”" is an indexable term, and without planner
 // statistics the planner serves it from idx_messages_thread_created: nearly

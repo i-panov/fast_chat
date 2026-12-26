@@ -47,7 +47,8 @@ func newTestServiceContext(ctx context.Context, t *testing.T) *Service {
 		},
 	}
 
-	return New(store.New(db), cfg, nil, nil)
+	st := store.New(db)
+	return registerTestStore(t, New(st, cfg, nil, nil), st)
 }
 
 // storeBlob writes the physical bytes of a file record: the dedup path checks
@@ -94,7 +95,7 @@ func TestDedupFileByHash_ExactPairReuse(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	stored, err := s.store.SaveFile(ctx, "hash-abc", "image/png", 10, "a.png", "20060102/one", "alice:local")
+	stored, err := s.repos.Files.SaveFile(ctx, "hash-abc", "image/png", 10, "a.png", "20060102/one", "alice:local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestDedupFileByHash_NewNameNewRecord(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	stored, err := s.store.SaveFile(ctx, "hash-abc", "image/png", 10, "a.png", "20060102/one", "alice:local")
+	stored, err := s.repos.Files.SaveFile(ctx, "hash-abc", "image/png", 10, "a.png", "20060102/one", "alice:local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func TestDedupFileByHash_OtherUserGetsOwnRecord(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	first, err := s.store.SaveFile(ctx, "hash-abc", "image/png", 10, "a.png", "20060102/one", "alice:local")
+	first, err := s.repos.Files.SaveFile(ctx, "hash-abc", "image/png", 10, "a.png", "20060102/one", "alice:local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,7 @@ func TestDedupFileByHash_EncryptedNeverDeduped(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.SaveFile(ctx, "hash-abc", "application/octet-stream", 10, "a.png", "20060102/one", "alice:local"); err != nil {
+	if _, err := s.repos.Files.SaveFile(ctx, "hash-abc", "application/octet-stream", 10, "a.png", "20060102/one", "alice:local"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -234,7 +235,7 @@ func TestDedupFileByHash_HealsAMissingBlob(t *testing.T) {
 
 	// The row exists, the bytes do not: exactly the state a dedup↔GC race used
 	// to leave behind.
-	if _, err := s.store.SaveFile(ctx, "hash-abc", "image/png", 10, "a.png", "20060102/gone", "alice:local"); err != nil {
+	if _, err := s.repos.Files.SaveFile(ctx, "hash-abc", "image/png", 10, "a.png", "20060102/gone", "alice:local"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -261,7 +262,7 @@ func TestEnsureUploadQuota(t *testing.T) {
 		t.Fatalf("a small upload must pass: %v", err)
 	}
 
-	saved, err := s.store.SaveFile(ctx, "hash-big", "video/mp4", s.maxUnattachedFileBytes(), "big.mp4", "20060102/big", "alice:local")
+	saved, err := s.repos.Files.SaveFile(ctx, "hash-big", "video/mp4", s.maxUnattachedFileBytes(), "big.mp4", "20060102/big", "alice:local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,12 +305,12 @@ func TestResolveMessageFiles_DropsFilesTheSenderDoesNotOwn(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	owned, err := s.store.SaveFile(ctx, "hash-1", "image/png", 10, "a.png", "20060102/one", "alice:local")
+	owned, err := s.repos.Files.SaveFile(ctx, "hash-1", "image/png", 10, "a.png", "20060102/one", "alice:local")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	foreign, err := s.store.SaveFile(ctx, "hash-2", "image/png", 10, "b.png", "20060102/two", "bob:local")
+	foreign, err := s.repos.Files.SaveFile(ctx, "hash-2", "image/png", 10, "b.png", "20060102/two", "bob:local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +327,7 @@ func TestResolveMessageFiles_HashIsScopedToTheOwner(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.SaveFile(ctx, "hash-1", "image/png", 10, "a.png", "20060102/one", "bob:local"); err != nil {
+	if _, err := s.repos.Files.SaveFile(ctx, "hash-1", "image/png", 10, "a.png", "20060102/one", "bob:local"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -334,7 +335,7 @@ func TestResolveMessageFiles_HashIsScopedToTheOwner(t *testing.T) {
 		t.Fatalf("expected the foreign hash to be dropped, got %v", got)
 	}
 
-	owned, err := s.store.SaveFile(ctx, "hash-2", "image/png", 10, "c.png", "20060102/three", "alice:local")
+	owned, err := s.repos.Files.SaveFile(ctx, "hash-2", "image/png", 10, "c.png", "20060102/three", "alice:local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +352,7 @@ func TestUserCanAccessFile_UploaderKeepsAccess(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	file, err := s.store.SaveFile(ctx, "hash-1", "image/png", 10, "a.png", "20060102/one", "alice:local")
+	file, err := s.repos.Files.SaveFile(ctx, "hash-1", "image/png", 10, "a.png", "20060102/one", "alice:local")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +370,7 @@ func countFiles(t *testing.T, s *Service, hash string) int {
 	t.Helper()
 
 	var n int64
-	if err := s.store.DB().Model(&model.File{}).Where("hash = ?", hash).Count(&n).Error; err != nil {
+	if err := s.testDB().Model(&model.File{}).Where("hash = ?", hash).Count(&n).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -384,14 +385,14 @@ func TestDedupHitRespectsQuota(t *testing.T) {
 	ctx := context.Background()
 
 	// Somebody else's bytes for the same content, still on disk.
-	existing, err := s.store.SaveFile(ctx, "shared-hash", "image/png", 10, "shared.png", "20060102/shared", "bob:local")
+	existing, err := s.repos.Files.SaveFile(ctx, "shared-hash", "image/png", 10, "shared.png", "20060102/shared", "bob:local")
 	if err != nil {
 		t.Fatal(err)
 	}
 	storeBlob(t, s, existing.StoragePath)
 
 	// Alice's quota is already exhausted by her own unattached upload.
-	if _, err := s.store.SaveFile(ctx, "prefill-hash", "video/mp4", s.maxUnattachedFileBytes(), "prefill.mp4", "20060102/prefill", "alice:local"); err != nil {
+	if _, err := s.repos.Files.SaveFile(ctx, "prefill-hash", "video/mp4", s.maxUnattachedFileBytes(), "prefill.mp4", "20060102/prefill", "alice:local"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -425,7 +426,7 @@ func TestParallelUploadsRespectQuota(t *testing.T) {
 
 	// Single-pool SQLite: ":memory:" is private per connection, so
 	// concurrent goroutines would otherwise see different (empty) databases.
-	sqlDB, err := s.store.DB().DB()
+	sqlDB, err := s.testDB().DB()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +435,7 @@ func TestParallelUploadsRespectQuota(t *testing.T) {
 	const prefillSize = int64(400 << 20)
 	const uploadSize = int64(100 << 20)
 
-	if _, err := s.store.SaveFile(ctx, "prefill-hash", "video/mp4", prefillSize, "prefill.mp4", "20060102/prefill", uploader); err != nil {
+	if _, err := s.repos.Files.SaveFile(ctx, "prefill-hash", "video/mp4", prefillSize, "prefill.mp4", "20060102/prefill", uploader); err != nil {
 		t.Fatal(err)
 	}
 

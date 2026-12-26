@@ -34,7 +34,8 @@ func newPushTestService(t *testing.T) *Service {
 		},
 	}
 
-	return New(store.New(db), cfg, sse.NewHub(time.Minute), nil)
+	st := store.New(db)
+	return registerTestStore(t, New(st, cfg, sse.NewHub(time.Minute), nil), st)
 }
 
 type mockPushService struct {
@@ -97,11 +98,11 @@ func TestSendPushForMessageNilMessageIsNoop(t *testing.T) {
 
 	// The recipient has an offline subscription, so the payload would be
 	// built if the guard were missing.
-	chat, err := s.store.CreateChat(context.Background(), "alice:test", "bob:test", "")
+	chat, err := s.repos.Chats.CreateChat(context.Background(), "alice:test", "bob:test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.AddPushSubscriptionForSession(
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(
 		context.Background(), "bob:test", "s-1", "https://fcm.googleapis.com/fcm/send/abc", "p", "a",
 	); err != nil {
 		t.Fatal(err)
@@ -126,7 +127,7 @@ func TestSendPushForMessageOnlineRecipientSkipped(t *testing.T) {
 	alice := registerPushTestUser(t, s, "alice")
 
 	// Mark alice as online so SendToUser is never invoked.
-	s.store.AddConnectionForSession(alice.ID, "")
+	s.repos.Presence.AddConnectionForSession(alice.ID, "")
 
 	msg := &model.Message{ID: "m1", ChatID: "c1", FromID: alice.ID, FromNick: "alice"}
 	s.SendPushForMessage(context.Background(), &model.Chat{ID: "c1"}, msg, "", alice.ID)
@@ -147,7 +148,7 @@ func TestSendPushForMessageOfflineWithSubscriptions(t *testing.T) {
 	alice := registerPushTestUser(t, s, "alice")
 
 	// Seed a subscription for alice (who is offline by default).
-	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -175,7 +176,7 @@ func TestSendPushForMessageCarriesSenderAndChatName(t *testing.T) {
 	s.push = mock
 
 	alice := registerPushTestUser(t, s, "alice")
-	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/sender", "dGVzdA==", "aHVl"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/sender", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -193,6 +194,9 @@ func TestSendPushForMessageCarriesSenderAndChatName(t *testing.T) {
 		}
 		if !strings.Contains(raw, `"fromNick":"alice"`) {
 			t.Errorf("push payload missing fromNick data: %s", raw)
+		}
+		if !strings.Contains(raw, `"fromId":"`+alice.ID+`"`) {
+			t.Errorf("push payload missing fromId for alias lookup: %s", raw)
 		}
 		if !strings.Contains(raw, `"chatName":"Team"`) {
 			t.Errorf("push payload missing chatName data: %s", raw)
@@ -212,7 +216,7 @@ func TestSendPushForMessageChannelHidesAuthor(t *testing.T) {
 	s.push = mock
 
 	alice := registerPushTestUser(t, s, "alice")
-	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/channel", "dGVzdA==", "aHVl"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/channel", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -228,6 +232,9 @@ func TestSendPushForMessageChannelHidesAuthor(t *testing.T) {
 		if strings.Contains(raw, "alice") || strings.Contains(raw, "secret") {
 			t.Errorf("channel push leaks author or text: %s", raw)
 		}
+		if strings.Contains(raw, `"fromId"`) {
+			t.Errorf("channel push must not expose a sender id for alias lookup: %s", raw)
+		}
 	case <-time.After(time.Second):
 		t.Fatal("expected SendToUser to be called for offline recipient with subscriptions")
 	}
@@ -238,17 +245,17 @@ func TestOfflinePushSubscriptionsSkipsOnlineSession(t *testing.T) {
 	ctx := context.Background()
 	alice := registerPushTestUser(t, s, "alice")
 
-	online, _, err := s.store.CreateSession(ctx, alice.ID, "dev-online", "Chrome", "ua", time.Hour)
+	online, _, err := s.repos.Auth.CreateSession(ctx, alice.ID, "dev-online", "Chrome", "ua", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	offline, _, err := s.store.CreateSession(ctx, alice.ID, "dev-offline", "Phone", "ua", time.Hour)
+	offline, _, err := s.repos.Auth.CreateSession(ctx, alice.ID, "dev-offline", "Phone", "ua", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for _, session := range []*model.Session{online, offline} {
-		if _, err := s.store.AddPushSubscriptionForSession(
+		if _, err := s.repos.Push.AddPushSubscriptionForSession(
 			ctx, alice.ID, session.ID,
 			"https://fcm.googleapis.com/fcm/send/"+session.DeviceID, "dGVzdA==", "aHVl",
 		); err != nil {
@@ -256,7 +263,7 @@ func TestOfflinePushSubscriptionsSkipsOnlineSession(t *testing.T) {
 		}
 	}
 
-	s.store.AddConnectionForSession(alice.ID, online.ID)
+	s.repos.Presence.AddConnectionForSession(alice.ID, online.ID)
 
 	subs := s.offlinePushSubscriptions(ctx, alice.ID)
 	if len(subs) != 1 {
@@ -275,17 +282,17 @@ func TestOfflinePushSubscriptionsIncludesExpiredSession(t *testing.T) {
 	ctx := context.Background()
 	alice := registerPushTestUser(t, s, "alice")
 
-	session, _, err := s.store.CreateSession(ctx, alice.ID, "dev-1", "Chrome", "ua", time.Hour)
+	session, _, err := s.repos.Auth.CreateSession(ctx, alice.ID, "dev-1", "Chrome", "ua", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.AddPushSubscriptionForSession(
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(
 		ctx, alice.ID, session.ID, "https://fcm.googleapis.com/fcm/send/expired", "dGVzdA==", "aHVl",
 	); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.store.DB().Model(&model.Session{}).Where("id = ?", session.ID).
+	if err := s.testDB().Model(&model.Session{}).Where("id = ?", session.ID).
 		Update("expires_at", time.Now().UTC().Add(-time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -303,11 +310,11 @@ func TestOfflinePushSubscriptionsSkipsDeadSession(t *testing.T) {
 	ctx := context.Background()
 	alice := registerPushTestUser(t, s, "alice")
 
-	session, _, err := s.store.CreateSession(ctx, alice.ID, "dev-1", "Chrome", "ua", time.Hour)
+	session, _, err := s.repos.Auth.CreateSession(ctx, alice.ID, "dev-1", "Chrome", "ua", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.RevokeSession(ctx, alice.ID, session.ID); err != nil {
+	if err := s.repos.Auth.RevokeSession(ctx, alice.ID, session.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -315,7 +322,7 @@ func TestOfflinePushSubscriptionsSkipsDeadSession(t *testing.T) {
 		session.ID:        "https://fcm.googleapis.com/fcm/send/dead",
 		"missing-session": "https://fcm.googleapis.com/fcm/send/ghost",
 	} {
-		if _, err := s.store.AddPushSubscriptionForSession(
+		if _, err := s.repos.Push.AddPushSubscriptionForSession(
 			ctx, alice.ID, sessionID, endpoint, "dGVzdA==", "aHVl",
 		); err != nil {
 			t.Fatal(err)
@@ -330,7 +337,7 @@ func TestOfflinePushSubscriptionsSkipsDeadSession(t *testing.T) {
 func registerPushTestUser(t *testing.T, s *Service, nick string) *model.User {
 	t.Helper()
 
-	user, err := s.store.CreateUser(context.Background(), nick+"@test.local", nick, "localhost:8080", time.Hour)
+	user, err := s.repos.Users.CreateUser(context.Background(), nick+"@test.local", nick, "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatalf("create user %s: %v", nick, err)
 	}
@@ -365,17 +372,17 @@ func TestCallPushNotifiesOnlyOfflineSessions(t *testing.T) {
 	s, mock, call := newCallPushTest(t)
 	ctx := context.Background()
 
-	online, _, err := s.store.CreateSession(ctx, call.CalleeID, "dev-online", "Chrome", "ua", time.Hour)
+	online, _, err := s.repos.Auth.CreateSession(ctx, call.CalleeID, "dev-online", "Chrome", "ua", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	offline, _, err := s.store.CreateSession(ctx, call.CalleeID, "dev-offline", "Phone", "ua", time.Hour)
+	offline, _, err := s.repos.Auth.CreateSession(ctx, call.CalleeID, "dev-offline", "Phone", "ua", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for _, session := range []*model.Session{online, offline} {
-		if _, err := s.store.AddPushSubscriptionForSession(
+		if _, err := s.repos.Push.AddPushSubscriptionForSession(
 			ctx, call.CalleeID, session.ID,
 			"https://fcm.googleapis.com/fcm/send/"+session.DeviceID, "dGVzdA==", "aHVl",
 		); err != nil {
@@ -383,7 +390,7 @@ func TestCallPushNotifiesOnlyOfflineSessions(t *testing.T) {
 		}
 	}
 
-	s.store.AddConnectionForSession(call.CalleeID, online.ID)
+	s.repos.Presence.AddConnectionForSession(call.CalleeID, online.ID)
 
 	s.sendCallPush(ctx, call)
 
@@ -401,19 +408,19 @@ func TestCallPushSkipsOnlineCallee(t *testing.T) {
 	s, mock, call := newCallPushTest(t)
 	ctx := context.Background()
 
-	online, _, err := s.store.CreateSession(ctx, call.CalleeID, "dev-online", "Chrome", "ua", time.Hour)
+	online, _, err := s.repos.Auth.CreateSession(ctx, call.CalleeID, "dev-online", "Chrome", "ua", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := s.store.AddPushSubscriptionForSession(
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(
 		ctx, call.CalleeID, online.ID,
 		"https://fcm.googleapis.com/fcm/send/online", "dGVzdA==", "aHVl",
 	); err != nil {
 		t.Fatal(err)
 	}
 
-	s.store.AddConnectionForSession(call.CalleeID, online.ID)
+	s.repos.Presence.AddConnectionForSession(call.CalleeID, online.ID)
 
 	s.sendCallPush(ctx, call)
 
@@ -474,7 +481,7 @@ func TestSendPushForMessageCaptionReachesPreview(t *testing.T) {
 	s.push = mock
 
 	alice := registerPushTestUser(t, s, "alice")
-	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/caption", "dGVzdA==", "aHVl"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/caption", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -502,7 +509,7 @@ func TestSendPushForMessageLocationLeaksNoCoords(t *testing.T) {
 	s.push = mock
 
 	alice := registerPushTestUser(t, s, "alice")
-	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/location", "dGVzdA==", "aHVl"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/location", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -538,8 +545,8 @@ func TestSendTestPushTargetsSubscriptionsEvenWhenOnline(t *testing.T) {
 	s.push = mock
 
 	alice := registerPushTestUser(t, s, "alice")
-	s.store.AddConnectionForSession(alice.ID, "")
-	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
+	s.repos.Presence.AddConnectionForSession(alice.ID, "")
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -580,7 +587,7 @@ func TestSendTestPushSurfacesDeliveryErrors(t *testing.T) {
 	s.push = mock
 
 	alice := registerPushTestUser(t, s, "alice")
-	if _, err := s.store.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(context.Background(), alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
 

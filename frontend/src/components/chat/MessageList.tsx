@@ -127,6 +127,7 @@ interface Props {
 	// author is not in the member list.
 	authorNames?: Record<string, string>;
 	isOffline?: boolean;
+	suppressInlineKeyboardId?: string | null;
 }
 
 type DatedEntry =
@@ -331,6 +332,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 	onRetry?: Props["onRetry"];
 	onCancelSend?: Props["onCancelSend"];
 	authorNames?: Record<string, string>;
+	hideInlineKeyboard?: boolean;
 }) {
 	const {
 		entry,
@@ -357,6 +359,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 		onRetry,
 		onCancelSend,
 		authorNames,
+		hideInlineKeyboard,
 	} = props;
 	if (entry.type === "separator") {
 		return (
@@ -444,6 +447,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 				undecryptableReason={msg.undecryptableReason}
 				fileKeys={msg.fileKeys}
 				replyMarkup={msg.replyMarkup}
+				hideInlineKeyboard={hideInlineKeyboard}
 			/>
 		</div>
 	);
@@ -481,6 +485,7 @@ export function MessageList({
 	showAuthorForGroup,
 	authorNames,
 	isOffline,
+	suppressInlineKeyboardId,
 }: Props) {
 	const locale = getCurrentLocale();
 	const virtuosoRef = useRef<VirtuosoHandle>(null);
@@ -585,10 +590,14 @@ export function MessageList({
 				onRetry={onRetry}
 				onCancelSend={onCancelSend}
 				authorNames={authorNames}
+				hideInlineKeyboard={
+					entry.type === "message" && entry.msg.id === suppressInlineKeyboardId
+				}
 			/>
 		),
 		[
 			userId,
+			suppressInlineKeyboardId,
 			locale,
 			onStartEdit,
 			handleReplyClick,

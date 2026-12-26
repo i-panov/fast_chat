@@ -56,6 +56,7 @@ const (
 	keyLastSeenAt     = "lastSeenAt"
 	keyChat           = "chat"
 	keyPinned         = "pinned"
+	keyReplyMarkup    = "replyMarkup"
 )
 
 // Chat domain errors. Handlers map a specific error to an HTTP status and a
@@ -82,10 +83,11 @@ var (
 // chatListState carries the per-user fields of a chat list. The fields are
 // loaded in batches so a list never costs a query per chat.
 type chatListState struct {
-	lastMessages map[string]*model.LastMessage
-	unreadCounts map[string]int
-	activeCalls  map[string]*model.GroupCall
-	pinnedAt     map[string]time.Time
+	lastMessages  map[string]*model.LastMessage
+	unreadCounts  map[string]int
+	mentionCounts map[string]int
+	activeCalls   map[string]*model.GroupCall
+	pinnedAt      map[string]time.Time
 }
 
 // loadChatListState loads the last message, unread counter and pin instant of
@@ -93,16 +95,17 @@ type chatListState struct {
 // never shipped to SSE broadcasts, where one view goes to every member.
 func (s *Service) loadChatListState(ctx context.Context, userID string, chatIDs []string) (chatListState, error) {
 	state := chatListState{
-		lastMessages: make(map[string]*model.LastMessage, len(chatIDs)),
-		unreadCounts: make(map[string]int, len(chatIDs)),
-		pinnedAt:     make(map[string]time.Time, len(chatIDs)),
-		activeCalls:  make(map[string]*model.GroupCall, len(chatIDs)),
+		lastMessages:  make(map[string]*model.LastMessage, len(chatIDs)),
+		unreadCounts:  make(map[string]int, len(chatIDs)),
+		mentionCounts: make(map[string]int, len(chatIDs)),
+		pinnedAt:      make(map[string]time.Time, len(chatIDs)),
+		activeCalls:   make(map[string]*model.GroupCall, len(chatIDs)),
 	}
 	if len(chatIDs) == 0 {
 		return state, nil
 	}
 
-	raw, err := s.store.LastMessagesByChats(ctx, chatIDs)
+	raw, err := s.repos.Chats.LastMessagesByChats(ctx, chatIDs)
 	if err != nil {
 		return state, err
 	}
@@ -112,7 +115,7 @@ func (s *Service) loadChatListState(ctx context.Context, userID string, chatIDs 
 		messageIDs = append(messageIDs, msg.ID)
 	}
 
-	files, err := s.store.GetMessageFilesBatch(ctx, messageIDs)
+	files, err := s.repos.Messages.GetMessageFilesBatch(ctx, messageIDs)
 	if err != nil {
 		return state, err
 	}
@@ -121,7 +124,7 @@ func (s *Service) loadChatListState(ctx context.Context, userID string, chatIDs 
 		state.lastMessages[msg.ChatID] = lastMessageView(msg, files[msg.ID])
 	}
 
-	activeCalls, err := s.store.ActiveGroupCallsByChats(ctx, chatIDs)
+	activeCalls, err := s.repos.GroupCalls.ActiveGroupCallsByChats(ctx, chatIDs)
 	if err != nil {
 		return state, err
 	}
@@ -131,13 +134,18 @@ func (s *Service) loadChatListState(ctx context.Context, userID string, chatIDs 
 		return state, nil
 	}
 
-	unread, err := s.store.UnreadCountsByChats(ctx, userID, chatIDs)
+	unread, err := s.repos.Reads.UnreadCountsByChats(ctx, userID, chatIDs)
 	if err != nil {
 		return state, err
 	}
 	state.unreadCounts = unread
+	mentions, err := s.repos.Reads.MentionCountsByChats(ctx, userID, chatIDs)
+	if err != nil {
+		return state, err
+	}
+	state.mentionCounts = mentions
 
-	pinned, err := s.store.PinnedChatsByUser(ctx, userID)
+	pinned, err := s.repos.Chats.PinnedChatsByUser(ctx, userID)
 	if err != nil {
 		return state, err
 	}
@@ -230,6 +238,7 @@ func isBidiControl(r rune) bool {
 func applyChatListState(view *ChatView, chatID string, state chatListState) {
 	view.LastMessage = state.lastMessages[chatID]
 	view.UnreadCount = state.unreadCounts[chatID]
+	view.MentionCount = state.mentionCounts[chatID]
 
 	if at, ok := state.pinnedAt[chatID]; ok {
 		pinnedAt := at
@@ -306,7 +315,7 @@ func CanManageAdmins(chat *model.Chat, userID string) bool {
 
 // Chat loads a chat by ID.
 func (s *Service) Chat(ctx context.Context, chatID string) (*model.Chat, error) {
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return nil, ErrChatNotFound
 	}
@@ -329,14 +338,14 @@ func (s *Service) GetChats(ctx context.Context, userID string) []ChatView {
 // GetChatsE reports a storage failure instead of answering with an empty list:
 // for the client "no chats" and "the query failed" must not look the same.
 func (s *Service) GetChatsE(ctx context.Context, userID string) ([]ChatView, error) {
-	chats, err := s.store.GetUserChatsE(ctx, userID)
+	chats, err := s.repos.Users.GetUserChatsE(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 
 	chatIDs, memberIDs := collectChatAndMemberIDs(chats)
 
-	nicks := s.store.GetUsersByIDs(ctx, memberIDs)
+	nicks := s.repos.Users.GetUsersByIDs(ctx, memberIDs)
 
 	state, err := s.loadChatListState(ctx, userID, chatIDs)
 	if err != nil {
@@ -349,7 +358,7 @@ func (s *Service) GetChatsE(ctx context.Context, userID string) ([]ChatView, err
 			privateMemberIDs = append(privateMemberIDs, c.Members...)
 		}
 	}
-	lastSeen := s.store.LastSeenByUserIDs(ctx, privateMemberIDs)
+	lastSeen := s.repos.Presence.LastSeenByUserIDs(ctx, privateMemberIDs)
 
 	out := make([]ChatView, 0, len(chats))
 	for _, c := range chats {
@@ -369,7 +378,7 @@ func (s *Service) UpdateChatName(ctx context.Context, chatID, name string) (Chat
 		return ChatView{}, ErrGroupNameInvalid
 	}
 
-	updated, err := s.store.UpdateChatName(ctx, chatID, name)
+	updated, err := s.repos.Chats.UpdateChatName(ctx, chatID, name)
 	if err != nil {
 		return ChatView{}, err
 	}
@@ -396,7 +405,7 @@ func (s *Service) DeleteChat(ctx context.Context, chat *model.Chat) error {
 	if chat.RemoteServer == "" && s.fed != nil {
 		domains = s.RelayDomains(chat)
 	}
-	if call, ok := s.store.GetActiveGroupCall(ctx, chat.ID); ok &&
+	if call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID); ok &&
 		!s.groupCallIsReplica(call) &&
 		s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
 
@@ -404,7 +413,7 @@ func (s *Service) DeleteChat(ctx context.Context, chat *model.Chat) error {
 			log().Warn("failed to close the group call room", "room", call.Room, "err", err)
 		}
 	}
-	if err := s.store.DeleteChat(ctx, chat.ID); err != nil {
+	if err := s.repos.Chats.DeleteChat(ctx, chat.ID); err != nil {
 		return err
 	}
 	path := federation.Path("groups", chat.ID)
@@ -423,7 +432,7 @@ func (s *Service) DeleteChat(ctx context.Context, chat *model.Chat) error {
 // member. The other side keeps the chat; reopening it or receiving a new
 // message clears the tombstone.
 func (s *Service) DeleteChatForUser(ctx context.Context, chatID, userID string) error {
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ErrChatNotFound
 	}
@@ -440,7 +449,7 @@ func (s *Service) DeleteChatForUser(ctx context.Context, chatID, userID string) 
 		return ErrChatNotFound
 	}
 
-	if err := s.store.HideChatForUser(ctx, chatID, userID); err != nil {
+	if err := s.repos.Chats.HideChatForUser(ctx, chatID, userID); err != nil {
 		return err
 	}
 
@@ -456,11 +465,11 @@ func (s *Service) UpdateChatAvatar(ctx context.Context, chatID, fileID string) (
 		return ChatView{}, ErrFileIDRequired
 	}
 
-	if _, err := s.store.GetFile(ctx, fileID); err != nil {
+	if _, err := s.repos.Files.GetFile(ctx, fileID); err != nil {
 		return ChatView{}, ErrFileNotFound
 	}
 
-	updated, err := s.store.UpdateChatAvatar(ctx, chatID, fileID)
+	updated, err := s.repos.Chats.UpdateChatAvatar(ctx, chatID, fileID)
 	if err != nil {
 		return ChatView{}, err
 	}

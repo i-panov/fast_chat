@@ -11,6 +11,8 @@ export function useChatLocalBack(params: {
 	onCloseSelected: () => void;
 	pinsOpen: boolean;
 	onClosePins: () => void;
+	infoOpen?: boolean;
+	onCloseInfo?: () => void;
 }): void {
 	useSystemBack(true, () => {
 		if (params.settingsOpen) {
@@ -31,6 +33,10 @@ export function useChatLocalBack(params: {
 		}
 		if (params.pinsOpen) {
 			params.onClosePins();
+			return true;
+		}
+		if (params.infoOpen === true) {
+			params.onCloseInfo?.();
 			return true;
 		}
 		return false;

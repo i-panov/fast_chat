@@ -28,6 +28,7 @@ export interface StoredMessage {
 	createdAt: string;
 	editedAt?: string;
 	replyTo?: ReplyToInfo;
+	mentions?: string[];
 	files?: FileInfo[];
 	location?: Location;
 	reactions?: ReactionSummary[];
@@ -57,6 +58,7 @@ export interface StoredThreadMessage {
 	createdAt: string;
 	editedAt?: string;
 	replyTo?: ReplyToInfo;
+	mentions?: string[];
 	files?: FileInfo[];
 	location?: Location;
 	reactions?: ReactionSummary[];
@@ -83,6 +85,7 @@ export interface OutboxOpSend {
 	pendingFileClientIds: string[];
 	fileHashes?: string[];
 	location?: { lat: number; lng: number };
+	mentions?: string[];
 	// uploadedFileIds persists successfully uploaded file IDs so a retry
 	// after a crash does not re-upload the same blobs (server orphans).
 	uploadedFileIds?: string[];
@@ -105,6 +108,7 @@ export interface OutboxOpEdit {
 	keptFileIds: string[];
 	filesToRemove: string[];
 	clearLocation?: boolean;
+	mentions?: string[];
 	clientEditedAt: string;
 	// uploadedFileIds persists successfully uploaded file IDs so a retry
 	// after a crash does not re-upload the same blobs (server orphans).

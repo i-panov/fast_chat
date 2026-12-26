@@ -83,6 +83,9 @@ export const Dimensions = {
 };
 export const Easing = { linear: (x: number) => x, ease: (x: number) => x };
 export const FlatList = host("FlatList");
+export function findNodeHandle(): number {
+	return 1;
+}
 export const I18nManager = {
 	isRTL: false,
 	allowRTL: () => undefined,

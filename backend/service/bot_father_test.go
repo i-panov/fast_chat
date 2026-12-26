@@ -23,30 +23,30 @@ func TestMasterBotMigratesLegacyIdentity(t *testing.T) {
 		ID: legacyID, Email: "bot+legacy@bots.local",
 		Username: legacyMasterBotUsername, DisplayName: "Fast Chat Bot", IsBot: true,
 	}
-	if err := s.store.CreateBotUser(ctx, legacy); err != nil {
+	if err := s.repos.Bots.CreateBotUser(ctx, legacy); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.CreateBot(ctx, &model.Bot{
+	if err := s.repos.Bots.CreateBot(ctx, &model.Bot{
 		UserID: legacyID, TokenHash: "legacy-hash", TokenPrefix: "legacy",
 		EncryptionMode: EncryptionModeServer, IsActive: true, IsMaster: true,
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateChat(ctx, owner.ID, legacyID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, owner.ID, legacyID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.SetChatBot(ctx, chat.ID, legacyID, EncryptionModeServer); err != nil {
+	if err := s.repos.Chats.SetChatBot(ctx, chat.ID, legacyID, EncryptionModeServer); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.CreateBotChat(ctx, legacyID, owner.ID, chat.ID); err != nil {
+	if err := s.repos.Bots.CreateBotChat(ctx, legacyID, owner.ID, chat.ID); err != nil {
 		t.Fatal(err)
 	}
-	msg, _, err := s.store.AddMessage(ctx, chat.ID, "", legacyID, "bot", "hello", "m1", "", nil, false, "")
+	msg, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", legacyID, "bot", "hello", "m1", "", nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.DB().WithContext(ctx).Create(&model.MessageReadStatus{
+	if err := s.testDB().WithContext(ctx).Create(&model.MessageReadStatus{
 		MessageID: msg.ID, UserID: legacyID, Status: "read", ReadAt: time.Now().UTC(),
 	}).Error; err != nil {
 		t.Fatal(err)
@@ -57,27 +57,27 @@ func TestMasterBotMigratesLegacyIdentity(t *testing.T) {
 	}
 
 	newID := s.masterBotUserID()
-	if _, ok := s.store.GetUserByID(ctx, legacyID); ok {
+	if _, ok := s.repos.Users.GetUserByID(ctx, legacyID); ok {
 		t.Fatal("legacy bot user survived the rename")
 	}
-	user, ok := s.store.GetUserByID(ctx, newID)
+	user, ok := s.repos.Users.GetUserByID(ctx, newID)
 	if !ok || user.Username != MasterBotUsername || user.DisplayName != masterBotDisplayName {
 		t.Fatalf("new bot user = %+v ok=%v", user, ok)
 	}
-	if bot, ok := s.store.GetBot(ctx, newID); !ok || !bot.IsMaster {
+	if bot, ok := s.repos.Bots.GetBot(ctx, newID); !ok || !bot.IsMaster {
 		t.Fatalf("new bot = %+v ok=%v", bot, ok)
 	}
-	if renamed, ok := s.store.GetChat(ctx, chat.ID); !ok || renamed.BotID != newID {
+	if renamed, ok := s.repos.Chats.GetChat(ctx, chat.ID); !ok || renamed.BotID != newID {
 		t.Fatalf("chat after rename = %+v ok=%v", renamed, ok)
 	}
-	if _, ok := s.store.GetBotChat(ctx, newID, owner.ID); !ok {
+	if _, ok := s.repos.Bots.GetBotChat(ctx, newID, owner.ID); !ok {
 		t.Fatal("bot chat was not moved to the new id")
 	}
-	if moved, err := s.store.GetMessage(ctx, chat.ID, msg.ID); err != nil || moved.FromID != newID {
+	if moved, err := s.repos.Messages.GetMessage(ctx, chat.ID, msg.ID); err != nil || moved.FromID != newID {
 		t.Fatalf("message after rename = %+v err=%v", moved, err)
 	}
 	var read model.MessageReadStatus
-	if err := s.store.DB().WithContext(ctx).
+	if err := s.testDB().WithContext(ctx).
 		Where("message_id = ? AND user_id = ?", msg.ID, newID).
 		First(&read).Error; err != nil {
 		t.Fatalf("read status was not migrated: %v", err)
@@ -88,7 +88,7 @@ func TestMasterBotRefusesNameTakenByAnotherAccount(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(
+	if _, err := s.repos.Users.CreateUser(
 		ctx, "human@example.test", MasterBotUsername, s.ServerDomain(), time.Hour,
 	); err != nil {
 		t.Fatal(err)
@@ -109,10 +109,10 @@ func TestMasterBotRefusesAnotherUsersBotWithTheName(t *testing.T) {
 		ID: takenID, Email: "squatter@example.test", Username: MasterBotUsername,
 		DisplayName: "Squatter", IsBot: true,
 	}
-	if err := s.store.CreateBotUser(ctx, squatter); err != nil {
+	if err := s.repos.Bots.CreateBotUser(ctx, squatter); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.CreateBot(ctx, &model.Bot{
+	if err := s.repos.Bots.CreateBot(ctx, &model.Bot{
 		UserID: takenID, OwnerID: owner.ID, TokenHash: "squatter-hash", TokenPrefix: "squat",
 		EncryptionMode: EncryptionModeServer, IsActive: true, IsMaster: false,
 	}, nil); err != nil {
@@ -186,7 +186,7 @@ func TestPresenceEventsStayOrderedAgainstAnExpiredSweep(t *testing.T) {
 	if completedInside {
 		t.Fatal("the sweep released its lock before finishing the offline broadcast")
 	}
-	if !s.store.IsOnline(created.User.ID) {
+	if !s.repos.Presence.IsOnline(created.User.ID) {
 		t.Fatal("a live bot ended offline in the store")
 	}
 	if len(events) == 0 || events[len(events)-1] != true {
@@ -250,7 +250,7 @@ func TestExternalBotPresenceExpires(t *testing.T) {
 	}
 
 	s.TouchBotActivity(ctx, created.Bot)
-	if !s.store.IsOnline(created.User.ID) {
+	if !s.repos.Presence.IsOnline(created.User.ID) {
 		t.Fatal("bot is not online after an API request")
 	}
 
@@ -259,15 +259,15 @@ func TestExternalBotPresenceExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !s.store.IsOnline(rootUser.ID) {
+	if !s.repos.Presence.IsOnline(rootUser.ID) {
 		t.Fatal("root bot is not online")
 	}
 
 	s.ExpireInactiveBots(ctx, time.Now().UTC().Add(BotOnlineWindow+time.Minute), BotOnlineWindow)
-	if s.store.IsOnline(created.User.ID) {
+	if s.repos.Presence.IsOnline(created.User.ID) {
 		t.Fatal("inactive external bot stayed online")
 	}
-	if !s.store.IsOnline(rootUser.ID) {
+	if !s.repos.Presence.IsOnline(rootUser.ID) {
 		t.Fatal("root bot expired")
 	}
 }
@@ -284,7 +284,7 @@ func TestRootBotMenuButtonsAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("chat missing")
 	}
@@ -295,7 +295,7 @@ func TestRootBotMenuButtonsAndCancel(t *testing.T) {
 
 	s.HandleRootBotCommand(ctx, chat, &model.Message{FromID: owner.ID, Text: "/start"})
 	// The reply is the last bot message; fetch it through the chat page.
-	messages, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	messages, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,18 +322,18 @@ func TestRootBotMenuButtonsAndCancel(t *testing.T) {
 	if _, err := s.CreateBotCallback(ctx, owner.ID, chat.ID, callbackMsg.ID, rootCallbackNewBot); err != nil {
 		t.Fatal(err)
 	}
-	state, ok := s.store.GetBotFatherState(ctx, owner.ID)
+	state, ok := s.repos.Bots.GetBotFatherState(ctx, owner.ID)
 	if !ok || state.Step != "newbot_username" {
 		t.Fatalf("state = %+v ok=%v", state, ok)
 	}
-	if updates, err := s.store.GetBotUpdates(ctx, bot.UserID, 0, 10); err != nil {
+	if updates, err := s.repos.Bots.GetBotUpdates(ctx, bot.UserID, 0, 10); err != nil {
 		t.Fatal(err)
 	} else if len(updates) != 0 {
 		t.Fatalf("root callback was queued: %+v", updates)
 	}
 
 	// The inline Cancel button is context-aware too.
-	prompt, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	prompt, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,13 +349,13 @@ func TestRootBotMenuButtonsAndCancel(t *testing.T) {
 	if _, err := s.CreateBotCallback(ctx, owner.ID, chat.ID, cancelMessage.ID, rootCallbackCancel); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := s.store.GetBotFatherState(ctx, owner.ID); ok {
+	if _, ok := s.repos.Bots.GetBotFatherState(ctx, owner.ID); ok {
 		t.Fatal("state survived the inline cancel")
 	}
 	if _, err := s.CreateBotCallback(ctx, owner.ID, chat.ID, cancelMessage.ID, rootCallbackCancel); err != nil {
 		t.Fatal(err)
 	}
-	messages, _, _, err = s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	messages, _, _, err = s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,13 +365,13 @@ func TestRootBotMenuButtonsAndCancel(t *testing.T) {
 	}
 
 	s.HandleRootBotCommand(ctx, chat, &model.Message{FromID: owner.ID, Text: "/cancel"})
-	state, ok = s.store.GetBotFatherState(ctx, owner.ID)
+	state, ok = s.repos.Bots.GetBotFatherState(ctx, owner.ID)
 	if ok {
 		t.Fatalf("state survived cancel: %+v", state)
 	}
 	// Outside a flow the command must not claim that something was cancelled.
 	s.HandleRootBotCommand(ctx, chat, &model.Message{FromID: owner.ID, Text: "/cancel"})
-	messages, _, _, err = s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	messages, _, _, err = s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestRootBotMenuButtonsAndCancel(t *testing.T) {
 func rootChatMessage(t *testing.T, s *Service, chatID string) *model.Message {
 	t.Helper()
 
-	messages, _, _, err := s.store.GetMessagesPaginatedE(context.Background(), chatID, 20, "")
+	messages, _, _, err := s.repos.Messages.GetMessagesPaginatedE(context.Background(), chatID, 20, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func rootChatMessage(t *testing.T, s *Service, chatID string) *model.Message {
 func chatMessage(t *testing.T, s *Service, chatID, messageID string) *model.Message {
 	t.Helper()
 
-	msg, err := s.store.GetMessage(context.Background(), chatID, messageID)
+	msg, err := s.repos.Messages.GetMessage(context.Background(), chatID, messageID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ func TestRootBotBotsListCardAndManagementCallbacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("root chat missing")
 	}
@@ -467,7 +467,7 @@ func TestRootBotBotsListCardAndManagementCallbacks(t *testing.T) {
 		t.Fatalf("bot button text = %q", list.ReplyMarkup.InlineKeyboard[0][0].Text)
 	}
 
-	messagesBefore, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
+	messagesBefore, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,11 +542,11 @@ func TestRootBotBotsListCardAndManagementCallbacks(t *testing.T) {
 	if !strings.Contains(done.Text, "Bot @menu_bot deleted. Its chats and history are kept.") {
 		t.Fatalf("delete reply = %q", done.Text)
 	}
-	if _, ok := s.store.GetBot(ctx, created.User.ID); ok {
+	if _, ok := s.repos.Bots.GetBot(ctx, created.User.ID); ok {
 		t.Fatal("the bot still resolves after delete_confirm")
 	}
 
-	after, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
+	after, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +555,7 @@ func TestRootBotBotsListCardAndManagementCallbacks(t *testing.T) {
 	}
 
 	// The bot itself is untouched: the root bot cannot be removed.
-	if _, ok := s.store.GetBot(ctx, bot.UserID); !ok {
+	if _, ok := s.repos.Bots.GetBot(ctx, bot.UserID); !ok {
 		t.Fatal("the root bot disappeared")
 	}
 }
@@ -574,7 +574,7 @@ func TestRootBotOwnerCannotDisableBots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("root chat missing")
 	}
@@ -592,7 +592,7 @@ func TestRootBotOwnerCannotDisableBots(t *testing.T) {
 		}
 	}
 
-	bot, ok := s.store.GetBot(ctx, created.User.ID)
+	bot, ok := s.repos.Bots.GetBot(ctx, created.User.ID)
 	if !ok || !bot.IsActive {
 		t.Fatalf("bot state = %+v ok=%v", bot, ok)
 	}
@@ -603,7 +603,7 @@ func TestRootBotOwnerCannotDisableBots(t *testing.T) {
 	if !strings.Contains(reply.Text, "Bot @stay_bot deleted") {
 		t.Fatalf("delete reply = %q", reply.Text)
 	}
-	if _, ok := s.store.GetBot(ctx, created.User.ID); ok {
+	if _, ok := s.repos.Bots.GetBot(ctx, created.User.ID); ok {
 		t.Fatal("the bot is still listed")
 	}
 }
@@ -622,19 +622,19 @@ func TestRootBotFallsBackToANewMessageWhenTheCardIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("root chat missing")
 	}
 
 	s.HandleRootBotCommand(ctx, chat, &model.Message{FromID: owner.ID, Text: "/mybots"})
 	list := rootChatMessage(t, s, chat.ID)
-	before, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
+	before, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.store.DeleteRawMessage(ctx, chat.ID, list.ID); err != nil {
+	if err := s.repos.Messages.DeleteRawMessage(ctx, chat.ID, list.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -642,7 +642,7 @@ func TestRootBotFallsBackToANewMessageWhenTheCardIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	after, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
+	after, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 50, "")
 	if err != nil {
 		t.Fatal(err)
 	}

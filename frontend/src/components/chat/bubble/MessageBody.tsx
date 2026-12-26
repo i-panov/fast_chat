@@ -1,3 +1,4 @@
+import { highlightMentions } from "@fastchat/shared/utils/mentions";
 import {
 	Anchor,
 	Group,
@@ -7,7 +8,7 @@ import {
 	UnstyledButton,
 } from "@mantine/core";
 import { Eye, Lock, LockOpen } from "lucide-react";
-import { isValidElement, useState } from "react";
+import { Children, isValidElement, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -23,6 +24,31 @@ const BORDER_RADIUS_CODE = 3;
 const MAX_INLINE_IMAGE_CHARS = 200_000;
 
 const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+function withMentionStyles(children: ReactNode): ReactNode {
+	return Children.map(children, (child) => {
+		if (typeof child !== "string") return child;
+		return highlightMentions(child).map((segment, index) =>
+			segment.mentioned ? (
+				<span
+					// biome-ignore lint/suspicious/noArrayIndexKey: segments are positional text runs
+					key={`${index}:${segment.text}`}
+					style={{
+						color: "var(--mantine-color-blue-4)",
+						fontWeight: 600,
+						background: "rgba(59,130,246,0.12)",
+						borderRadius: 3,
+						padding: "0 2px",
+					}}
+				>
+					{segment.text}
+				</span>
+			) : (
+				segment.text
+			),
+		);
+	});
+}
 
 function isSafeHref(href: string | undefined): boolean {
 	if (href === undefined || href === "") return false;
@@ -221,7 +247,9 @@ export function MessageBody({
 						remarkPlugins={[remarkGfm]}
 						components={{
 							p: ({ children }) => (
-								<p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{children}</p>
+								<p style={{ margin: 0, whiteSpace: "pre-wrap" }}>
+									{withMentionStyles(children)}
+								</p>
 							),
 							a: ({ href, children }) => {
 								if (!isSafeHref(href)) {

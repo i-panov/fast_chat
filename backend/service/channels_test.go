@@ -150,27 +150,27 @@ func TestSubscriberCannotSendMessage(t *testing.T) {
 
 	ctx := context.Background()
 
-	owner, err := svc.store.CreateUser(ctx, "owner@example.com", "chan-owner", "localhost:8080", time.Hour)
+	owner, err := svc.repos.Users.CreateUser(ctx, "owner@example.com", "chan-owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
-	subscriber, err := svc.store.CreateUser(ctx, "sub@example.com", "chan-sub", "localhost:8080", time.Hour)
+	subscriber, err := svc.repos.Users.CreateUser(ctx, "sub@example.com", "chan-sub", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatalf("create subscriber: %v", err)
 	}
 
-	chat, err := svc.store.CreateChannel(ctx, "News", owner.ID, "", ChannelModeServer, "")
+	chat, err := svc.repos.Chats.CreateChannel(ctx, "News", owner.ID, "", ChannelModeServer, "")
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
-	if err := svc.store.AddChatMember(ctx, chat.ID, subscriber.ID, MaxGroupMembers); err != nil {
+	if err := svc.repos.Chats.AddChatMember(ctx, chat.ID, subscriber.ID, MaxGroupMembers); err != nil {
 		t.Fatalf("add subscriber: %v", err)
 	}
-	if err := svc.store.SetMemberRole(ctx, chat.ID, subscriber.ID, store.RoleSubscriber); err != nil {
+	if err := svc.repos.Chats.SetMemberRole(ctx, chat.ID, subscriber.ID, store.RoleSubscriber); err != nil {
 		t.Fatalf("set subscriber role: %v", err)
 	}
 
-	full, ok := svc.store.GetChat(ctx, chat.ID)
+	full, ok := svc.repos.Chats.GetChat(ctx, chat.ID)
 	if !ok {
 		t.Fatal("channel not found after create")
 	}

@@ -82,6 +82,7 @@ type PushPayloadData struct {
 	ChatName string `json:"chatName,omitempty"`
 	FromID   string `json:"fromId,omitempty"`
 	FromNick string `json:"fromNick,omitempty"`
+	Mention  bool   `json:"mention,omitempty"`
 }
 
 const (
@@ -159,7 +160,7 @@ func IsValidPushEndpoint(endpoint string) bool {
 // app opens again. Auth itself keeps rejecting expired sessions; this is only
 // the notification path.
 func (s *Service) offlinePushSubscriptions(ctx context.Context, userID string) []model.PushSubscription {
-	subs, err := s.store.GetPushSubscriptionsByUser(ctx, userID)
+	subs, err := s.repos.Push.GetPushSubscriptionsByUser(ctx, userID)
 	if err != nil || len(subs) == 0 {
 		return nil
 	}
@@ -171,7 +172,7 @@ func (s *Service) offlinePushSubscriptions(ctx context.Context, userID string) [
 		}
 	}
 
-	sessions, err := s.store.GetSessionsByIDs(ctx, sessionIDs)
+	sessions, err := s.repos.Auth.GetSessionsByIDs(ctx, sessionIDs)
 	if err != nil {
 		return nil
 	}
@@ -179,7 +180,7 @@ func (s *Service) offlinePushSubscriptions(ctx context.Context, userID string) [
 	out := make([]model.PushSubscription, 0, len(subs))
 	for _, sub := range subs {
 		if sub.SessionID == "" {
-			if s.store.IsOnline(userID) {
+			if s.repos.Presence.IsOnline(userID) {
 				continue
 			}
 			out = append(out, sub)
@@ -193,7 +194,7 @@ func (s *Service) offlinePushSubscriptions(ctx context.Context, userID string) [
 			continue
 		}
 
-		if s.store.IsSessionOnline(sub.SessionID) {
+		if s.repos.Presence.IsSessionOnline(sub.SessionID) {
 			continue
 		}
 		out = append(out, sub)
@@ -232,11 +233,16 @@ func (s *Service) SendPushForMessage(
 		// Plaintext bot chats can show a short preview; encrypted ones must not.
 		body = previewBotText(msg.Text)
 	}
+	mentioned := slices.Contains(msg.Mentions, recipientID) && recipientID != msg.FromID
+	if mentioned {
+		body = "You were mentioned"
+	}
 	title := strings.TrimSpace(msg.FromNick)
 	data := PushPayloadData{
 		ChatID:    chat.ID,
 		MessageID: msg.ID,
 		ThreadID:  threadID,
+		Mention:   mentioned,
 	}
 	// A channel subscriber must not learn the author from a lock-screen push
 	// either: the channel name is the public identity of the post.
@@ -248,6 +254,7 @@ func (s *Service) SendPushForMessage(
 		if title == "" {
 			title = strings.TrimSpace(chat.Name)
 		}
+		data.FromID = msg.FromID
 		data.FromNick = title
 		data.ChatName = chat.Name
 	}
@@ -276,7 +283,7 @@ func (s *Service) SendTestPush(ctx context.Context, userID string) (int, []error
 		return 0, nil
 	}
 
-	subs, err := s.store.GetPushSubscriptionsByUser(ctx, userID)
+	subs, err := s.repos.Push.GetPushSubscriptionsByUser(ctx, userID)
 	if err != nil {
 		return 0, []error{err}
 	}

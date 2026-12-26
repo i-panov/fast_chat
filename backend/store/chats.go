@@ -294,15 +294,6 @@ func (s *Store) GetChannelByUsername(ctx context.Context, username string) (*mod
 	return &chat, nil
 }
 
-// ChannelSearchHit is a public channel matched by the discovery search. The
-// viewer-specific fields are computed in the same pass so the caller does
-// not need a query per result.
-type ChannelSearchHit struct {
-	Chat        *model.Chat
-	MemberCount int
-	Subscribed  bool
-}
-
 // maxChannelSearchResults bounds one channel discovery query. The search box
 // has no pagination, and a wildcard match must not load every channel.
 const maxChannelSearchResults = 50

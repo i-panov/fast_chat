@@ -180,17 +180,6 @@ func (s *Store) MarkMessagesDelivered(ctx context.Context, messageIDs []string, 
 	return nil
 }
 
-// ReadStatusChange is one read/delivery receipt changed since the cursor,
-// with the chat it belongs to so the delta stays scoped to the requesting
-// user's chats.
-type ReadStatusChange struct {
-	MessageID string
-	ChatID    string
-	UserID    string
-	Status    string
-	ReadAt    time.Time
-}
-
 // ReadStatusesChangedSince returns a page of read/delivery receipts of the
 // given chats after the cursor. Both marks and re-marks (the upsert bumps
 // read_at) move a row. The keyset cursor is
@@ -455,5 +444,41 @@ func (s *Store) UnreadCountsByChats(ctx context.Context, userID string, chatIDs 
 		}
 	}
 
+	return out, nil
+}
+
+// MentionCountsByChats counts unread messages in which the member is named.
+// Mentions are stored as the member ids in the JSON column, so this works for
+// encrypted messages too without the server reading their text.
+func (s *Store) MentionCountsByChats(ctx context.Context, userID string, chatIDs []string) (map[string]int, error) {
+	out := make(map[string]int, len(chatIDs))
+	for _, chatID := range chatIDs {
+		out[chatID] = 0
+	}
+	if len(chatIDs) == 0 {
+		return out, nil
+	}
+	pattern := "%\"" + strings.ReplaceAll(userID, "\"", "") + "\"%"
+	type row struct {
+		ChatID string
+		Count  int
+	}
+	for part := range chunked(chatIDs, deleteBatchIDs) {
+		var rows []row
+		if err := s.db.WithContext(ctx).Model(&model.Message{}).
+			Select("messages.chat_id AS chat_id, COUNT(*) AS count").
+			Joins("JOIN chat_members ON chat_members.chat_id = messages.chat_id AND chat_members.user_id = ?", userID).
+			Where("messages.chat_id IN ? AND messages.from_id <> ? AND messages.kind <> ? "+
+				"AND chat_members.last_read_at IS NOT NULL "+
+				"AND messages.created_at > chat_members.last_read_at "+
+				"AND messages.mentions LIKE ?", part, userID, model.MessageKindGroupCall, pattern).
+			Group("messages.chat_id").
+			Scan(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out[r.ChatID] = r.Count
+		}
+	}
 	return out, nil
 }

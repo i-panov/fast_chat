@@ -70,6 +70,7 @@ export class GroupCallManager {
 	private videoParticipantIds: string[] = [];
 	private canSwitchCamera = false;
 	private facingMode: "user" | "environment" = "user";
+	private screenShareEnabled = false;
 
 	readonly room: Room;
 
@@ -108,6 +109,8 @@ export class GroupCallManager {
 			.on(RoomEvent.ParticipantDisconnected, () => this.afterTopologyChange())
 			.on(RoomEvent.TrackPublished, () => this.afterTopologyChange())
 			.on(RoomEvent.TrackUnpublished, () => this.afterTopologyChange())
+			.on(RoomEvent.LocalTrackPublished, () => this.emit())
+			.on(RoomEvent.LocalTrackUnpublished, () => this.emit())
 			.on(RoomEvent.TrackSubscribed, () => this.emit())
 			.on(RoomEvent.TrackUnsubscribed, () => this.emit())
 			.on(RoomEvent.TrackMuted, () => this.emit())
@@ -164,6 +167,7 @@ export class GroupCallManager {
 			cameraEnabled = false;
 		}
 
+		this.screenShareEnabled = this.room.localParticipant.isScreenShareEnabled;
 		await this.refreshCameraCapability();
 		this.applyVideoPolicy();
 		this.emit();
@@ -192,6 +196,20 @@ export class GroupCallManager {
 		await this.room.localParticipant.setCameraEnabled(enabled);
 		if (enabled) await this.refreshCameraCapability();
 		this.emit();
+	}
+
+	async setScreenShareEnabled(enabled: boolean): Promise<void> {
+		try {
+			await this.room.localParticipant.setScreenShareEnabled(enabled);
+		} finally {
+			this.screenShareEnabled =
+				this.room.localParticipant.isScreenShareEnabled === true;
+			this.emit();
+		}
+	}
+
+	isScreenShareEnabled(): boolean {
+		return this.screenShareEnabled;
 	}
 
 	// switchCamera cycles the active video input. switchActiveDevice keeps
@@ -238,6 +256,12 @@ export class GroupCallManager {
 	async setAudioOnly(enabled: boolean): Promise<void> {
 		this.audioOnly = enabled;
 		if (enabled) {
+			if (this.screenShareEnabled) {
+				await this.room.localParticipant
+					.setScreenShareEnabled(false)
+					.catch(() => {});
+				this.screenShareEnabled = false;
+			}
 			await this.room.localParticipant.setCameraEnabled(false).catch(() => {});
 		}
 		this.applyVideoPolicy();

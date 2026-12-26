@@ -26,7 +26,7 @@ func (s *Service) TouchBotActivity(ctx context.Context, bot *model.Bot) {
 	if bot.IsMaster {
 		// The root bot runs inside this process: it is online exactly while
 		// the server is, regardless of Bot API calls.
-		s.store.SetPresence(bot.UserID, true)
+		s.repos.Presence.SetPresence(bot.UserID, true)
 
 		return
 	}
@@ -35,7 +35,7 @@ func (s *Service) TouchBotActivity(ctx context.Context, bot *model.Bot) {
 	defer s.botPresenceMu.Unlock()
 
 	s.botLastSeen[bot.UserID] = time.Now().UTC()
-	if s.store.SetPresence(bot.UserID, true) {
+	if s.repos.Presence.SetPresence(bot.UserID, true) {
 		s.BroadcastUserStatus(ctx, bot.UserID, true)
 	}
 }
@@ -57,7 +57,7 @@ func (s *Service) ExpireInactiveBots(ctx context.Context, now time.Time, window 
 		}
 
 		delete(s.botLastSeen, botID)
-		if s.store.SetPresence(botID, false) {
+		if s.repos.Presence.SetPresence(botID, false) {
 			s.BroadcastUserStatus(ctx, botID, false)
 		}
 	}

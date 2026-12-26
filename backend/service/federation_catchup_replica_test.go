@@ -24,7 +24,7 @@ func TestApplyFederatedChatGroupCallIgnoresOtherOwner(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:owner.test"},
 		RemoteServer: "owner.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -37,7 +37,7 @@ func TestApplyFederatedChatGroupCallIgnoresOtherOwner(t *testing.T) {
 		t.Fatal("a chat owned by another peer must be a deliberate skip")
 	}
 
-	if _, found := s.store.GetActiveGroupCall(ctx, chat.ID); found {
+	if _, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID); found {
 		t.Fatal("a peer that does not own the chat stored a call")
 	}
 	if events := len(recorder.all()); events != 0 {
@@ -62,10 +62,10 @@ func TestApplyFederatedChatGroupCallSkipsUnchangedSnapshot(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: "chat:" + chat.ID,
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -85,7 +85,7 @@ func TestApplyFederatedChatGroupCallSkipsUnchangedSnapshot(t *testing.T) {
 		t.Fatal("an unchanged snapshot must be a deliberate skip")
 	}
 
-	stored, found := s.store.GetGroupCall(ctx, "call-1")
+	stored, found := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !found {
 		t.Fatal("the replica disappeared")
 	}
@@ -110,13 +110,13 @@ func TestCatchupEndsReplicaCallOnce(t *testing.T) {
 	started := time.Now().UTC()
 	members := []string{"alice:localhost:8080", "bob:remote.test"}
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup, Members: members,
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -129,10 +129,10 @@ func TestCatchupEndsReplicaCallOnce(t *testing.T) {
 	if !s.ensureRemoteChat(ctx, "remote.test", dto) {
 		t.Fatal("chat update was not applied")
 	}
-	if _, found := s.store.GetActiveGroupCall(ctx, "chat-1"); found {
+	if _, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1"); found {
 		t.Fatal("replica call is still active")
 	}
-	ended, found := s.store.GetGroupCall(ctx, "call-1")
+	ended, found := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !found || ended.Status != model.GroupCallStatusEnded {
 		t.Fatalf("ended call = %+v, found = %v", ended, found)
 	}
@@ -179,13 +179,13 @@ func TestCatchupKeepsReplicaStartedAfterSnapshot(t *testing.T) {
 	started := time.Now().UTC()
 	members := []string{"alice:localhost:8080", "bob:remote.test"}
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup, Members: members,
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -204,7 +204,7 @@ func TestCatchupKeepsReplicaStartedAfterSnapshot(t *testing.T) {
 		t.Fatal("chat update was not applied")
 	}
 
-	if active, found := s.store.GetActiveGroupCall(ctx, "chat-1"); !found || active.ID != "call-1" {
+	if active, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1"); !found || active.ID != "call-1" {
 		t.Fatalf("replica call = %+v, found = %v; want it left active", active, found)
 	}
 	if events := countRecordedEvents(recorder, eventGroupCallEnded); events != 0 {
@@ -226,13 +226,13 @@ func TestCatchupEndsReplicaStartedBeforeSnapshot(t *testing.T) {
 	started := snapshotAt.Add(-time.Minute)
 	members := []string{"alice:localhost:8080", "bob:remote.test"}
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup, Members: members,
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -251,10 +251,10 @@ func TestCatchupEndsReplicaStartedBeforeSnapshot(t *testing.T) {
 		t.Fatal("chat update was not applied")
 	}
 
-	if _, found := s.store.GetActiveGroupCall(ctx, "chat-1"); found {
+	if _, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1"); found {
 		t.Fatal("stale replica call is still active")
 	}
-	ended, found := s.store.GetGroupCall(ctx, "call-1")
+	ended, found := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !found || ended.Status != model.GroupCallStatusEnded || ended.EndReason != "replica_stale" {
 		t.Fatalf("ended call = %+v, found = %v", ended, found)
 	}
@@ -276,13 +276,13 @@ func TestCatchupAppliesChangedSnapshot(t *testing.T) {
 	started := time.Now().UTC()
 	members := []string{"alice:localhost:8080", "bob:remote.test", "carol:remote.test"}
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup, Members: members,
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -305,7 +305,7 @@ func TestCatchupAppliesChangedSnapshot(t *testing.T) {
 		t.Fatal("chat update was not applied")
 	}
 
-	stored, found := s.store.GetActiveGroupCall(ctx, "chat-1")
+	stored, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1")
 	if !found {
 		t.Fatal("the replica disappeared")
 	}
@@ -355,13 +355,13 @@ func TestCatchupSkipsPermanentReplicaErrors(t *testing.T) {
 		recorder := &eventRecorder{}
 		s.events = recorder
 		ctx := context.Background()
-		if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+		if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 			ID: "chat-1", Type: chatTypeGroup, Members: members,
 			RemoteServer: "remote.test", CreatedAt: started,
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+		if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 			ID: "call-1", ChatID: "chat-other", Room: "chat:chat-other",
 			StartedBy: "bob:remote.test", StartedAt: started,
 			Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -380,7 +380,7 @@ func TestCatchupSkipsPermanentReplicaErrors(t *testing.T) {
 		if !ok {
 			t.Fatal("an id conflict is permanent and must not block the cursor")
 		}
-		if _, found := s.store.GetActiveGroupCall(ctx, "chat-1"); found {
+		if _, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1"); found {
 			t.Fatal("the conflicting call was stored")
 		}
 		if events := recorder.all(); len(events) != 0 {
@@ -393,7 +393,7 @@ func TestCatchupSkipsPermanentReplicaErrors(t *testing.T) {
 		recorder := &eventRecorder{}
 		s.events = recorder
 		ctx := context.Background()
-		if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+		if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 			ID: "chat-1", Type: chatTypeGroup, Members: members,
 			RemoteServer: "remote.test", CreatedAt: started,
 		}); err != nil {
@@ -411,7 +411,7 @@ func TestCatchupSkipsPermanentReplicaErrors(t *testing.T) {
 		if !ok {
 			t.Fatal("an empty call id is rejected by validation and must not block the cursor")
 		}
-		if _, found := s.store.GetActiveGroupCall(ctx, "chat-1"); found {
+		if _, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1"); found {
 			t.Fatal("the invalid call was stored")
 		}
 		if events := recorder.all(); len(events) != 0 {
@@ -437,10 +437,10 @@ func TestApplyFederatedChatGroupCallIgnoresParticipantOrder(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test", "carol:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: "chat:" + chat.ID,
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -460,7 +460,7 @@ func TestApplyFederatedChatGroupCallIgnoresParticipantOrder(t *testing.T) {
 		t.Fatal("an order-only change must be a deliberate skip")
 	}
 
-	stored, found := s.store.GetGroupCall(ctx, "call-1")
+	stored, found := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !found {
 		t.Fatal("the replica disappeared")
 	}
@@ -485,13 +485,13 @@ func TestCatchupAppliesParticipantChangeWithSamePeak(t *testing.T) {
 	started := time.Now().UTC()
 	members := []string{"alice:localhost:8080", "bob:remote.test", "carol:remote.test"}
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup, Members: members,
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -510,7 +510,7 @@ func TestCatchupAppliesParticipantChangeWithSamePeak(t *testing.T) {
 		t.Fatal("a participant change must not be skipped")
 	}
 
-	stored, found := s.store.GetActiveGroupCall(ctx, "chat-1")
+	stored, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1")
 	if !found {
 		t.Fatal("the replica disappeared")
 	}
@@ -544,7 +544,7 @@ func TestCatchupPreservesRekeyBy(t *testing.T) {
 		ID: "chat-1", Type: chatTypeGroup, Members: members,
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -557,7 +557,7 @@ func TestCatchupPreservesRekeyBy(t *testing.T) {
 	if !s.applyFederatedChatGroupCall(ctx, "remote.test", chat, view) {
 		t.Fatal("catch-up row was not applied")
 	}
-	stored, ok := s.store.GetActiveGroupCall(ctx, chat.ID)
+	stored, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID)
 	if !ok || stored.RekeyBy != "bob:remote.test" {
 		t.Fatalf("stored call = %+v, want rekeyBy", stored)
 	}
@@ -568,7 +568,7 @@ func TestCatchupPreservesRekeyBy(t *testing.T) {
 	if !s.applyFederatedChatGroupCall(ctx, "remote.test", chat, &changed) {
 		t.Fatal("rekeyBy-only change was skipped")
 	}
-	stored, ok = s.store.GetActiveGroupCall(ctx, chat.ID)
+	stored, ok = s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID)
 	if !ok || stored.RekeyBy != "alice:localhost:8080" {
 		t.Fatalf("stored call = %+v, want the updated rekeyBy", stored)
 	}
@@ -602,13 +602,13 @@ func TestCatchupAppliesPeakChangeWithSameParticipants(t *testing.T) {
 	started := time.Now().UTC()
 	members := []string{"alice:localhost:8080", "bob:remote.test"}
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup, Members: members,
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -627,7 +627,7 @@ func TestCatchupAppliesPeakChangeWithSameParticipants(t *testing.T) {
 		t.Fatal("a peak change must not be skipped")
 	}
 
-	stored, found := s.store.GetActiveGroupCall(ctx, "chat-1")
+	stored, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1")
 	if !found {
 		t.Fatal("the replica disappeared")
 	}
@@ -658,7 +658,7 @@ func TestFederatedChatsCarriesOwnerRekeyBy(t *testing.T) {
 	if join.Call.RekeyBy != bob.ID {
 		t.Fatalf("join rekeyBy = %q, want %q", join.Call.RekeyBy, bob.ID)
 	}
-	stored, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	stored, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok || stored.RekeyBy != bob.ID {
 		t.Fatalf("stored call = %+v, want rekeyBy %q", stored, bob.ID)
 	}

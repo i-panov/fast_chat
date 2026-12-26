@@ -25,11 +25,11 @@ func TestPutGroupCallKeyFederatesOwnerVersion(t *testing.T) {
 	s.SetFederationClient(fed)
 
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +60,11 @@ func TestPutGroupCallKeyFederatesDurably(t *testing.T) {
 	s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}})
 
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestPutGroupCallKeyProxiesReplicaToOwner(t *testing.T) {
 	s, _, fed, chatID := newFedGroupCallService(t)
 	ctx := context.Background()
 
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chatID, Room: liveKitRoom(chatID),
 		StartedBy: "alice:remote.test", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -126,14 +126,14 @@ func TestPutGroupCallKeyProxiesReplicaToOwner(t *testing.T) {
 	if payload["userId"] != "bob:localhost:8080" || payload["version"] != 3 {
 		t.Fatalf("payload = %+v", payload)
 	}
-	if _, ok := s.store.LatestGroupCallKey(ctx, "call-1"); ok {
+	if _, ok := s.repos.GroupCalls.LatestGroupCallKey(ctx, "call-1"); ok {
 		t.Fatal("the replica stored a local key instead of proxying it")
 	}
 }
 
 func TestLatestGroupCallKeyProxiesReplica(t *testing.T) {
 	s, _, fed, chatID := newFedGroupCallService(t)
-	if err := s.store.UpsertFederatedGroupCall(context.Background(), &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(context.Background(), &model.GroupCall{
 		ID: "call-1", ChatID: chatID, Room: "chat:" + chatID,
 		StartedBy: "bob:localhost:8080", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -158,7 +158,7 @@ func TestLatestGroupCallKeyProxiesReplica(t *testing.T) {
 func TestLatestGroupCallKeyProxiesNotFound(t *testing.T) {
 	s, _, fed, chatID := newFedGroupCallService(t)
 	ctx := context.Background()
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chatID, Room: "chat:" + chatID,
 		StartedBy: "bob:localhost:8080", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -176,7 +176,7 @@ func TestLatestGroupCallKeyProxiesNotFound(t *testing.T) {
 func TestPutGroupCallKeyProxiesStale(t *testing.T) {
 	s, _, fed, chatID := newFedGroupCallService(t)
 	ctx := context.Background()
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chatID, Room: "chat:" + chatID,
 		StartedBy: "bob:localhost:8080", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -204,10 +204,10 @@ func TestApplyFederatedGroupCallKeyEventRelays(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -248,7 +248,7 @@ func TestApplyFederatedGroupCallKeyEventValidatesPeerAndCall(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 	otherChat := &model.Chat{
@@ -256,10 +256,10 @@ func TestApplyFederatedGroupCallKeyEventValidatesPeerAndCall(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, otherChat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, otherChat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -281,7 +281,7 @@ func TestApplyFederatedGroupCallKeyEventValidatesPeerAndCall(t *testing.T) {
 		t.Fatalf("foreign chat = %v, want ErrGroupCallNotFound", err)
 	}
 
-	if _, ok := s.store.EndGroupCall(ctx, "call-1", "empty", time.Now().UTC()); !ok {
+	if _, ok := s.repos.GroupCalls.EndGroupCall(ctx, "call-1", "empty", time.Now().UTC()); !ok {
 		t.Fatal("end failed")
 	}
 	if err := s.ApplyFederatedGroupCallKeyEvent(ctx, "remote.test", chat.ID, "call-1", 2, envelopes); !errors.Is(err, ErrGroupCallNotActive) {

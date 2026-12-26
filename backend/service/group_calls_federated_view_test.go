@@ -84,7 +84,7 @@ func TestGroupCallForChatProxiesReplica(t *testing.T) {
 
 		t.Fatalf("request = %s %s", method, urlStr)
 	}
-	if replica, ok := s.store.GetActiveGroupCall(context.Background(), chatID); !ok || replica.ID != "call-1" {
+	if replica, ok := s.repos.GroupCalls.GetActiveGroupCall(context.Background(), chatID); !ok || replica.ID != "call-1" {
 		t.Fatalf("replica = %+v, ok = %v", replica, ok)
 	}
 
@@ -151,7 +151,7 @@ func TestGroupCallForChatRejectsForeignReplicaChatID(t *testing.T) {
 	if found || view != nil {
 		t.Fatalf("view = %+v, found = %v", view, found)
 	}
-	if _, ok := s.store.GetActiveGroupCall(context.Background(), chatID); ok {
+	if _, ok := s.repos.GroupCalls.GetActiveGroupCall(context.Background(), chatID); ok {
 		t.Fatal("a view for another chat must not be cached")
 	}
 }
@@ -167,7 +167,7 @@ func TestGroupCallForChatIgnoresMissingFederatedCall(t *testing.T) {
 	if found || view != nil {
 		t.Fatalf("view = %+v, found = %v", view, found)
 	}
-	if _, ok := s.store.GetActiveGroupCall(context.Background(), chatID); ok {
+	if _, ok := s.repos.GroupCalls.GetActiveGroupCall(context.Background(), chatID); ok {
 		t.Fatal("a missing remote call must not be cached")
 	}
 }
@@ -183,11 +183,11 @@ func TestOwnerJoinFederatesStartedEvent(t *testing.T) {
 	s.SetFederationClient(fed)
 
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,18 +225,18 @@ func TestBroadcastEndedFederatesDurably(t *testing.T) {
 	s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}})
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chat.ID); err != nil {
 		t.Fatal(err)
 	}
-	call, ok := s.store.GetActiveGroupCall(ctx, chat.ID)
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID)
 	if !ok {
 		t.Fatal("call is not active")
 	}
@@ -269,11 +269,11 @@ func TestBroadcastUpdatedFederatesEphemeralEvent(t *testing.T) {
 	s.SetFederationClient(fed)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,11 +313,11 @@ func TestBroadcastGroupCallFederatesPointerView(t *testing.T) {
 	s.SetFederationClient(fed)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

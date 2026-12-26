@@ -35,6 +35,7 @@ interface Props {
 	pinnedButton?: React.ReactNode;
 	callButton?: React.ReactNode;
 	onOpenSettings?: () => void;
+	onOpenInfo?: () => void;
 	onBack?: () => void;
 	selectionButton?: React.ReactNode;
 }
@@ -100,6 +101,7 @@ export function ChatHeader({
 	pinnedButton,
 	callButton,
 	onOpenSettings,
+	onOpenInfo,
 	onBack,
 	selectionButton,
 }: Props) {
@@ -215,46 +217,68 @@ export function ChatHeader({
 					</ActionIcon>
 				)}
 				<div style={{ minWidth: 0, flex: 1 }}>
-					{hasIdentity ? (
-						<Popover position="bottom-start" withArrow shadow="md" width={280}>
-							<Popover.Target>
-								<UnstyledButton
-									aria-label={describedAs}
-									style={{
-										display: "block",
-										maxWidth: "100%",
-										minWidth: 0,
-										textAlign: "left",
-									}}
-								>
-									{identityBlock}
-								</UnstyledButton>
-							</Popover.Target>
-							<Popover.Dropdown p="sm">
-								<Stack gap={4}>
-									<Text fw={600} size="sm">
-										{title}
-									</Text>
-									{username !== undefined && (
-										<Text size="xs" c="dimmed">
-											@{username}
+					{onOpenInfo === undefined ? (
+						hasIdentity ? (
+							<Popover
+								position="bottom-start"
+								withArrow
+								shadow="md"
+								width={280}
+							>
+								<Popover.Target>
+									<UnstyledButton
+										aria-label={describedAs}
+										style={{
+											display: "block",
+											maxWidth: "100%",
+											minWidth: 0,
+											textAlign: "left",
+										}}
+									>
+										{identityBlock}
+									</UnstyledButton>
+								</Popover.Target>
+								<Popover.Dropdown p="sm">
+									<Stack gap={4}>
+										<Text fw={600} size="sm">
+											{title}
 										</Text>
-									)}
-									{isBot && (
-										<Text
-											size="xs"
-											c={
-												identity?.encryptionMode === "e2ee" ? "teal" : "yellow"
-											}
-										>
-											{warning}
-										</Text>
-									)}
-								</Stack>
-							</Popover.Dropdown>
-						</Popover>
+										{username !== undefined && (
+											<Text size="xs" c="dimmed">
+												@{username}
+											</Text>
+										)}
+										{isBot && (
+											<Text
+												size="xs"
+												c={
+													identity?.encryptionMode === "e2ee"
+														? "teal"
+														: "yellow"
+												}
+											>
+												{warning}
+											</Text>
+										)}
+									</Stack>
+								</Popover.Dropdown>
+							</Popover>
+						) : (
+							identityBlock
+						)
 					) : (
-						identityBlock
+						<UnstyledButton
+							aria-label={describedAs}
+							onClick={onOpenInfo}
+							style={{
+								display: "block",
+								maxWidth: "100%",
+								minWidth: 0,
+								textAlign: "left",
+							}}
+						>
+							{identityBlock}
+						</UnstyledButton>
 					)}
 				</div>
 				<Group gap={4} wrap="nowrap">

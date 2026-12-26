@@ -41,7 +41,7 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 	}
 
 	if remoteServer == "" {
-		target, ok := s.store.GetUserByID(ctx, withUserID)
+		target, ok := s.repos.Users.GetUserByID(ctx, withUserID)
 		if !ok {
 			return ChatView{}, ErrUserNotFound
 		}
@@ -50,7 +50,7 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 		}
 	}
 
-	chat, err := s.store.CreateChat(ctx, userID, withUserID, remoteServer)
+	chat, err := s.repos.Chats.CreateChat(ctx, userID, withUserID, remoteServer)
 	if err != nil {
 		return ChatView{}, err
 	}
@@ -58,7 +58,7 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 	// Only the opener's own tombstone is cleared. The other side keeps the
 	// chat hidden until a real message arrives: merely opening a dialog must
 	// not resurrect it in their list.
-	if err := s.store.ClearChatDeletes(ctx, chat.ID, userID); err != nil {
+	if err := s.repos.Chats.ClearChatDeletes(ctx, chat.ID, userID); err != nil {
 		return ChatView{}, err
 	}
 
@@ -68,7 +68,7 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 	// plaintext by claiming the peer is a server-mode bot.
 	if isBot && remoteServer != "" {
 		if mode, ok := s.remoteBotEncryptionMode(ctx, withUserID, remoteServer); ok {
-			if err := s.store.SetChatBot(ctx, chat.ID, withUserID, mode); err != nil {
+			if err := s.repos.Chats.SetChatBot(ctx, chat.ID, withUserID, mode); err != nil {
 				return ChatView{}, err
 			}
 			chat.BotID = withUserID
@@ -130,12 +130,12 @@ func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, mem
 			continue
 		}
 
-		if _, ok := s.store.GetUserByID(ctx, memberID); !ok {
+		if _, ok := s.repos.Users.GetUserByID(ctx, memberID); !ok {
 			return ChatView{}, &GroupMemberNotFoundError{ID: memberID}
 		}
 	}
 
-	chat, err := s.store.CreateGroupChat(ctx, name, ownerID, cleaned, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, name, ownerID, cleaned, "")
 	if err != nil {
 		return ChatView{}, err
 	}
@@ -159,7 +159,7 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 		return ChatView{}, ErrUserIDRequired
 	}
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -177,7 +177,7 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 			return ChatView{}, ErrRemoteMember
 		}
 	} else {
-		target, ok := s.store.GetUserByID(ctx, userID)
+		target, ok := s.repos.Users.GetUserByID(ctx, userID)
 		if !ok {
 			return ChatView{}, ErrUserNotFound
 		}
@@ -196,7 +196,7 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 	if chat.Type == chatTypeChannel {
 		maxMembers = channelSubscriberLimit
 	}
-	if err := s.store.AddChatMember(ctx, chatID, userID, maxMembers); err != nil {
+	if err := s.repos.Chats.AddChatMember(ctx, chatID, userID, maxMembers); err != nil {
 		if errors.Is(err, store.ErrTooManyMembers) && chat.Type == chatTypeChannel {
 			return ChatView{}, ErrChannelFull
 		}
@@ -206,14 +206,14 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 	// A bot added to a channel is an admin from the start: it can post and
 	// manage, but it is still only added by the channel owner (enforced at
 	// the transport level).
-	target, ok := s.store.GetUserByID(ctx, userID)
+	target, ok := s.repos.Users.GetUserByID(ctx, userID)
 	if ok && target.IsBot && chat.Type == chatTypeChannel {
-		if err := s.store.SetMemberRole(ctx, chatID, userID, store.RoleAdmin); err != nil {
+		if err := s.repos.Chats.SetMemberRole(ctx, chatID, userID, store.RoleAdmin); err != nil {
 			return ChatView{}, err
 		}
 	}
 
-	updated, ok := s.store.GetChat(ctx, chatID)
+	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -254,9 +254,9 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 // RemoveChatMember removes a member (or lets them leave) and notifies the
 // group; the removed peer also receives a chat_deleted tombstone.
 func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, actorID string) (ChatView, error) {
-	before, _ := s.store.GetChat(ctx, chatID)
+	before, _ := s.repos.Chats.GetChat(ctx, chatID)
 
-	if err := s.store.RemoveChatMember(ctx, chatID, targetUserID); err != nil {
+	if err := s.repos.Chats.RemoveChatMember(ctx, chatID, targetUserID); err != nil {
 		if errors.Is(err, store.ErrNotMember) {
 			return ChatView{}, ErrUserNotFound
 		}
@@ -264,7 +264,7 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 		return ChatView{}, err
 	}
 
-	updated, ok := s.store.GetChat(ctx, chatID)
+	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -273,7 +273,7 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 	// expires. The participant_left webhook updates the count afterwards.
 	// A replica's room is hosted by its owner: only the owner may evict.
 	if s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
-		if call, ok := s.store.GetActiveGroupCall(ctx, chatID); ok && !s.groupCallIsReplica(call) {
+		if call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); ok && !s.groupCallIsReplica(call) {
 			if err := s.livekit.RemoveParticipant(ctx, call.Room, targetUserID); err != nil {
 				log().Warn("failed to remove the member from the group call", "room", call.Room, "user", targetUserID, "err", err)
 			}

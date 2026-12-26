@@ -20,7 +20,7 @@ func TestSyncIncludesFederatedMessage(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(ctx, "a@t.local", "a", "loc", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "a@t.local", "a", "loc", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -30,7 +30,7 @@ func TestSyncIncludesFederatedMessage(t *testing.T) {
 		RemoteServer: "rem",
 		CreatedAt:    time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -56,7 +56,7 @@ func TestCreateFederatedGroupReplica(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -71,7 +71,7 @@ func TestCreateFederatedGroupReplica(t *testing.T) {
 	if already || view.ID != "group-1" {
 		t.Fatalf("view = %+v already=%v", view, already)
 	}
-	chat, ok := s.store.GetChat(ctx, "group-1")
+	chat, ok := s.repos.Chats.GetChat(ctx, "group-1")
 	if !ok || chat.Type != "group" || chat.RemoteServer != "remote.test" {
 		t.Fatalf("chat = %+v", chat)
 	}
@@ -103,7 +103,7 @@ func TestCreateFederatedGroupRejectsGhostLocalMember(t *testing.T) {
 		t.Fatalf("error = %v, want ErrFederatedMembersNotValid", err)
 	}
 
-	if _, ok := s.store.GetChat(ctx, "group-1"); ok {
+	if _, ok := s.repos.Chats.GetChat(ctx, "group-1"); ok {
 		t.Fatal("the chat was created with a ghost member")
 	}
 }
@@ -112,7 +112,7 @@ func TestCreateFederatedGroupRejectsOverlongName(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -129,7 +129,7 @@ func TestCreateFederatedGroupRejectsOverlongName(t *testing.T) {
 func TestCreateGroupChatReplicatesToOwner(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestCreateGroupChatReplicatesToOwner(t *testing.T) {
 	if len(fed.requests) != 1 || fed.requests[0] != "https://remote.test/api/federated/groups" {
 		t.Fatalf("federation requests = %v", fed.requests)
 	}
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok || chat.Type != "group" || chat.RemoteServer != "" {
 		t.Fatalf("owner chat = %+v", chat)
 	}
@@ -155,7 +155,7 @@ func TestCreateGroupChatReplicatesToOwner(t *testing.T) {
 func TestForwardFederatedGroupMessageSkipsSenderReplica(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestForwardFederatedGroupMessageSkipsSenderReplica(t *testing.T) {
 	}
 	fed.requests = nil
 
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("group missing")
 	}
@@ -195,7 +195,7 @@ func TestSendFederatedMessageStoresRemoteAttachment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("chat missing")
 	}
@@ -219,7 +219,7 @@ func TestSendFederatedMessageStoresRemoteAttachment(t *testing.T) {
 	if len(msg.Files) != 1 || msg.Files[0].ID != "f1" {
 		t.Fatalf("message files = %+v", msg.Files)
 	}
-	file, err := s.store.GetFile(ctx, "f1")
+	file, err := s.repos.Files.GetFile(ctx, "f1")
 	if err != nil || file.RemoteServer != "remote.test" || file.StoragePath != "" {
 		t.Fatalf("file = %+v err=%v", file, err)
 	}
@@ -228,7 +228,7 @@ func TestSendFederatedMessageStoresRemoteAttachment(t *testing.T) {
 func TestFederatedGroupMembershipFanout(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestFederatedGroupMembershipFanout(t *testing.T) {
 func TestFederatedGroupRenameAndDeleteFanout(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestFederatedGroupRenameAndDeleteFanout(t *testing.T) {
 	}
 
 	fed.requests = nil
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("chat missing")
 	}
@@ -305,12 +305,12 @@ func TestSendFederatedMessageRejectsAFileOfANonMember(t *testing.T) {
 		ID: "c1", Members: []string{"a:localhost:8080", "b:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
 	// The file already exists on this server and belongs to a stranger.
-	if err := s.store.CreateRemoteFile(ctx, &model.File{
+	if err := s.repos.Files.CreateRemoteFile(ctx, &model.File{
 		ID: "f-stranger", Hash: "h1", MimeType: "text/plain", Size: 4,
 		OriginalName: "secret.txt", UploadedBy: "stranger:localhost:8080",
 	}); err != nil {
@@ -324,7 +324,7 @@ func TestSendFederatedMessageRejectsAFileOfANonMember(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	files, err := s.store.GetMessageFiles(ctx, "m1")
+	files, err := s.repos.Messages.GetMessageFiles(ctx, "m1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,11 +345,11 @@ func TestSendFederatedMessageReusesAFileOfAMember(t *testing.T) {
 		ID: "c1", Members: []string{"a:localhost:8080", "b:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.store.CreateRemoteFile(ctx, &model.File{
+	if err := s.repos.Files.CreateRemoteFile(ctx, &model.File{
 		ID: "f-member", Hash: "h2", MimeType: "text/plain", Size: 4,
 		OriginalName: "shared.txt", UploadedBy: "b:remote.test",
 	}); err != nil {
@@ -363,7 +363,7 @@ func TestSendFederatedMessageReusesAFileOfAMember(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	files, err := s.store.GetMessageFiles(ctx, "m1")
+	files, err := s.repos.Messages.GetMessageFiles(ctx, "m1")
 	if err != nil {
 		t.Fatal(err)
 	}

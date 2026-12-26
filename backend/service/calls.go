@@ -104,7 +104,7 @@ func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string)
 		return nil, ErrEmptyOffer
 	}
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return nil, ErrCallNotFound
 	}
@@ -431,7 +431,7 @@ func domainOfUserID(userID string) string {
 // in the notification title is not a name, while an in-app event can still
 // fall back to it.
 func (s *Service) displayNameOf(ctx context.Context, userID string) (string, bool) {
-	user, ok := s.store.GetUserByID(ctx, userID)
+	user, ok := s.repos.Users.GetUserByID(ctx, userID)
 	if !ok {
 		return "", false
 	}

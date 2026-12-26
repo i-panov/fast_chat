@@ -2,7 +2,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { toggleChatPin } from "@fastchat/shared/chat/pin";
 import { runSync } from "@fastchat/shared/sync/syncEngine";
 import type { Chat } from "@fastchat/shared/types/api";
-import { chatTitle, formatChatTime } from "@fastchat/shared/utils/chat";
+import { chatTitleWithAliases } from "@fastchat/shared/utils/aliases";
+import { formatChatTime } from "@fastchat/shared/utils/chat";
 import { markdownPreview } from "@fastchat/shared/utils/markdownPreview";
 import { useState } from "react";
 import {
@@ -17,6 +18,7 @@ import {
 import type { MobileCall } from "../../app/hooks/call/useMobileCall.ts";
 import { useChatPreviews, useChats } from "../../app/hooks/useLiveData.ts";
 import type { MobileSessionController } from "../../app/MobileSession.ts";
+import { useContactAliases } from "../../app/settings/useContactAliases.ts";
 import { translate, useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 import { colors, fontSizes, radii, spacing } from "../../platform/theme.ts";
@@ -116,6 +118,7 @@ function ChatRow({
 	item,
 	preview,
 	userId,
+	aliases,
 	token,
 	onOpen,
 	onLongPress,
@@ -123,11 +126,12 @@ function ChatRow({
 	item: Chat;
 	preview: { text?: string; kind?: string } | undefined;
 	userId: string;
+	aliases: Record<string, string>;
 	token: string | undefined;
 	onOpen: () => void;
 	onLongPress: () => void;
 }) {
-	const title = chatTitle(item, userId);
+	const title = chatTitleWithAliases(item, userId, aliases);
 	const pinned = item.pinnedAt !== undefined && item.pinnedAt !== null;
 	return (
 		<Pressable
@@ -162,6 +166,11 @@ function ChatRow({
 						{previewOf(item, preview)}
 					</Text>
 					{pinned ? <Text style={styles.pinMark}>📌</Text> : null}
+					{(item.mentionCount ?? 0) > 0 ? (
+						<View style={styles.mentionBadge}>
+							<Text style={styles.badgeText}>@</Text>
+						</View>
+					) : null}
 					{(item.unreadCount ?? 0) > 0 ? (
 						<View style={styles.badge}>
 							<Text style={styles.badgeText}>{item.unreadCount}</Text>
@@ -191,6 +200,7 @@ export function ChatListScreen({
 	const { chats, loading } = useChats(platform, userId);
 	const previews = useChatPreviews(platform, chats, userId);
 	const token = session.getSnapshot().activeAccount?.token;
+	const { aliases } = useContactAliases(token);
 	const [pinningId, setPinningId] = useState<string | null>(null);
 	const [pinError, setPinError] = useState<string | null>(null);
 	const [menuChat, setMenuChat] = useState<Chat | null>(null);
@@ -328,6 +338,7 @@ export function ChatListScreen({
 									: previews.get(item.lastMessage.id)
 							}
 							userId={userId}
+							aliases={aliases}
 							token={token}
 							onOpen={() => onOpenChat(item)}
 							onLongPress={() => setMenuChat(item)}
@@ -435,6 +446,14 @@ const styles = StyleSheet.create({
 	time: { color: colors.mutedSoft, fontSize: fontSizes.xs },
 	preview: { color: colors.muted, fontSize: fontSizes.sm, flex: 1 },
 	pinMark: { fontSize: 12 },
+	mentionBadge: {
+		backgroundColor: "#6d4aff",
+		borderRadius: radii.pill,
+		minWidth: 20,
+		paddingHorizontal: 6,
+		paddingVertical: 2,
+		alignItems: "center",
+	},
 	badge: {
 		backgroundColor: colors.accentStrong,
 		borderRadius: radii.pill,

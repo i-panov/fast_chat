@@ -122,6 +122,18 @@ describe("ChatHeader", () => {
 		expect(screen.getByText(i18n.t("chat.typingPrivate"))).toBeTruthy();
 	});
 
+	it("opens chat info from the title when the handler is provided", () => {
+		const onOpenInfo = vi.fn();
+		render(
+			<MantineProvider>
+				<ChatHeader title="Bob B." onOpenInfo={onOpenInfo} />
+			</MantineProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: BOB_NAME_RE }));
+		expect(onOpenInfo).toHaveBeenCalledTimes(1);
+	});
+
 	it("keeps the title plain when there is nothing to open", () => {
 		renderHeader({ title: "Team", subtitle: "4 members" });
 

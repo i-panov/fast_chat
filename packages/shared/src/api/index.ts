@@ -101,6 +101,7 @@ export {
 } from "./messages.ts";
 export {
 	blockUser,
+	deleteContactAlias,
 	deleteKeyBackup,
 	getBlockedUsers,
 	getConfig,
@@ -109,9 +110,11 @@ export {
 	getPublicKey,
 	getSync,
 	getVapidPublicKey,
+	listContactAliases,
 	pressBotCallback,
 	searchUsers,
 	sendTestPush,
+	setContactAlias,
 	setKeyBackup,
 	subscribePush,
 	type TestPushResult,

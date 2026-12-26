@@ -31,6 +31,7 @@ func RegisterUsers(api huma.API, st *store.Store, svc *service.Service, fed *fed
 	registerUserAvatar(api, st)
 	registerUserBlocks(api, st)
 	registerUserDevices(api, st)
+	registerUserAliases(api, svc)
 }
 
 // registerUserProfile exposes the caller's own profile fields. The username is

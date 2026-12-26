@@ -11,7 +11,7 @@ import (
 // Partners in a block with the user are skipped: presence must not reach
 // someone who asked for no contact.
 func (s *Service) BroadcastUserStatus(ctx context.Context, userID string, online bool) {
-	chats := s.store.GetUserChats(ctx, userID)
+	chats := s.repos.Users.GetUserChats(ctx, userID)
 
 	// lastSeenAt is durable session activity, not the instant of the
 	// disconnect: a later sync must yield the same value or the header would
@@ -19,8 +19,8 @@ func (s *Service) BroadcastUserStatus(ctx context.Context, userID string, online
 	// the field.
 	var lastSeen time.Time
 	if !online {
-		if user, ok := s.store.GetUserByID(ctx, userID); ok && !user.IsBot {
-			lastSeen = s.store.LastSeenByUserIDs(ctx, []string{userID})[userID]
+		if user, ok := s.repos.Users.GetUserByID(ctx, userID); ok && !user.IsBot {
+			lastSeen = s.repos.Presence.LastSeenByUserIDs(ctx, []string{userID})[userID]
 		}
 	}
 

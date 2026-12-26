@@ -13,6 +13,7 @@ export interface UseGroupCallResult {
 	participants: Participant[];
 	micEnabled: boolean;
 	cameraEnabled: boolean;
+	screenShareEnabled?: boolean;
 	encrypted: boolean;
 	mediaWarning: MediaWarning;
 	audioOnly: boolean;
@@ -26,6 +27,7 @@ export interface UseGroupCallResult {
 	leave: () => Promise<void>;
 	setMicEnabled: (enabled: boolean) => Promise<void>;
 	setCameraEnabled: (enabled: boolean) => Promise<void>;
+	setScreenShareEnabled?: (enabled: boolean) => Promise<void>;
 	switchCamera?: () => Promise<void>;
 	handleCallUpdate: (call: GroupCall, event: string) => Promise<void>;
 	handleKeyEvent: (payload: GroupCallKeyEvent) => Promise<void>;

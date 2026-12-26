@@ -126,6 +126,7 @@ func registerMessageMutations(api huma.API, svc *service.Service, st *store.Stor
 				Location:         input.Body.Location,
 				Encrypted:        input.Body.Encrypted,
 				EncryptedPayload: input.Body.EncryptedPayload,
+				MentionIDs:       input.Body.Mentions,
 			})
 		if err != nil {
 			return nil, err
@@ -344,6 +345,7 @@ func registerThreadMessages(api huma.API, svc *service.Service, st *store.Store,
 				Location:         input.Body.Location,
 				Encrypted:        input.Body.Encrypted,
 				EncryptedPayload: input.Body.EncryptedPayload,
+				MentionIDs:       input.Body.Mentions,
 			})
 		if err != nil {
 			return nil, err
@@ -534,6 +536,7 @@ func sendMessage(
 		fieldEncrypted:     msg.Encrypted,
 		"encryptedPayload": msg.EncryptedPayload,
 		"files":            msg.Files,
+		"mentions":         msg.Mentions,
 	}
 	path := federation.ChatMessagesPath(chat.ID, threadID)
 	if threadID != "" {
@@ -611,6 +614,9 @@ func editMessage(
 		"encrypted":        edit.Encrypted,
 		"encryptedPayload": edit.EncryptedPayload,
 	}
+	if edit.SetMentions {
+		payload["mentions"] = edit.Mentions
+	}
 
 	path := federation.MessagePath(chat.ID, threadID, messageID)
 	for _, domain := range svc.RelayHolders(chat) {
@@ -669,6 +675,7 @@ type sendMessageInput struct {
 		Location         *model.Location `json:"location,omitempty"`
 		Encrypted        bool            `json:"encrypted,omitempty"`
 		EncryptedPayload string          `json:"encryptedPayload,omitempty"`
+		Mentions         []string        `json:"mentions,omitempty"`
 	}
 }
 
@@ -774,6 +781,7 @@ type sendThreadMessageInput struct {
 		Location         *model.Location `json:"location,omitempty"`
 		Encrypted        bool            `json:"encrypted,omitempty"`
 		EncryptedPayload string          `json:"encryptedPayload,omitempty"`
+		Mentions         []string        `json:"mentions,omitempty"`
 	}
 }
 

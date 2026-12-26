@@ -121,7 +121,7 @@ func Run(cfg *config.Config, version, commit, buildNumber, webClientVersion stri
 
 	// Persist TOFU peer pins so they survive a restart and can be rotated
 	// through the admin API.
-	fedManager.SetStore(service.FederationStore(st))
+	fedManager.SetStore(service.FederationStore(st.Repositories().Federation))
 	if pins, err := st.ListPeerKeys(context.Background()); err == nil {
 		m := make(map[string]string, len(pins))
 		for _, pk := range pins {

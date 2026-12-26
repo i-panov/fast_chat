@@ -3,6 +3,7 @@ import {
 	Mic,
 	MicOff,
 	PhoneOff,
+	ScreenShare,
 	SwitchCamera,
 	Video,
 	VideoOff,
@@ -18,6 +19,9 @@ export interface CallControlsProps {
 	onToggleCamera: () => void;
 	canSwitchCamera?: boolean;
 	onSwitchCamera?: () => void;
+	canScreenShare?: boolean;
+	screenShareEnabled?: boolean;
+	onToggleScreenShare?: () => void;
 	onEnd: () => void;
 	// endKind names what the red button does. A direct call is hung up; a
 	// group call is left.
@@ -36,6 +40,9 @@ export function CallControls({
 	onToggleCamera,
 	canSwitchCamera = false,
 	onSwitchCamera,
+	canScreenShare = false,
+	screenShareEnabled = false,
+	onToggleScreenShare,
 	onEnd,
 	endKind = "hangup",
 	justify = "flex-start",
@@ -44,6 +51,9 @@ export function CallControls({
 	const micLabel = micEnabled ? t("call.mute") : t("call.unmute");
 	const cameraLabel = cameraEnabled ? t("call.cameraOff") : t("call.cameraOn");
 	const endLabel = endKind === "leave" ? t("call.leave") : t("call.hangup");
+	const screenLabel = screenShareEnabled
+		? t("call.screenShareOff")
+		: t("call.screenShareOn");
 
 	return (
 		<Group justify={justify} gap="sm">
@@ -72,6 +82,21 @@ export function CallControls({
 						onClick={onToggleCamera}
 					>
 						{cameraEnabled ? <Video size={22} /> : <VideoOff size={22} />}
+					</ActionIcon>
+				</Tooltip>
+			)}
+			{canScreenShare && onToggleScreenShare !== undefined && (
+				<Tooltip label={screenLabel}>
+					<ActionIcon
+						size="xl"
+						radius="xl"
+						variant={screenShareEnabled ? "filled" : "light"}
+						color={screenShareEnabled ? "green" : "gray"}
+						aria-label={screenLabel}
+						aria-pressed={screenShareEnabled}
+						onClick={onToggleScreenShare}
+					>
+						<ScreenShare size={22} />
 					</ActionIcon>
 				</Tooltip>
 			)}

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { callPushBody, callPushTitle, pushLanguage } from "./pushText.ts";
+import {
+	callPushBody,
+	callPushTitle,
+	pushLanguage,
+	pushTitleWithAlias,
+} from "./pushText.ts";
 
 describe("pushLanguage", () => {
 	it("prefers the language stored by the app", () => {
@@ -39,5 +44,28 @@ describe("callPushBody", () => {
 	it("keeps the message body untouched", () => {
 		expect(callPushBody(undefined, undefined, "ru")).toBe("");
 		expect(callPushBody("direct", undefined, "ru")).toBe("Входящий звонок");
+	});
+});
+
+describe("pushTitleWithAlias", () => {
+	it("replaces the sender nickname with a private alias", () => {
+		expect(pushTitleWithAlias("Alice", "u1", "Alice", { u1: "Bestie" })).toBe(
+			"Bestie",
+		);
+	});
+
+	it("leaves chat names and unknown senders untouched", () => {
+		expect(pushTitleWithAlias("Team", "u1", "Alice", { u1: "Bestie" })).toBe(
+			"Team",
+		);
+		expect(pushTitleWithAlias("Alice", "u2", "Alice", { u1: "Bestie" })).toBe(
+			"Alice",
+		);
+		expect(pushTitleWithAlias("Alice", "u1", "Alice", { u1: "   " })).toBe(
+			"Alice",
+		);
+		expect(pushTitleWithAlias("Alice", "", "Alice", { u1: "Bestie" })).toBe(
+			"Alice",
+		);
 	});
 });

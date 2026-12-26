@@ -26,7 +26,7 @@ func (r *recordingAdminEvents) Send(userID string, event sse.Event) {
 func newAdminUser(t *testing.T, s *Service, username string) (*model.User, string) {
 	t.Helper()
 
-	user, _, token, err := s.store.CreateUserWithSession(
+	user, _, token, err := s.repos.Users.CreateUserWithSession(
 		context.Background(), username+"@example.test", username, username,
 		"localhost:8080", "device-"+username, "Laptop", "", time.Hour,
 	)
@@ -55,7 +55,7 @@ func TestAdminRoleChangeNotifiesTheTarget(t *testing.T) {
 	ctx := context.Background()
 	alice, _ := newAdminUser(t, s, "alice")
 	bob, _ := newAdminUser(t, s, "bob")
-	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -84,7 +84,7 @@ func TestAdminGrantBanAndAudit(t *testing.T) {
 	alice, _ := newAdminUser(t, s, "alice")
 	bob, bobToken := newAdminUser(t, s, "bob")
 
-	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -99,7 +99,7 @@ func TestAdminGrantBanAndAudit(t *testing.T) {
 	if err := s.AdminSetUserAdmin(ctx, alice.ID, bob.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	bobUser, err := s.store.AdminGetUser(ctx, bob.ID)
+	bobUser, err := s.repos.Admin.AdminGetUser(ctx, bob.ID)
 	if err != nil || !bobUser.IsAdmin {
 		t.Fatalf("bob admin = %+v err=%v", bobUser, err)
 	}
@@ -113,7 +113,7 @@ func TestAdminGrantBanAndAudit(t *testing.T) {
 	if err := s.AdminSetUserBanned(ctx, alice.ID, bob.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := s.store.GetSessionByToken(ctx, bobToken); ok {
+	if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, bobToken); ok {
 		t.Fatal("a banned account kept its session")
 	}
 
@@ -142,15 +142,15 @@ func TestAdminDeletesAnotherUsersMessage(t *testing.T) {
 	ctx := context.Background()
 	alice, _ := newAdminUser(t, s, "alice")
 	bob, _ := newAdminUser(t, s, "bob")
-	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, "bob", "moderate me", "", "", nil, false, "")
+	msg, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", bob.ID, "bob", "moderate me", "", "", nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestAdminDeletesAnotherUsersMessage(t *testing.T) {
 	if err := s.AdminDeleteMessage(ctx, alice.ID, chat.ID, msg.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.GetMessage(ctx, chat.ID, msg.ID); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, chat.ID, msg.ID); err == nil {
 		t.Fatal("message survived the moderation delete")
 	}
 }
@@ -173,7 +173,7 @@ func TestRegistrationGrantsAConfiguredAdmin(t *testing.T) {
 	// The comparison is on the normalized address: case or whitespace in
 	// the operator's entry must not block the grant.
 	s.cfg.Server.Admins = []string{"  ALICE@example.test "}
-	setup := s.store.CreateSetupToken("alice@example.test", time.Minute)
+	setup := s.repos.Auth.CreateSetupToken("alice@example.test", time.Minute)
 
 	res, err := s.CompleteRegistration(ctx, setup, "alice", "", DeviceInfo{})
 	if err != nil {
@@ -182,14 +182,14 @@ func TestRegistrationGrantsAConfiguredAdmin(t *testing.T) {
 	if !res.User.IsAdmin {
 		t.Fatal("registration with a configured admin e-mail did not grant the administrator role")
 	}
-	stored, err := s.store.AdminGetUser(ctx, res.User.ID)
+	stored, err := s.repos.Admin.AdminGetUser(ctx, res.User.ID)
 	if err != nil || !stored.IsAdmin {
 		t.Fatalf("stored admin = %+v err=%v", stored, err)
 	}
 
 	// The grant leaves the same trail as the startup sync: the
 	// configuration as the actor, so the role change is auditable.
-	entries, err := s.store.AdminListAudit(ctx, 0)
+	entries, err := s.repos.Admin.AdminListAudit(ctx, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestRegistrationWithoutConfiguredAdminStaysRegular(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 	s.cfg.Server.Admins = []string{"admin@example.test"}
-	setup := s.store.CreateSetupToken("bob@example.test", time.Minute)
+	setup := s.repos.Auth.CreateSetupToken("bob@example.test", time.Minute)
 
 	res, err := s.CompleteRegistration(ctx, setup, "bob", "", DeviceInfo{})
 	if err != nil {
@@ -220,7 +220,7 @@ func TestRegistrationWithoutConfiguredAdminStaysRegular(t *testing.T) {
 	if res.User.IsAdmin {
 		t.Fatal("registration granted the administrator role without a configuration entry")
 	}
-	entries, err := s.store.AdminListAudit(ctx, 0)
+	entries, err := s.repos.Admin.AdminListAudit(ctx, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,10 +246,10 @@ func TestRegistrationWithRevokedConfiguredAdminStaysRegular(t *testing.T) {
 		TargetID:   userID,
 		Detail:     "revoked",
 	}
-	if err := s.store.DB().WithContext(ctx).Create(revoked).Error; err != nil {
+	if err := s.testDB().WithContext(ctx).Create(revoked).Error; err != nil {
 		t.Fatal(err)
 	}
-	setup := s.store.CreateSetupToken("alice@example.test", time.Minute)
+	setup := s.repos.Auth.CreateSetupToken("alice@example.test", time.Minute)
 
 	res, err := s.CompleteRegistration(ctx, setup, "alice", "", DeviceInfo{})
 	if err != nil {
@@ -258,7 +258,7 @@ func TestRegistrationWithRevokedConfiguredAdminStaysRegular(t *testing.T) {
 	if res.User.IsAdmin {
 		t.Fatal("registration resurrected a role the panel revoked")
 	}
-	stored, err := s.store.AdminGetUser(ctx, res.User.ID)
+	stored, err := s.repos.Admin.AdminGetUser(ctx, res.User.ID)
 	if err != nil || stored.IsAdmin {
 		t.Fatalf("stored admin = %+v err=%v", stored, err)
 	}
@@ -274,7 +274,7 @@ func TestAdminBootstrapFromConfiguration(t *testing.T) {
 	if err := s.SyncConfiguredAdmins(ctx); err != nil {
 		t.Fatal(err)
 	}
-	user, err := s.store.AdminGetUser(ctx, alice.ID)
+	user, err := s.repos.Admin.AdminGetUser(ctx, alice.ID)
 	if err != nil || !user.IsAdmin {
 		t.Fatalf("alice admin = %+v err=%v", user, err)
 	}
@@ -287,10 +287,10 @@ func TestBannedAccountCannotLogInAgain(t *testing.T) {
 
 	// The ban also revokes the existing sessions; the point of this test is
 	// the fresh login attempt with a valid code.
-	if err := s.store.AdminSetUserBanned(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserBanned(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	s.store.StoreCode("alice@example.test", "123456", time.Minute)
+	s.repos.Auth.StoreCode("alice@example.test", "123456", time.Minute)
 
 	_, err := s.VerifyCode(ctx, "alice@example.test", "123456", DeviceInfo{})
 	if !errors.Is(err, ErrUserBanned) {
@@ -303,15 +303,15 @@ func TestAdminDeletesPrivateAndSelfChats(t *testing.T) {
 	ctx := context.Background()
 	alice, _ := newAdminUser(t, s, "alice")
 	bob, _ := newAdminUser(t, s, "bob")
-	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 
-	privateChat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	privateChat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	selfChat, err := s.store.EnsureSelfChat(ctx, alice.ID)
+	selfChat, err := s.repos.Chats.EnsureSelfChat(ctx, alice.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,13 +320,13 @@ func TestAdminDeletesPrivateAndSelfChats(t *testing.T) {
 	if err := s.AdminDeleteChat(ctx, alice.ID, privateChat.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := s.store.GetChat(ctx, privateChat.ID); ok {
+	if _, ok := s.repos.Chats.GetChat(ctx, privateChat.ID); ok {
 		t.Fatal("private chat survived the moderation delete")
 	}
 	if err := s.AdminDeleteChat(ctx, alice.ID, selfChat.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := s.store.GetChat(ctx, selfChat.ID); ok {
+	if _, ok := s.repos.Chats.GetChat(ctx, selfChat.ID); ok {
 		t.Fatal("self chat survived the moderation delete")
 	}
 
@@ -340,7 +340,7 @@ func TestBanDisablesOwnedBots(t *testing.T) {
 	ctx := context.Background()
 	alice, _ := newAdminUser(t, s, "alice")
 	bob, _ := newAdminUser(t, s, "bob")
-	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -352,7 +352,7 @@ func TestBanDisablesOwnedBots(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bot, ok := s.store.GetBot(ctx, created.User.ID)
+	bot, ok := s.repos.Bots.GetBot(ctx, created.User.ID)
 	if !ok || bot.IsActive {
 		t.Fatalf("bot after ban = %+v ok=%v, want inactive", bot, ok)
 	}

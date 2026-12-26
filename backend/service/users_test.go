@@ -37,7 +37,7 @@ func TestUpdateDisplayNameNotifiesSharedChats(t *testing.T) {
 		t.Fatalf("display name = %+v, want trimmed", updated)
 	}
 
-	stored, ok := s.store.GetUserByID(ctx, alice.ID)
+	stored, ok := s.repos.Users.GetUserByID(ctx, alice.ID)
 	if !ok || stored.Username != "alice" || stored.DisplayName != "Alice Cooper" {
 		t.Fatalf("stored user = %+v", stored)
 	}
@@ -152,7 +152,7 @@ func TestUserUpdatedCarriesPresence(t *testing.T) {
 	ctx := context.Background()
 
 	alice, _ := newAdminUser(t, s, "alice")
-	s.store.SetPresence(alice.ID, true)
+	s.repos.Presence.SetPresence(alice.ID, true)
 
 	if _, err := s.UpdateDisplayName(ctx, alice.ID, "Online Alice"); err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestSetBotDisplayName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	user, ok := s.store.GetUserByID(ctx, created.User.ID)
+	user, ok := s.repos.Users.GetUserByID(ctx, created.User.ID)
 	if !ok || user.DisplayName != "Weather" || user.Username != "rename_bot" {
 		t.Fatalf("bot user = %+v", user)
 	}
@@ -246,7 +246,7 @@ func TestDeleteOwnedBotKeepsChatsAndHistory(t *testing.T) {
 	if err := s.DeleteOwnedBot(ctx, stranger.ID, "gone_bot"); !errors.Is(err, ErrBotNotActive) {
 		t.Fatalf("stranger delete err = %v, want ErrBotNotActive", err)
 	}
-	if _, ok := s.store.GetBot(ctx, created.User.ID); !ok {
+	if _, ok := s.repos.Bots.GetBot(ctx, created.User.ID); !ok {
 		t.Fatal("the failed delete removed the bot")
 	}
 
@@ -254,13 +254,13 @@ func TestDeleteOwnedBotKeepsChatsAndHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, ok := s.store.GetBot(ctx, created.User.ID); ok {
+	if _, ok := s.repos.Bots.GetBot(ctx, created.User.ID); ok {
 		t.Fatal("the deleted bot still resolves")
 	}
-	if bots, err := s.store.ListBotsByOwner(ctx, owner.ID); err != nil || len(bots) != 0 {
+	if bots, err := s.repos.Bots.ListBotsByOwner(ctx, owner.ID); err != nil || len(bots) != 0 {
 		t.Fatalf("owned bots after delete = %+v err=%v", bots, err)
 	}
-	if found := s.store.SearchUsers(ctx, "gone_bot", owner.ID); len(found) != 0 {
+	if found := s.repos.Users.SearchUsers(ctx, "gone_bot", owner.ID); len(found) != 0 {
 		t.Fatalf("deleted bot is searchable: %+v", found)
 	}
 	if _, _, ok := s.GetBotByToken(ctx, created.Token); ok {
@@ -272,11 +272,11 @@ func TestDeleteOwnedBotKeepsChatsAndHistory(t *testing.T) {
 
 	// The conversation survives: the bot is still the author and the member
 	// list is unchanged.
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok || !IsMember(chat, created.User.ID) {
 		t.Fatalf("chat after delete = %+v ok=%v", chat, ok)
 	}
-	stored, err := s.store.GetMessage(ctx, view.ID, msg.ID)
+	stored, err := s.repos.Messages.GetMessage(ctx, view.ID, msg.ID)
 	if err != nil || stored.Text != "still here" {
 		t.Fatalf("message after delete = %+v err=%v", stored, err)
 	}
@@ -285,7 +285,7 @@ func TestDeleteOwnedBotKeepsChatsAndHistory(t *testing.T) {
 	// history readable, so a deleted name cannot be recycled. The quota slot
 	// stays taken too — deleting a bot must not become a way to rotate
 	// globally unique names without limit.
-	if s.store.CountBotsByOwner(ctx, owner.ID) != 1 {
+	if s.repos.Bots.CountBotsByOwner(ctx, owner.ID) != 1 {
 		t.Fatal("the deleted bot stopped counting against the quota")
 	}
 	if _, err := s.CreateBot(ctx, owner.ID, "gone_bot", ""); !errors.Is(err, ErrBotUsernameTaken) {
@@ -330,7 +330,7 @@ func TestDeleteOwnedBotWritesAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entries, err := s.store.AdminListAudit(ctx, 10)
+	entries, err := s.repos.Admin.AdminListAudit(ctx, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestDeleteOwnedBotRefusesTheRootBot(t *testing.T) {
 	if err := s.DeleteOwnedBot(ctx, owner.ID, MasterBotUsername); !errors.Is(err, ErrBotNotActive) {
 		t.Fatalf("err = %v, want ErrBotNotActive", err)
 	}
-	if _, ok := s.store.GetBot(ctx, root.UserID); !ok {
+	if _, ok := s.repos.Bots.GetBot(ctx, root.UserID); !ok {
 		t.Fatal("the root bot was deleted")
 	}
 }

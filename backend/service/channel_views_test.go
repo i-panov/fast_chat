@@ -12,11 +12,11 @@ func TestChannelMarkReadUsesViewCounter(t *testing.T) {
 	svc.events = rec
 	ctx := context.Background()
 
-	owner, err := svc.store.CreateUser(ctx, "owner@example.com", "owner", "localhost:8080", time.Hour)
+	owner, err := svc.repos.Users.CreateUser(ctx, "owner@example.com", "owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub, err := svc.store.CreateUser(ctx, "sub@example.com", "sub", "localhost:8080", time.Hour)
+	sub, err := svc.repos.Users.CreateUser(ctx, "sub@example.com", "sub", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestChannelMarkReadUsesViewCounter(t *testing.T) {
 	if _, err := svc.AddChatMember(ctx, chat.ID, sub.ID); err != nil {
 		t.Fatal(err)
 	}
-	full, ok := svc.store.GetChat(ctx, chat.ID)
+	full, ok := svc.repos.Chats.GetChat(ctx, chat.ID)
 	if !ok {
 		t.Fatal("channel not found")
 	}

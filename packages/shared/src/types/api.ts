@@ -111,6 +111,7 @@ export interface Chat {
 	createdAt: string;
 	lastMessage?: ChatLastMessage;
 	unreadCount?: number;
+	mentionCount?: number;
 	pinnedAt?: string | null;
 	// Set while a group call is running, including for a page load that
 	// missed the start event.
@@ -168,6 +169,14 @@ export interface InlineKeyboardButton {
 
 export interface InlineKeyboardMarkup {
 	inline_keyboard: InlineKeyboardButton[][];
+}
+
+export interface ContactAlias {
+	ownerId: string;
+	contactId: string;
+	// ciphertext is a client-sealed blob; the server cannot read the alias.
+	ciphertext: string;
+	updatedAt: string;
 }
 
 export interface GroupCall {
@@ -274,6 +283,9 @@ export interface Message {
 	location?: Location;
 	reactions?: ReactionSummary[];
 	replyMarkup?: InlineKeyboardMarkup;
+	// mentions are member ids named in the message; ids only, so servers can
+	// raise mention badges and pushes without reading encrypted text.
+	mentions?: string[];
 	status?: MessageStatus;
 	deliveryStatus?: MessageDeliveryStatus;
 	readBy?: string[];
@@ -462,6 +474,8 @@ export interface SyncResponse {
 	// appends its userId to the readBy list of its message.
 	readUpdates?: ReadUpdate[];
 	onlineStatus?: Record<string, boolean>;
+	// contactAliases is the complete encrypted alias map of the account.
+	contactAliases?: ContactAlias[];
 	// nextSince continues the delta when a list hit the server page limit
 	// (absent when the delta is complete); nextSinceId is its id
 	// tiebreaker. Overlapping redelivery across pages is idempotent

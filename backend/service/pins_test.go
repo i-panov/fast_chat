@@ -15,7 +15,7 @@ func TestPinChatAppearsInSyncAndUnpinClearsIt(t *testing.T) {
 	alice := createChatListUser(t, s, "alice")
 	bob := createChatListUser(t, s, "bob")
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +24,7 @@ func TestPinChatAppearsInSyncAndUnpinClearsIt(t *testing.T) {
 		t.Fatalf("pin: %v", err)
 	}
 
-	pins, err := s.store.PinnedChatsByUser(ctx, alice.ID)
+	pins, err := s.repos.Chats.PinnedChatsByUser(ctx, alice.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestPinChatLimitAndMembership(t *testing.T) {
 
 	chats := make([]string, 0, MaxPinnedChats+1)
 	for i := range MaxPinnedChats + 1 {
-		chat, err := s.store.CreateGroupChat(ctx, fmt.Sprintf("group-%d", i), alice.ID, nil, "")
+		chat, err := s.repos.Chats.CreateGroupChat(ctx, fmt.Sprintf("group-%d", i), alice.ID, nil, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestPinChatLimitAndMembership(t *testing.T) {
 	}
 
 	// A chat the user is not a member of cannot be pinned.
-	foreign, err := s.store.CreateChat(ctx, bob.ID, carol.ID, "")
+	foreign, err := s.repos.Chats.CreateChat(ctx, bob.ID, carol.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestPinChatRejectsHiddenChat(t *testing.T) {
 	alice := createChatListUser(t, s, "alice")
 	bob := createChatListUser(t, s, "bob")
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestPinChatRejectsHiddenChat(t *testing.T) {
 		t.Fatalf("pin of a hidden chat = %v, want ErrChatNotFound", err)
 	}
 
-	count, err := s.store.CountPinnedChats(ctx, alice.ID)
+	count, err := s.repos.Chats.CountPinnedChats(ctx, alice.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestPinChatKeepsThePinInstant(t *testing.T) {
 	alice := createChatListUser(t, s, "alice")
 	bob := createChatListUser(t, s, "bob")
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

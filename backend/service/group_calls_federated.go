@@ -41,14 +41,14 @@ func (s *Service) applyFederatedChatGroupCallAt(ctx context.Context, peer string
 	}
 
 	if view == nil || view.Status != model.GroupCallStatusActive {
-		active, ok := s.store.GetActiveGroupCall(ctx, chat.ID)
+		active, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID)
 		if !ok {
 			return true
 		}
 		if !snapshotAt.IsZero() && active.StartedAt.After(snapshotAt) {
 			return true
 		}
-		ended, changed, err := s.store.EndActiveGroupCall(ctx, active.ID, "replica_stale", time.Now().UTC())
+		ended, changed, err := s.repos.GroupCalls.EndActiveGroupCall(ctx, active.ID, "replica_stale", time.Now().UTC())
 		if err != nil {
 			log().Warn("federated replica call could not be ended",
 				"chatID", chat.ID, "callID", active.ID, "err", err)
@@ -60,7 +60,7 @@ func (s *Service) applyFederatedChatGroupCallAt(ctx context.Context, peer string
 		return true
 	}
 
-	existing, hasActive := s.store.GetActiveGroupCall(ctx, chat.ID)
+	existing, hasActive := s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID)
 	if !validFederatedGroupCallView(chat, view, existing) {
 		log().Warn("federated group call replica rejected",
 			"chatID", chat.ID, "callID", view.ID, "startedBy", view.StartedBy)
@@ -78,7 +78,7 @@ func (s *Service) applyFederatedChatGroupCallAt(ctx context.Context, peer string
 		PeakParticipants: view.PeakParticipants, EndReason: view.EndReason,
 		OwnerServer: peer, ParticipantIDs: view.ParticipantIDs, RekeyBy: view.RekeyBy,
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, call); err != nil {
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, call); err != nil {
 		if errors.Is(err, store.ErrGroupCallStale) {
 			return true
 		}
@@ -96,7 +96,7 @@ func (s *Service) applyFederatedChatGroupCallAt(ctx context.Context, peer string
 	// The owner replaced the call: members have to see the old call end
 	// before the new one starts.
 	if hasActive && existing.ID != view.ID {
-		if old, ok := s.store.GetGroupCall(ctx, existing.ID); ok {
+		if old, ok := s.repos.GroupCalls.GetGroupCall(ctx, existing.ID); ok {
 			s.broadcastGroupCall(ctx, chat.ID, eventGroupCallEnded, groupCallView(old))
 		} else {
 			log().Warn("ended federated replica call could not be loaded",
@@ -261,7 +261,7 @@ func (s *Service) cacheFederatedGroupCall(ctx context.Context, chat *model.Chat,
 		OwnerServer: chat.RemoteServer, ParticipantIDs: view.ParticipantIDs,
 		RekeyBy: view.RekeyBy,
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, call); err != nil {
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, call); err != nil {
 		if !errors.Is(err, store.ErrGroupCallStale) {
 			log().Warn("federated group call replica could not be cached", "chatID", chat.ID, "err", err)
 		}
@@ -304,7 +304,7 @@ func (s *Service) federatedGroupCallForChat(ctx context.Context, userID string, 
 		return GroupCallView{}, false, ErrGroupCallUnavailable
 	}
 
-	_, hadActive := s.store.GetActiveGroupCall(ctx, chat.ID)
+	_, hadActive := s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID)
 	if s.cacheFederatedGroupCall(ctx, chat, &normalized) && !hadActive {
 		s.broadcastGroupCall(ctx, chat.ID, eventGroupCallUpdated, normalized)
 	}
@@ -487,7 +487,7 @@ func (s *Service) ApplyFederatedGroupCallEvent(ctx context.Context, peer string,
 		return ErrNotParticipant
 	}
 
-	chat, ok := s.store.GetChat(ctx, event.Call.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, event.Call.ChatID)
 	if !ok {
 		return ErrChatNotFound
 	}
@@ -498,7 +498,7 @@ func (s *Service) ApplyFederatedGroupCallEvent(ctx context.Context, peer string,
 		return ErrNotParticipant
 	}
 
-	existing, _ := s.store.GetGroupCall(ctx, event.Call.ID)
+	existing, _ := s.repos.GroupCalls.GetGroupCall(ctx, event.Call.ID)
 	if !validFederatedGroupCallView(chat, &event.Call, existing) {
 		log().Warn("federated group call event view rejected",
 			"chatID", chat.ID, "callID", event.Call.ID, "startedBy", event.Call.StartedBy)
@@ -560,7 +560,7 @@ func (s *Service) applyFederatedGroupCallStarted(ctx context.Context, chat *mode
 	// event must produce at most one notification. A crash after the mark can
 	// lose the live notification, but never duplicate it; sync/catch-up still
 	// repair the card state.
-	announced, err := s.store.MarkGroupCallStartAnnounced(ctx, event.Call.ID)
+	announced, err := s.repos.GroupCalls.MarkGroupCallStartAnnounced(ctx, event.Call.ID)
 	if err != nil {
 		log().Warn("failed to mark group call start announced", "callID", event.Call.ID, "err", err)
 		return err
@@ -606,7 +606,7 @@ func (s *Service) upsertFederatedStartedCall(
 	event *FederatedGroupCallEvent,
 ) (bool, error) {
 
-	if existing, ok := s.store.GetGroupCall(ctx, event.Call.ID); ok {
+	if existing, ok := s.repos.GroupCalls.GetGroupCall(ctx, event.Call.ID); ok {
 		if s.rejectForeignFederatedCall(chat, existing) {
 			return true, nil
 		}
@@ -625,7 +625,7 @@ func (s *Service) upsertFederatedStartedCall(
 	}
 
 	var replaced *model.GroupCall
-	if active, ok := s.store.GetActiveGroupCall(ctx, chat.ID); ok && active.ID != event.Call.ID {
+	if active, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID); ok && active.ID != event.Call.ID {
 		replaced = active
 	}
 
@@ -636,7 +636,7 @@ func (s *Service) upsertFederatedStartedCall(
 	if replaced != nil {
 		// The store ended the old call inside the upsert; members have to see
 		// its end before the replacement starts.
-		if old, ok := s.store.GetGroupCall(ctx, replaced.ID); ok {
+		if old, ok := s.repos.GroupCalls.GetGroupCall(ctx, replaced.ID); ok {
 			s.broadcastGroupCall(ctx, chat.ID, eventGroupCallEnded, groupCallView(old))
 		}
 	}
@@ -649,7 +649,7 @@ func (s *Service) upsertFederatedStartedCall(
 // card id owned by another chat is a permanent skip, because retrying can never
 // make the id point at this chat.
 func (s *Service) ensureFederatedGroupCallCard(ctx context.Context, chat *model.Chat, card *model.Message) (bool, bool, error) {
-	inserted, err := s.store.UpsertGroupCallCard(ctx, card)
+	inserted, err := s.repos.GroupCalls.UpsertGroupCallCard(ctx, card)
 	if err != nil {
 		if errors.Is(err, store.ErrMessageIDConflict) {
 			log().Warn("federated group call card rejected permanently",
@@ -667,7 +667,7 @@ func (s *Service) applyFederatedGroupCallUpdated(ctx context.Context, chat *mode
 	if event.Call.Status != model.GroupCallStatusActive {
 		return ErrInvalidGroupCallEvent
 	}
-	if existing, ok := s.store.GetGroupCall(ctx, event.Call.ID); ok {
+	if existing, ok := s.repos.GroupCalls.GetGroupCall(ctx, event.Call.ID); ok {
 		if s.rejectForeignFederatedCall(chat, existing) {
 			return nil
 		}
@@ -677,7 +677,7 @@ func (s *Service) applyFederatedGroupCallUpdated(ctx context.Context, chat *mode
 	}
 
 	var replaced *model.GroupCall
-	if active, ok := s.store.GetActiveGroupCall(ctx, chat.ID); ok && active.ID != event.Call.ID {
+	if active, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chat.ID); ok && active.ID != event.Call.ID {
 		replaced = active
 	}
 
@@ -688,7 +688,7 @@ func (s *Service) applyFederatedGroupCallUpdated(ctx context.Context, chat *mode
 	if replaced != nil {
 		// The upsert ended the previous active replica; members must see it
 		// end before the replacement snapshot arrives.
-		if old, ok := s.store.GetGroupCall(ctx, replaced.ID); ok {
+		if old, ok := s.repos.GroupCalls.GetGroupCall(ctx, replaced.ID); ok {
 			s.broadcastGroupCall(ctx, chat.ID, eventGroupCallEnded, groupCallView(old))
 		}
 	}
@@ -701,7 +701,7 @@ func (s *Service) applyFederatedGroupCallEnded(ctx context.Context, chat *model.
 	if event.Call.Status != model.GroupCallStatusEnded {
 		return ErrInvalidGroupCallEvent
 	}
-	if existing, ok := s.store.GetGroupCall(ctx, event.Call.ID); ok {
+	if existing, ok := s.repos.GroupCalls.GetGroupCall(ctx, event.Call.ID); ok {
 		if s.rejectForeignFederatedCall(chat, existing) {
 			return nil
 		}
@@ -711,7 +711,7 @@ func (s *Service) applyFederatedGroupCallEnded(ctx context.Context, chat *model.
 		}
 		// A duplicate ended event must not re-announce the end: the outbox
 		// delivers at least once and a concurrent handler may have won.
-		ended, changed, err := s.store.EndActiveGroupCall(ctx, existing.ID, event.Call.EndReason, endedAt)
+		ended, changed, err := s.repos.GroupCalls.EndActiveGroupCall(ctx, existing.ID, event.Call.EndReason, endedAt)
 		if err != nil {
 			log().Warn("federated replica call could not be ended",
 				"chatID", chat.ID, "callID", existing.ID, "err", err)
@@ -749,7 +749,7 @@ func (s *Service) rejectForeignFederatedCall(chat *model.Chat, existing *model.G
 // events and rows that can never be stored are permanent skips: returning them
 // as errors would retry an event that will never become valid.
 func (s *Service) upsertFederatedEventCall(ctx context.Context, call *model.GroupCall) (bool, error) {
-	err := s.store.UpsertFederatedGroupCall(ctx, call)
+	err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, call)
 	switch {
 	case err == nil:
 		return true, nil
@@ -774,14 +774,14 @@ func (s *Service) ApplyFederatedGroupCallKeyEvent(ctx context.Context, peer, cha
 		return ErrNotParticipant
 	}
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ErrChatNotFound
 	}
 	if chat.RemoteServer != peer {
 		return ErrNotParticipant
 	}
-	call, ok := s.store.GetGroupCall(ctx, callID)
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, callID)
 	if !ok || call.ChatID != chatID {
 		return ErrGroupCallNotFound
 	}

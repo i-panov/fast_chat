@@ -15,27 +15,27 @@ func TestSyncReturnsTheWholeChatList(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateGroupChat(ctx, "Old name", alice.ID, []string{bob.ID}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "Old name", alice.ID, []string{bob.ID}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// The group was renamed and bob joined after the last sync.
-	if _, err := s.store.UpdateChatName(ctx, chat.ID, "New name"); err != nil {
+	if _, err := s.repos.Chats.UpdateChatName(ctx, chat.ID, "New name"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.store.AddChatMember(ctx, chat.ID, "carol:localhost:8080", 100); err != nil {
+	if err := s.repos.Chats.AddChatMember(ctx, chat.ID, "carol:localhost:8080", 100); err != nil {
 		t.Fatal(err)
 	}
 
@@ -71,22 +71,22 @@ func TestSyncReportsRemovedChats(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateGroupChat(ctx, "G", alice.ID, []string{bob.ID}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "G", alice.ID, []string{bob.ID}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := s.store.RemoveChatMember(ctx, chat.ID, bob.ID); err != nil {
+	if err := s.repos.Chats.RemoveChatMember(ctx, chat.ID, bob.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -113,32 +113,32 @@ func TestSyncReturnsTheThreadMessages(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	parent, _, err := s.store.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "parent", "", "", nil, false, "")
+	parent, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "parent", "", "", nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	thread, err := s.store.CreateThread(ctx, chat.ID, parent.ID, parent.Text, parent.FromNick)
+	thread, err := s.repos.Threads.CreateThread(ctx, chat.ID, parent.ID, parent.Text, parent.FromNick)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := s.store.AddMessage(ctx, chat.ID, thread.ID, bob.ID, "bob", "in the thread", "", "", nil, false, ""); err != nil {
+	if _, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, thread.ID, bob.ID, "bob", "in the thread", "", "", nil, false, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -167,7 +167,7 @@ func TestSyncReturnsTheThreadMessages(t *testing.T) {
 func createChatListUser(t *testing.T, s *Service, nick string) *model.User {
 	t.Helper()
 
-	user, err := s.store.CreateUser(
+	user, err := s.repos.Users.CreateUser(
 		context.Background(), nick+"@test.local", nick, "localhost:8080", time.Hour,
 	)
 	if err != nil {
@@ -206,7 +206,7 @@ func TestSyncCarriesLastMessageUnreadAndKind(t *testing.T) {
 	alice := createChatListUser(t, s, "alice")
 	bob := createChatListUser(t, s, "bob")
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestSyncCarriesLastMessageUnreadAndKind(t *testing.T) {
 		t.Fatalf("a new chat has state: %+v", view)
 	}
 
-	msg, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "hello", "m1", "", nil, false, "")
+	msg, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "hello", "m1", "", nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,7 @@ func TestSyncCarriesLastMessageUnreadAndKind(t *testing.T) {
 	}
 
 	// Location wins over every file and the text body.
-	if _, _, err := s.store.AddMessage(
+	if _, _, err := s.repos.Messages.AddMessage(
 		ctx, chat.ID, "", bob.ID, bob.Username, "", "m2", "",
 		&model.Location{Lat: 1, Lng: 2}, false, "",
 	); err != nil {
@@ -251,7 +251,7 @@ func TestSyncCarriesLastMessageUnreadAndKind(t *testing.T) {
 
 	// An encrypted message carries no text to the list; the client fills it
 	// from its own copy.
-	if _, _, err := s.store.AddMessage(
+	if _, _, err := s.repos.Messages.AddMessage(
 		ctx, chat.ID, "", bob.ID, bob.Username, "secret", "m3", "",
 		nil, true, "ciphertext",
 	); err != nil {
@@ -263,15 +263,15 @@ func TestSyncCarriesLastMessageUnreadAndKind(t *testing.T) {
 	}
 
 	// A file message is classified by the first attachment.
-	file, err := s.store.SaveFile(ctx, "hash-1", "image/png", 3, "photo.png", "stored.png", bob.ID)
+	file, err := s.repos.Files.SaveFile(ctx, "hash-1", "image/png", 3, "photo.png", "stored.png", bob.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	photo, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "", "m4", "", nil, false, "")
+	photo, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "", "m4", "", nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.SetMessageFiles(ctx, photo.ID, []string{file.ID}); err != nil {
+	if err := s.repos.Messages.SetMessageFiles(ctx, photo.ID, []string{file.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if view := syncChatByID(t, s, alice.ID, chat.ID); view.LastMessage.Kind != "photo" {
@@ -289,12 +289,12 @@ func TestMarkMessagesReadUsesTheNewestMessageRead(t *testing.T) {
 	alice := createChatListUser(t, s, "alice")
 	bob := createChatListUser(t, s, "bob")
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	first, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "old", "m1", "", nil, false, "")
+	first, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "old", "m1", "", nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestMarkMessagesReadUsesTheNewestMessageRead(t *testing.T) {
 	// the mark moved to now.
 	time.Sleep(time.Millisecond)
 
-	if _, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "new", "m2", "", nil, false, ""); err != nil {
+	if _, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "new", "m2", "", nil, false, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -334,12 +334,12 @@ func TestUnreadDoesNotCountOwnMessages(t *testing.T) {
 	alice := createChatListUser(t, s, "alice")
 	bob := createChatListUser(t, s, "bob")
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := s.store.AddMessage(ctx, chat.ID, "", alice.ID, alice.Username, "mine", "m1", "", nil, false, ""); err != nil {
+	if _, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", alice.ID, alice.Username, "mine", "m1", "", nil, false, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -361,7 +361,7 @@ func TestSyncMarksReplicaChatHostedRemotely(t *testing.T) {
 		Members:      []string{alice.ID, "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -370,7 +370,7 @@ func TestSyncMarksReplicaChatHostedRemotely(t *testing.T) {
 		t.Fatalf("hostedRemotely = false: %+v", view)
 	}
 
-	local, err := s.store.CreateGroupChat(ctx, "local team", alice.ID, []string{"bob:localhost:8080"}, "")
+	local, err := s.repos.Chats.CreateGroupChat(ctx, "local team", alice.ID, []string{"bob:localhost:8080"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -27,7 +27,7 @@ func v3TestPayload() string {
 func TestBotChatRoundTrip(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestBotMessageIntoChannel(t *testing.T) {
 func TestRootBotCreatesBot(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestRootBotCreatesBot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("root chat missing")
 	}
@@ -124,19 +124,19 @@ func TestRootBotCreatesBot(t *testing.T) {
 	send("/newbot")
 	send("weather_bot")
 
-	bots, err := s.store.ListBotsByOwner(ctx, owner.ID)
+	bots, err := s.repos.Bots.ListBotsByOwner(ctx, owner.ID)
 	if err != nil || len(bots) != 1 {
 		t.Fatalf("bots = %+v err=%v", bots, err)
 	}
 
 	// The display name is not asked for anymore: the bot starts with its
 	// username and renames itself through setDisplayName.
-	created, ok := s.store.GetUserByID(ctx, bots[0].UserID)
+	created, ok := s.repos.Users.GetUserByID(ctx, bots[0].UserID)
 	if !ok || created.DisplayName != "weather_bot" {
 		t.Fatalf("created user = %+v", created)
 	}
 
-	messages, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	messages, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestRootBotCreatesBot(t *testing.T) {
 func TestBotInlineCallback(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestBotInlineCallback(t *testing.T) {
 func TestBotEditAndDeleteOwnMessage(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestBotEditAndDeleteOwnMessage(t *testing.T) {
 	if updated.ReplyMarkup != nil {
 		t.Fatal("edit without reply_markup must clear the keyboard")
 	}
-	stored, err := s.store.GetMessage(ctx, view.ID, msg.ID)
+	stored, err := s.repos.Messages.GetMessage(ctx, view.ID, msg.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +227,7 @@ func TestBotEditAndDeleteOwnMessage(t *testing.T) {
 	if err := s.DeleteBotMessage(ctx, created.User.ID, view.ID, msg.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.GetMessage(ctx, view.ID, msg.ID); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, view.ID, msg.ID); err == nil {
 		t.Fatal("deleted message still exists")
 	}
 }
@@ -235,7 +235,7 @@ func TestBotEditAndDeleteOwnMessage(t *testing.T) {
 func TestCreatePrivateChatRoutesToBot(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,11 +255,11 @@ func TestCreatePrivateChatRoutesToBot(t *testing.T) {
 func TestCreatePrivateChatIgnoresBotFlagForHuman(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestCreatePrivateChatIgnoresBotFlagForHuman(t *testing.T) {
 		t.Fatalf("human chat was marked as a bot chat: %+v", view)
 	}
 
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("chat missing")
 	}
@@ -284,7 +284,7 @@ func TestCreatePrivateChatIgnoresBotFlagForHuman(t *testing.T) {
 func TestBotEncryptionMode(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestBotEncryptionMode(t *testing.T) {
 	if err := s.SetBotEncryptionKey(ctx, created.User.ID, "cHVibGlj", "aWRlbnRpdHk="); err != nil {
 		t.Fatal(err)
 	}
-	bot, ok := s.store.GetBot(ctx, created.User.ID)
+	bot, ok := s.repos.Bots.GetBot(ctx, created.User.ID)
 	if !ok || bot.EncryptionMode != "e2ee" {
 		t.Fatalf("bot = %+v", bot)
 	}
@@ -319,7 +319,7 @@ func TestBotEncryptionMode(t *testing.T) {
 func TestBotUpdateCarriesEncryptionAndAuthor(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestBotUpdateCarriesEncryptionAndAuthor(t *testing.T) {
 func TestBotSendsFileAndLocation(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func TestBotSendsFileAndLocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := s.store.SaveFile(ctx, "hash", "text/plain", 5, "a.txt", "a.txt", created.User.ID)
+	file, err := s.repos.Files.SaveFile(ctx, "hash", "text/plain", 5, "a.txt", "a.txt", created.User.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +389,7 @@ func TestBotSendsFileAndLocation(t *testing.T) {
 func TestBotE2EEFileEnforcement(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "files@test.local", "files", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "files@test.local", "files", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,11 +404,11 @@ func TestBotE2EEFileEnforcement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plaintext, err := s.store.SaveFileEncrypted(ctx, "plain-hash", "text/plain", 4, "a.txt", "a.txt", created.User.ID, false)
+	plaintext, err := s.repos.Files.SaveFileEncrypted(ctx, "plain-hash", "text/plain", 4, "a.txt", "a.txt", created.User.ID, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encrypted, err := s.store.SaveFileEncrypted(ctx, "enc-hash", "text/plain", 4, "b.txt", "b.txt", created.User.ID, true)
+	encrypted, err := s.repos.Files.SaveFileEncrypted(ctx, "enc-hash", "text/plain", 4, "b.txt", "b.txt", created.User.ID, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestFetchFederatedBotFile(t *testing.T) {
 		UploadedBy:   "bob:remote.test",
 		RemoteServer: "remote.test",
 	}
-	if err := s.store.CreateRemoteFile(ctx, remote); err != nil {
+	if err := s.repos.Files.CreateRemoteFile(ctx, remote); err != nil {
 		t.Fatal(err)
 	}
 
@@ -471,7 +471,7 @@ func TestFetchFederatedBotFile(t *testing.T) {
 	}
 
 	// A local file is not fetched from a peer: its bytes are on this server.
-	local, err := s.store.SaveFile(ctx, "local-hash", "text/plain", 5, "a.txt", "a.txt", "alice:localhost:8080")
+	local, err := s.repos.Files.SaveFile(ctx, "local-hash", "text/plain", 5, "a.txt", "a.txt", "alice:localhost:8080")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +499,7 @@ func TestCreateBotRejectsOverlongDisplayName(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,7 +516,7 @@ func TestRotateBotTokenWorksForADisabledBot(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestRotateBotTokenWorksForADisabledBot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.store.SetBotActive(ctx, created.User.ID, false, nil); err != nil {
+	if err := s.repos.Bots.SetBotActive(ctx, created.User.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -551,7 +551,7 @@ func TestBotBlockedByUserStopsChatActionsAndCallbackAnswers(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +575,7 @@ func TestBotBlockedByUserStopsChatActionsAndCallbackAnswers(t *testing.T) {
 		ID: "cb-1", BotID: created.User.ID, ChatID: view.ID,
 		MessageID: msg.ID, UserID: owner.ID, Data: "yes", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateBotCallbackQuery(ctx, query); err != nil {
+	if err := s.repos.Bots.CreateBotCallbackQuery(ctx, query); err != nil {
 		t.Fatal(err)
 	}
 
@@ -596,7 +596,7 @@ func TestAnswerBotCallbackRejectsOverlongText(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +616,7 @@ func TestAnswerBotCallbackRejectsOverlongText(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.store.CreateBotCallbackQuery(ctx, &model.BotCallbackQuery{
+	if err := s.repos.Bots.CreateBotCallbackQuery(ctx, &model.BotCallbackQuery{
 		ID: "cb-1", BotID: created.User.ID, ChatID: view.ID,
 		MessageID: msg.ID, UserID: owner.ID, Data: "yes", CreatedAt: time.Now().UTC(),
 	}); err != nil {
@@ -660,13 +660,13 @@ func TestRootBotSecretMessageExpires(t *testing.T) {
 	// The expiry runs in a goroutine. A ":memory:" database gives every pool
 	// connection its own schema, so the test pins the pool to one connection
 	// before anything else touches it.
-	sqlDB, err := s.store.DB().DB()
+	sqlDB, err := s.testDB().DB()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
 
-	owner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -728,7 +728,7 @@ func secretRewritten(
 
 	t.Helper()
 
-	stored, err := s.store.GetMessage(ctx, chatID, messageID)
+	stored, err := s.repos.Messages.GetMessage(ctx, chatID, messageID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -739,7 +739,7 @@ func secretRewritten(
 		t.Fatal("the placeholder has no menu")
 	}
 
-	messages, _, _, err := s.store.GetMessagesPaginatedE(ctx, chatID, 10, "")
+	messages, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chatID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -779,7 +779,7 @@ func TestDeletedBotChatRejectsMessagesAndCallbacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("chat missing")
 	}
@@ -821,10 +821,10 @@ func TestDeletedBotChatRejectsMessagesAndCallbacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.SetBotActive(ctx, disabled.User.ID, false, nil); err != nil {
+	if err := s.repos.Bots.SetBotActive(ctx, disabled.User.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	pausedChat, ok := s.store.GetChat(ctx, paused.ID)
+	pausedChat, ok := s.repos.Chats.GetChat(ctx, paused.ID)
 	if !ok {
 		t.Fatal("paused chat missing")
 	}

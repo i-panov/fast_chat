@@ -51,7 +51,7 @@ func (s *Service) sessionTTL() time.Duration {
 // Logout revokes only the given session and releases its realtime resources.
 // The store deletes the session's push subscriptions in the same transaction.
 func (s *Service) Logout(ctx context.Context, userID, sessionID string) error {
-	if err := s.store.RevokeSession(ctx, userID, sessionID); err != nil {
+	if err := s.repos.Auth.RevokeSession(ctx, userID, sessionID); err != nil {
 		return err
 	}
 
@@ -65,7 +65,7 @@ func (s *Service) Logout(ctx context.Context, userID, sessionID string) error {
 // LogoutAll revokes every session of the user. The store deletes all push
 // subscriptions of the user in the same transaction.
 func (s *Service) LogoutAll(ctx context.Context, userID string) error {
-	if _, err := s.store.RevokeAllSessions(ctx, userID); err != nil {
+	if _, err := s.repos.Auth.RevokeAllSessions(ctx, userID); err != nil {
 		return err
 	}
 
@@ -83,12 +83,12 @@ func (s *Service) RevokeSession(ctx context.Context, userID, sessionID string) e
 
 // ListSessions returns the active sessions of the user.
 func (s *Service) ListSessions(ctx context.Context, userID string) ([]model.Session, error) {
-	return s.store.ListSessions(ctx, userID)
+	return s.repos.Auth.ListSessions(ctx, userID)
 }
 
 // RefreshSession rotates the token of the current session.
 func (s *Service) RefreshSession(ctx context.Context, sessionID string) (*model.Session, string, error) {
-	session, token, err := s.store.RefreshSession(ctx, sessionID, s.sessionTTL())
+	session, token, err := s.repos.Auth.RefreshSession(ctx, sessionID, s.sessionTTL())
 	if err != nil {
 		return nil, "", err
 	}
@@ -129,19 +129,19 @@ func (s *Service) RunSessionCleanup(ctx context.Context, interval time.Duration)
 func (s *Service) cleanupExpiredState(ctx context.Context) {
 	cutoff := time.Now().UTC().Add(-stateRetention)
 
-	if removed, err := s.store.DeleteOldSessions(ctx, cutoff); err != nil {
+	if removed, err := s.repos.Auth.DeleteOldSessions(ctx, cutoff); err != nil {
 		log().Warn("session cleanup failed", "err", err)
 	} else if removed > 0 {
 		log().Info("removed old sessions", "count", removed)
 	}
 
-	if removed, err := s.store.PruneReactionDeletions(ctx, cutoff); err != nil {
+	if removed, err := s.repos.Reactions.PruneReactionDeletions(ctx, cutoff); err != nil {
 		log().Warn("reaction tombstone cleanup failed", "err", err)
 	} else if removed > 0 {
 		log().Info("removed old reaction tombstones", "count", removed)
 	}
 
-	if removed, err := s.store.PruneDeletedMessages(ctx, cutoff); err != nil {
+	if removed, err := s.repos.Messages.PruneDeletedMessages(ctx, cutoff); err != nil {
 		log().Warn("deleted message tombstone cleanup failed", "err", err)
 	} else if removed > 0 {
 		log().Info("removed old deleted message tombstones", "count", removed)
@@ -150,7 +150,7 @@ func (s *Service) cleanupExpiredState(ctx context.Context) {
 	// Call keys only serve the live call; a week of slack covers a late
 	// reconnect, and the envelopes are useless afterwards.
 	keysCutoff := time.Now().UTC().Add(-groupCallKeyRetention)
-	if removed, err := s.store.PruneGroupCallKeysBefore(ctx, keysCutoff); err != nil {
+	if removed, err := s.repos.GroupCalls.PruneGroupCallKeysBefore(ctx, keysCutoff); err != nil {
 		log().Warn("group call key cleanup failed", "err", err)
 	} else if removed > 0 {
 		log().Info("removed group call keys of ended calls", "count", removed)
@@ -164,7 +164,7 @@ func (s *Service) trimSessions(ctx context.Context, userID, keepID string) {
 		return
 	}
 
-	revoked, err := s.store.TrimSessions(ctx, userID, s.cfg.Auth.MaxSessionsPerUser, keepID)
+	revoked, err := s.repos.Auth.TrimSessions(ctx, userID, s.cfg.Auth.MaxSessionsPerUser, keepID)
 	if err != nil {
 		// TrimSessions reports the sessions it already revoked before the
 		// failure: clean them up instead of leaving their SSE streams and

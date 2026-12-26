@@ -13,11 +13,11 @@ func TestDeleteChatForUserHidesOnlyForRequester(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,10 +31,10 @@ func TestDeleteChatForUserHidesOnlyForRequester(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if containsChat(s.store.GetUserChats(ctx, alice.ID), chat.ID) {
+	if containsChat(s.repos.Users.GetUserChats(ctx, alice.ID), chat.ID) {
 		t.Fatal("the chat is still visible to the member who deleted it")
 	}
-	if !containsChat(s.store.GetUserChats(ctx, bob.ID), chat.ID) {
+	if !containsChat(s.repos.Users.GetUserChats(ctx, bob.ID), chat.ID) {
 		t.Fatal("deleting for one member removed the chat for the other one")
 	}
 
@@ -42,7 +42,7 @@ func TestDeleteChatForUserHidesOnlyForRequester(t *testing.T) {
 	if _, err := s.CreatePrivateChat(ctx, alice.ID, bob.ID, false); err != nil {
 		t.Fatal(err)
 	}
-	if !containsChat(s.store.GetUserChats(ctx, alice.ID), chat.ID) {
+	if !containsChat(s.repos.Users.GetUserChats(ctx, alice.ID), chat.ID) {
 		t.Fatal("reopening the chat did not clear the deletion tombstone")
 	}
 }
@@ -51,11 +51,11 @@ func TestNewMessageUnhidesDeletedPrivateChat(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestNewMessageUnhidesDeletedPrivateChat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	chat, ok := s.store.GetChat(ctx, view.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, view.ID)
 	if !ok {
 		t.Fatal("chat disappeared")
 	}
@@ -76,7 +76,7 @@ func TestNewMessageUnhidesDeletedPrivateChat(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !containsChat(s.store.GetUserChats(ctx, alice.ID), view.ID) {
+	if !containsChat(s.repos.Users.GetUserChats(ctx, alice.ID), view.ID) {
 		t.Fatal("a new message did not bring the deleted chat back")
 	}
 }
@@ -85,7 +85,7 @@ func TestDeleteChatForUserRejectsGroup(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	owner, err := s.store.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,12 +104,12 @@ func TestDeleteChatForUserRejectsFavorites(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	self, err := s.store.EnsureSelfChat(ctx, alice.ID)
+	self, err := s.repos.Chats.EnsureSelfChat(ctx, alice.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,3 +1,4 @@
+import { activeInlineKeyboard } from "@fastchat/shared/utils/inlineKeyboard";
 import {
 	ActionIcon,
 	Alert,
@@ -9,19 +10,22 @@ import {
 	Text,
 } from "@mantine/core";
 import { Pin, Trash2, X } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { blockUser } from "../../api.ts";
 import { toUiPhase } from "../../calls/callUi.ts";
 import { groupCallAvailability } from "../../calls/groupCallAvailability.ts";
 import { MessageSelectionProvider } from "../../context/MessageSelectionContext.tsx";
 import { useActiveChatViewState } from "../../hooks/useChatPageState.ts";
+import { useContactAliases } from "../../hooks/useContactAliases.ts";
 import type { ChatPageState } from "../../types/chat.ts";
 import type { UseGroupCallResult } from "../../types/groupCall.ts";
 import { emitNotification } from "../../utils/notify.ts";
 import { PANEL_BACKGROUND, PANEL_BORDER } from "../call/callPanelStyles.ts";
-import { useAuthorNames } from "./bubble/MessageAuthor.tsx";
+import { InlineKeyboard } from "./bubble/InlineKeyboard.tsx";
+import { buildAuthorNames } from "./bubble/MessageAuthor.tsx";
 import { ChatHeaderSlot } from "./ChatHeaderSlot.tsx";
+import { ChatInfoModal } from "./ChatInfoModal.tsx";
 import { ChatInputBar } from "./ChatInputBar.tsx";
 import { ForwardModal } from "./ForwardModal.tsx";
 import { GroupCallBanner } from "./GroupCallBanner.tsx";
@@ -66,6 +70,7 @@ export function ActiveChatView({
 	onRequestDirectCall: (chatId: string) => void;
 }) {
 	const { t } = useTranslation();
+	const [infoOpen, setInfoOpen] = useState(false);
 	// In a channel the author is an admin-only fact (variant A: the UI hides
 	// it from subscribers; the payload still carries it, see the wiki page
 	// mod-channels-deferred-anonymity). So the author line shows for groups
@@ -79,7 +84,7 @@ export function ActiveChatView({
 	// labelled with the current profile name instead of the nick captured
 	// in the message when it was sent. The map is memoized by its content:
 	// the chat list hands out a new members array on every notification.
-	const authorNames = useAuthorNames(s.activeChat?.members);
+	const { aliases } = useContactAliases(s.activeAccount?.token);
 	const {
 		chat,
 		token,
@@ -112,8 +117,22 @@ export function ActiveChatView({
 			: chat.type === "channel"
 				? chat.myRole === "owner" || chat.myRole === "admin"
 				: true);
+	const authorNames = useMemo(() => {
+		const names = buildAuthorNames(s.activeChat?.members);
+		for (const [id, alias] of Object.entries(aliases)) {
+			if (alias === "") continue;
+			names[id] = alias;
+			const member = s.activeChat?.members.find((m) => m.id === id);
+			if (member?.username !== undefined) names[member.username] = alias;
+		}
+		return names;
+	}, [s.activeChat?.members, aliases]);
 	const identityChanges = useMemo(
 		() => collectIdentityChanges(s.activeMessages),
+		[s.activeMessages],
+	);
+	const activeKeyboard = useMemo(
+		() => activeInlineKeyboard(s.activeMessages),
 		[s.activeMessages],
 	);
 
@@ -165,6 +184,7 @@ export function ActiveChatView({
 					groupCallsSupported={groupCallsSupported}
 					onRequestDirectCall={onRequestDirectCall}
 					onRequestGroupJoin={onRequestGroupJoin}
+					onOpenInfo={() => setInfoOpen(true)}
 					onStartSelection={() => setSelectionMode(true)}
 					pinnedButton={
 						canPin ? (
@@ -244,6 +264,7 @@ export function ActiveChatView({
 					showAuthorForGroup={showAuthorForChannelOrGroup}
 					authorNames={authorNames}
 					isOffline={!s.isOnline}
+					suppressInlineKeyboardId={activeKeyboard?.messageId}
 				/>
 			</MessageSelectionProvider>
 			<Modal
@@ -313,6 +334,16 @@ export function ActiveChatView({
 					void togglePin(s.activeChatId ?? "", messageId);
 				}}
 			/>
+			{chat !== undefined && (
+				<ChatInfoModal
+					open={infoOpen}
+					onClose={() => setInfoOpen(false)}
+					chat={chat}
+					messages={s.activeMessages}
+					userId={userId}
+					token={s.activeAccount?.token}
+				/>
+			)}
 			{s.activeChat?.type === "group" &&
 				s.groupCall !== undefined &&
 				(s.groupCall.call === null ||
@@ -346,7 +377,26 @@ export function ActiveChatView({
 					</Text>
 				</Paper>
 			) : (
-				<ChatInputBar s={s} withTyping authorNames={authorNames} />
+				<>
+					{activeKeyboard !== null && s.activeChatId !== null && (
+						<div
+							data-testid="bot-keyboard-panel"
+							style={{
+								padding: "10px 12px 8px",
+								background: PANEL_BACKGROUND,
+								borderTop: PANEL_BORDER,
+							}}
+						>
+							<InlineKeyboard
+								chatId={s.activeChatId}
+								messageId={activeKeyboard.messageId}
+								markup={activeKeyboard.markup}
+								variant="panel"
+							/>
+						</div>
+					)}
+					<ChatInputBar s={s} withTyping authorNames={authorNames} />
+				</>
 			)}
 		</>
 	);

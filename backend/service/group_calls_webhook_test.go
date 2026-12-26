@@ -24,7 +24,7 @@ func TestGroupCallWebhookIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok {
 		t.Fatal("call is not active")
 	}
@@ -44,7 +44,7 @@ func TestGroupCallWebhookIsIdempotent(t *testing.T) {
 		}
 	}
 
-	stored, ok := s.store.GetGroupCall(ctx, call.ID)
+	stored, ok := s.repos.GroupCalls.GetGroupCall(ctx, call.ID)
 	if !ok || stored.PeakParticipants != 2 {
 		t.Fatalf("call = %+v, %v", stored, ok)
 	}
@@ -72,7 +72,7 @@ func TestGroupCallWebhookIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ended, ok := s.store.GetGroupCall(ctx, join.Call.ID)
+	ended, ok := s.repos.GroupCalls.GetGroupCall(ctx, join.Call.ID)
 	if !ok || ended.Status != model.GroupCallStatusEnded {
 		t.Fatalf("ended call = %+v, %v", ended, ok)
 	}
@@ -105,25 +105,25 @@ func TestReconcileEndsCallMissingInLiveKit(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok {
 		t.Fatal("call is not active")
 	}
 
 	// The grace window protects a call whose client has not connected yet.
 	s.reconcileGroupCalls(ctx)
-	if _, ok := s.store.GetActiveGroupCall(ctx, chatID); !ok {
+	if _, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); !ok {
 		t.Fatal("a fresh call was ended during the connect grace window")
 	}
 
 	// Age the call past the grace; the fake admin has no room for it.
-	if err := s.store.DB().Model(&model.GroupCall{}).Where("id = ?", call.ID).
+	if err := s.testDB().Model(&model.GroupCall{}).Where("id = ?", call.ID).
 		Update("started_at", time.Now().UTC().Add(-5*time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
 	s.reconcileGroupCalls(ctx)
 
-	ended, ok := s.store.GetGroupCall(ctx, call.ID)
+	ended, ok := s.repos.GroupCalls.GetGroupCall(ctx, call.ID)
 	if !ok || ended.Status != model.GroupCallStatusEnded || ended.EndReason != "livekit_error" {
 		t.Fatalf("call after reconcile = %+v, %v", ended, ok)
 	}
@@ -132,14 +132,14 @@ func TestReconcileEndsCallMissingInLiveKit(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	second, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	second, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	admin.rooms[second.Room] = []calls.LiveKitParticipant{{Identity: alice.ID}}
-	if err := s.store.DB().Model(&model.GroupCall{}).Where("id = ?", second.ID).
+	if err := s.testDB().Model(&model.GroupCall{}).Where("id = ?", second.ID).
 		Update("started_at", time.Now().UTC().Add(-5*time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
 	s.reconcileGroupCalls(ctx)
-	if active, ok := s.store.GetActiveGroupCall(ctx, chatID); !ok || active.ID != second.ID {
+	if active, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); !ok || active.ID != second.ID {
 		t.Fatalf("call with a live room was ended: %+v, %v", active, ok)
 	}
 }
@@ -151,16 +151,16 @@ func TestReconcileEndsCallOlderThanLimit(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	call, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	admin.rooms[call.Room] = []calls.LiveKitParticipant{{Identity: alice.ID}}
 
-	if err := s.store.DB().Model(&model.GroupCall{}).Where("id = ?", call.ID).
+	if err := s.testDB().Model(&model.GroupCall{}).Where("id = ?", call.ID).
 		Update("started_at", time.Now().UTC().Add(-maxGroupCallDuration-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
 	s.reconcileGroupCalls(ctx)
 
-	ended, ok := s.store.GetGroupCall(ctx, call.ID)
+	ended, ok := s.repos.GroupCalls.GetGroupCall(ctx, call.ID)
 	if !ok || ended.Status != model.GroupCallStatusEnded || ended.EndReason != "livekit_error" {
 		t.Fatalf("call = %+v, %v", ended, ok)
 	}
@@ -172,14 +172,14 @@ func TestGroupCallStartNotificationSkipsStarter(t *testing.T) {
 	s.events = recorder
 	ctx := context.Background()
 
-	if err := s.store.UpdateUserDisplayName(ctx, alice.ID, "Alice Doe"); err != nil {
+	if err := s.repos.Users.UpdateUserDisplayName(ctx, alice.ID, "Alice Doe"); err != nil {
 		t.Fatal(err)
 	}
 
 	push := &mockPushService{sent: make(chan []byte, 4)}
 	s.push = push
 
-	if _, err := s.store.AddPushSubscriptionForSession(ctx, bob.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(ctx, bob.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -256,15 +256,15 @@ func TestReconcileEndsCallOfDeletedChat(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	call, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 
 	// Simulate a legacy orphan: the chat row is gone but the call is active.
-	if err := s.store.DB().Where("id = ?", chatID).Delete(&model.Chat{}).Error; err != nil {
+	if err := s.testDB().Where("id = ?", chatID).Delete(&model.Chat{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	s.reconcileGroupCalls(ctx)
 
-	ended, ok := s.store.GetGroupCall(ctx, call.ID)
+	ended, ok := s.repos.GroupCalls.GetGroupCall(ctx, call.ID)
 	if !ok || ended.Status != model.GroupCallStatusEnded || ended.EndReason != "chat_deleted" {
 		t.Fatalf("call = %+v, %v", ended, ok)
 	}
@@ -287,7 +287,7 @@ func newReplicaCallWebhookService(t *testing.T) (*Service, *fakeLiveKitAdmin, *m
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(context.Background(), chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(context.Background(), chat); err != nil {
 		t.Fatal(err)
 	}
 	call := &model.GroupCall{
@@ -296,7 +296,7 @@ func newReplicaCallWebhookService(t *testing.T) (*Service, *fakeLiveKitAdmin, *m
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
 		ParticipantIDs: []string{"bob:remote.test"},
 	}
-	if err := s.store.UpsertFederatedGroupCall(context.Background(), call); err != nil {
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(context.Background(), call); err != nil {
 		t.Fatal(err)
 	}
 
@@ -310,7 +310,7 @@ func TestReconcileSkipsReplicaCall(t *testing.T) {
 
 	s.reconcileGroupCalls(context.Background())
 
-	call, ok := s.store.GetGroupCall(context.Background(), replica.ID)
+	call, ok := s.repos.GroupCalls.GetGroupCall(context.Background(), replica.ID)
 	if !ok || call.Status != model.GroupCallStatusActive {
 		t.Fatalf("replica call = %+v", call)
 	}
@@ -334,14 +334,14 @@ func TestReconcileEndsStaleReplicaCall(t *testing.T) {
 	s.events = recorder
 	ctx := context.Background()
 
-	if err := s.store.DB().Model(&model.GroupCall{}).Where("id = ?", replica.ID).
+	if err := s.testDB().Model(&model.GroupCall{}).Where("id = ?", replica.ID).
 		Update("started_at", time.Now().UTC().Add(-maxGroupCallDuration-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
 
 	s.reconcileGroupCalls(ctx)
 
-	call, ok := s.store.GetGroupCall(ctx, replica.ID)
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, replica.ID)
 	if !ok || call.Status != model.GroupCallStatusEnded || call.EndReason != "replica_stale" {
 		t.Fatalf("replica call = %+v", call)
 	}
@@ -378,23 +378,23 @@ func TestReconcileDeletesReplicaCallOfDeletedChat(t *testing.T) {
 	s.events = recorder
 	ctx := context.Background()
 
-	if err := s.store.DB().Create(&model.GroupCallKey{
+	if err := s.testDB().Create(&model.GroupCallKey{
 		CallID: replica.ID, Version: 1, Envelopes: "[]",
 		CreatedBy: "bob:remote.test", CreatedAt: time.Now().UTC(),
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.DB().Where("id = ?", chat.ID).Delete(&model.Chat{}).Error; err != nil {
+	if err := s.testDB().Where("id = ?", chat.ID).Delete(&model.Chat{}).Error; err != nil {
 		t.Fatal(err)
 	}
 
 	s.reconcileGroupCalls(ctx)
 
-	if _, ok := s.store.GetGroupCall(ctx, replica.ID); ok {
+	if _, ok := s.repos.GroupCalls.GetGroupCall(ctx, replica.ID); ok {
 		t.Fatal("the replica survived deletion of its chat")
 	}
 	var keys int64
-	if err := s.store.DB().Model(&model.GroupCallKey{}).
+	if err := s.testDB().Model(&model.GroupCallKey{}).
 		Where("call_id = ?", replica.ID).Count(&keys).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +422,7 @@ func TestReconcileReplicaEndDoesNotRebroadcastAlreadyEndedCall(t *testing.T) {
 	// Reconcile listed the active row just before another goroutine ended it.
 	stale := *replica
 	stale.StartedAt = now.Add(-maxGroupCallDuration - time.Minute)
-	ended, changed, err := s.store.EndActiveGroupCall(ctx, replica.ID, "empty", now)
+	ended, changed, err := s.repos.GroupCalls.EndActiveGroupCall(ctx, replica.ID, "empty", now)
 	if err != nil || !changed || ended.Status != model.GroupCallStatusEnded {
 		t.Fatalf("setup end = %+v, changed = %v, err = %v", ended, changed, err)
 	}
@@ -453,7 +453,7 @@ func TestWebhookIgnoresReplicaCall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	call, ok := s.store.GetGroupCall(context.Background(), replica.ID)
+	call, ok := s.repos.GroupCalls.GetGroupCall(context.Background(), replica.ID)
 	if !ok || call.Status != model.GroupCallStatusActive {
 		t.Fatalf("replica call = %+v", call)
 	}
@@ -490,7 +490,7 @@ func TestGroupCallMembershipChangeBroadcastsNewRekeyOwner(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok {
 		t.Fatal("call is not active")
 	}
@@ -521,7 +521,7 @@ func TestGroupCallMembershipChangeBroadcastsNewRekeyOwner(t *testing.T) {
 		t.Fatalf("updated events = %d, want one per member", updated)
 	}
 
-	stored, ok := s.store.GetGroupCall(ctx, call.ID)
+	stored, ok := s.repos.GroupCalls.GetGroupCall(ctx, call.ID)
 	if !ok || !slices.Equal(stored.ParticipantIDs, []string{bob.ID, alice.ID}) {
 		t.Fatalf("stored participants = %+v, want the SFU snapshot", stored)
 	}
@@ -531,14 +531,14 @@ func TestGroupCallWebhookIgnoresOldRoomInstance(t *testing.T) {
 	s, admin, alice, _, chatID := newGroupCallService(t)
 	ctx := context.Background()
 
-	first, _, err := s.store.CreateGroupCall(ctx, chatID, alice.ID, "call-1", "msg-1")
+	first, _, err := s.repos.GroupCalls.CreateGroupCall(ctx, chatID, alice.ID, "call-1", "msg-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := s.store.EndGroupCall(ctx, first.ID, "empty", time.Now().UTC()); !ok {
+	if _, ok := s.repos.GroupCalls.EndGroupCall(ctx, first.ID, "empty", time.Now().UTC()); !ok {
 		t.Fatal("end failed")
 	}
-	second, _, err := s.store.CreateGroupCall(ctx, chatID, alice.ID, "call-2", "msg-2")
+	second, _, err := s.repos.GroupCalls.CreateGroupCall(ctx, chatID, alice.ID, "call-2", "msg-2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +557,7 @@ func TestGroupCallWebhookIgnoresOldRoomInstance(t *testing.T) {
 	if old != nil {
 		t.Fatal(old)
 	}
-	stored, _ := s.store.GetGroupCall(ctx, second.ID)
+	stored, _ := s.repos.GroupCalls.GetGroupCall(ctx, second.ID)
 	if stored.PeakParticipants != 0 {
 		t.Fatalf("old room event updated the new call: peak=%d", stored.PeakParticipants)
 	}
@@ -572,7 +572,7 @@ func TestGroupCallWebhookIgnoresOldRoomInstance(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	stored, _ = s.store.GetGroupCall(ctx, second.ID)
+	stored, _ = s.repos.GroupCalls.GetGroupCall(ctx, second.ID)
 	if stored.PeakParticipants != 1 {
 		t.Fatalf("current room event peak = %d, want 1", stored.PeakParticipants)
 	}
@@ -584,7 +584,7 @@ func TestGroupCallStartedEventCarriesStarterName(t *testing.T) {
 	s.events = recorder
 	ctx := context.Background()
 
-	if err := s.store.UpdateUserDisplayName(ctx, alice.ID, "Alice Doe"); err != nil {
+	if err := s.repos.Users.UpdateUserDisplayName(ctx, alice.ID, "Alice Doe"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
@@ -614,7 +614,7 @@ func TestFinishGroupCallClosesTheRoom(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	call, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	s.finishGroupCall(ctx, call, "livekit_error")
 
 	if len(admin.closed) != 1 || admin.closed[0] != call.Room {
@@ -631,10 +631,10 @@ func TestFinishGroupCallDoesNotBroadcastWhenAlreadyEnded(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	call, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 
 	// Another goroutine ends the call after this caller loaded the active row.
-	if _, changed, err := s.store.EndActiveGroupCall(ctx, call.ID, "empty", time.Now().UTC()); err != nil || !changed {
+	if _, changed, err := s.repos.GroupCalls.EndActiveGroupCall(ctx, call.ID, "empty", time.Now().UTC()); err != nil || !changed {
 		t.Fatalf("setup end changed = %v, err = %v", changed, err)
 	}
 
@@ -657,7 +657,7 @@ func TestLastParticipantLeavingEndsGroupCall(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok {
 		t.Fatal("call is not active")
 	}
@@ -675,7 +675,7 @@ func TestLastParticipantLeavingEndsGroupCall(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := s.store.GetActiveGroupCall(ctx, chatID); !ok {
+	if _, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); !ok {
 		t.Fatal("call ended while one participant was still connected")
 	}
 	if len(admin.closed) != 0 {
@@ -690,7 +690,7 @@ func TestLastParticipantLeavingEndsGroupCall(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	ended, ok := s.store.GetGroupCall(ctx, call.ID)
+	ended, ok := s.repos.GroupCalls.GetGroupCall(ctx, call.ID)
 	if !ok || ended.Status != model.GroupCallStatusEnded || ended.EndReason != "empty" {
 		t.Fatalf("call = %+v, %v", ended, ok)
 	}
@@ -715,7 +715,7 @@ func TestParticipantLeftKeepsCallWhenLiveKitIsUnavailable(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, _ := s.store.GetActiveGroupCall(ctx, chatID)
+	call, _ := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	admin.err = errLiveKitDown
 
 	if err := s.HandleLiveKitWebhook(ctx, &livekit.WebhookEvent{
@@ -724,7 +724,7 @@ func TestParticipantLeftKeepsCallWhenLiveKitIsUnavailable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if active, ok := s.store.GetActiveGroupCall(ctx, chatID); !ok || active.ID != call.ID {
+	if active, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); !ok || active.ID != call.ID {
 		t.Fatalf("call was ended after a LiveKit read error: %+v, %v", active, ok)
 	}
 	if len(admin.closed) != 0 {
@@ -739,7 +739,7 @@ func TestStaleParticipantLeftDoesNotEndNewCall(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
 		t.Fatal(err)
 	}
-	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok {
 		t.Fatal("call is not active")
 	}
@@ -756,7 +756,7 @@ func TestStaleParticipantLeftDoesNotEndNewCall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if active, ok := s.store.GetActiveGroupCall(ctx, chatID); !ok || active.ID != call.ID {
+	if active, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); !ok || active.ID != call.ID {
 		t.Fatalf("stale participant_left ended the active call: %+v, %v", active, ok)
 	}
 	if len(admin.closed) != 0 {

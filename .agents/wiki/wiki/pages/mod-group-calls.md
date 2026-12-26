@@ -5,7 +5,7 @@ summary: Групповые E2EE аудио/видеозвонки на LiveKit 
 tags: [module, calls, livekit, e2ee, sfu, group-calls, federation]
 sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-03.yaml, raw/frontend-groupCallKeys-2026-12-03.ts, raw/frontend-groupCallManager-2026-12-03.ts, raw/frontend-useGroupCall-2026-12-03.ts, raw/frontend-callStage-2026-12-06b.tsx, raw/frontend-callOverlay-2026-12-06b.tsx, raw/frontend-callSurfaces-2026-12-06.tsx, raw/frontend-callParticipants-2026-12-06.ts, raw/frontend-groupCallAudio-2026-12-06.tsx, backend/service/group_calls_federated.go, backend/transport/federated_group_calls.go]
 created: 2026-12-02
-updated: 2026-12-15
+updated: 2026-12-25
 ---
 
 # Group calls (LiveKit)
@@ -317,3 +317,37 @@ federation protocol v3: пир на v2 получает `group-call-not-federate
 [^36]: backend/service/group_calls_federated.go §joinFederatedGroupCall L172-197 и §mapFederatedGroupCallError L300-360 — недоступный владелец даёт `ErrGroupCallUnavailable`; backend/service/group_calls.go §chatHasRemoteMembers L262-271 — `avatarURL` очищается для федеративного состава.
 [^37]: raw/frontend-callStage-2026-12-06b.tsx [synthesis] L1-434 — общий CallStage: 1/2/3+, PiP, лента; raw/frontend-callOverlay-2026-12-06b.tsx [synthesis] L1-215 — шапка, иконки, minimize, aria-live; raw/frontend-callParticipants-2026-12-06.ts [synthesis] L1-98 — адаптеры direct/group.
 [^38]: backend/service/group_calls.go §JoinGroupCall, §GroupCallForChat, §GroupCallByID, §PutGroupCallKey, §LatestGroupCallKey; backend/service/group_calls_federated.go §JoinFederatedGroupCall, §ApplyFederatedGroupCallEvent; frontend/src/components/chat/ChatHeaderSlot.tsx; frontend/src/calls/groupCallAvailability.ts — каналы не могут звонить, UI скрывает кнопку.
+
+## Screen sharing (2026-12-25)
+
+Web-клиент групповых звонков умеет публиковать экран через
+`LocalParticipant.setScreenShareEnabled` (LiveKit `Track.Source.ScreenShare`,
+E2EE-трек идёт через тот же key provider); кнопка `ScreenShare` появляется в
+`CallControls` только для группового звонка и имеет состояние on/off. При
+включении audio-only шаринг экрана автоматически останавливается. Для direct
+1-1 звонков шаринг не добавлен.
+
+Mobile Android: `GroupCallManager.setScreenShareEnabled` вызывает LiveKit
+`setScreenShareEnabled`, который через `@livekit/react-native-webrtc`
+`getDisplayMedia` запрашивает `MediaProjection` и публикует
+`Track.Source.ScreenShare` под тем же `RNKeyProvider`/E2EE. В манифесте
+объявлены `FOREGROUND_SERVICE` и `FOREGROUND_SERVICE_MEDIA_PROJECTION`
+(foreground service `mediaProjection` поставляет сама библиотека), в
+`GroupCallScreen` появилась кнопка `group-call-screen-share`, а
+`ParticipantTile` показывает публикацию `ScreenShare` (contain, во весь ряд).
+`LocalTrackPublished/Unpublished` синхронизируют состояние кнопки, audio-only
+останавливает шаринг, а `applyVideoPolicy` отписывает экранные треки в
+audio-only. iOS: в `GroupCallScreen` рендерится `ScreenCapturePickerView` и
+вызывается `LKRNScreenCapturePickerViewManager.show` перед
+`setScreenShareEnabled(true)` (ReplayKit). Нативная интеграция лежит в
+репозитории как Expo config plugin `mobile/plugins/withIosScreenBroadcast.js`
+и Swift-исходники `mobile/plugins/ios-screen-broadcast/`: при
+`expo prebuild --platform ios` создаётся/встраивается таргет
+`FastChatBroadcast` (Broadcast Upload Extension, `Info.plist` с
+`NSExtensionPointIdentifier=com.apple.broadcast-services-upload`), App Group
+`group.com.fastchat.mobile` в entitlements обоих таргетов, ключи
+`RTCAppGroupIdentifier`/`RTCScreenSharingExtension` в Info.plist приложения и
+embed `.appex` в Copy Files. `SampleHandler`/`SampleUploader`/`SocketConnection`
+говорят по Unix-сокету `<AppGroup>/rtc_SSFD` с `LKRNScreenCapturer`. Сборка и
+проверка на iOS-устройстве — ручной macOS/Xcode-шаг (в Linux iOS-таргет не
+собирается).

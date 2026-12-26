@@ -16,12 +16,12 @@ func privatePair(t *testing.T, svc *Service, hub *sse.Hub, first, second string)
 
 	ctx := context.Background()
 	for _, nick := range []string{first, second} {
-		if _, err := svc.store.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
+		if _, err := svc.repos.Users.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	chat, err := svc.store.CreateChat(ctx, first+":test", second+":test", "")
+	chat, err := svc.repos.Chats.CreateChat(ctx, first+":test", second+":test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestBlockSilencesTypingReadReceiptsAndEdits(t *testing.T) {
 	drainEvents(bobEvents)
 	drainEvents(aliceEvents)
 
-	if err := svc.store.BlockUser(ctx, bobID, aliceID); err != nil {
+	if err := svc.repos.Blocks.BlockUser(ctx, bobID, aliceID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -96,10 +96,10 @@ func TestAddChatMemberRejectsBlockedInvitee(t *testing.T) {
 	ctx := context.Background()
 
 	owner := "alice:test"
-	if _, err := svc.store.CreateUser(ctx, "alice@example.com", "alice", "test", time.Hour); err != nil {
+	if _, err := svc.repos.Users.CreateUser(ctx, "alice@example.com", "alice", "test", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.store.CreateUser(ctx, "bob@example.com", "bob", "test", time.Hour); err != nil {
+	if _, err := svc.repos.Users.CreateUser(ctx, "bob@example.com", "bob", "test", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -108,7 +108,7 @@ func TestAddChatMemberRejectsBlockedInvitee(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := svc.store.BlockUser(ctx, owner, "bob:test"); err != nil {
+	if err := svc.repos.Blocks.BlockUser(ctx, owner, "bob:test"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,15 +125,15 @@ func TestChatListMasksBlockedPeerPresence(t *testing.T) {
 
 	chat, _, _ := privatePair(t, svc, hub, "alice", "bob")
 	_ = chat
-	svc.store.SetPresence("bob:test", true)
-	svc.store.SetPresence("alice:test", true)
+	svc.repos.Presence.SetPresence("bob:test", true)
+	svc.repos.Presence.SetPresence("alice:test", true)
 
 	before := svc.GetChats(ctx, "alice:test")
 	if len(before) != 1 || !before[0].Members[1].Online {
 		t.Fatalf("precondition: the peer must be online before the block: %+v", before)
 	}
 
-	if err := svc.store.BlockUser(ctx, "bob:test", "alice:test"); err != nil {
+	if err := svc.repos.Blocks.BlockUser(ctx, "bob:test", "alice:test"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -152,7 +152,7 @@ func TestGroupNameCountsRunes(t *testing.T) {
 	svc, _ := newHubbedTestService(t)
 	ctx := context.Background()
 
-	if _, err := svc.store.CreateUser(ctx, "alice@example.com", "alice", "test", time.Hour); err != nil {
+	if _, err := svc.repos.Users.CreateUser(ctx, "alice@example.com", "alice", "test", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -193,7 +193,7 @@ func TestSendRetryRepairsAttachments(t *testing.T) {
 	chat, _, _ := privatePair(t, svc, hub, "alice", "bob")
 	alice := "alice:test"
 
-	file, err := svc.store.SaveFile(ctx, "hash-1", "image/png", 4, "a.png", "20060102/one", alice)
+	file, err := svc.repos.Files.SaveFile(ctx, "hash-1", "image/png", 4, "a.png", "20060102/one", alice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestSendRetryRepairsAttachments(t *testing.T) {
 
 	// Simulate the failure the retry has to repair: the row is stored, the
 	// link is not.
-	if err := svc.store.DB().Where("message_id = ?", "msg-files").Delete(&model.MessageFile{}).Error; err != nil {
+	if err := svc.testDB().Where("message_id = ?", "msg-files").Delete(&model.MessageFile{}).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -337,7 +337,7 @@ func TestDeleteMessageErrorMapping(t *testing.T) {
 	}
 
 	// A system card is read-only.
-	if err := svc.store.DB().Create(&model.Message{
+	if err := svc.testDB().Create(&model.Message{
 		ID: "card-1", ChatID: chat.ID, FromID: aliceID, FromNick: "alice", Text: "call",
 		Kind: model.MessageKindGroupCall, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}).Error; err != nil {
@@ -365,7 +365,7 @@ func TestBlockSilencesReactions(t *testing.T) {
 	drainEvents(aliceEvents)
 	drainEvents(bobEvents)
 
-	if err := svc.store.BlockUser(ctx, bobID, aliceID); err != nil {
+	if err := svc.repos.Blocks.BlockUser(ctx, bobID, aliceID); err != nil {
 		t.Fatal(err)
 	}
 

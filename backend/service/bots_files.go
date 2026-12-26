@@ -21,7 +21,7 @@ func (s *Service) SendBotLocation(ctx context.Context, botID, chatID string, lat
 // FetchFederatedFile returns the bytes of a remote file placeholder through
 // the signed federation client.
 func (s *Service) FetchFederatedFile(ctx context.Context, fileID string) ([]byte, *model.File, error) {
-	file, err := s.store.GetFile(ctx, fileID)
+	file, err := s.repos.Files.GetFile(ctx, fileID)
 	if err != nil {
 		return nil, nil, err
 	}

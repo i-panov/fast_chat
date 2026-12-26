@@ -58,7 +58,7 @@ func (s *Service) masterBotUserID() string {
 }
 
 func (s *Service) isMasterBot(ctx context.Context, id string) bool {
-	bot, ok := s.store.GetBot(ctx, id)
+	bot, ok := s.repos.Bots.GetBot(ctx, id)
 	return ok && bot.IsMaster
 }
 
@@ -82,7 +82,7 @@ func rootCancelMenu() *model.InlineKeyboardMarkup {
 func (s *Service) EnsureMasterBot(ctx context.Context) (*model.Bot, *model.User, error) {
 	userID := s.masterBotUserID()
 	s.masterBotOnce.Do(func() {
-		s.masterBotErr = s.store.MigrateLegacyMasterBot(
+		s.masterBotErr = s.repos.Bots.MigrateLegacyMasterBot(
 			ctx,
 			legacyMasterBotUsername+":"+s.ServerDomain(),
 			userID,
@@ -94,15 +94,15 @@ func (s *Service) EnsureMasterBot(ctx context.Context) (*model.Bot, *model.User,
 		return nil, nil, s.masterBotErr
 	}
 
-	if user, ok := s.store.GetUserByID(ctx, userID); ok {
+	if user, ok := s.repos.Users.GetUserByID(ctx, userID); ok {
 		if !user.IsBot {
 			return nil, nil, store.ErrMasterBotNameTaken
 		}
-		if bot, ok := s.store.GetBot(ctx, userID); ok {
+		if bot, ok := s.repos.Bots.GetBot(ctx, userID); ok {
 			if !bot.IsMaster {
 				return nil, nil, store.ErrMasterBotNameTaken
 			}
-			s.store.SetPresence(userID, true)
+			s.repos.Presence.SetPresence(userID, true)
 
 			return bot, user, nil
 		}
@@ -112,7 +112,7 @@ func (s *Service) EnsureMasterBot(ctx context.Context) (*model.Bot, *model.User,
 		if err != nil {
 			return nil, nil, err
 		}
-		s.store.SetPresence(userID, true)
+		s.repos.Presence.SetPresence(userID, true)
 
 		return bot, user, nil
 	}
@@ -120,11 +120,11 @@ func (s *Service) EnsureMasterBot(ctx context.Context) (*model.Bot, *model.User,
 		ID: userID, Email: "bot+" + userID + "@bots.local",
 		Username: MasterBotUsername, DisplayName: masterBotDisplayName, IsBot: true,
 	}
-	if err := s.store.CreateBotUser(ctx, user); err != nil {
+	if err := s.repos.Bots.CreateBotUser(ctx, user); err != nil {
 		// A concurrent boot may have inserted it; re-read.
-		if existing, ok := s.store.GetUserByID(ctx, userID); ok {
-			if bot, ok := s.store.GetBot(ctx, userID); ok {
-				s.store.SetPresence(userID, true)
+		if existing, ok := s.repos.Users.GetUserByID(ctx, userID); ok {
+			if bot, ok := s.repos.Bots.GetBot(ctx, userID); ok {
+				s.repos.Presence.SetPresence(userID, true)
 
 				return bot, existing, nil
 			}
@@ -135,7 +135,7 @@ func (s *Service) EnsureMasterBot(ctx context.Context) (*model.Bot, *model.User,
 	if err != nil {
 		return nil, nil, err
 	}
-	s.store.SetPresence(userID, true)
+	s.repos.Presence.SetPresence(userID, true)
 
 	return bot, user, nil
 }
@@ -146,7 +146,7 @@ func (s *Service) createMasterBotRow(ctx context.Context, userID string) (*model
 		UserID: userID, TokenHash: hash, TokenPrefix: prefix,
 		EncryptionMode: EncryptionModeServer, IsActive: true, IsMaster: true,
 	}
-	if err := s.store.CreateBot(ctx, bot, nil); err != nil {
+	if err := s.repos.Bots.CreateBot(ctx, bot, nil); err != nil {
 		return nil, err
 	}
 
@@ -157,7 +157,7 @@ func (s *Service) createMasterBotRow(ctx context.Context, userID string) (*model
 func (s *Service) HandleRootBotCommand(ctx context.Context, chat *model.Chat, msg *model.Message) {
 	// The in-process root bot does not go through the Bot API token check;
 	// an admin disable must stop it as well.
-	if bot, ok := s.store.GetBot(ctx, chat.BotID); !ok || !bot.IsActive {
+	if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); !ok || !bot.IsActive {
 		return
 	}
 	bot, _, err := s.EnsureMasterBot(ctx)
@@ -193,7 +193,7 @@ func (s *Service) HandleRootBotCommand(ctx context.Context, chat *model.Chat, ms
 
 		return
 	}
-	state, ok := s.store.GetBotFatherState(ctx, msg.FromID)
+	state, ok := s.repos.Bots.GetBotFatherState(ctx, msg.FromID)
 	if !ok {
 		s.rootReply(ctx, bot.UserID, chat.ID,
 			"Unknown command. Use the buttons below.", rootMenu())
@@ -270,7 +270,7 @@ func (s *Service) HandleRootBotCallback(ctx context.Context, chatID, userID, mes
 }
 
 func (s *Service) startRootNewBot(ctx context.Context, botID, chatID, userID string) {
-	if err := s.store.SetBotFatherState(ctx, &model.BotFatherState{
+	if err := s.repos.Bots.SetBotFatherState(ctx, &model.BotFatherState{
 		UserID: userID, Step: "newbot_username",
 	}); err != nil {
 		log().Warn("root bot state failed", "err", err)
@@ -280,7 +280,7 @@ func (s *Service) startRootNewBot(ctx context.Context, botID, chatID, userID str
 }
 
 func (s *Service) cancelRootFlow(ctx context.Context, botID, chatID, userID string) {
-	if _, exists := s.store.GetBotFatherState(ctx, userID); !exists {
+	if _, exists := s.repos.Bots.GetBotFatherState(ctx, userID); !exists {
 		s.rootReply(ctx, botID, chatID,
 			"Nothing to cancel. Use the buttons below.", rootMenu())
 
@@ -291,7 +291,7 @@ func (s *Service) cancelRootFlow(ctx context.Context, botID, chatID, userID stri
 }
 
 func (s *Service) clearRootState(ctx context.Context, userID string) {
-	if err := s.store.DeleteBotFatherState(ctx, userID); err != nil {
+	if err := s.repos.Bots.DeleteBotFatherState(ctx, userID); err != nil {
 		log().Warn("root bot state cleanup failed", "err", err)
 	}
 }
@@ -300,7 +300,7 @@ func (s *Service) clearRootState(ctx context.Context, userID string) {
 // the bots too, so the message stays useful when the keyboard is clipped by
 // the row limit.
 func (s *Service) rootBotsView(ctx context.Context, userID string) (string, *model.InlineKeyboardMarkup) {
-	bots, err := s.store.ListBotsByOwner(ctx, userID)
+	bots, err := s.repos.Bots.ListBotsByOwner(ctx, userID)
 	if err != nil {
 		return "Could not load your bots.", rootMenu()
 	}
@@ -313,7 +313,7 @@ func (s *Service) rootBotsView(ctx context.Context, userID string) (string, *mod
 	builder.WriteString("Your bots:")
 
 	for idx := range bots {
-		user, ok := s.store.GetUserByID(ctx, bots[idx].UserID)
+		user, ok := s.repos.Users.GetUserByID(ctx, bots[idx].UserID)
 		if !ok {
 			continue
 		}
@@ -361,12 +361,12 @@ func (s *Service) ownedBot(ctx context.Context, ownerID, username string) (*mode
 		return nil, nil, false
 	}
 
-	bot, ok := s.store.GetBot(ctx, username+":"+s.ServerDomain())
+	bot, ok := s.repos.Bots.GetBot(ctx, username+":"+s.ServerDomain())
 	if !ok || bot.OwnerID != ownerID {
 		return nil, nil, false
 	}
 
-	user, ok := s.store.GetUserByID(ctx, bot.UserID)
+	user, ok := s.repos.Users.GetUserByID(ctx, bot.UserID)
 	if !ok {
 		return nil, nil, false
 	}

@@ -97,11 +97,23 @@ Hermes home (`~/.hermes` по умолчанию) с режимом 0600 и вы
 Бан владельца закрывает боту доступ к Bot API, даже если админ включит бота
 обратно.[^11]
 
-**Ограничение федеративных бот-чатов (на 2026-12-25):** inline-клавиатуры и
-геолокация в федеративных бот-чатах пока не поддерживаются — `backend/service/bots.go`
-и `backend/transport/bots.go` возвращают `ErrBotAttachmentRemote` («inline
-keyboards and locations are not supported for federated bot chats»). Поддержка
-запланирована приоритетом 7 в `docs/STATE.md`.
+**Федеративные бот-чаты:** inline-клавиатуры (`replyMarkup`) и геолокация
+передаются через федеративный протокол (`FederatedInboundMessage`,
+`federatedMessageBody`, catch-up-снапшоты и правки); при создании сообщения
+клавиатура сохраняется в `messages.reply_markup`, при редактировании — может
+быть заменена или очищена (`replyMarkup: null`). Ограничение
+`ErrBotAttachmentRemote` для этих полей снято; E2EE-боты по-прежнему не могут
+публиковать plaintext-разметку/локацию в зашифрованном чате.
+
+**Упоминания:** сервер хранит только ids упомянутых участников
+(`messages.mentions`), поэтому считает `mentionCount` и отправляет mention-push,
+не читая текст; клиенты парсят `@username`/`@ник`, подсвечивают упоминания и
+показывают `@`-бейдж. Правка сообщения заменяет/очищает `mentions` (и в live
+relay, и в federation catch-up; новый mention получает push). Для личных
+отображаемых имён (алиасов) сервер хранит только клиентский `box_seal`-blob в
+`contact_aliases` с FK на `users` и отдаёт его в `/api/users/me/aliases` и
+`/api/sync`; расшифровка и подстановка в список/шапку/сообщения/push — на
+устройствах владельца.
 
 ## Appearances in Sources
 

@@ -5,11 +5,9 @@
 точки входа и грабли. Историю сессий и отчёты ревью не храним — они отработаны.
 
 - Обновлено: 2026-12-25.
-- Ветка: `master`, последний запушенный коммит — `ae34d80`
-  (`chore: refresh docs, add load-test baseline and fix edit validation`);
-  правки по code blocks/approval ещё не закоммичены.
-- Счётчики сборок: `backend/VERSION` = 44, `frontend/VERSION` = 37.
-  Оба файла принадлежат pre-commit хуку — руками не править.
+- Ветка: `master` (последний коммит — `git log -1`).
+- Счётчики сборок: актуальные значения — в `backend/VERSION` и `frontend/VERSION`;
+  оба файла принадлежат pre-commit хуку — руками не править.
 
 ## Первый запуск на новом компьютере
 
@@ -59,7 +57,15 @@ make test    # go test -race + vitest
 | Мобильный профиль: grouped-настройки, аватар-шит, inline-редактирование имени, копирование ID, язык-шит, аккаунты/подтверждения, отдельный экран уведомлений, исправленные возвраты back | готово (APK 59, тесты 119) | `mod-shared`, `mobile/README.md` |
 | Локальный нагрузочный стенд: `backend/cmd/loadtest` (seed/run сценариев smoke/read/write/mixed/sse/files/limits, JSON-отчёт, метрики SSE и CPU/RSS), `config/loadtest.yaml` и `config/loadtest-limits.yaml`, цели `make backend:loadtest:*`, защитный монитор `scripts/loadtest-monitor.sh` | полный прогон 2026-12-25 (~57 мин, 150 users/17 chats/8000 msgs) выполнен: read-100 1193 rps (read-150 плато 1191 rps, p95 110 мс), write-75 1168 rps (send p95 58 мс), mixed-50 20 мин 328 rps (send p95 815 мс), soak-50 20 мин 275 rps (send p95 1055 мс), SSE-1024 2 отправителя p99 21.5 мс/3.23 млн событий, 0 сетевых ошибок/OOM; БД max 369 MiB, WAL max 146 MiB; ограничения (один инстанс, без федерации/звонков/HTTPS/push) и следующие шаги — в `docs/LOADTEST.md` | `docs/LOADTEST.md` |
 | Багфикс по итогам loadtest: `PATCH /api/chats/{id}/messages/{messageId}` принимает text-only тело (`omitempty` в `DecodedEditRequest`) | готово, регрессионный тест `TestEditMessageAcceptsTextOnlyBody` | `mod-backend` |
-| Mobile code blocks: длинный fenced-код всегда виден (без заглушки `…`), горизонтальный скролл в пузыре фиксированной ширины 82%, вертикально прокручивается общим списком сообщений, кнопка копирования (`expo-clipboard`), таблицы тоже скроллятся | готово (тесты mobile 121, APK 62) | `mod-shared`, `mobile/README.md` |
+| Mobile code blocks: длинный fenced-код всегда виден (без заглушки `…`), горизонтальный скролл в пузыре фиксированной ширины 82%, вертикально прокручивается общим списком сообщений, кнопка копирования (`expo-clipboard`), таблицы тоже скроллятся | готово (APK 62) | `mod-shared`, `mobile/README.md` |
+| Инлайн-кнопки ботов (web + mobile): адаптивные крупные кнопки (flex-вес по длине подписи, перенос строк/подписей, безопасные touch-targets), общие shared-хелперы `inlineKeyboard*`, Telegram-подобная панель активной клавиатуры последнего сообщения у поля ввода в web (`activeInlineKeyboard`, keyboard скрыт в пузыре этого сообщения), URL/callback и блокировка клавиатуры на время запроса | готово (shared 85, frontend 1364, mobile 125; APK 67 опубликован) | `mod-frontend`, `mod-shared` |
+| Окно информации о чате (web + mobile): тап по заголовку открывает вкладки Файлы/Видео/Аудио/Геолокации/Ссылки + участники/профиль; данные агрегируются из локально загруженных сообщений (offline-first), без нового API | готово, тесты web/mobile | `mod-shared`, `mod-frontend` |
+| Личные отображаемые имена (алиасы): `box_seal`-blob на сервере (`contact_aliases`, FK на `users`, `/api/users/me/aliases`, поле `contactAliases` в `/api/sync`), расшифровка на устройствах, редактор в информации о чате и отображение в списке/шапке/сообщениях/push (web SW + нативный alias-map на mobile) | готово, тесты backend/shared | `mod-bots`, `mod-shared`, `mod-frontend` |
+| @упоминания: ids упомянутых в `messages.mentions` (без чтения текста сервером), `mentionCount` в sync, mention-push, парсинг/подсветка `@username`/`@ник` и `@`-бейдж в web/mobile; обновление/очистка mentions при редактировании (включая федерацию) | готово, тесты backend/shared/frontend/mobile | `mod-bots`, `mod-shared`, `mod-frontend` |
+| Screen sharing: web-групповые звонки (`getDisplayMedia`/LiveKit ScreenShare, E2EE, on/off, отключение при audio-only); mobile Android MediaProjection + foreground service permission + удалённый ScreenShare-трек; iOS — `ScreenCapturePickerView`/ReplayKit + Expo config plugin `withIosScreenBroadcast.js` с нативным Broadcast Upload Extension (`FastChatBroadcast`, Swift `SampleHandler`/`SampleUploader`/`SocketConnection`, App Group/entitlements, `RTCAppGroupIdentifier`/`RTCScreenSharingExtension`, embed `.appex`) | web + Android готово, тесты mobile (iOS-тест picker); iOS-интеграция в репозитории, сборка/проверка на macOS/Xcode — ручной шаг | `mod-group-calls`, `mobile/README.md` |
+| Mobile crash fix: `MobileChatScreen` рендерится через JSX (а не прямым вызовом функции в `MobileApp`) — устранён `Rendered more hooks than during the previous render` при открытии чата | готово, тесты mobile 125 (APK 67) | `mod-shared` |
+| Store refactor: 19 доменных интерфейсов `backend/store/repository` (Users/Auth/Presence/Admin/Chats/Invites/ChannelKeys/Messages/Threads/Reads/Reactions/Pins/Files/Bots/Push/Blocks/GroupCalls/Federation/Aliases), SQLite-адаптер `Store.Repositories()`, сервис работает только через `repository.Repositories` (`NewWithRepositories`), контрактный тест для будущего PostgreSQL; FK для `contact_aliases` | готово, тесты store/repository/service | `mod-store` |
+| Федеративные бот-чаты: inline-клавиатуры и геолокация проходят через федеративный протокол (create/edit/catch-up/relay), `ErrBotAttachmentRemote` для них снят | готово, тест `TestFederatedBotMessageKeepsKeyboardAndLocation` | `mod-bots`, `mod-federation-policy` |
 | Hermes approval: карточка использует лимит Fast Chat 10000 рун (без `...`), длинные сообщения режутся на чанки, кнопки подтверждения заявлены явно; очистка `replyMarkup` после нажатия покрыта тестом | готово в репозитории; `[manual]` обновить плагин и перезапустить gateway на машине с Hermes | `mod-bots` |
 | Мобильные вложения и композер: `MobileFileBlob` (uri-backed вместо `new Blob`), потоковые hash/encrypt/decrypt и нативное скачивание без OOM, лимит 2 загрузок, lazy-превью, окна сообщений SQLite по `julianday` и инвертированный список, композер с Ionicons/меню вложений/галереей фото и видео/Mic-заглушкой | готово (проверено на эмуляторе: выбор и отправка фото, пузырь без ошибок расшифровки) | `mod-shared`, `mobile/README.md` |
 | Мобильный Unified Push + нативные уведомления: локальный Expo-модуль `modules/fastchat-unified-push` (Gradle-файл в `android/`, autolinking работает), `PushService`, авторегистрация у ntfy/дистрибьютора без Activity, endpoint-кэш и перерегистрация при старте/возврате, прием `?up=1` на бэкенде (нужен сервер ≥v40), `expo-notifications` канал/permission/handler, карточка в профиле (статус сервера отдельно от темы, Install/Open ntfy, Allow/Connect/Retry/Send test/Disconnect/Refresh, красные ошибки 400/таймаут/сеть, Refresh реально синхронизирует), реальный тестовый push `POST /api/push/test` (синхронная доставка по подпискам, карточка показывает ноль подписок/ошибку доставки), остановка SSE в фоне (`applyAppStateToSse`), тап по уведомлению → чат/invite, logout cleanup | готово (проверено на эмуляторах Pixel_4 API 31 и Pixel_7 API 37 с реальным ntfy 1.25.2 в release: тема, подписка, SSE закрывается в фоне (`online:false`), доставка push фоновому живому процессу и убитому процессу, гонка «Home → сообщение сразу», кнопка тестового push доставляет системное уведомление, тап открывает чат, возврат в foreground переподключает SSE, disconnect/reconnect, ошибка v38→Refresh после обновления сервера; реальное устройство и iOS — вручную) | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
@@ -75,11 +81,16 @@ make test    # go test -race + vitest
     Accept/Decline/Join через deep link; прямой 1-1 и
     групповой E2EE звонки реализованы и проверены на эмуляторе (Pixel_7 +
     LiveKit 1.14.1 в Docker: join, E2EE, публикация видео, mute/minimize/
-    return/leave), но соединение двух реальных peer/многопользовательский
-    звонок и iOS ещё не проверялись;
+    return/leave), screen sharing Android собран в APK 65 (MediaProjection +
+    foreground service; реальный выбор экрана на устройстве не проверялся),
+    но соединение двух реальных peer/многопользовательский звонок и iOS ещё не
+    проверялись; iOS screen sharing интегрирован через config plugin
+    `withIosScreenBroadcast.js` (Broadcast Upload Extension, App Group,
+    ReplayKit) — остаётся собрать и проверить на macOS/Xcode с App Group
+    capability в provisioning;
   - проверка permissions UI и доставки push на реальном устройстве с
     дистрибьютором;
-  - компонентные/рендер-тесты экранов (сейчас 121 тест в `mobile`: платформа,
+  - компонентные/рендер-тесты экранов (сейчас 125 тестов в `mobile`: платформа,
     SQLite+shared optimistic writes/reactions, валидация, deep-links, реакции,
     локализация и её полнота, персистентность языка, render-тесты
     Login/Lock/NotificationsCard/InlineKeyboard/MobileAvatar/ProfileScreen,
@@ -92,7 +103,11 @@ make test    # go test -race + vitest
 
 ### Продуктовые и технические приоритеты (2026-12-25)
 
-Подробный план — в `~/.opencode/plan/fastchat-backlog.md`; кратко:
+Все пункты 1–7 плана выполнены (строки выше): адаптивные inline-кнопки,
+информация о чате, зашифрованные алиасы (включая push), @упоминания (включая
+редактирование), screen sharing (web + mobile Android/iOS-ветка), репозитории
+store под PostgreSQL и федеративные бот-чаты.
+Исходный план — в `~/.opencode/plan/fastchat-backlog.md`; для истории:
 
 1. Инлайн-кнопки ботов в web и mobile в стиле Telegram (крупные, адаптивные,
    панель у поля ввода).
@@ -117,10 +132,9 @@ make test    # go test -race + vitest
   разрешения, порядок исправления замечаний ревью, границы хода.
 - Вики обновляется вместе с кодом (`wiki-update`), страница модуля — через
   `wiki-ingest`.
-- Миграции: следующая свободная — `00023`
-  (`00022_channel_handle_reservations` уже занята). Нумеруются монотонно,
-  `LatestVersion` в `backend/store/migrations/migrations.go` поднимается вместе
-  с файлом.
+- Миграции: следующая свободная — `00025` (`00023_contact_aliases` и
+  `00024_message_mentions` уже заняты). Нумеруются монотонно, `LatestVersion` в
+  `backend/store/migrations/migrations.go` поднимается вместе с файлом.
 - Проверки перед коммитом: `make lint`, `make test`, а перед ревью — ещё
   `make frontend:e2e`.
 

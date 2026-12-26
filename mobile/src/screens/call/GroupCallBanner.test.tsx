@@ -18,6 +18,7 @@ function makeGroupCall(
 		participants: [],
 		micEnabled: true,
 		cameraEnabled: true,
+		screenShareEnabled: false,
 		encrypted: true,
 		mediaWarning: null,
 		audioOnly: false,
@@ -33,6 +34,7 @@ function makeGroupCall(
 		leave: vi.fn(async () => undefined),
 		setMicEnabled: vi.fn(async () => undefined),
 		setCameraEnabled: vi.fn(async () => undefined),
+		setScreenShareEnabled: vi.fn(async () => undefined),
 		switchCamera: vi.fn(async () => undefined),
 		...overrides,
 	};

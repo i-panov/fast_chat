@@ -13,6 +13,8 @@ export interface CallParticipant {
 	isCameraEnabled: boolean;
 	stream?: MediaStream;
 	videoTrack?: Track;
+	screenShareTrack?: Track;
+	isScreenSharing?: boolean;
 	encrypted?: boolean;
 }
 
@@ -74,9 +76,13 @@ export function groupParticipants(
 	participants: Participant[],
 ): CallParticipant[] {
 	const mapped = participants.map((participant): CallParticipant => {
-		const videoTrack = participant.getTrackPublication(
+		const cameraTrack = participant.getTrackPublication(
 			Track.Source.Camera,
 		)?.videoTrack;
+		const screenShareTrack = participant.getTrackPublication(
+			Track.Source.ScreenShare,
+		)?.videoTrack;
+		const isScreenSharing = participant.isScreenShareEnabled;
 
 		return {
 			id: participant.identity,
@@ -84,8 +90,10 @@ export function groupParticipants(
 			isLocal: participant.isLocal,
 			isSpeaking: participant.isSpeaking,
 			isMicEnabled: participant.isMicrophoneEnabled,
-			isCameraEnabled: participant.isCameraEnabled,
-			videoTrack,
+			isCameraEnabled: participant.isCameraEnabled || isScreenSharing,
+			videoTrack: screenShareTrack ?? cameraTrack,
+			screenShareTrack,
+			isScreenSharing,
 			encrypted: participant.isEncrypted,
 		};
 	});

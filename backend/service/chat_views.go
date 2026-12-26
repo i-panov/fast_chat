@@ -48,11 +48,12 @@ type ChatView struct {
 	// MyRole is the viewer's role in this chat: owner/admin may post in a
 	// channel, subscriber may only read. The client hides the composer from
 	// the last group; the server enforces the same rule.
-	MyRole      string             `json:"myRole,omitempty"`
-	CreatedAt   time.Time          `json:"createdAt"`
-	LastMessage *model.LastMessage `json:"lastMessage,omitempty"`
-	UnreadCount int                `json:"unreadCount"`
-	PinnedAt    *time.Time         `json:"pinnedAt,omitempty"`
+	MyRole       string             `json:"myRole,omitempty"`
+	CreatedAt    time.Time          `json:"createdAt"`
+	LastMessage  *model.LastMessage `json:"lastMessage,omitempty"`
+	UnreadCount  int                `json:"unreadCount"`
+	MentionCount int                `json:"mentionCount,omitempty"`
+	PinnedAt     *time.Time         `json:"pinnedAt,omitempty"`
 	// ActiveGroupCall renders the "call in progress" badge and lets a page
 	// load resume the call screen without waiting for an SSE event.
 	ActiveGroupCall *GroupCallView `json:"activeGroupCall,omitempty"`
@@ -102,28 +103,28 @@ func (s *Service) enrichChatFromNicks(
 	}
 
 	if chat.AvatarFileID != "" {
-		if f, err := s.store.GetFile(ctx, chat.AvatarFileID); err == nil {
+		if f, err := s.repos.Files.GetFile(ctx, chat.AvatarFileID); err == nil {
 			view.AvatarURL = f.ToFileInfo().URL
 		}
 	}
 
 	if chat.BotID != "" {
-		if bot, ok := s.store.GetBot(ctx, chat.BotID); ok {
+		if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok {
 			view.BotEncryptionMode = bot.EncryptionMode
 		}
 	}
 
-	if ids, err := s.store.GetPinnedMessageIDs(ctx, chat.ID); err == nil {
+	if ids, err := s.repos.Pins.GetPinnedMessageIDs(ctx, chat.ID); err == nil {
 		view.PinnedMessageIDs = ids
 	}
 
-	users := s.store.GetUsersFullByIDs(ctx, chat.Members)
+	users := s.repos.Users.GetUsersFullByIDs(ctx, chat.Members)
 
 	// The last-seen trail explains an absent peer in a direct chat. Groups
 	// keep the member count instead, and bots are always "bot" no matter
 	// when their API last answered.
 	if chat.Type == callChatTypePrivate && lastSeen == nil {
-		lastSeen = s.store.LastSeenByUserIDs(ctx, chat.Members)
+		lastSeen = s.repos.Presence.LastSeenByUserIDs(ctx, chat.Members)
 	}
 
 	for _, member := range chat.Members {
@@ -142,7 +143,7 @@ func (s *Service) enrichChatFromNicks(
 		}
 
 		memberView := MemberView{
-			ID: member, Nick: nick, Online: s.store.IsOnline(member), AvatarURL: avatarURL,
+			ID: member, Nick: nick, Online: s.repos.Presence.IsOnline(member), AvatarURL: avatarURL,
 			Role: chat.Roles[member],
 		}
 		if profile != nil {

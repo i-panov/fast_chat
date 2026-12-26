@@ -178,6 +178,30 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 - [[mod-e2ee-keystore](pages/mod-e2ee-keystore.md)] — локальное хранилище ключей и локи.
 - [[mod-client-storage](pages/mod-client-storage.md)] — состав локального хранилища.
 
+
+### Утилиты чата: инфо, алиасы, упоминания, клавиатуры (2026-12-25)
+
+- `utils/chatInfo.ts` — `collectChatInfo`/`extractLinks` агрегируют файлы,
+  видео, аудио, геолокации и ссылки из локально загруженных сообщений для окна
+  информации о чате (web/mobile, offline-first).
+- `chat/contactAliases.ts` + `e2ee/aliasCrypto.ts` — личные имена контактов
+  шифруются `box_seal` мастер-ключом аккаунта; в `meta`-кэше и `/api/sync`
+  (`contactAliases`) лежат только ciphertext; `saveContactAlias`/`loadContactAliases`
+  обновляют кэш и расшифровывают на устройстве. `readCachedContactAliasesFor`
+  читает кэш конкретного аккаунта из service worker (push), а
+  `pushTitleWithAlias` подменяет имя отправителя в push-заголовке; mobile
+  зеркалит расшифрованный alias-map в нативный модуль (`setContactAliases`),
+  чтобы `FastChatNotice` показывал алиас и при убитом приложении.
+- `utils/mentions.ts` — `parseMentions`/`highlightMentions` резолвят
+  `@username`/`@ник` в id участников, считают self-mention и режут текст на
+  подсвеченные сегменты; `messageSender`/outbox передают `mentions` (ids) на
+  сервер и обновляют их при редактировании (`OutboxOpEdit.mentions`,
+  `DecodedEditRequest.Mentions *[]string` — `[]` очищает упоминания), не
+  раскрывая текст.
+- `utils/inlineKeyboard.ts` — нормализация строк, тип кнопки, flex-вес подписи
+  для адаптивных inline-клавиатур web/mobile и `activeInlineKeyboard`
+  (клавиатура последнего сообщения для панели над композером).
+
 [^1]: packages/shared/package.json; packages/shared/tsconfig.json; packages/shared/eslint.config.mjs — exports, `lib: ["ES2022"]`, запреты импортов и глобалов.
 [^2]: packages/shared/src/api/runtime.ts; packages/shared/src/api/client.ts; frontend/src/platform/apiRuntime.ts — `configureApi`, `apiUrl`, `request`.
 [^3]: packages/shared/src/ports/crypto.ts; packages/shared/src/e2ee/crypto.ts; packages/shared/src/e2ee/backup.ts; packages/shared/src/e2ee/file-crypto.ts; frontend/src/platform/crypto.ts — порт и веб-адаптер.
@@ -229,7 +253,10 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `File.pickFileAsync`, превью/открытие/шаринг вложений и аватары. В пузыре
   есть inline-клавиатура ботов (`InlineKeyboard`: callback через
   `pressBotCallback`, http/https-ссылки через `Linking`, ошибка — текстом под
-  кнопками) и счётчик просмотров каналов (`👁 viewCount`).
+  кнопками): адаптивные кнопки с минимальной высотой 44 px и flex-весом по длине
+  подписи из shared `inlineKeyboardButtonWeight`, строки переносятся, длинные
+  подписи центрируются; общие `inlineKeyboardRows`/`inlineKeyboardButtonKind`
+  используются и в web. Также счётчик просмотров каналов (`👁 viewCount`).
 - Каналы/группы/поиск (`mobile/src/screens/chats/`, `settings/`):
   создание каналов с `rotateChannelKeyForChat`, поиск и подписка
   (`searchChannels`/`subscribeChannelByHandle`), настройки канала (роли,
@@ -300,7 +327,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   очищается в `useChatPreviews`, plaintext — в `previewOf`/`chatPreview`.
 - Проверено на эмуляторе в авиарежиме: локальные чаты появляются сразу,
   статус `Offline`; после выключения авиарежима статус переходит в `Online`.
-  Тесты mobile: 121 (добавлены `useChats` offline-first/cache,
+  Тесты mobile: 124 (добавлены `useChats` offline-first/cache,
   `createMobileNetwork` refresh/status и `ChatListActionSheet`); shared 71
   (`markdownPreview`).
 
@@ -412,9 +439,17 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
     баннер `GroupCallBanner` над композером (Join/Leave, Return after
     minimize, ошибки `callErrorKey`, `moved`, предупреждения о медиа),
     полноэкранный `GroupCallScreen` с `VideoTrack` из `@livekit/react-native`
-    по `Track.Source.Camera`, заглушками с инициалами и иконкой микрофона,
-    E2EE-статусом, контролами mic/camera/switch camera/audio-only/leave и
-    сворачиванием (заголовок «Return to call» + баннер).
+    по `Track.Source.Camera`/`ScreenShare` (экранный трек — contain во весь
+    ряд), заглушками с инициалами и иконкой микрофона, E2EE-статусом,
+    контролами mic/camera/screen share/switch camera/audio-only/leave и
+    сворачиванием (заголовок «Return to call» + баннер). Android MediaProjection
+    работает через `@livekit/react-native-webrtc` (permissions
+    FOREGROUND_SERVICE/FOREGROUND_SERVICE_MEDIA_PROJECTION); iOS-ветка
+    использует `ScreenCapturePickerView`/ReplayKit, а
+    `plugins/withIosScreenBroadcast.js` добавляет Broadcast Upload Extension
+    (`FastChatBroadcast`, App Group, `RTCAppGroupIdentifier`/
+    `RTCScreenSharingExtension`, Swift `SampleHandler`/`SampleUploader`/
+    `SocketConnection`) при prebuild.
   - Уведомления о звонках: `FastChatNotice` выносит call-push в отдельный
     канал `fastchat_calls` (category=call) с действиями Accept/Decline,
     ведущими на `fastchat://call/<callId>?action=accept|decline&chatId=...`;
@@ -494,7 +529,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   остаются Accept/Decline.
 - Админка: в `AdminChats` сообщения чата листаются курсором («Load older
   messages») с prepend старой страницы.
-- Тесты mobile: 121 (добавлены `MessageText` (GFM-блоки/таблицы/картинки,
+- Тесты mobile: 124 (добавлены `MessageText` (GFM-блоки/таблицы/картинки,
   длинный код без схлопывания и копирование кода),
   `MessageActionSheet` (Copy/Block/Select), `SelectedMessageActions`, `useMessageSelection`,
   `IdentityChange`, `PinnedMessagesModal`, `ImageLightbox`, `ChatComposer`
@@ -547,7 +582,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `AudioAttachment` переведены на токены; CallBar показывает аватар-иконку,
   имя/статус, Return и Hangup; waveform аудио подсвечивает проигранные полосы
   по `currentTime/duration`.
-- Тесты mobile: 121 (доступные bottom sheet, reduced motion, AttachMenu,
+- Тесты mobile: 124 (доступные bottom sheet, reduced motion, AttachMenu,
   отложенное открытие чата после sync в `openStoredChat`, менеджер загрузок
   вложений, E2EE-файл с ciphertext-размером, APK MIME поверх `application/zip`,
   fallback open/share, профиль/аккаунты/уведомления и back-stack); web: новый

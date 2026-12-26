@@ -19,7 +19,7 @@ func (s *Service) markChannelMessagesRead(
 	if len(validIDs) == 0 || markAt.IsZero() {
 		return nil
 	}
-	counts, err := s.store.MarkChannelMessagesRead(ctx, chatID, userID, markAt)
+	counts, err := s.repos.Reads.MarkChannelMessagesRead(ctx, chatID, userID, markAt)
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 	}
 
 	// Get messages filtered by chat ID to verify ownership.
-	messages, err := s.store.GetMessagesByIDs(ctx, messageIDs, chatID)
+	messages, err := s.repos.Messages.GetMessagesByIDs(ctx, messageIDs, chatID)
 	if err != nil {
 		return err
 	}
@@ -68,7 +68,7 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 		}
 	}
 
-	chat, chatOK := s.store.GetChat(ctx, chatID)
+	chat, chatOK := s.repos.Chats.GetChat(ctx, chatID)
 	if chatOK && chat.Type == chatTypeChannel {
 		return s.markChannelMessagesRead(ctx, chatID, userID, messages, validIDs, markAt)
 	}
@@ -77,7 +77,7 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 	// compares the two.
 	now := time.Now().UTC()
 
-	if err := s.store.MarkMessagesReadAt(ctx, validIDs, userID, now); err != nil {
+	if err := s.repos.Reads.MarkMessagesReadAt(ctx, validIDs, userID, now); err != nil {
 		return err
 	}
 
@@ -86,7 +86,7 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 	// than to now) keeps a message committed after this query unread, and an
 	// empty batch does not clear the whole badge.
 	if !markAt.IsZero() {
-		if err := s.store.SetChatLastRead(ctx, chatID, userID, markAt); err != nil {
+		if err := s.repos.Reads.SetChatLastRead(ctx, chatID, userID, markAt); err != nil {
 			return err
 		}
 	}

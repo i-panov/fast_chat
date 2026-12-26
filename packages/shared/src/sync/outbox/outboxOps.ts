@@ -146,6 +146,7 @@ async function runSend(
 			fileIDs: uploadedIDs.length > 0 ? uploadedIDs : undefined,
 			fileHashes: op.fileHashes,
 			location: op.location,
+			mentions: op.mentions,
 			encrypted: op.encrypted,
 			encryptedPayload: op.encryptedPayload,
 		});
@@ -160,6 +161,7 @@ async function runSend(
 			fileIDs: uploadedIDs.length > 0 ? uploadedIDs : undefined,
 			fileHashes: op.fileHashes,
 			location: op.location,
+			mentions: op.mentions,
 			threadId: op.threadId,
 			encrypted: op.encrypted,
 			encryptedPayload: op.encryptedPayload,
@@ -241,6 +243,7 @@ async function pushEdit(
 			fileIDs,
 			fileHashes: op.fileHashes,
 			opts: { clearLocation: op.clearLocation },
+			mentions: op.mentions,
 			encrypted: op.encrypted,
 			encryptedPayload: op.encryptedPayload,
 		});
@@ -255,6 +258,7 @@ async function pushEdit(
 			fileHashes: op.fileHashes,
 			opts: { clearLocation: op.clearLocation },
 			threadId: op.threadId,
+			mentions: op.mentions,
 			encrypted: op.encrypted,
 			encryptedPayload: op.encryptedPayload,
 		});

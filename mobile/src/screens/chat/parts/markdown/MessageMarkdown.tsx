@@ -13,7 +13,7 @@ import { styles } from "./messageText.styles.ts";
 const SAFE_SCHEME_RE = /^(https?:|mailto:)/i;
 const REMOTE_IMAGE_RE = /^https?:\/\//i;
 const INLINE_RE =
-	/`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|!\[[^\]\n]*\]\([^)\s]+\)|\[[^\]\n]+\]\([^)\s]+\)|https?:\/\/[^\s<>()]+/g;
+	/`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|!\[[^\]\n]*\]\([^)\s]+\)|\[[^\]\n]+\]\([^)\s]+\)|https?:\/\/[^\s<>()]+|@[A-Za-z0-9_.-]+/g;
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 const QUOTE_RE = /^\s*>\s?(.*)$/;
 const LIST_RE = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/;
@@ -120,6 +120,13 @@ function renderInlineToken(
 	key: string,
 	t: Translate,
 ): React.ReactNode {
+	if (token.startsWith("@")) {
+		return (
+			<Text key={key} style={styles.mention}>
+				{token}
+			</Text>
+		);
+	}
 	if (token.startsWith("`") && token.endsWith("`")) {
 		return (
 			<Text key={key} style={styles.inlineCode}>

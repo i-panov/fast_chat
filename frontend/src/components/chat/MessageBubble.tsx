@@ -81,6 +81,7 @@ export interface MessageBubbleProps {
 	fileKeys?: Record<string, FileKey>;
 	reactions?: ReactionSummary[];
 	replyMarkup?: InlineKeyboardMarkup;
+	hideInlineKeyboard?: boolean;
 }
 
 function isWithinTTL(
@@ -141,7 +142,8 @@ function primitivePropsEqual(
 		prev.isPinned === next.isPinned &&
 		prev.encrypted === next.encrypted &&
 		prev.undecryptable === next.undecryptable &&
-		prev.undecryptableReason === next.undecryptableReason
+		prev.undecryptableReason === next.undecryptableReason &&
+		prev.hideInlineKeyboard === next.hideInlineKeyboard
 	);
 }
 
@@ -356,6 +358,7 @@ export const MessageBubble = memo(function MessageBubble({
 	fileKeys,
 	reactions,
 	replyMarkup,
+	hideInlineKeyboard = false,
 }: MessageBubbleProps) {
 	const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
 	// TTL gates (edit/delete) are evaluated when the menu opens: the bubble memo
@@ -610,7 +613,7 @@ export const MessageBubble = memo(function MessageBubble({
 						undecryptable={undecryptable}
 						undecryptableReason={undecryptableReason}
 					/>
-					{replyMarkup !== undefined && (
+					{replyMarkup !== undefined && !hideInlineKeyboard && (
 						<InlineKeyboard
 							chatId={chatId}
 							messageId={msgId}

@@ -233,8 +233,12 @@ type Message struct {
 	ReplyTo     *ReplyToInfo          `gorm:"serializer:json"    json:"replyTo,omitempty"`
 	Location    *Location             `gorm:"serializer:json"    json:"location,omitempty"`
 	ReplyMarkup *InlineKeyboardMarkup `gorm:"serializer:json"    json:"replyMarkup,omitempty"`
-	Files       []FileInfo            `gorm:"-"                  json:"files,omitempty"`
-	Reactions   []ReactionSummary     `gorm:"-"                  json:"reactions,omitempty"`
+	// Mentions are the member ids named in the message. Storing ids, not text,
+	// lets the server raise mention badges and mention pushes without reading
+	// encrypted message content.
+	Mentions  []string          `gorm:"serializer:json" json:"mentions,omitempty"`
+	Files     []FileInfo        `gorm:"-"               json:"files,omitempty"`
+	Reactions []ReactionSummary `gorm:"-"               json:"reactions,omitempty"`
 }
 
 // ReactionSummary is the aggregate of one emoji on a message. Me tells the

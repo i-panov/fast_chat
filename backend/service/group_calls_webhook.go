@@ -37,7 +37,7 @@ func (s *Service) HandleLiveKitWebhook(ctx context.Context, event *livekit.Webho
 		return nil
 	}
 
-	call, ok := s.store.GetGroupCallByRoom(ctx, event.GetRoom().GetName())
+	call, ok := s.repos.GroupCalls.GetGroupCallByRoom(ctx, event.GetRoom().GetName())
 	if !ok {
 		return nil
 	}
@@ -86,7 +86,7 @@ func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.
 		return 0, false
 	}
 
-	chat, ok := s.store.GetChat(ctx, call.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
 	if !ok {
 		return 0, false
 	}
@@ -96,11 +96,11 @@ func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.
 		return 0, false
 	}
 
-	if err := s.store.SetGroupCallPeak(ctx, call.ID, len(participants)); err != nil {
+	if err := s.repos.GroupCalls.SetGroupCallPeak(ctx, call.ID, len(participants)); err != nil {
 		log().Warn("failed to update group call peak", "call", call.ID, "err", err)
 	}
 
-	updated, ok := s.store.GetGroupCall(ctx, call.ID)
+	updated, ok := s.repos.GroupCalls.GetGroupCall(ctx, call.ID)
 	if !ok {
 		return 0, true
 	}
@@ -109,10 +109,10 @@ func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.
 	view.ParticipantCount = len(participants)
 	view.ParticipantIDs = groupCallParticipantIDs(participants, "", true)
 	view.RekeyBy = groupCallRekeyBy(participants, call.StartedBy)
-	if err := s.store.UpdateGroupCallParticipants(ctx, updated.ID, view.ParticipantIDs, view.ParticipantCount); err != nil {
+	if err := s.repos.GroupCalls.UpdateGroupCallParticipants(ctx, updated.ID, view.ParticipantIDs, view.ParticipantCount); err != nil {
 		log().Warn("failed to persist group call participants", "call", updated.ID, "err", err)
 	}
-	if err := s.store.SetGroupCallRekeyBy(ctx, updated.ID, view.RekeyBy); err != nil {
+	if err := s.repos.GroupCalls.SetGroupCallRekeyBy(ctx, updated.ID, view.RekeyBy); err != nil {
 		log().Warn("failed to persist group call rekey owner", "call", updated.ID, "err", err)
 	}
 	s.broadcastGroupCall(ctx, updated.ChatID, eventGroupCallUpdated, view)
@@ -136,7 +136,7 @@ func (s *Service) closeEmptyGroupCallRoom(ctx context.Context, call *model.Group
 // ended is left untouched, so a duplicate webhook or a race with another
 // reconciler cannot rewrite the reason or rebroadcast the end.
 func (s *Service) finishGroupCall(ctx context.Context, call *model.GroupCall, reason string) {
-	ended, changed, err := s.store.EndActiveGroupCall(ctx, call.ID, reason, time.Now().UTC())
+	ended, changed, err := s.repos.GroupCalls.EndActiveGroupCall(ctx, call.ID, reason, time.Now().UTC())
 	if err != nil {
 		log().Warn("group call could not be ended", "call", call.ID, "reason", reason, "err", err)
 		return
@@ -145,7 +145,7 @@ func (s *Service) finishGroupCall(ctx context.Context, call *model.GroupCall, re
 		return
 	}
 	if reason == "chat_deleted" {
-		if err := s.store.DeleteGroupCallKeys(ctx, ended.ID); err != nil {
+		if err := s.repos.GroupCalls.DeleteGroupCallKeys(ctx, ended.ID); err != nil {
 			log().Warn("failed to drop group call keys", "call", ended.ID, "err", err)
 		}
 	}
@@ -236,7 +236,7 @@ func (s *Service) pushGroupCallStarted(ctx context.Context, chat *model.Chat, ca
 }
 
 func (s *Service) broadcastGroupCall(ctx context.Context, chatID, event string, data any) {
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return
 	}
@@ -274,7 +274,7 @@ func (s *Service) RunGroupCallReconcile(ctx context.Context, interval time.Durat
 }
 
 func (s *Service) reconcileGroupCalls(ctx context.Context) {
-	calls, err := s.store.ActiveGroupCalls(ctx)
+	calls, err := s.repos.GroupCalls.ActiveGroupCalls(ctx)
 	if err != nil {
 		log().Warn("group call reconcile failed to list calls", "err", err)
 		return
@@ -294,7 +294,7 @@ func (s *Service) reconcileGroupCalls(ctx context.Context) {
 			continue
 		}
 
-		if _, ok := s.store.GetChat(ctx, call.ChatID); !ok {
+		if _, ok := s.repos.Chats.GetChat(ctx, call.ChatID); !ok {
 			s.finishGroupCall(ctx, call, "chat_deleted")
 			continue
 		}
@@ -323,7 +323,7 @@ func (s *Service) reconcileGroupCalls(ctx context.Context) {
 			continue
 		}
 
-		chat, ok := s.store.GetChat(ctx, call.ChatID)
+		chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
 		if ok {
 			s.pruneGroupCallParticipants(ctx, chat, call)
 		}
@@ -335,8 +335,8 @@ func (s *Service) reconcileGroupCalls(ctx context.Context) {
 // changed flag from the store prevents a second reconciler from rebroadcasting
 // an end that another goroutine already committed.
 func (s *Service) reconcileReplicaGroupCall(ctx context.Context, call *model.GroupCall, now time.Time) {
-	if _, ok := s.store.GetChat(ctx, call.ChatID); !ok {
-		if err := s.store.DeleteFederatedGroupCall(ctx, call.ID); err != nil {
+	if _, ok := s.repos.Chats.GetChat(ctx, call.ChatID); !ok {
+		if err := s.repos.GroupCalls.DeleteFederatedGroupCall(ctx, call.ID); err != nil {
 			log().Warn("stale group call replica could not be deleted", "call", call.ID, "err", err)
 		}
 		return
@@ -345,7 +345,7 @@ func (s *Service) reconcileReplicaGroupCall(ctx context.Context, call *model.Gro
 		return
 	}
 
-	ended, changed, err := s.store.EndActiveGroupCall(ctx, call.ID, "replica_stale", now)
+	ended, changed, err := s.repos.GroupCalls.EndActiveGroupCall(ctx, call.ID, "replica_stale", now)
 	if err != nil {
 		log().Warn("stale group call replica could not be ended", "call", call.ID, "err", err)
 		return
@@ -389,7 +389,7 @@ func (s *Service) pruneGroupCallParticipants(ctx context.Context, chat *model.Ch
 // rekey owner publishes a new version sealed only to the current members, so a
 // removed member stops receiving envelopes. A no-op when no call is running.
 func (s *Service) groupCallMembershipChanged(ctx context.Context, chatID string) {
-	call, ok := s.store.GetActiveGroupCall(ctx, chatID)
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if !ok {
 		return
 	}
@@ -402,7 +402,7 @@ func (s *Service) groupCallMembershipChanged(ctx context.Context, chatID string)
 		return
 	}
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return
 	}
@@ -416,10 +416,10 @@ func (s *Service) groupCallMembershipChanged(ctx context.Context, chatID string)
 	view.ParticipantCount = len(participants)
 	view.ParticipantIDs = groupCallParticipantIDs(participants, "", true)
 	view.RekeyBy = groupCallRekeyBy(participants, call.StartedBy)
-	if err := s.store.UpdateGroupCallParticipants(ctx, call.ID, view.ParticipantIDs, view.ParticipantCount); err != nil {
+	if err := s.repos.GroupCalls.UpdateGroupCallParticipants(ctx, call.ID, view.ParticipantIDs, view.ParticipantCount); err != nil {
 		log().Warn("failed to persist group call participants", "call", call.ID, "err", err)
 	}
-	if err := s.store.SetGroupCallRekeyBy(ctx, call.ID, view.RekeyBy); err != nil {
+	if err := s.repos.GroupCalls.SetGroupCallRekeyBy(ctx, call.ID, view.RekeyBy); err != nil {
 		log().Warn("failed to persist group call rekey owner", "call", call.ID, "err", err)
 	}
 	s.broadcastGroupCall(ctx, chatID, eventGroupCallUpdated, view)

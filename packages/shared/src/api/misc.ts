@@ -1,6 +1,7 @@
 import type {
 	AppConfig,
 	BlockedUser,
+	ContactAlias,
 	SyncResponse,
 	User,
 } from "../types/api.ts";
@@ -65,6 +66,30 @@ export function pressBotCallback(
 		`/api/bot-chats/${encodeURIComponent(chatId)}/callbacks`,
 		token,
 		{ method: "POST", body: JSON.stringify({ messageId, data }) },
+	);
+}
+
+export function listContactAliases(token: string) {
+	return request<{ aliases: ContactAlias[] }>("/api/users/me/aliases", token);
+}
+
+export function setContactAlias(
+	token: string,
+	contactId: string,
+	ciphertext: string,
+) {
+	return request<{ alias: ContactAlias }>(
+		`/api/users/me/aliases/${encodeURIComponent(contactId)}`,
+		token,
+		{ method: "PUT", body: JSON.stringify({ ciphertext }) },
+	);
+}
+
+export function deleteContactAlias(token: string, contactId: string) {
+	return request<{ aliases: ContactAlias[] }>(
+		`/api/users/me/aliases/${encodeURIComponent(contactId)}`,
+		token,
+		{ method: "DELETE" },
 	);
 }
 

@@ -42,22 +42,22 @@ func reactionReadFixture(t *testing.T) reactionFixture {
 	ctx := context.Background()
 
 	var err error
-	alice, err := svc.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := svc.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	mustNoErr(t, err)
-	bob, err := svc.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := svc.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	mustNoErr(t, err)
-	chat, err := svc.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := svc.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	mustNoErr(t, err)
-	msg, _, err := svc.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "hello", "", "", nil, false, "")
+	msg, _, err := svc.repos.Messages.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "hello", "", "", nil, false, "")
 	mustNoErr(t, err)
 
 	base := time.Now().UTC().Add(-time.Hour)
 	t1 := base.Add(time.Minute)
 	t2 := t1.Add(time.Minute)
 	t3 := t2.Add(time.Minute)
-	mustNoErr(t, svc.store.AddMessageReactionAt(ctx, msg.ID, bob.ID, "👍", t1))
-	mustNoErr(t, svc.store.AddMessageReactionAt(ctx, msg.ID, alice.ID, "👍", t2))
-	mustNoErr(t, svc.store.MarkMessagesReadAt(ctx, []string{msg.ID}, bob.ID, t3))
+	mustNoErr(t, svc.repos.Reactions.AddMessageReactionAt(ctx, msg.ID, bob.ID, "👍", t1))
+	mustNoErr(t, svc.repos.Reactions.AddMessageReactionAt(ctx, msg.ID, alice.ID, "👍", t2))
+	mustNoErr(t, svc.repos.Reads.MarkMessagesReadAt(ctx, []string{msg.ID}, bob.ID, t3))
 	return reactionFixture{
 		svc: svc, ctx: ctx, alice: alice, bob: bob, chat: chat,
 		msg: msg, base: base, t1: t1, t2: t2, t3: t3,
@@ -128,7 +128,7 @@ func TestSyncReactionMeRemovalAndQuietCursor(t *testing.T) {
 
 	t4 := t3.Add(time.Minute)
 	msgID := bobResp.ReactionUpdates[0].MessageID
-	mustNoErr(t, s.store.RemoveMessageReactionAt(ctx, msgID, bob.ID, "👍", t4))
+	mustNoErr(t, s.repos.Reactions.RemoveMessageReactionAt(ctx, msgID, bob.ID, "👍", t4))
 	after, err := s.Sync(ctx, alice.ID, t3, "", 0)
 	mustNoErr(t, err)
 	if len(after.ReactionUpdates) != 1 || !after.ReactionUpdates[0].UpdatedAt.Equal(t4) {
@@ -154,15 +154,15 @@ func TestSyncReactionAndReadUpdatesPage(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,16 +172,16 @@ func TestSyncReactionAndReadUpdatesPage(t *testing.T) {
 	var wantReactions, wantReads int
 	for range 3 {
 		at = at.Add(time.Minute)
-		msg, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "hello", "", "", nil, false, "")
+		msg, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "hello", "", "", nil, false, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := s.store.AddMessageReactionAt(ctx, msg.ID, bob.ID, "👍", at); err != nil {
+		if err := s.repos.Reactions.AddMessageReactionAt(ctx, msg.ID, bob.ID, "👍", at); err != nil {
 			t.Fatal(err)
 		}
 		wantReactions++
 		at = at.Add(time.Minute)
-		if err := s.store.MarkMessagesReadAt(ctx, []string{msg.ID}, alice.ID, at); err != nil {
+		if err := s.repos.Reads.MarkMessagesReadAt(ctx, []string{msg.ID}, alice.ID, at); err != nil {
 			t.Fatal(err)
 		}
 		wantReads++
@@ -235,9 +235,9 @@ func TestSyncReactionFullRemovalEmitsEmptyAggregate(t *testing.T) {
 
 	t4 := t3.Add(time.Minute)
 	msgID := fx.msg.ID
-	mustNoErr(t, s.store.RemoveMessageReactionAt(ctx, msgID, bob.ID, "👍", t4))
+	mustNoErr(t, s.repos.Reactions.RemoveMessageReactionAt(ctx, msgID, bob.ID, "👍", t4))
 	t5 := t4.Add(time.Minute)
-	mustNoErr(t, s.store.RemoveMessageReactionAt(ctx, msgID, alice.ID, "👍", t5))
+	mustNoErr(t, s.repos.Reactions.RemoveMessageReactionAt(ctx, msgID, alice.ID, "👍", t5))
 
 	after, err := s.Sync(ctx, alice.ID, base, "", 0)
 	mustNoErr(t, err)
@@ -258,13 +258,13 @@ func TestSyncReactionMeFalseForNonReactor(t *testing.T) {
 	fx := reactionReadFixture(t)
 	s, ctx, alice, bob, base := fx.svc, fx.ctx, fx.alice, fx.bob, fx.base
 
-	carol, err := s.store.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
+	carol, err := s.repos.Users.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
 	mustNoErr(t, err)
-	group, err := s.store.CreateGroupChat(ctx, "room", alice.ID, []string{alice.ID, bob.ID, carol.ID}, "")
+	group, err := s.repos.Chats.CreateGroupChat(ctx, "room", alice.ID, []string{alice.ID, bob.ID, carol.ID}, "")
 	mustNoErr(t, err)
-	gmsg, _, err := s.store.AddMessage(ctx, group.ID, "", bob.ID, bob.Username, "hi", "", "", nil, false, "")
+	gmsg, _, err := s.repos.Messages.AddMessage(ctx, group.ID, "", bob.ID, bob.Username, "hi", "", "", nil, false, "")
 	mustNoErr(t, err)
-	mustNoErr(t, s.store.AddMessageReactionAt(ctx, gmsg.ID, bob.ID, "👍", base.Add(time.Minute)))
+	mustNoErr(t, s.repos.Reactions.AddMessageReactionAt(ctx, gmsg.ID, bob.ID, "👍", base.Add(time.Minute)))
 
 	resp, err := s.Sync(ctx, carol.ID, base, "", 0)
 	mustNoErr(t, err)
@@ -281,9 +281,9 @@ func TestSyncReadDeliveredAtService(t *testing.T) {
 	fx := reactionReadFixture(t)
 	s, ctx, alice, bob, chat := fx.svc, fx.ctx, fx.alice, fx.bob, fx.chat
 
-	msg2, _, err := s.store.AddMessage(ctx, chat.ID, "", alice.ID, alice.Username, "hello again", "", "", nil, false, "")
+	msg2, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", alice.ID, alice.Username, "hello again", "", "", nil, false, "")
 	mustNoErr(t, err)
-	mustNoErr(t, s.store.MarkMessagesDelivered(ctx, []string{msg2.ID}, bob.ID))
+	mustNoErr(t, s.repos.Reads.MarkMessagesDelivered(ctx, []string{msg2.ID}, bob.ID))
 
 	resp, err := s.Sync(ctx, alice.ID, fx.base, "", 0)
 	mustNoErr(t, err)
@@ -307,21 +307,21 @@ func TestSyncSameInstantCrossListMerge(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	mustNoErr(t, err)
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	mustNoErr(t, err)
-	chat, err := s.store.CreateChat(ctx, alice.ID, bob.ID, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, bob.ID, "")
 	mustNoErr(t, err)
 
 	base := time.Now().UTC().Add(-time.Hour)
 	at := base.Add(time.Minute)
-	msgA, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "a", "", "", nil, false, "")
+	msgA, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "a", "", "", nil, false, "")
 	mustNoErr(t, err)
-	msgB, _, err := s.store.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "b", "", "", nil, false, "")
+	msgB, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", bob.ID, bob.Username, "b", "", "", nil, false, "")
 	mustNoErr(t, err)
-	mustNoErr(t, s.store.AddMessageReactionAt(ctx, msgA.ID, bob.ID, "👍", at))
-	mustNoErr(t, s.store.MarkMessagesReadAt(ctx, []string{msgB.ID}, alice.ID, at))
+	mustNoErr(t, s.repos.Reactions.AddMessageReactionAt(ctx, msgA.ID, bob.ID, "👍", at))
+	mustNoErr(t, s.repos.Reads.MarkMessagesReadAt(ctx, []string{msgB.ID}, alice.ID, at))
 
 	seenReactions := make(map[string]bool)
 	seenReads := make(map[string]bool)

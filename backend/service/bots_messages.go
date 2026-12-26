@@ -17,17 +17,17 @@ import (
 
 // GetBotByToken resolves a Bot API bearer token.
 func (s *Service) GetBotByToken(ctx context.Context, token string) (*model.Bot, *model.User, bool) {
-	bot, ok := s.store.GetBotByTokenHash(ctx, hashBotToken(token))
+	bot, ok := s.repos.Bots.GetBotByTokenHash(ctx, hashBotToken(token))
 	if !ok {
 		return nil, nil, false
 	}
-	user, ok := s.store.GetUserByID(ctx, bot.UserID)
+	user, ok := s.repos.Users.GetUserByID(ctx, bot.UserID)
 	if !ok || !user.IsBot || !bot.IsActive {
 		return nil, nil, false
 	}
 	// A banned owner must not regain Bot API access just because an admin
 	// later re-enables the bot.
-	if owner, ok := s.store.GetUserByID(ctx, bot.OwnerID); !ok || owner.Banned {
+	if owner, ok := s.repos.Users.GetUserByID(ctx, bot.OwnerID); !ok || owner.Banned {
 		return nil, nil, false
 	}
 	return bot, user, true
@@ -38,7 +38,7 @@ func (s *Service) GetBotByToken(ctx context.Context, token string) (*model.Bot, 
 func (s *Service) PollBotUpdates(ctx context.Context, botID string, offset uint64, limit int, timeout time.Duration) ([]model.BotUpdate, error) {
 	s.pruneBotDataOnce(ctx)
 	if offset > 0 {
-		if err := s.store.DeleteBotUpdatesBefore(ctx, botID, offset); err != nil {
+		if err := s.repos.Bots.DeleteBotUpdatesBefore(ctx, botID, offset); err != nil {
 			log().Warn("failed to acknowledge bot updates", "botID", botID, "offset", offset, "err", err)
 		}
 	}
@@ -53,7 +53,7 @@ func (s *Service) PollBotUpdates(ctx context.Context, botID string, offset uint6
 	defer ticker.Stop()
 
 	for {
-		updates, err := s.store.GetBotUpdates(ctx, botID, offset, limit)
+		updates, err := s.repos.Bots.GetBotUpdates(ctx, botID, offset, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -147,12 +147,9 @@ func (s *Service) sendBotMessage(
 		return nil, ErrMessageIDInvalid
 	}
 
-	bot, ok := s.store.GetBot(ctx, botID)
+	bot, ok := s.repos.Bots.GetBot(ctx, botID)
 	if !ok || !bot.IsActive {
 		return nil, ErrBotNotActive
-	}
-	if chat, found := s.store.GetChat(ctx, chatID); found && chat.RemoteServer != "" && markup != nil {
-		return nil, ErrBotAttachmentRemote
 	}
 	if bot.EncryptionMode == EncryptionModeE2EE {
 		if !encrypted {
@@ -167,14 +164,14 @@ func (s *Service) sendBotMessage(
 	} else if encrypted {
 		return nil, ErrBotEncryptionForbidden
 	}
-	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	bc, ok := s.repos.Bots.GetBotChatByChatID(ctx, chatID)
 	channelMode := false
 	if !ok || bc.BotID != botID {
 		// A bot may also post into a channel where it is an admin. There is
 		// no single recipient to block-check against, so the channel path
 		// skips the block gate (subscribers block the bot through the
 		// channel's own mechanisms).
-		chat, found := s.store.GetChat(ctx, chatID)
+		chat, found := s.repos.Chats.GetChat(ctx, chatID)
 		if !found || chat.Type != chatTypeChannel {
 			return nil, ErrChatNotFound
 		}
@@ -195,11 +192,11 @@ func (s *Service) sendBotMessage(
 			return nil, ErrUserBlocked
 		}
 	}
-	user, ok := s.store.GetUserByID(ctx, botID)
+	user, ok := s.repos.Users.GetUserByID(ctx, botID)
 	if !ok {
 		return nil, ErrUserNotFound
 	}
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return nil, ErrChatNotFound
 	}
@@ -242,30 +239,27 @@ func (s *Service) sendBotMessage(
 	if encrypted && location != nil {
 		return nil, ErrBotMarkupInvalid
 	}
-	if chat.RemoteServer != "" && (location != nil || markup != nil) {
-		return nil, ErrBotAttachmentRemote
-	}
 	if err := validateInlineKeyboard(markup); err != nil {
 		return nil, err
 	}
-	msg, created, err := s.store.AddMessage(ctx, chatID, "", botID, user.DisplayName, text, messageID, "", location, encrypted, payload)
+	msg, created, err := s.repos.Messages.AddMessage(ctx, chatID, "", botID, user.DisplayName, text, messageID, "", location, encrypted, payload)
 	if err != nil {
 		return nil, err
 	}
 	// Attachments and markup are idempotent: a retry whose first attempt
 	// inserted the row but failed to attach files/markup must repair them.
 	if len(resolvedFiles) > 0 {
-		if err := s.store.AddMessageFiles(ctx, msg.ID, resolvedFiles); err != nil &&
+		if err := s.repos.Messages.AddMessageFiles(ctx, msg.ID, resolvedFiles); err != nil &&
 			(created || !errors.Is(err, store.ErrFileNotFound)) {
 
 			return nil, err
 		}
-		files, _ := s.store.GetMessageFiles(ctx, msg.ID) //nolint:errcheck // best-effort
+		files, _ := s.repos.Messages.GetMessageFiles(ctx, msg.ID) //nolint:errcheck // best-effort
 		msg.Files = files
 	}
 	// Never overwrite a markup that a later edit may have set on a replay.
 	if markup != nil && created {
-		if err := s.store.SetMessageReplyMarkup(ctx, msg.ID, markup); err != nil {
+		if err := s.repos.Messages.SetMessageReplyMarkup(ctx, msg.ID, markup); err != nil {
 			return nil, err
 		}
 		msg.ReplyMarkup = markup
@@ -279,7 +273,7 @@ func (s *Service) sendBotMessage(
 			recipients = []string{bc.UserID}
 		}
 		for _, recipient := range recipients {
-			if err := s.store.ClearChatDeletes(ctx, chat.ID, recipient); err != nil {
+			if err := s.repos.Chats.ClearChatDeletes(ctx, chat.ID, recipient); err != nil {
 				log().Warn("failed to unhide bot chat after a message", "chat", chat.ID, "err", err)
 			}
 			s.sendEvent(recipient, sse.Event{
@@ -292,6 +286,7 @@ func (s *Service) sendBotMessage(
 			s.queueFederation(ctx, chat.RemoteServer, "POST", federation.ChatMessagesPath(chat.ID, ""), map[string]any{
 				"id": msg.ID, "fromId": botID, "fromNick": user.DisplayName,
 				keyText: msg.Text, keyEncrypted: encrypted, keyEncryptedPayload: payload, keyFiles: msg.Files,
+				keyLocation: location, keyReplyMarkup: markup,
 			})
 		}
 	}
@@ -301,7 +296,7 @@ func (s *Service) sendBotMessage(
 // AppendBotMessageUpdate queues a user message for the bot's getUpdates.
 func (s *Service) filesEncrypted(ctx context.Context, fileIDs []string) bool {
 	for _, id := range fileIDs {
-		file, err := s.store.GetFile(ctx, id)
+		file, err := s.repos.Files.GetFile(ctx, id)
 		if err != nil || !file.Encrypted {
 			return false
 		}
@@ -310,7 +305,7 @@ func (s *Service) filesEncrypted(ctx context.Context, fileIDs []string) bool {
 }
 
 func (s *Service) AppendBotMessageUpdate(ctx context.Context, chatID string, msg *model.Message) {
-	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	bc, ok := s.repos.Bots.GetBotChatByChatID(ctx, chatID)
 	if !ok {
 		return
 	}
@@ -318,7 +313,7 @@ func (s *Service) AppendBotMessageUpdate(ctx context.Context, chatID string, msg
 		"id": msg.FromID, "username": msg.FromNick, "display_name": msg.FromNick,
 		"is_bot": false,
 	}
-	if user, ok := s.store.GetUserByID(ctx, msg.FromID); ok {
+	if user, ok := s.repos.Users.GetUserByID(ctx, msg.FromID); ok {
 		from["username"] = user.Username
 		from["display_name"] = user.DisplayName
 		from["is_bot"] = user.IsBot
@@ -340,7 +335,7 @@ func (s *Service) AppendBotMessageUpdate(ctx context.Context, chatID string, msg
 	if err != nil {
 		return
 	}
-	if _, err := s.store.AppendBotUpdate(ctx, bc.BotID, "message", string(payload)); err != nil {
+	if _, err := s.repos.Bots.AppendBotUpdate(ctx, bc.BotID, "message", string(payload)); err != nil {
 		log().Warn("failed to append bot update", "err", err)
 	}
 }
@@ -386,10 +381,10 @@ func (s *Service) EditBotMessage(
 	payload string,
 ) (*model.Message, error) {
 
-	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	bc, ok := s.repos.Bots.GetBotChatByChatID(ctx, chatID)
 	channelMode := false
 	if !ok || bc.BotID != botID {
-		chat, found := s.store.GetChat(ctx, chatID)
+		chat, found := s.repos.Chats.GetChat(ctx, chatID)
 		if !found || chat.Type != chatTypeChannel {
 			return nil, ErrChatNotFound
 		}
@@ -398,16 +393,13 @@ func (s *Service) EditBotMessage(
 		}
 		channelMode = true
 	}
-	msg, err := s.store.GetMessage(ctx, chatID, messageID)
+	msg, err := s.repos.Messages.GetMessage(ctx, chatID, messageID)
 	if err != nil || msg.FromID != botID {
 		return nil, ErrMessageNotFound
 	}
-	bot, ok := s.store.GetBot(ctx, botID)
+	bot, ok := s.repos.Bots.GetBot(ctx, botID)
 	if !ok || !bot.IsActive {
 		return nil, ErrBotNotActive
-	}
-	if chat, found := s.store.GetChat(ctx, chatID); found && chat.RemoteServer != "" && markup != nil {
-		return nil, ErrBotAttachmentRemote
 	}
 	if bot.EncryptionMode == EncryptionModeE2EE {
 		if !encrypted {
@@ -437,7 +429,7 @@ func (s *Service) EditBotMessage(
 		return nil, err
 	}
 	if channelMode {
-		chat, _ := s.store.GetChat(ctx, chatID)
+		chat, _ := s.repos.Chats.GetChat(ctx, chatID)
 		if err := s.validateChannelMessagePayload(ctx, chat, encrypted, payload); err != nil {
 			return nil, err
 		}
@@ -445,18 +437,18 @@ func (s *Service) EditBotMessage(
 	if !encrypted {
 		payload = ""
 	}
-	if err := s.store.EditRawMessage(ctx, chatID, messageID, text, time.Now().UTC(), nil, false, &encrypted, &payload); err != nil {
+	if err := s.repos.Messages.EditRawMessage(ctx, chatID, messageID, text, time.Now().UTC(), nil, false, &encrypted, &payload); err != nil {
 		return nil, err
 	}
-	if err := s.store.SetMessageReplyMarkup(ctx, messageID, markup); err != nil {
+	if err := s.repos.Messages.SetMessageReplyMarkup(ctx, messageID, markup); err != nil {
 		return nil, err
 	}
-	updated, err := s.store.GetMessage(ctx, chatID, messageID)
+	updated, err := s.repos.Messages.GetMessage(ctx, chatID, messageID)
 	if err != nil {
 		return nil, err
 	}
 	if channelMode {
-		chat, _ := s.store.GetChat(ctx, chatID)
+		chat, _ := s.repos.Chats.GetChat(ctx, chatID)
 		for _, memberID := range chat.Members {
 			s.sendEvent(memberID, sse.Event{
 				Event: eventMessageUpdated,
@@ -466,19 +458,20 @@ func (s *Service) EditBotMessage(
 	} else {
 		s.sendEvent(bc.UserID, sse.Event{Event: eventMessageUpdated, Data: updated})
 	}
-	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
+	if chat, ok := s.repos.Chats.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
 		s.queueFederation(ctx, chat.RemoteServer, "PATCH", federation.MessagePath(chatID, "", messageID), map[string]any{
 			"text": text, keyEncrypted: encrypted, keyEncryptedPayload: payload,
+			keyReplyMarkup: markup,
 		})
 	}
 	return &updated, nil
 }
 
 func (s *Service) DeleteBotMessage(ctx context.Context, botID, chatID, messageID string) error {
-	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	bc, ok := s.repos.Bots.GetBotChatByChatID(ctx, chatID)
 	channelMode := false
 	if !ok || bc.BotID != botID {
-		chat, found := s.store.GetChat(ctx, chatID)
+		chat, found := s.repos.Chats.GetChat(ctx, chatID)
 		if !found || chat.Type != chatTypeChannel {
 			return ErrChatNotFound
 		}
@@ -487,22 +480,22 @@ func (s *Service) DeleteBotMessage(ctx context.Context, botID, chatID, messageID
 		}
 		channelMode = true
 	}
-	msg, err := s.store.GetMessage(ctx, chatID, messageID)
+	msg, err := s.repos.Messages.GetMessage(ctx, chatID, messageID)
 	if err != nil || msg.FromID != botID {
 		return ErrMessageNotFound
 	}
-	if err := s.store.DeleteRawMessage(ctx, chatID, messageID); err != nil {
+	if err := s.repos.Messages.DeleteRawMessage(ctx, chatID, messageID); err != nil {
 		return err
 	}
 	if channelMode {
-		chat, _ := s.store.GetChat(ctx, chatID)
+		chat, _ := s.repos.Chats.GetChat(ctx, chatID)
 		for _, memberID := range chat.Members {
 			s.sendEvent(memberID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{keyChatID: chatID, keyMessageID: messageID}})
 		}
 	} else {
 		s.sendEvent(bc.UserID, sse.Event{Event: eventMessageDeleted, Data: map[string]string{keyChatID: chatID, keyMessageID: messageID}})
 	}
-	if chat, ok := s.store.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
+	if chat, ok := s.repos.Chats.GetChat(ctx, chatID); ok && chat.RemoteServer != "" && s.fed != nil {
 		s.queueFederation(ctx, chat.RemoteServer, "DELETE", federation.MessagePath(chatID, "", messageID), nil)
 	}
 	return nil
@@ -516,11 +509,11 @@ type BotChatInfo struct {
 }
 
 func (s *Service) GetBotChat(ctx context.Context, botID, chatID string) (BotChatInfo, error) {
-	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	bc, ok := s.repos.Bots.GetBotChatByChatID(ctx, chatID)
 	if !ok || bc.BotID != botID {
 		return BotChatInfo{}, ErrChatNotFound
 	}
-	user, ok := s.store.GetUserByID(ctx, bc.UserID)
+	user, ok := s.repos.Users.GetUserByID(ctx, bc.UserID)
 	if !ok {
 		return BotChatInfo{}, ErrUserNotFound
 	}
@@ -530,7 +523,7 @@ func (s *Service) GetBotChat(ctx context.Context, botID, chatID string) (BotChat
 }
 
 func (s *Service) BotChatAction(ctx context.Context, botID, chatID, action string) error {
-	bc, ok := s.store.GetBotChatByChatID(ctx, chatID)
+	bc, ok := s.repos.Bots.GetBotChatByChatID(ctx, chatID)
 	if !ok || bc.BotID != botID {
 		return ErrChatNotFound
 	}
@@ -542,11 +535,11 @@ func (s *Service) BotChatAction(ctx context.Context, botID, chatID, action strin
 	if action != "typing" {
 		return ErrBotActionInvalid
 	}
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ErrChatNotFound
 	}
-	user, ok := s.store.GetUserByID(ctx, botID)
+	user, ok := s.repos.Users.GetUserByID(ctx, botID)
 	if !ok {
 		return ErrUserNotFound
 	}

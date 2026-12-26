@@ -61,18 +61,18 @@ func (f *searchFederationClient) requestLog() []string {
 func TestSearchChannelsLocalAndSubscribed(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	viewer, err := s.store.CreateUser(ctx, "viewer@test.local", "viewer", "localhost:8080", time.Hour)
+	viewer, err := s.repos.Users.CreateUser(ctx, "viewer@test.local", "viewer", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.CreateChannel(ctx, "News", owner.ID, "daily", ChannelModeServer, "news"); err != nil {
+	if _, err := s.repos.Chats.CreateChannel(ctx, "News", owner.ID, "daily", ChannelModeServer, "news"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.CreateChannel(ctx, "Secret", owner.ID, "", ChannelModeE2EE, ""); err != nil {
+	if _, err := s.repos.Chats.CreateChannel(ctx, "Secret", owner.ID, "", ChannelModeE2EE, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,16 +106,16 @@ func TestSearchChannelsLocalAndSubscribed(t *testing.T) {
 func TestSearchChannelsKnownPeersAndValidation(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	viewer, err := s.store.CreateUser(ctx, "viewer@test.local", "viewer", "localhost:8080", time.Hour)
+	viewer, err := s.repos.Users.CreateUser(ctx, "viewer@test.local", "viewer", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.SetPeerKey(ctx, "remote.test", "peer-key"); err != nil {
+	if err := s.repos.Federation.SetPeerKey(ctx, "remote.test", "peer-key"); err != nil {
 		t.Fatal(err)
 	}
 	// A chat with down.test makes it a known peer too; its failure must not
 	// hide results from the healthy peer.
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "down-chat", Type: chatTypeGroup, Name: "down", RemoteServer: "down.test",
 		Members: []string{viewer.ID, "x:down.test"}, CreatedAt: time.Now().UTC(),
 	}); err != nil {
@@ -173,7 +173,7 @@ func TestSearchChannelsKnownPeersAndValidation(t *testing.T) {
 func TestSearchChannelsExplicitRemoteHandle(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	viewer, err := s.store.CreateUser(ctx, "viewer@test.local", "viewer", "localhost:8080", time.Hour)
+	viewer, err := s.repos.Users.CreateUser(ctx, "viewer@test.local", "viewer", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,14 +201,14 @@ func TestSearchChannelsExplicitRemoteHandle(t *testing.T) {
 func TestSearchChannelsDedupesSubscribedReplica(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	viewer, err := s.store.CreateUser(ctx, "viewer@test.local", "viewer", "localhost:8080", time.Hour)
+	viewer, err := s.repos.Users.CreateUser(ctx, "viewer@test.local", "viewer", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.SetPeerKey(ctx, "remote.test", "peer-key"); err != nil {
+	if err := s.repos.Federation.SetPeerKey(ctx, "remote.test", "peer-key"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chan-remote", Type: chatTypeChannel, Name: "Remote News",
 		EncryptionMode: ChannelModeServer, Username: "news@remote.test",
 		RemoteServer: "remote.test", Members: []string{"owner:remote.test", viewer.ID},
@@ -237,18 +237,18 @@ func TestSearchChannelsDedupesSubscribedReplica(t *testing.T) {
 func TestSearchFederatedChannelsReturnsOnlyOwnedPublicChannels(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
-	owner, err := s.store.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
+	owner, err := s.repos.Users.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateChannel(ctx, "News", owner.ID, "daily", ChannelModeServer, "news")
+	chat, err := s.repos.Chats.CreateChannel(ctx, "News", owner.ID, "daily", ChannelModeServer, "news")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.CreateChannel(ctx, "Private News", owner.ID, "", ChannelModeE2EE, ""); err != nil {
+	if _, err := s.repos.Chats.CreateChannel(ctx, "Private News", owner.ID, "", ChannelModeE2EE, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "replica", Type: chatTypeChannel, Name: "Remote News",
 		EncryptionMode: ChannelModeServer, Username: "news@peer.test",
 		RemoteServer: "peer.test", Members: []string{owner.ID, "owner:peer.test"},

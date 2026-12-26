@@ -46,7 +46,7 @@ func TestAdminListFederationDeadLetters(t *testing.T) {
 		t.Fatalf("err = %v, want ErrAdminRequired", err)
 	}
 
-	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -70,7 +70,7 @@ func TestAdminListFederationDeadLetters(t *testing.T) {
 		CreatedAt:    droppedAt.Add(-time.Hour),
 		DroppedAt:    droppedAt,
 	}
-	if err := s.store.AddFederationDeadLetter(ctx, letter); err != nil {
+	if err := s.repos.Federation.AddFederationDeadLetter(ctx, letter); err != nil {
 		t.Fatal(err)
 	}
 
@@ -113,7 +113,7 @@ func TestAdminReplayFederationDeadLetter(t *testing.T) {
 		Path: "/api/federated/chats/chat-1/messages/m1",
 		Body: `{"text":"fixed"}`, CreatedAt: time.Now().UTC(), DroppedAt: time.Now().UTC(),
 	}
-	if err := s.store.AddFederationDeadLetter(ctx, letter); err != nil {
+	if err := s.repos.Federation.AddFederationDeadLetter(ctx, letter); err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,7 +124,7 @@ func TestAdminReplayFederationDeadLetter(t *testing.T) {
 		t.Fatalf("err = %v, want ErrAdminRequired", err)
 	}
 
-	if err := s.store.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, alice.ID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -141,7 +141,7 @@ func TestAdminReplayFederationDeadLetter(t *testing.T) {
 		t.Fatalf("replayed = %q", fed.replayed)
 	}
 
-	if _, err := s.store.GetFederationDeadLetter(ctx, letter.ID); !errors.Is(err, store.ErrFederationDeadLetterNotFound) {
+	if _, err := s.repos.Federation.GetFederationDeadLetter(ctx, letter.ID); !errors.Is(err, store.ErrFederationDeadLetterNotFound) {
 		t.Fatalf("the replayed letter is still queued: %v", err)
 	}
 }

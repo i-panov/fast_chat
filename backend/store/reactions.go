@@ -202,16 +202,6 @@ func (s *Store) ReactionDeletionsSince(
 	}, nil
 }
 
-// ReactionAggregateChange is one message whose reaction aggregate changed:
-// an add or a removal touched it at UpdatedAt (the max of the two). The
-// service recomputes the authoritative summary for the row, so a fully
-// removed aggregate still reports (empty) instead of needing a tombstone.
-type ReactionAggregateChange struct {
-	MessageID string
-	ChatID    string
-	UpdatedAt time.Time
-}
-
 // ReactionAggregatesChangedSince returns a page of per-message reaction
 // aggregates changed after the cursor in the given chats. Both adds
 // (message_reactions.created_at) and removals

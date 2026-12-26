@@ -1,7 +1,7 @@
 ---
 title: Store (SQLite persistence)
 category: Modules
-summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, 22 goose-миграции, индексы под дельту и статистика планировщика, durable dead letters и in-memory presence.
+summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, 24 goose-миграции, индексы под дельту и статистика планировщика, durable dead letters и in-memory presence.
 tags: [module, store, sqlite, gorm, migrations, presence]
 sources: [raw/backend-store-db-2026-11-30.go, raw/backend-store-migrations-2026-11-30.go, raw/backend-store-store-2026-11-30.go, raw/backend-store-group_calls-2026-12-02.go]
 created: 2026-11-30
@@ -59,16 +59,17 @@ updated: 2026-12-25
 19. `federation_policy` (политика федерации);
 20. `channel_keys` (версии ключей E2EE-каналов);
 21. `messages.view_count` (просмотры каналов вместо per-reader `readBy`);
-22. `channel_handle_reservations` (30-дневный резерв старых ников при переименовании).
+22. `channel_handle_reservations` (30-дневный резерв старых ников при переименовании);
+23. `contact_aliases` (личные алиасы, `REFERENCES users(id) ON DELETE CASCADE`);
+24. `messages.mentions` (JSON-массив id упомянутых участников).
 
-Следующая свободная миграция — `00023`. Архитектурный долг (2026-12-25):
-`Store` — большой фасад, разбиение на доменные репозитории запланировано;
-интерфейсы репозиториев сразу проектируются как контракт под две реализации —
-SQLite (сейчас) и будущий PostgreSQL для крупных инстансов (позже; сейчас
-PostgreSQL-драйвер/миграции не добавляются, SQLite остаётся дефолтом).
-Схема пока не объявляет `REFERENCES` (см.
-[[dec-sqlite-pragmas](pages/dec-sqlite-pragmas.md)), целостность держат
-store/service; PostgreSQL — опциональная альтернатива, не обязательный стек.
+Следующая свободная миграция — `00025`. `Store` разбит на доменные репозитории
+(см. ниже): сервис работает только с `repository.Repositories`, а `*store.Store`
+остаётся SQLite-адаптером и точкой сборки в `New`/`NewWithRepositories`.
+Интерфейсы репозиториев — контракт под две реализации: SQLite (сейчас) и
+будущий PostgreSQL для крупных инстансов (позже; PostgreSQL-драйвер/миграции не
+добавляются, SQLite остаётся дефолтом). Для `contact_aliases` объявлен
+`REFERENCES`; остальная схема пока держит целостность в store/service.
 
 Тела past-миграций — и есть исполняемый код: они заморожены в пакете
 `store/migrations` и экспортированы (`MigrateLegacyUserColumns`,
@@ -215,6 +216,23 @@ EXPLAIN без БД не гонялся сознательно: код и инд
 жили в удалённом плане ревью; сами индексы и их обоснование — в
 `backend/store/migrations/` и в `store/sync.go`.
 
+## Доменные репозитории и будущий PostgreSQL (2026-12-25)
+
+Пакет `backend/store/repository` описывает контракты хранения без GORM и
+`*sql.DB`: `Users`, `Auth`, `Presence`, `Admin`, `Chats`, `Invites`,
+`ChannelKeys`, `Messages`, `Threads`, `Reads`, `Reactions`, `Pins`, `Files`,
+`Bots`, `Push`, `Blocks`, `GroupCalls`, `Federation`, `Aliases`. Текущая
+SQLite-реализация — тонкий адаптер `Store.Repositories()` (embedding `*Store`),
+который заполняет все домены. `Service` больше не хранит `*store.Store`: все
+доменные пути работают через `s.repos.<Domain>`, а `NewWithRepositories` умеет
+принимать любую реализацию контрактов. Контрактный тест
+`backend/store/repository/contract_test.go` вынесен в функцию
+`runRepositoryContract`, которую позже можно запустить против PostgreSQL через
+`TEST_POSTGRES_DSN` без переписывания сценариев. Миграции `00023_contact_aliases`
+(таблица с `REFERENCES users(id) ON DELETE CASCADE`) и
+`00024_message_mentions` (`messages.mentions` JSON для mention-id) учитывают
+включённый `foreign_keys(1)`.
+
 ## Appearances in Sources
 
 - `raw/backend-store-db-2026-11-30.go` L24-192 — пул, прагмы, `InitDB`.
@@ -248,7 +266,9 @@ EXPLAIN без БД не гонялся сознательно: код и инд
 [^15]: raw/backend-store-store-2026-11-30.go §Store L30-32 — "refreshMu guards lastRotations" ... "mint two different tokens and kill each other."
 [^16]: raw/backend-store-group_calls-2026-12-02.go §CreateGroupCall L32-70 — транзакция звонка и карточки; partial index — `backend/store/migrations.go`.
 
-[^17]: backend/store/migrations/migrations.go §LatestVersion — "const LatestVersion = 22" (следующая свободная — `00023`); backend/store/db.go §InitDB — сигнатура `InitDB(ctx, dsn)` и только `goose.Up`; тесты — backend/store/store_test.go §newTestStore.
+[^17]: backend/store/migrations/migrations.go §LatestVersion — "const LatestVersion = 24" (следующая свободная — `00025`); backend/store/db.go §InitDB — сигнатура `InitDB(ctx, dsn)` и только `goose.Up`; тесты — backend/store/store_test.go §newTestStore.
 [^18]: backend/store/sync.go §messagesChangedSince L70-100 — "The index is named on purpose." ... "340ms for one page and a quadratic full-history sync"; backend/store/migrations/00010_messages_cursor_index.go.
 [^19]: backend/store/planner.go §RunPlannerStatistics/refreshPlannerStatistics L27-100 — условия прохода и "PRAGMA analysis_limit must not be used here".
 [^20]: backend/store/federation.go §AddFederationDeadLetter/ListFederationDeadLetters L97-160 — ретенция "newest 1000"; backend/federation/outbox.go §DeadLetterStore; backend/transport/admin.go §admin-replay-federation-dead-letter.
+
+[^21]: backend/store/repository/repositories.go + domain-файлы — 19 доменных интерфейсов; backend/service/service.go §New/NewWithRepositories — сервис получает только `repository.Repositories`; backend/store/repositories.go §Store.Repositories — SQLite-адаптер и compile-time assertions; backend/store/repository/contract_test.go §runRepositoryContract — общий контрактный сценарий; backend/store/migrations/00023_contact_aliases.go — FK на users; backend/store/migrations/00024_message_mentions.go — колонка mentions.

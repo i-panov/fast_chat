@@ -72,6 +72,7 @@ function makeParticipant(identity: string) {
 		getTrackPublication() {
 			return undefined;
 		},
+		async setScreenShareEnabled() {},
 	};
 }
 

@@ -248,9 +248,11 @@ func registerFederatedChatMessages(api huma.API, st *store.Store, svc *service.S
 			Text:             input.Body.Text,
 			ReplyToID:        input.Body.ReplyToID,
 			Location:         input.Body.Location,
+			ReplyMarkup:      input.Body.ReplyMarkup,
 			Encrypted:        input.Body.Encrypted,
 			EncryptedPayload: input.Body.EncryptedPayload,
 			Files:            input.Body.Files,
+			Mentions:         input.Body.Mentions,
 		}, maxLen)
 		if err != nil {
 			return nil, federatedOrInternalError(err)
@@ -332,9 +334,11 @@ func registerFederatedThreadOps(api huma.API, st *store.Store, svc *service.Serv
 			ThreadID:         input.ThreadID,
 			ThreadParentID:   input.Body.ThreadParentID,
 			Location:         input.Body.Location,
+			ReplyMarkup:      input.Body.ReplyMarkup,
 			Encrypted:        input.Body.Encrypted,
 			EncryptedPayload: input.Body.EncryptedPayload,
 			Files:            input.Body.Files,
+			Mentions:         input.Body.Mentions,
 		}, maxLen)
 		if err != nil {
 			return nil, federatedOrInternalError(err)
@@ -700,16 +704,18 @@ type federatedSendThreadMessageInput struct {
 	ID       string `path:"id"`
 	ThreadID string `path:"threadId"`
 	Body     struct {
-		ID               string           `json:"id"`
-		FromID           string           `json:"fromId"`
-		FromNick         string           `json:"fromNick"`
-		Text             string           `json:"text"`
-		ReplyToID        string           `json:"replyToId,omitempty"`
-		ThreadParentID   string           `json:"threadParentId,omitempty"`
-		Location         *model.Location  `json:"location,omitempty"`
-		Encrypted        bool             `json:"encrypted,omitempty"`
-		EncryptedPayload string           `json:"encryptedPayload,omitempty"`
-		Files            []model.FileInfo `json:"files,omitempty"`
+		ID               string                      `json:"id"`
+		FromID           string                      `json:"fromId"`
+		FromNick         string                      `json:"fromNick"`
+		Text             string                      `json:"text"`
+		ReplyToID        string                      `json:"replyToId,omitempty"`
+		ThreadParentID   string                      `json:"threadParentId,omitempty"`
+		Location         *model.Location             `json:"location,omitempty"`
+		ReplyMarkup      *model.InlineKeyboardMarkup `json:"replyMarkup,omitempty"`
+		Encrypted        bool                        `json:"encrypted,omitempty"`
+		EncryptedPayload string                      `json:"encryptedPayload,omitempty"`
+		Files            []model.FileInfo            `json:"files,omitempty"`
+		Mentions         []string                    `json:"mentions,omitempty"`
 	}
 }
 
@@ -749,15 +755,17 @@ func (o *federatedCreateChatOutput) GetStatus() int {
 }
 
 type federatedMessageBody struct {
-	ID               string           `json:"id,omitempty"`
-	FromID           string           `json:"fromId,omitempty"`
-	FromNick         string           `json:"fromNick,omitempty"`
-	Text             string           `json:"text,omitempty"`
-	ReplyToID        string           `json:"replyToId,omitempty"`
-	Location         *model.Location  `json:"location,omitempty"`
-	Encrypted        bool             `json:"encrypted,omitempty"`
-	EncryptedPayload string           `json:"encryptedPayload,omitempty"`
-	Files            []model.FileInfo `json:"files,omitempty"`
+	ID               string                      `json:"id,omitempty"`
+	FromID           string                      `json:"fromId,omitempty"`
+	FromNick         string                      `json:"fromNick,omitempty"`
+	Text             string                      `json:"text,omitempty"`
+	ReplyToID        string                      `json:"replyToId,omitempty"`
+	Location         *model.Location             `json:"location,omitempty"`
+	ReplyMarkup      *model.InlineKeyboardMarkup `json:"replyMarkup,omitempty"`
+	Encrypted        bool                        `json:"encrypted,omitempty"`
+	EncryptedPayload string                      `json:"encryptedPayload,omitempty"`
+	Files            []model.FileInfo            `json:"files,omitempty"`
+	Mentions         []string                    `json:"mentions,omitempty"`
 }
 
 type federatedSendMessageInput struct {

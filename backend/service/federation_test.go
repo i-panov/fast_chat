@@ -31,7 +31,8 @@ func newFedTestService(t *testing.T) *Service {
 		},
 	}
 
-	return New(store.New(db), cfg, sse.NewHub(time.Minute), nil)
+	st := store.New(db)
+	return registerTestStore(t, New(st, cfg, sse.NewHub(time.Minute), nil), st)
 }
 
 func TestDeleteFederatedGroupDropsGroupCalls(t *testing.T) {
@@ -45,17 +46,17 @@ func TestDeleteFederatedGroupDropsGroupCalls(t *testing.T) {
 		ID: "chat-1", Type: chatTypeGroup, Members: []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chat.ID, Room: "chat:" + chat.ID,
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.DB().Create(&model.GroupCallKey{
+	if err := s.testDB().Create(&model.GroupCallKey{
 		CallID: "call-1", Version: 1, Envelopes: "[]",
 		CreatedBy: "bob:remote.test", CreatedAt: started,
 	}).Error; err != nil {
@@ -65,14 +66,14 @@ func TestDeleteFederatedGroupDropsGroupCalls(t *testing.T) {
 	if err := s.DeleteFederatedGroup(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := s.store.GetGroupCall(ctx, "call-1"); ok {
+	if _, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1"); ok {
 		t.Fatal("the group-call replica survived chat deletion")
 	}
-	if _, ok := s.store.GetChat(ctx, chat.ID); ok {
+	if _, ok := s.repos.Chats.GetChat(ctx, chat.ID); ok {
 		t.Fatal("the chat replica survived deletion")
 	}
 	var keys int64
-	if err := s.store.DB().Model(&model.GroupCallKey{}).
+	if err := s.testDB().Model(&model.GroupCallKey{}).
 		Where("call_id = ?", "call-1").Count(&keys).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +191,7 @@ func TestSearchFederatedUsers(t *testing.T) {
 		t.Errorf("expected empty for short query, got %v", got)
 	}
 
-	if _, err := s.store.CreateUser(ctx, "a@t.local", "alice", "loc", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "a@t.local", "alice", "loc", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -210,7 +211,7 @@ func TestSendFederatedMessage_Success(t *testing.T) {
 		RemoteServer: "rem",
 		CreatedAt:    time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -229,7 +230,7 @@ func TestSendFederatedMessage_Success(t *testing.T) {
 
 	// Reply enrichment.
 	parent := &model.Message{ID: "p1", ChatID: "c1", FromID: "a:loc", FromNick: "local", Text: "parent", CreatedAt: time.Now().UTC()}
-	if err := s.store.AddRawMessage(ctx, parent); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
 
@@ -253,7 +254,7 @@ func TestSendFederatedMessage_Validation(t *testing.T) {
 	ctx := context.Background()
 
 	chat := &model.Chat{ID: "c1", Members: []string{"a:loc", "b:rem"}, RemoteServer: "rem", CreatedAt: time.Now().UTC()}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -284,12 +285,12 @@ func TestDeleteFederatedMessage_Success(t *testing.T) {
 	ctx := context.Background()
 
 	chat := &model.Chat{ID: "c1", Members: []string{"a:loc", "b:rem"}, RemoteServer: "rem", CreatedAt: time.Now().UTC()}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
 	msg := &model.Message{ID: "m1", ChatID: "c1", FromID: "b:rem", FromNick: "remote", Text: "hi", CreatedAt: time.Now().UTC()}
-	if err := s.store.AddRawMessage(ctx, msg); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, msg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -297,7 +298,7 @@ func TestDeleteFederatedMessage_Success(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.store.GetMessage(ctx, "c1", "m1"); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, "c1", "m1"); err == nil {
 		t.Error("expected message to be deleted")
 	}
 }
@@ -307,12 +308,12 @@ func TestDeleteFederatedMessage_AuthorNotRemote(t *testing.T) {
 	ctx := context.Background()
 
 	chat := &model.Chat{ID: "c1", Members: []string{"a:loc", "b:rem"}, RemoteServer: "rem", CreatedAt: time.Now().UTC()}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
 	msg := &model.Message{ID: "m1", ChatID: "c1", FromID: "a:loc", FromNick: "local", Text: "hi", CreatedAt: time.Now().UTC()}
-	if err := s.store.AddRawMessage(ctx, msg); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, msg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -337,10 +338,10 @@ func TestFederatedPeerCannotEditOrDeleteLocalAuthor(t *testing.T) {
 		RemoteServer: "peer",
 		CreatedAt:    time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.AddRawMessage(ctx, &model.Message{
+	if err := s.repos.Messages.AddRawMessage(ctx, &model.Message{
 		ID: "m1", ChatID: "c1", FromID: localID, FromNick: "alice",
 		Text: "mine", CreatedAt: time.Now().UTC(),
 	}); err != nil {
@@ -364,7 +365,7 @@ func TestFederatedPeerCannotEditOrDeleteLocalAuthor(t *testing.T) {
 		t.Errorf("catch-up delete of a local author: expected ErrFederatedAuthorNotRemote, got %v", err)
 	}
 
-	stored, err := s.store.GetMessage(ctx, "c1", "m1")
+	stored, err := s.repos.Messages.GetMessage(ctx, "c1", "m1")
 	if err != nil {
 		t.Fatalf("local message disappeared: %v", err)
 	}
@@ -374,7 +375,7 @@ func TestFederatedPeerCannotEditOrDeleteLocalAuthor(t *testing.T) {
 
 	// The peer's own author stays editable: the guard narrows the relay
 	// branch, it does not disable federation.
-	if err := s.store.AddRawMessage(ctx, &model.Message{
+	if err := s.repos.Messages.AddRawMessage(ctx, &model.Message{
 		ID: "m2", ChatID: "c1", FromID: "bob:peer", FromNick: "bob",
 		Text: "theirs", CreatedAt: time.Now().UTC(),
 	}); err != nil {
@@ -392,7 +393,7 @@ func TestSendFederatedMessageRequiresAuthorMembership(t *testing.T) {
 	ctx := context.Background()
 
 	chat := &model.Chat{ID: "c1", Members: []string{"a:localhost:8080", "b:peer"}, RemoteServer: "peer", CreatedAt: time.Now().UTC()}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -410,7 +411,7 @@ func TestSendFederatedMessageRequiresAuthorMembership(t *testing.T) {
 		ID: "c2", Members: []string{"a:localhost:8080", "b:peer", "c:other"},
 		RemoteServer: "peer", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, group); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, group); err != nil {
 		t.Fatal(err)
 	}
 
@@ -427,13 +428,13 @@ func TestSyncFederated(t *testing.T) {
 	ctx := context.Background()
 
 	chat := &model.Chat{ID: "c1", Members: []string{"a:loc", "b:rem"}, RemoteServer: "rem", CreatedAt: time.Now().UTC()}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
 	now := time.Now().UTC()
 	msg := &model.Message{ID: "m1", ChatID: "c1", FromID: "b:rem", FromNick: "remote", Text: "hi", CreatedAt: now, UpdatedAt: now}
-	if err := s.store.AddRawMessage(ctx, msg); err != nil {
+	if err := s.repos.Messages.AddRawMessage(ctx, msg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -521,20 +522,20 @@ func TestSyncFederatedPublishesEdits(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.store.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "original", "m1", "", nil, false, ""); err != nil {
+	if _, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "original", "m1", "", nil, false, ""); err != nil {
 		t.Fatal(err)
 	}
 
 	edited := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
-	if err := s.store.EditRawMessage(ctx, chat.ID, "m1", "corrected", edited, nil, false, nil, nil); err != nil {
+	if err := s.repos.Messages.EditRawMessage(ctx, chat.ID, "m1", "corrected", edited, nil, false, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 

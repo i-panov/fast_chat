@@ -38,6 +38,7 @@ export interface SendMessageParams {
 	encrypted?: boolean;
 	encryptedPayload?: string;
 	location?: { lat: number; lng: number };
+	mentions?: string[];
 }
 
 export function sendMessage(token: string, params: SendMessageParams) {
@@ -56,6 +57,7 @@ export function sendMessage(token: string, params: SendMessageParams) {
 			encrypted: params.encrypted,
 			encryptedPayload: params.encryptedPayload,
 			location: params.location,
+			mentions: params.mentions,
 		}),
 	});
 }
@@ -122,6 +124,7 @@ export interface EditMessageParams {
 	threadId?: string;
 	encrypted?: boolean;
 	encryptedPayload?: string;
+	mentions?: string[];
 }
 
 function buildEditBody(params: EditMessageParams): Record<string, unknown> {
@@ -134,6 +137,9 @@ function buildEditBody(params: EditMessageParams): Record<string, unknown> {
 	if (params.encrypted === true) {
 		body.encrypted = true;
 		body.encryptedPayload = params.encryptedPayload;
+	}
+	if (params.mentions !== undefined) {
+		body.mentions = params.mentions;
 	}
 	return body;
 }

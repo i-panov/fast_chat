@@ -40,6 +40,7 @@ export interface MobileGroupCall {
 	participants: Participant[];
 	micEnabled: boolean;
 	cameraEnabled: boolean;
+	screenShareEnabled: boolean;
 	encrypted: boolean;
 	mediaWarning: GroupMediaWarning;
 	audioOnly: boolean;
@@ -55,6 +56,7 @@ export interface MobileGroupCall {
 	leave: () => Promise<void>;
 	setMicEnabled: (enabled: boolean) => Promise<void>;
 	setCameraEnabled: (enabled: boolean) => Promise<void>;
+	setScreenShareEnabled: (enabled: boolean) => Promise<void>;
 	switchCamera: () => Promise<void>;
 }
 
@@ -85,6 +87,7 @@ export function useMobileGroupCall({
 	const [participants, setParticipants] = useState<Participant[]>([]);
 	const [micEnabled, setMicEnabled] = useState(true);
 	const [cameraEnabled, setCameraEnabled] = useState(true);
+	const [screenShareEnabled, setScreenShareEnabled] = useState(false);
 	const [encrypted, setEncrypted] = useState(false);
 	const [mediaWarning, setMediaWarning] = useState<GroupMediaWarning>(null);
 	const [audioOnly, setAudioOnly] = useState(false);
@@ -172,6 +175,7 @@ export function useMobileGroupCall({
 				setParticipants(manager.participants());
 				setMicEnabled(manager.isMicrophoneEnabled());
 				setCameraEnabled(manager.isCameraEnabled());
+				setScreenShareEnabled(manager.isScreenShareEnabled());
 				setEncrypted(manager.isE2EEEnabled());
 				setAudioOnly(manager.isAudioOnly());
 				setActiveSpeakerIds(manager.getActiveSpeakerIds());
@@ -317,6 +321,7 @@ export function useMobileGroupCall({
 			setParticipants(manager.participants());
 			setMicEnabled(media.micEnabled);
 			setCameraEnabled(media.cameraEnabled);
+			setScreenShareEnabled(manager.isScreenShareEnabled());
 			setMediaWarning(media.warning);
 			setEncrypted(manager.isE2EEEnabled());
 			setAudioOnly(manager.isAudioOnly());
@@ -460,6 +465,16 @@ export function useMobileGroupCall({
 		await managerRef.current?.setCameraEnabled(enabled);
 	}, []);
 
+	const setScreenShare = useCallback(async (enabled: boolean) => {
+		try {
+			await managerRef.current?.setScreenShareEnabled(enabled);
+		} catch (err) {
+			// A denied MediaProjection/ReplayKit picker is a normal user choice:
+			// keep the call alive and leave the button in its off state.
+			console.warn("screen share failed", err);
+		}
+	}, []);
+
 	const toggleAudioOnly = useCallback(async () => {
 		const manager = managerRef.current;
 		if (manager === null) return;
@@ -474,6 +489,7 @@ export function useMobileGroupCall({
 		participants,
 		micEnabled,
 		cameraEnabled,
+		screenShareEnabled,
 		encrypted,
 		mediaWarning,
 		audioOnly,
@@ -489,6 +505,7 @@ export function useMobileGroupCall({
 		leave,
 		setMicEnabled: setMic,
 		setCameraEnabled: setCamera,
+		setScreenShareEnabled: setScreenShare,
 		switchCamera,
 	};
 }

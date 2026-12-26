@@ -66,10 +66,10 @@ func (s *Service) CreateChannel(
 		}
 		// Shared namespace with user nicknames: a handle must not collide
 		// with an existing user or another channel.
-		if _, ok := s.store.GetUserByUsername(ctx, username); ok {
+		if _, ok := s.repos.Users.GetUserByUsername(ctx, username); ok {
 			return ChatView{}, ErrHandleTaken
 		}
-		existing, err := s.store.GetChannelByUsername(ctx, username)
+		existing, err := s.repos.Chats.GetChannelByUsername(ctx, username)
 		if err == nil && existing != nil {
 			return ChatView{}, ErrHandleTaken
 		}
@@ -86,7 +86,7 @@ func (s *Service) CreateChannel(
 		return ChatView{}, ErrChannelModeInvalid
 	}
 
-	chat, err := s.store.CreateChannel(ctx, name, ownerID, description, encryptionMode, username)
+	chat, err := s.repos.Chats.CreateChannel(ctx, name, ownerID, description, encryptionMode, username)
 	if err != nil {
 		if errors.Is(err, store.ErrHandleTaken) {
 			return ChatView{}, ErrHandleTaken
@@ -108,7 +108,7 @@ func (s *Service) SetMemberRole(ctx context.Context, chatID, actorID, targetID, 
 		return ChatView{}, ErrChannelRoleInvalid
 	}
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -125,12 +125,12 @@ func (s *Service) SetMemberRole(ctx context.Context, chatID, actorID, targetID, 
 		return ChatView{}, store.ErrNotMember
 	}
 
-	if err := s.store.SetMemberRole(ctx, chatID, targetID, role); err != nil {
+	if err := s.repos.Chats.SetMemberRole(ctx, chatID, targetID, role); err != nil {
 		return ChatView{}, err
 	}
 
 	// Refresh the projection so the returned view carries the new role.
-	updated, ok := s.store.GetChat(ctx, chatID)
+	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -170,8 +170,8 @@ type ChannelSubscriberKeys struct {
 // ListBotChannels returns the channels where botID is an admin.
 func (s *Service) ListBotChannels(ctx context.Context, botID string) []ChatView {
 	var out []ChatView
-	for _, c := range s.store.GetUserChats(ctx, botID) {
-		chat, ok := s.store.GetChat(ctx, c.ID)
+	for _, c := range s.repos.Users.GetUserChats(ctx, botID) {
+		chat, ok := s.repos.Chats.GetChat(ctx, c.ID)
 		if !ok || chat.Type != chatTypeChannel {
 			continue
 		}
@@ -188,7 +188,7 @@ func (s *Service) ListBotChannels(ctx context.Context, botID string) []ChatView 
 // channel. The bot uses them to seal an encrypted post. Only the channel's
 // admins may call it.
 func (s *Service) ChannelSubscriberDeviceKeys(ctx context.Context, botID, chatID string) ([]ChannelSubscriberKeys, error) {
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok || chat.Type != chatTypeChannel {
 		return nil, ErrNotChannel
 	}
@@ -217,7 +217,7 @@ func (s *Service) UpdateChannelProfile(
 	description, username *string,
 ) (ChatView, error) {
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -246,7 +246,7 @@ func (s *Service) UpdateChannelProfile(
 		username = &trimmed
 	}
 
-	if err := s.store.UpdateChannelProfile(ctx, chatID, description, username); err != nil {
+	if err := s.repos.Chats.UpdateChannelProfile(ctx, chatID, description, username); err != nil {
 		if errors.Is(err, store.ErrHandleTaken) {
 			return ChatView{}, ErrHandleTaken
 		}
@@ -255,18 +255,18 @@ func (s *Service) UpdateChannelProfile(
 
 	if username != nil && chat.Username != *username {
 		if chat.Username != "" {
-			if err := s.store.ReserveChannelHandle(ctx, chat.Username, chatID, time.Now().UTC()); err != nil {
+			if err := s.repos.Invites.ReserveChannelHandle(ctx, chat.Username, chatID, time.Now().UTC()); err != nil {
 				return ChatView{}, err
 			}
 		}
 		if *username != "" {
-			if err := s.store.DeleteChannelHandleReservation(ctx, *username); err != nil {
+			if err := s.repos.Invites.DeleteChannelHandleReservation(ctx, *username); err != nil {
 				return ChatView{}, err
 			}
 		}
 	}
 
-	updated, ok := s.store.GetChat(ctx, chatID)
+	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -304,10 +304,10 @@ func (s *Service) validateChannelHandle(ctx context.Context, chatID, current, ne
 	if trimmed == current {
 		return trimmed, nil
 	}
-	if _, taken := s.store.GetUserByUsername(ctx, trimmed); taken {
+	if _, taken := s.repos.Users.GetUserByUsername(ctx, trimmed); taken {
 		return "", ErrHandleTaken
 	}
-	existing, err := s.store.GetChannelByUsername(ctx, trimmed)
+	existing, err := s.repos.Chats.GetChannelByUsername(ctx, trimmed)
 	if err == nil && existing != nil && existing.ID != chatID {
 		return "", ErrHandleTaken
 	}

@@ -1,3 +1,5 @@
+/* eslint-disable max-lines -- the chat list owns rows, previews, context menus and pin actions. */
+import { chatTitleWithAliases } from "@fastchat/shared/utils/aliases";
 import { markdownPreview } from "@fastchat/shared/utils/markdownPreview";
 import {
 	Avatar,
@@ -27,6 +29,7 @@ import { memo, type ReactNode, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../../hooks/useAuth.tsx";
 import { useChatPin } from "../../hooks/useChatPin.ts";
+import { useContactAliases } from "../../hooks/useContactAliases.ts";
 import { useFileUrl } from "../../hooks/useFileUrl.ts";
 import {
 	type LocalPreview,
@@ -35,7 +38,7 @@ import {
 import { useSyncStatus } from "../../hooks/useSyncStatus.ts";
 import { getCurrentLocale } from "../../i18n.ts";
 import type { Chat, ChatLastMessageKind } from "../../types/api.ts";
-import { chatTitle, compareChats, formatChatTime } from "../../utils/chat.ts";
+import { compareChats, formatChatTime } from "../../utils/chat.ts";
 import { ChatListSkeleton } from "./ChatListSkeleton.tsx";
 
 const MEDIA_ICONS: Partial<Record<ChatLastMessageKind, LucideIcon>> = {
@@ -220,6 +223,7 @@ interface ChatRowProps {
 	chat: Chat;
 	activeChatId: string | null;
 	userId: string;
+	aliases: Record<string, string>;
 	titleCounts: Map<string, number>;
 	localPreview: LocalPreview | null;
 	avatarSize: number;
@@ -263,10 +267,12 @@ function canDeleteChat(
 	return true;
 }
 
+// eslint-disable-next-line complexity -- preview, badges, pins and author labels share one memoized row.
 const ChatRow = memo(function ChatRow({
 	chat,
 	activeChatId,
 	userId,
+	aliases,
 	titleCounts,
 	localPreview,
 	avatarSize,
@@ -282,7 +288,7 @@ const ChatRow = memo(function ChatRow({
 	const isChannel = chat.type === "channel";
 	const isBroadcast = isGroup || isChannel;
 	const isSelf = chat.type === "self";
-	const title = chatTitle(chat, userId);
+	const title = chatTitleWithAliases(chat, userId, aliases);
 	const otherMember =
 		isBroadcast || isSelf
 			? undefined
@@ -399,6 +405,18 @@ const ChatRow = memo(function ChatRow({
 									userId={userId}
 									local={localPreview}
 								/>
+								{(chat.mentionCount ?? 0) > 0 && (
+									<Badge
+										size="sm"
+										radius="xl"
+										variant="filled"
+										color="grape"
+										aria-label={t("chat.mentioned")}
+										style={{ flexShrink: 0 }}
+									>
+										@
+									</Badge>
+								)}
 								{unread > 0 && (
 									<Badge
 										size="sm"
@@ -457,6 +475,7 @@ export function ChatList({
 	const { t } = useTranslation();
 	const { activeAccount } = useAuth();
 	const token = activeAccount?.token;
+	const { aliases } = useContactAliases(token);
 	const syncState = useSyncStatus();
 	const locale = getCurrentLocale();
 	// Phones get taller rows: the list is the main navigation surface there.
@@ -474,11 +493,11 @@ export function ChatList({
 	const titleCounts = useMemo(() => {
 		const counts = new Map<string, number>();
 		for (const chat of chats) {
-			const title = chatTitle(chat, userId);
+			const title = chatTitleWithAliases(chat, userId, aliases);
 			counts.set(title, (counts.get(title) ?? 0) + 1);
 		}
 		return counts;
-	}, [chats, userId]);
+	}, [chats, userId, aliases]);
 	const orderedChats = useMemo(() => [...chats].sort(compareChats), [chats]);
 	const localPreviews = useLocalPreviews(chats, userId);
 
@@ -508,6 +527,7 @@ export function ChatList({
 					chat={chat}
 					activeChatId={activeChatId}
 					userId={userId}
+					aliases={aliases}
 					titleCounts={titleCounts}
 					localPreview={localPreviews.get(chat.lastMessage?.id ?? "") ?? null}
 					avatarSize={avatarSize}

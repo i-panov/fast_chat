@@ -24,6 +24,7 @@ interface ChatMessageListProps {
 	chatId: string;
 	messages: ChatMessage[];
 	authorAvatarById?: Map<string, string | undefined>;
+	contactAliases?: Record<string, string>;
 	loading: boolean;
 	hasMore: boolean;
 	loadingOlder: boolean;
@@ -50,6 +51,7 @@ export function ChatMessageList({
 	chatId,
 	messages,
 	authorAvatarById,
+	contactAliases,
 	loading,
 	hasMore,
 	loadingOlder,
@@ -199,6 +201,7 @@ export function ChatMessageList({
 								pinned={pinnedIds.has(item.id)}
 								focused={highlightId === item.id}
 								authorAvatarUrl={authorAvatarById?.get(item.fromId)}
+								contactAliases={contactAliases}
 								onPress={() => {
 									if (selectionMode) onToggleSelect?.(item);
 									else onSelect(selectedId === item.id ? null : item.id);

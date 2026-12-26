@@ -67,14 +67,14 @@ func (s *Service) sweepOrphanFiles(ctx context.Context) {
 
 	// Federated attachment placeholders have no local bytes and their own
 	// retention: the local sweep below only walks uploaded files.
-	if removed, err := s.store.PruneRemoteFilesBefore(ctx, before, orphanFileBatch); err != nil {
+	if removed, err := s.repos.Files.PruneRemoteFilesBefore(ctx, before, orphanFileBatch); err != nil {
 		log().Warn("remote file placeholder cleanup failed", "err", err)
 	} else if removed > 0 {
 		log().Info("removed orphaned remote file placeholders", "count", removed)
 	}
 
 	for {
-		deleted, paths, err := s.store.DeleteOrphanFilesBefore(ctx, before, orphanFileBatch)
+		deleted, paths, err := s.repos.Files.DeleteOrphanFilesBefore(ctx, before, orphanFileBatch)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) {
 				log().Warn("orphan file GC failed", "err", err)
@@ -139,7 +139,7 @@ func (s *Service) checkUploadQuota(ctx context.Context, userID string, size int6
 		return nil
 	}
 
-	used, err := s.store.UnattachedFileBytes(ctx, userID)
+	used, err := s.repos.Files.UnattachedFileBytes(ctx, userID)
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func (s *Service) CreateUploadedFile(
 		return nil, err
 	}
 
-	return s.store.SaveFileEncrypted(ctx, hash, mimeType, size, originalName, storagePath, uploader, encrypted)
+	return s.repos.Files.SaveFileEncrypted(ctx, hash, mimeType, size, originalName, storagePath, uploader, encrypted)
 }
 
 // IsHexString reports whether s is a non-empty lowercase hex string. It is
@@ -230,20 +230,20 @@ func (s *Service) DedupFileByHash(ctx context.Context, upload *FileUpload) (File
 	s.fileMu.Lock()
 	defer s.fileMu.Unlock()
 
-	if exact, ok := s.store.FindFileByHashAndName(ctx, upload.Hash, upload.OriginalName, upload.Uploader); ok &&
+	if exact, ok := s.repos.Files.FindFileByHashAndName(ctx, upload.Hash, upload.OriginalName, upload.Uploader); ok &&
 		s.storedBlobExists(exact.StoragePath) {
 
 		return FileUploadCheck{File: exact, ExactMatch: true}, true, nil
 	}
 
-	if existing, ok := s.store.FindFileByHash(ctx, upload.Hash); ok && s.storedBlobExists(existing.StoragePath) {
+	if existing, ok := s.repos.Files.FindFileByHash(ctx, upload.Hash); ok && s.storedBlobExists(existing.StoragePath) {
 		// The new record counts toward the caller's unattached quota just
 		// like a fresh upload, so recheck under the same fileMu before
 		// inserting — otherwise a dedup-hit bypasses the quota entirely.
 		if err := s.checkUploadQuota(ctx, upload.Uploader, upload.Size); err != nil {
 			return FileUploadCheck{}, false, err
 		}
-		saved, err := s.store.SaveFile(
+		saved, err := s.repos.Files.SaveFile(
 			ctx, upload.Hash, upload.MimeType, upload.Size,
 			upload.OriginalName, existing.StoragePath, upload.Uploader,
 		)
@@ -285,7 +285,7 @@ func (s *Service) storedBlobExists(storagePath string) bool {
 // because they uploaded it, or because it is attached to a message in a chat
 // they belong to, or because it is a group chat avatar.
 func (s *Service) UserCanAccessFile(ctx context.Context, userID, fileID string) bool {
-	file, err := s.store.GetFile(ctx, fileID)
+	file, err := s.repos.Files.GetFile(ctx, fileID)
 	if err != nil {
 		return false
 	}
@@ -298,7 +298,7 @@ func (s *Service) UserCanAccessFile(ctx context.Context, userID, fileID string) 
 
 	// Profile avatars are public to authenticated users: they are shown in
 	// search results and chat member lists outside any shared chat.
-	if ids, err := s.store.GetUsersByAvatarFileID(ctx, fileID); err == nil && len(ids) > 0 {
+	if ids, err := s.repos.Users.GetUsersByAvatarFileID(ctx, fileID); err == nil && len(ids) > 0 {
 		return true
 	}
 
@@ -308,9 +308,9 @@ func (s *Service) UserCanAccessFile(ctx context.Context, userID, fileID string) 
 // canReachFileThroughChat reports whether the file is attached to a message
 // in a chat the user belongs to, or is the avatar of such a chat.
 func (s *Service) canReachFileThroughChat(ctx context.Context, userID, fileID string) bool {
-	chatIDs, err := s.store.GetFileChats(ctx, fileID)
+	chatIDs, err := s.repos.Files.GetFileChats(ctx, fileID)
 	if err == nil && len(chatIDs) > 0 {
-		chats, err := s.store.GetChatsByIDs(ctx, chatIDs)
+		chats, err := s.repos.Chats.GetChatsByIDs(ctx, chatIDs)
 		if err == nil {
 			for i := range chats {
 				if IsMember(&chats[i], userID) {
@@ -320,9 +320,9 @@ func (s *Service) canReachFileThroughChat(ctx context.Context, userID, fileID st
 		}
 	}
 
-	avatarChatIDs, err := s.store.GetChatsByAvatarFileID(ctx, fileID)
+	avatarChatIDs, err := s.repos.Chats.GetChatsByAvatarFileID(ctx, fileID)
 	if err == nil && len(avatarChatIDs) > 0 {
-		chats, err := s.store.GetChatsByIDs(ctx, avatarChatIDs)
+		chats, err := s.repos.Chats.GetChatsByIDs(ctx, avatarChatIDs)
 		if err == nil {
 			for i := range chats {
 				if IsMember(&chats[i], userID) {
@@ -342,7 +342,7 @@ func (s *Service) canReachFileThroughChat(ctx context.Context, userID, fileID st
 // Records written before the ownership column existed have no owner and stay
 // attachable by the users who can already reach them through a chat.
 func (s *Service) canAttachFile(ctx context.Context, userID, fileID string) bool {
-	file, err := s.store.GetFile(ctx, fileID)
+	file, err := s.repos.Files.GetFile(ctx, fileID)
 	if err != nil {
 		return false
 	}
@@ -400,9 +400,9 @@ func (s *Service) ResolveMessageFiles(ctx context.Context, userID string, fileID
 	}
 
 	for _, hash := range fileHashes {
-		file, ok := s.store.FindFileByHashForUploader(ctx, hash, userID)
+		file, ok := s.repos.Files.FindFileByHashForUploader(ctx, hash, userID)
 		if !ok {
-			legacy, legacyOK := s.store.FindLegacyFileByHash(ctx, hash)
+			legacy, legacyOK := s.repos.Files.FindLegacyFileByHash(ctx, hash)
 			if legacyOK && s.canReachFileThroughChat(ctx, userID, legacy.ID) {
 				file = legacy
 				ok = true
@@ -433,11 +433,11 @@ func (s *Service) FileVisibleToServer(ctx context.Context, fileID, serverDomain 
 	if serverDomain == "" {
 		return false
 	}
-	chatIDs, err := s.store.GetFileChats(ctx, fileID)
+	chatIDs, err := s.repos.Files.GetFileChats(ctx, fileID)
 	if err != nil {
 		return false
 	}
-	chats, err := s.store.GetChatsByIDs(ctx, chatIDs)
+	chats, err := s.repos.Chats.GetChatsByIDs(ctx, chatIDs)
 	if err != nil {
 		return false
 	}

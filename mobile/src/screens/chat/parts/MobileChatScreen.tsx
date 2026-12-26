@@ -1,5 +1,6 @@
 import type { Chat } from "@fastchat/shared/types/api";
-import { chatTitle } from "@fastchat/shared/utils/chat";
+import { chatTitleWithAliases } from "@fastchat/shared/utils/aliases";
+import { useContactAliases } from "../../../app/settings/useContactAliases.ts";
 import type { useMobileClient } from "../../../app/useMobileClient.ts";
 import type { MobilePlatform } from "../../../platform/runtime.ts";
 import { ChatScreen } from "../ChatScreen.tsx";
@@ -26,11 +27,12 @@ export function MobileChatScreen(props: {
 	onFocusConsumed: () => void;
 }) {
 	const { account, chat } = props;
+	const { aliases } = useContactAliases(account.token);
 	return (
 		<ChatScreen
 			platform={props.platform}
 			chat={chat}
-			title={chatTitle(chat, account.user.id)}
+			title={chatTitleWithAliases(chat, account.user.id, aliases)}
 			token={account.token}
 			userId={account.user.id}
 			userNick={account.user.nick}

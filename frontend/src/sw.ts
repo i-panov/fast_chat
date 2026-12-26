@@ -1,6 +1,8 @@
 /// <reference lib="webworker" />
 import "./platform/swRuntime.ts";
 
+import { readCachedContactAliasesFor } from "@fastchat/shared/chat/contactAliases";
+import { getStorage } from "@fastchat/shared/runtime";
 import type { RouteMatchCallbackOptions } from "workbox-core";
 import { cacheNames, setCacheNameDetails } from "workbox-core";
 import { registerRoute } from "workbox-routing";
@@ -8,7 +10,12 @@ import { CacheFirst, NetworkOnly } from "workbox-strategies";
 import { handleNavigation } from "./sw/navigation";
 import { classifyRequest, type RouteKind } from "./sw/routing";
 import { runBackgroundOutbox } from "./sync/outbox/backgroundOutbox";
-import { callPushBody, callPushTitle, pushLanguage } from "./utils/pushText.ts";
+import {
+	callPushBody,
+	callPushTitle,
+	pushLanguage,
+	pushTitleWithAlias,
+} from "./utils/pushText.ts";
 
 declare let self: ServiceWorkerGlobalScope & {
 	__WB_MANIFEST: Array<{ url: string; revision?: string }>;
@@ -181,17 +188,33 @@ self.addEventListener("push", (event: PushEvent) => {
 							payload.data.chatName,
 							language,
 						);
+			let title = callPushTitle(payload.title, payload.data.callKind, language);
+			if (payload.data.fromId) {
+				try {
+					const session = await getStorage().readBackgroundSession();
+					if (session !== null) {
+						const aliases = await readCachedContactAliasesFor(
+							session.accountKey,
+						);
+						title = pushTitleWithAlias(
+							title,
+							payload.data.fromId,
+							payload.data.fromNick,
+							aliases,
+						);
+					}
+				} catch {
+					// A blocked or locked key store must never block the notification.
+				}
+			}
 
-			await self.registration.showNotification(
-				callPushTitle(payload.title, payload.data.callKind, language),
-				{
-					body,
-					tag: payload.tag,
-					data: payload.data,
-					icon: "/logo192.png",
-					badge: "/logo192.png",
-				},
-			);
+			await self.registration.showNotification(title, {
+				body,
+				tag: payload.tag,
+				data: payload.data,
+				icon: "/logo192.png",
+				badge: "/logo192.png",
+			});
 		})(),
 	);
 });

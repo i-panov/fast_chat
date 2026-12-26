@@ -29,7 +29,7 @@ func (s *Service) CreateInvite(
 	maxUses *int,
 ) (*model.ChatInvite, error) {
 
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return nil, ErrChatNotFound
 	}
@@ -53,7 +53,7 @@ func (s *Service) CreateInvite(
 		expiresAt = &t
 	}
 
-	invite, err := s.store.CreateInvite(ctx, chatID, actorID, expiresAt, maxUses)
+	invite, err := s.repos.Invites.CreateInvite(ctx, chatID, actorID, expiresAt, maxUses)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (s *Service) CreateInvite(
 
 // ListInvites returns a channel's invites. Only managers may list them.
 func (s *Service) ListInvites(ctx context.Context, actorID, chatID string) ([]model.ChatInvite, error) {
-	chat, ok := s.store.GetChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return nil, ErrChatNotFound
 	}
@@ -74,17 +74,17 @@ func (s *Service) ListInvites(ctx context.Context, actorID, chatID string) ([]mo
 		return nil, ErrChannelRoleForbidden
 	}
 
-	return s.store.ListInvites(ctx, chatID)
+	return s.repos.Invites.ListInvites(ctx, chatID)
 }
 
 // RevokeInvite disables an invite. Only managers may revoke.
 func (s *Service) RevokeInvite(ctx context.Context, actorID, token string) error {
-	invite, ok := s.store.GetInvite(ctx, token)
+	invite, ok := s.repos.Invites.GetInvite(ctx, token)
 	if !ok {
 		return store.ErrInviteNotFound
 	}
 
-	chat, ok := s.store.GetChat(ctx, invite.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, invite.ChatID)
 	if !ok {
 		return ErrChatNotFound
 	}
@@ -92,17 +92,17 @@ func (s *Service) RevokeInvite(ctx context.Context, actorID, token string) error
 		return ErrChannelRoleForbidden
 	}
 
-	return s.store.RevokeInvite(ctx, token)
+	return s.repos.Invites.RevokeInvite(ctx, token)
 }
 
 // PreviewInvite returns the public card for a token without joining.
 func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePreview, error) {
-	invite, ok := s.store.GetInvite(ctx, token)
+	invite, ok := s.repos.Invites.GetInvite(ctx, token)
 	if !ok {
 		return InvitePreview{}, store.ErrInviteNotFound
 	}
 
-	chat, ok := s.store.GetChat(ctx, invite.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, invite.ChatID)
 	if !ok {
 		return InvitePreview{}, ErrChatNotFound
 	}
@@ -135,12 +135,12 @@ func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePrevie
 
 // JoinInvite adds the user as a subscriber and returns the chat view.
 func (s *Service) JoinInvite(ctx context.Context, userID, token string) (ChatView, error) {
-	invite, ok := s.store.GetInvite(ctx, token)
+	invite, ok := s.repos.Invites.GetInvite(ctx, token)
 	if !ok {
 		return ChatView{}, store.ErrInviteNotFound
 	}
 
-	chat, ok := s.store.GetChat(ctx, invite.ChatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, invite.ChatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}
@@ -170,15 +170,15 @@ func (s *Service) JoinInvite(ctx context.Context, userID, token string) (ChatVie
 	}
 
 	// Only consume a use when the join will actually happen.
-	if _, err := s.store.UseInvite(ctx, token); err != nil {
+	if _, err := s.repos.Invites.UseInvite(ctx, token); err != nil {
 		return ChatView{}, err
 	}
 
-	if err := s.store.AddChatMember(ctx, invite.ChatID, userID, channelSubscriberLimit); err != nil {
+	if err := s.repos.Chats.AddChatMember(ctx, invite.ChatID, userID, channelSubscriberLimit); err != nil {
 		return ChatView{}, err
 	}
 
-	updated, ok := s.store.GetChat(ctx, invite.ChatID)
+	updated, ok := s.repos.Chats.GetChat(ctx, invite.ChatID)
 	if !ok {
 		return ChatView{}, ErrChatNotFound
 	}

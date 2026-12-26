@@ -59,15 +59,15 @@ func createPrivateChat(t *testing.T, s *Service, alice, bob string) string {
 
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateChat(ctx, alice, bob, "")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice, bob, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,15 +90,15 @@ func TestStartCallRejectsGroupChat(t *testing.T) {
 	s, _ := newCallService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateGroupChat(ctx, "G", "alice:localhost:8080", []string{"bob:localhost:8080"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "G", "alice:localhost:8080", []string{"bob:localhost:8080"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,19 +112,19 @@ func TestStartCallRejectsChannel(t *testing.T) {
 	s, _ := newCallService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	channel, err := s.store.CreateChannel(ctx, "News", alice.ID, "", ChannelModeServer, "news")
+	channel, err := s.repos.Chats.CreateChannel(ctx, "News", alice.ID, "", ChannelModeServer, "news")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.AddChatMember(ctx, channel.ID, bob.ID, 0); err != nil {
+	if err := s.repos.Chats.AddChatMember(ctx, channel.ID, bob.ID, 0); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,11 +138,11 @@ func TestStartCallRejectsFavoritesChat(t *testing.T) {
 	s, _ := newCallService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.EnsureSelfChat(ctx, "alice:localhost:8080")
+	chat, err := s.repos.Chats.EnsureSelfChat(ctx, "alice:localhost:8080")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestStartCallPushCarriesTheCallData(t *testing.T) {
 	push := &mockPushService{sent: make(chan []byte, 1)}
 	s.push = push
 
-	if _, err := s.store.AddPushSubscriptionForSession(ctx, "bob:localhost:8080", "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(ctx, "bob:localhost:8080", "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
 

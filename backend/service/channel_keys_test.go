@@ -66,33 +66,33 @@ func setupChannelKeyTest(t *testing.T) channelKeyTestEnv {
 	svc := newTestService(t)
 	ctx := context.Background()
 
-	owner, err := svc.store.CreateUser(ctx, "owner@example.com", "chan-owner", "localhost:8080", time.Hour)
+	owner, err := svc.repos.Users.CreateUser(ctx, "owner@example.com", "chan-owner", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
-	admin, err := svc.store.CreateUser(ctx, "admin@example.com", "chan-admin", "localhost:8080", time.Hour)
+	admin, err := svc.repos.Users.CreateUser(ctx, "admin@example.com", "chan-admin", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatalf("create admin: %v", err)
 	}
-	subscriber, err := svc.store.CreateUser(ctx, "sub@example.com", "chan-sub", "localhost:8080", time.Hour)
+	subscriber, err := svc.repos.Users.CreateUser(ctx, "sub@example.com", "chan-sub", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatalf("create subscriber: %v", err)
 	}
 
-	chat, err := svc.store.CreateChannel(ctx, "Secret", owner.ID, "", ChannelModeE2EE, "")
+	chat, err := svc.repos.Chats.CreateChannel(ctx, "Secret", owner.ID, "", ChannelModeE2EE, "")
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
-	if err := svc.store.AddChatMember(ctx, chat.ID, admin.ID, 0); err != nil {
+	if err := svc.repos.Chats.AddChatMember(ctx, chat.ID, admin.ID, 0); err != nil {
 		t.Fatalf("add admin: %v", err)
 	}
-	if err := svc.store.SetMemberRole(ctx, chat.ID, admin.ID, store.RoleAdmin); err != nil {
+	if err := svc.repos.Chats.SetMemberRole(ctx, chat.ID, admin.ID, store.RoleAdmin); err != nil {
 		t.Fatalf("promote admin: %v", err)
 	}
-	if err := svc.store.AddChatMember(ctx, chat.ID, subscriber.ID, 0); err != nil {
+	if err := svc.repos.Chats.AddChatMember(ctx, chat.ID, subscriber.ID, 0); err != nil {
 		t.Fatalf("add subscriber: %v", err)
 	}
-	if err := svc.store.SetMemberRole(ctx, chat.ID, subscriber.ID, store.RoleSubscriber); err != nil {
+	if err := svc.repos.Chats.SetMemberRole(ctx, chat.ID, subscriber.ID, store.RoleSubscriber); err != nil {
 		t.Fatalf("demote subscriber: %v", err)
 	}
 
@@ -165,7 +165,7 @@ func TestChannelKeyPublishValidation(t *testing.T) {
 		t.Fatalf("invalid sign key error = %v, want ErrInvalidChannelKey", err)
 	}
 
-	serverChat, err := svc.store.CreateChannel(ctx, "Public", ownerID, "", ChannelModeServer, "")
+	serverChat, err := svc.repos.Chats.CreateChannel(ctx, "Public", ownerID, "", ChannelModeServer, "")
 	if err != nil {
 		t.Fatalf("create server channel: %v", err)
 	}
@@ -183,11 +183,11 @@ func channelTestV3Payload(senderID string) string {
 func TestChannelServerModeRequiresPlaintext(t *testing.T) {
 	env := setupChannelKeyTest(t)
 	svc, ctx, ownerID := env.svc, env.ctx, env.ownerID
-	chat, err := svc.store.CreateChannel(ctx, "Public", ownerID, "", ChannelModeServer, "public_news")
+	chat, err := svc.repos.Chats.CreateChannel(ctx, "Public", ownerID, "", ChannelModeServer, "public_news")
 	if err != nil {
 		t.Fatalf("create public channel: %v", err)
 	}
-	full, ok := svc.store.GetChat(ctx, chat.ID)
+	full, ok := svc.repos.Chats.GetChat(ctx, chat.ID)
 	if !ok {
 		t.Fatal("public channel not found")
 	}
@@ -233,7 +233,7 @@ func TestChannelV4PayloadGate(t *testing.T) {
 	}
 	key := channelTestKeyInput(1, ownerID, adminID)
 
-	chat, ok := svc.store.GetChat(ctx, chatID)
+	chat, ok := svc.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		t.Fatal("channel not found")
 	}
@@ -291,7 +291,7 @@ func TestChannelMessageHidesAuthorFromSubscribers(t *testing.T) {
 		t.Fatalf("publish key: %v", err)
 	}
 	key := channelTestKeyInput(1, ownerID, adminID)
-	chat, ok := svc.store.GetChat(ctx, chatID)
+	chat, ok := svc.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		t.Fatal("channel not found")
 	}
@@ -329,14 +329,14 @@ func TestDeleteChannelRemovesKeys(t *testing.T) {
 	if err := putChannelKeyTest(ctx, t, svc, ownerID, chatID, channelTestKeyInput(1, ownerID, adminID)); err != nil {
 		t.Fatalf("publish key: %v", err)
 	}
-	chat, ok := svc.store.GetChat(ctx, chatID)
+	chat, ok := svc.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		t.Fatal("channel not found")
 	}
 	if err := svc.DeleteChat(ctx, chat); err != nil {
 		t.Fatalf("DeleteChat: %v", err)
 	}
-	if keys, err := svc.store.ChannelKeys(ctx, chatID); err != nil || len(keys) != 0 {
+	if keys, err := svc.repos.ChannelKeys.ChannelKeys(ctx, chatID); err != nil || len(keys) != 0 {
 		t.Fatalf("keys survived channel delete: keys=%v err=%v", keys, err)
 	}
 }

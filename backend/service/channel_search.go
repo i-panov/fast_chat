@@ -85,7 +85,7 @@ func (s *Service) SearchChannels(ctx context.Context, viewerID, query string) []
 		results = append(results, result)
 	}
 
-	for _, hit := range s.store.SearchChannels(ctx, raw, viewerID) {
+	for _, hit := range s.repos.Chats.SearchChannels(ctx, raw, viewerID) {
 		add(channelSearchResultFromChat(hit.Chat, hit.MemberCount, hit.Subscribed))
 	}
 	for _, result := range s.searchPeerChannels(ctx, raw) {
@@ -110,11 +110,11 @@ func channelSearchResultFromChat(chat *model.Chat, memberCount int, subscribed b
 }
 
 func (s *Service) localChannelSearchResult(ctx context.Context, viewerID, username string) (ChannelSearchResult, bool) {
-	chat, err := s.store.GetChannelByUsername(ctx, username)
+	chat, err := s.repos.Chats.GetChannelByUsername(ctx, username)
 	if err != nil || chat.Type != chatTypeChannel {
 		return ChannelSearchResult{}, false
 	}
-	full, ok := s.store.GetChat(ctx, chat.ID)
+	full, ok := s.repos.Chats.GetChat(ctx, chat.ID)
 	if !ok {
 		return ChannelSearchResult{}, false
 	}
@@ -217,14 +217,14 @@ func (s *Service) channelSearchPeers(ctx context.Context) []string {
 		peers = append(peers, domain)
 	}
 
-	if servers, err := s.store.GetFederatedServers(ctx); err == nil {
+	if servers, err := s.repos.Federation.GetFederatedServers(ctx); err == nil {
 		for _, server := range servers {
 			add(server)
 		}
 	} else {
 		log().Warn("channel search peers could not be listed", "err", err)
 	}
-	if keys, err := s.store.ListPeerKeys(ctx); err == nil {
+	if keys, err := s.repos.Federation.ListPeerKeys(ctx); err == nil {
 		for _, key := range keys {
 			add(key.Domain)
 		}
@@ -311,7 +311,7 @@ func (s *Service) SearchFederatedChannels(ctx context.Context, query string) []F
 	}
 
 	out := make([]FederatedChannelCard, 0)
-	for _, hit := range s.store.SearchChannels(ctx, query, "") {
+	for _, hit := range s.repos.Chats.SearchChannels(ctx, query, "") {
 		chat := hit.Chat
 		if chat.RemoteServer != "" || chat.EncryptionMode != ChannelModeServer || !validHandle(chat.Username) {
 			continue

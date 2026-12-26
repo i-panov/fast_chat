@@ -1,13 +1,14 @@
+import { chatTitleWithAliases } from "@fastchat/shared/utils/aliases";
 import { ActionIcon } from "@mantine/core";
 import { CheckSquare, Phone } from "lucide-react";
 import type * as React from "react";
 import { useTranslation } from "react-i18next";
 import { callAvailability } from "../../calls/callAvailability.ts";
 import { groupCallAvailability } from "../../calls/groupCallAvailability.ts";
+import { useContactAliases } from "../../hooks/useContactAliases.ts";
 import { useNetworkStatus } from "../../hooks/useNetworkStatus.ts";
 import type { MemberInfo } from "../../types/api.ts";
 import type { ChatPageState } from "../../types/chat.ts";
-import { chatTitle } from "../../utils/chat.ts";
 import { CallButton } from "./CallButton.tsx";
 import { ChatHeader, type ChatIdentity } from "./ChatHeader.tsx";
 
@@ -124,6 +125,7 @@ export function ChatHeaderSlot({
 	groupCallsSupported,
 	onRequestDirectCall,
 	onRequestGroupJoin,
+	onOpenInfo,
 }: {
 	s: ChatPageState;
 	userId: string;
@@ -133,8 +135,10 @@ export function ChatHeaderSlot({
 	groupCallsSupported: boolean;
 	onRequestDirectCall: (chatId: string) => void;
 	onRequestGroupJoin: () => void;
+	onOpenInfo?: () => void;
 }): React.ReactElement | null {
 	const { t } = useTranslation();
+	const { aliases } = useContactAliases(s.activeAccount?.token);
 
 	const typingNicks =
 		s.activeChatId === null ? [] : (s.typingUsers[s.activeChatId] ?? []);
@@ -171,7 +175,7 @@ export function ChatHeaderSlot({
 		isBroadcast || isSelf
 			? undefined
 			: s.activeChat.members.find((m) => m.id !== userId);
-	const title = chatTitle(s.activeChat, userId);
+	const title = chatTitleWithAliases(s.activeChat, userId, aliases);
 	const subtitle = isBroadcast
 		? t("chat.membersCount", { count: s.activeChat.members.length })
 		: undefined;
@@ -199,6 +203,7 @@ export function ChatHeaderSlot({
 			peer={peer}
 			pinnedButton={pinnedButton}
 			typingLabel={typingLabel}
+			onOpenInfo={onOpenInfo}
 			onBack={onBack}
 			selectionButton={
 				onStartSelection === undefined ? undefined : (

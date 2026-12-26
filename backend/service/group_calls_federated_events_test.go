@@ -27,13 +27,13 @@ func TestApplyFederatedEventRejectsCallFromAnotherChat(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chatA); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chatA); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.CreateRemoteChat(ctx, chatB); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chatB); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "shared-call", ChatID: chatB.ID, Room: liveKitRoom(chatB.ID),
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -66,7 +66,7 @@ func TestApplyFederatedEventRejectsCallFromAnotherChat(t *testing.T) {
 		}
 	}
 
-	call, ok := s.store.GetGroupCall(ctx, "shared-call")
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, "shared-call")
 	if !ok || call.ChatID != chatB.ID || call.Status != model.GroupCallStatusActive {
 		t.Fatalf("foreign call was changed: %+v", call)
 	}
@@ -92,13 +92,13 @@ func TestApplyFederatedStartedSkipsForeignCall(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chatA); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chatA); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.CreateRemoteChat(ctx, chatB); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chatB); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: chatB.ID, Room: liveKitRoom(chatB.ID),
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -121,11 +121,11 @@ func TestApplyFederatedStartedSkipsForeignCall(t *testing.T) {
 		t.Fatalf("foreign call must be a permanent skip: %v", err)
 	}
 
-	call, ok := s.store.GetGroupCall(ctx, "call-1")
+	call, ok := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !ok || call.ChatID != chatB.ID {
 		t.Fatalf("call = %+v", call)
 	}
-	if _, err := s.store.GetMessage(ctx, chatA.ID, "card-a"); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, chatA.ID, "card-a"); err == nil {
 		t.Fatal("card was inserted despite the id conflict")
 	}
 	if len(recorder.all()) != 0 {
@@ -150,13 +150,13 @@ func TestApplyFederatedStartedSkipsCardIDConflict(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.CreateRemoteChat(ctx, other); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, other); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.DB().Create(&model.Message{
+	if err := s.testDB().Create(&model.Message{
 		ID: "card-1", ChatID: other.ID, FromID: "bob:remote.test",
 		Kind: model.MessageKindText, CreatedAt: started,
 	}).Error; err != nil {
@@ -178,7 +178,7 @@ func TestApplyFederatedStartedSkipsCardIDConflict(t *testing.T) {
 		t.Fatalf("card id conflict must be a permanent skip: %v", err)
 	}
 
-	if _, err := s.store.GetMessage(ctx, chat.ID, "card-1"); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, chat.ID, "card-1"); err == nil {
 		t.Fatal("a conflicting card was inserted")
 	}
 	if len(recorder.all()) != 0 {
@@ -193,7 +193,7 @@ func TestApplyFederatedInvalidViewIsRejected(t *testing.T) {
 	ctx := context.Background()
 	started := time.Now().UTC()
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup,
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
@@ -233,7 +233,7 @@ func TestApplyFederatedInvalidViewIsRejected(t *testing.T) {
 	}
 
 	var stored int64
-	if err := s.store.DB().Model(&model.GroupCall{}).Count(&stored).Error; err != nil {
+	if err := s.testDB().Model(&model.GroupCall{}).Count(&stored).Error; err != nil {
 		t.Fatal(err)
 	}
 	if stored != 0 {
@@ -269,14 +269,14 @@ func TestUpsertFederatedEventCallSkipsIDConflict(t *testing.T) {
 	ctx := context.Background()
 	started := time.Now().UTC()
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-b", Type: chatTypeGroup,
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: "chat-b", Room: liveKitRoom("chat-b"),
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -301,7 +301,7 @@ func TestApplyFederatedGroupCallEventValidatesInput(t *testing.T) {
 	ctx := context.Background()
 	started := time.Now().UTC()
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup,
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
@@ -360,7 +360,7 @@ func TestApplyFederatedGroupCallEventValidatesInput(t *testing.T) {
 		}
 	}
 
-	if _, err := s.store.GetMessage(ctx, "chat-1", "card-1"); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, "chat-1", "card-1"); err == nil {
 		t.Fatal("an invalid event stored a card")
 	}
 	if len(recorder.all()) != 0 {
@@ -381,10 +381,10 @@ func TestApplyFederatedStartedReplacesOlderCall(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: oldStarted,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "old-call", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: oldStarted,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -407,7 +407,7 @@ func TestApplyFederatedStartedReplacesOlderCall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldCall, ok := s.store.GetGroupCall(ctx, "old-call")
+	oldCall, ok := s.repos.GroupCalls.GetGroupCall(ctx, "old-call")
 	if !ok || oldCall.Status != model.GroupCallStatusEnded || oldCall.EndReason != "replaced" {
 		t.Fatalf("old call = %+v", oldCall)
 	}
@@ -450,10 +450,10 @@ func TestApplyFederatedStaleStartIsSkipped(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: older,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "new-call", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: newer,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -476,10 +476,10 @@ func TestApplyFederatedStaleStartIsSkipped(t *testing.T) {
 		t.Fatalf("stale start must be a permanent skip: %v", err)
 	}
 
-	if _, ok := s.store.GetGroupCall(ctx, "old-call"); ok {
+	if _, ok := s.repos.GroupCalls.GetGroupCall(ctx, "old-call"); ok {
 		t.Fatal("a stale start stored its call")
 	}
-	if _, err := s.store.GetMessage(ctx, chat.ID, "old-card"); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, chat.ID, "old-card"); err == nil {
 		t.Fatal("a stale start stored its card")
 	}
 	if len(recorder.all()) != 0 {
@@ -500,10 +500,10 @@ func TestApplyFederatedUpdatedReplacesOlderCall(t *testing.T) {
 		Members:      []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: oldStarted,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "old-call", ChatID: chat.ID, Room: liveKitRoom(chat.ID),
 		StartedBy: "bob:remote.test", StartedAt: oldStarted,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -522,7 +522,7 @@ func TestApplyFederatedUpdatedReplacesOlderCall(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldCall, ok := s.store.GetGroupCall(ctx, "old-call")
+	oldCall, ok := s.repos.GroupCalls.GetGroupCall(ctx, "old-call")
 	if !ok || oldCall.Status != model.GroupCallStatusEnded || oldCall.EndReason != "replaced" {
 		t.Fatalf("old call = %+v", oldCall)
 	}
@@ -559,11 +559,11 @@ func TestApplyFederatedStartedPushUsesCardNick(t *testing.T) {
 	ctx := context.Background()
 	started := time.Now().UTC().Add(-10 * time.Second)
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.AddPushSubscriptionForSession(
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(
 		ctx, alice.ID, "", "https://fcm.googleapis.com/fcm/send/xyz", "dGVzdA==", "aHVl"); err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestApplyFederatedStartedPushUsesCardNick(t *testing.T) {
 		Members:      []string{alice.ID, "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 	card := &model.Message{

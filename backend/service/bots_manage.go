@@ -30,13 +30,13 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	if username == MasterBotUsername || username == legacyMasterBotUsername {
 		return nil, ErrBotUsernameReserved
 	}
-	if _, ok := s.store.GetUserByID(ctx, ownerID); !ok {
+	if _, ok := s.repos.Users.GetUserByID(ctx, ownerID); !ok {
 		return nil, ErrUserNotFound
 	}
-	if s.store.CountBotsByOwner(ctx, ownerID) >= MaxBotsPerOwner {
+	if s.repos.Bots.CountBotsByOwner(ctx, ownerID) >= MaxBotsPerOwner {
 		return nil, ErrBotQuotaExceeded
 	}
-	if _, ok := s.store.GetUserByID(ctx, username+":"+s.ServerDomain()); ok {
+	if _, ok := s.repos.Users.GetUserByID(ctx, username+":"+s.ServerDomain()); ok {
 		return nil, ErrBotUsernameTaken
 	}
 	displayName = strings.TrimSpace(displayName)
@@ -63,7 +63,7 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	}
 	// One transaction: a failure between the two inserts must not leave a
 	// bot-shaped users row that occupies the username forever.
-	if err := s.store.CreateBotAccount(ctx, user, bot); err != nil {
+	if err := s.repos.Bots.CreateBotAccount(ctx, user, bot); err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return nil, ErrBotUsernameTaken
 		}
@@ -79,12 +79,12 @@ func (s *Service) RotateBotToken(ctx context.Context, ownerID, username string) 
 	if !ok {
 		return "", ErrBotUsernameInvalid
 	}
-	bot, ok := s.store.GetBot(ctx, username+":"+s.ServerDomain())
+	bot, ok := s.repos.Bots.GetBot(ctx, username+":"+s.ServerDomain())
 	if !ok || bot.OwnerID != ownerID {
 		return "", ErrBotNotActive
 	}
 	token, hash, prefix := newBotToken()
-	if err := s.store.UpdateBotToken(ctx, bot.UserID, hash, prefix); err != nil {
+	if err := s.repos.Bots.UpdateBotToken(ctx, bot.UserID, hash, prefix); err != nil {
 		return "", err
 	}
 	return token, nil
@@ -94,14 +94,14 @@ func (s *Service) RotateBotToken(ctx context.Context, ownerID, username string) 
 // the display name of a human account is changed through the profile
 // endpoint.
 func (s *Service) SetBotDisplayName(ctx context.Context, botUserID, name string) error {
-	user, ok := s.store.GetUserByID(ctx, botUserID)
+	user, ok := s.repos.Users.GetUserByID(ctx, botUserID)
 	if !ok {
 		return ErrUserNotFound
 	}
 	if !user.IsBot {
 		return ErrBotIdentityRequired
 	}
-	if _, ok := s.store.GetBot(ctx, botUserID); !ok {
+	if _, ok := s.repos.Bots.GetBot(ctx, botUserID); !ok {
 		return ErrBotNotActive
 	}
 
@@ -115,7 +115,7 @@ func (s *Service) SetBotDisplayName(ctx context.Context, botUserID, name string)
 		return nil
 	}
 
-	if err := s.store.UpdateUserDisplayName(ctx, botUserID, name); err != nil {
+	if err := s.repos.Users.UpdateUserDisplayName(ctx, botUserID, name); err != nil {
 		if errors.Is(err, store.ErrUserNotFound) {
 			return ErrUserNotFound
 		}
@@ -140,7 +140,7 @@ func (s *Service) DeleteOwnedBot(ctx context.Context, ownerID, username string) 
 		return ErrBotUsernameInvalid
 	}
 
-	bot, ok := s.store.GetBot(ctx, username+":"+s.ServerDomain())
+	bot, ok := s.repos.Bots.GetBot(ctx, username+":"+s.ServerDomain())
 	if !ok || bot.IsMaster || bot.OwnerID != ownerID {
 		return ErrBotNotActive
 	}
@@ -150,7 +150,7 @@ func (s *Service) DeleteOwnedBot(ctx context.Context, ownerID, username string) 
 	// written in the same transaction as the soft delete.
 	audit := auditEntry(ctx, ownerID, "bot.deleted", "bot", bot.UserID, "")
 
-	if err := s.store.SoftDeleteBot(ctx, bot.UserID, audit); err != nil {
+	if err := s.repos.Bots.SoftDeleteBot(ctx, bot.UserID, audit); err != nil {
 		if errors.Is(err, store.ErrBotNotFound) {
 			return ErrBotNotActive
 		}
@@ -170,13 +170,13 @@ type BotManagedView struct {
 }
 
 func (s *Service) ListOwnedBots(ctx context.Context, ownerID string) ([]BotManagedView, error) {
-	bots, err := s.store.ListBotsByOwner(ctx, ownerID)
+	bots, err := s.repos.Bots.ListBotsByOwner(ctx, ownerID)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]BotManagedView, 0, len(bots))
 	for idx := range bots {
-		user, ok := s.store.GetUserByID(ctx, bots[idx].UserID)
+		user, ok := s.repos.Users.GetUserByID(ctx, bots[idx].UserID)
 		if !ok {
 			continue
 		}

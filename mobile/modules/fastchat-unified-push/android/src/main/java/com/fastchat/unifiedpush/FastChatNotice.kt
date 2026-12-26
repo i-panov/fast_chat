@@ -40,7 +40,9 @@ internal object FastChatNotice {
     }
     val chatName = payload["chatName"].orEmpty()
     val fromNick = payload["fromNick"].orEmpty()
-    val title = payload["title"].orEmpty().ifBlank {
+    val fromId = payload["fromId"].orEmpty()
+    val alias = contactAlias(context, fromId)
+    val title = alias ?: payload["title"].orEmpty().ifBlank {
       fromNick.ifBlank { chatName.ifBlank { "Fast Chat" } }
     }
     val rawBody = payload["body"].orEmpty()
@@ -144,6 +146,15 @@ internal object FastChatNotice {
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+  }
+
+  private fun contactAlias(context: Context, fromId: String): String? {
+    if (fromId.isBlank()) return null
+    val prefs = context.getSharedPreferences(
+      FastChatUnifiedPushModule.ALIASES_PREFS,
+      Context.MODE_PRIVATE,
+    )
+    return prefs.getString(fromId, null)?.trim()?.takeIf { it.isNotEmpty() }
   }
 
   private fun localizedMessageBody(chatName: String, title: String): String {

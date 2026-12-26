@@ -14,13 +14,13 @@ import (
 // GetThreadMessages returns a page of thread messages with files attached.
 // Storage failures propagate like in GetMessages.
 func (s *Service) GetThreadMessages(ctx context.Context, threadID, userID string, limit int, before string) ([]model.Message, string, error) {
-	messages, nextCursor, _, err := s.store.GetThreadMessagesPaginatedE(ctx, threadID, limit, before)
+	messages, nextCursor, _, err := s.repos.Threads.GetThreadMessagesPaginatedE(ctx, threadID, limit, before)
 	if err != nil {
 		return nil, "", err
 	}
 
-	if thread, err := s.store.GetThreadE(ctx, threadID); err == nil {
-		if chat, ok := s.store.GetChat(ctx, thread.ChatID); ok {
+	if thread, err := s.repos.Threads.GetThreadE(ctx, threadID); err == nil {
+		if chat, ok := s.repos.Chats.GetChat(ctx, thread.ChatID); ok {
 			for i := range messages {
 				masked := maskChannelMessageForViewer(chat, userID, &messages[i])
 				if masked != &messages[i] {
@@ -31,7 +31,7 @@ func (s *Service) GetThreadMessages(ctx context.Context, threadID, userID string
 	}
 
 	if len(messages) > 0 {
-		filesByMsg, err := s.store.GetMessageFilesBatch(ctx, messageIDsOf(messages))
+		filesByMsg, err := s.repos.Messages.GetMessageFilesBatch(ctx, messageIDsOf(messages))
 		if err == nil {
 			for i := range messages {
 				messages[i].Files = filesByMsg[messages[i].ID]
@@ -46,7 +46,7 @@ func (s *Service) GetThreadMessages(ctx context.Context, threadID, userID string
 // CreateThread validates the parent message and creates a thread, broadcasting
 // thread_created to every chat member.
 func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, messageID string) (*model.Thread, error) {
-	msg, err := s.store.GetMessage(ctx, chatID, messageID)
+	msg, err := s.repos.Messages.GetMessage(ctx, chatID, messageID)
 	if err != nil {
 		return nil, ErrMessageNotFound
 	}
@@ -60,11 +60,11 @@ func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, me
 		return nil, ErrThreadOnThread
 	}
 
-	if _, exists := s.store.GetThreadByParentMessage(ctx, chatID, messageID); exists {
+	if _, exists := s.repos.Threads.GetThreadByParentMessage(ctx, chatID, messageID); exists {
 		return nil, ErrThreadAlreadyExists
 	}
 
-	thread, err := s.store.CreateThread(ctx, chatID, messageID, msg.Text, msg.FromNick)
+	thread, err := s.repos.Threads.CreateThread(ctx, chatID, messageID, msg.Text, msg.FromNick)
 	if err != nil {
 		return nil, err
 	}
@@ -81,8 +81,8 @@ func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, me
 // GetThreads returns all threads for a chat, with the parent author masked
 // for subscribers of an encrypted channel.
 func (s *Service) GetThreads(ctx context.Context, chatID, viewerID string) []model.Thread {
-	threads := s.store.GetThreadsForChat(ctx, chatID)
-	chat, ok := s.store.GetChat(ctx, chatID)
+	threads := s.repos.Threads.GetThreadsForChat(ctx, chatID)
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
 	if !ok {
 		return threads
 	}
@@ -117,7 +117,7 @@ func (s *Service) ApplyFederatedThread(ctx context.Context, chat *model.Chat, in
 		return nil, ErrFederatedIDInvalid
 	}
 
-	parent, err := s.store.GetMessage(ctx, chat.ID, in.ParentMessageID)
+	parent, err := s.repos.Messages.GetMessage(ctx, chat.ID, in.ParentMessageID)
 	if err != nil {
 		return nil, ErrMessageNotFound
 	}
@@ -135,7 +135,7 @@ func (s *Service) ApplyFederatedThread(ctx context.Context, chat *model.Chat, in
 		ParentMessageFrom: parent.FromNick,
 		CreatedAt:         createdAt,
 	}
-	created, err := s.store.UpsertRemoteThread(ctx, thread)
+	created, err := s.repos.Threads.UpsertRemoteThread(ctx, thread)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +187,7 @@ func (s *Service) ensureFederatedThread(ctx context.Context, chat *model.Chat, t
 	if threadID == "" {
 		return nil
 	}
-	if existing, ok := s.store.GetThread(ctx, threadID); ok {
+	if existing, ok := s.repos.Threads.GetThread(ctx, threadID); ok {
 		if existing.ChatID != chat.ID {
 			return ErrThreadNotFound
 		}
@@ -198,7 +198,7 @@ func (s *Service) ensureFederatedThread(ctx context.Context, chat *model.Chat, t
 		parentID = threadID
 	}
 	parentText, parentFrom := "", ""
-	if parent, err := s.store.GetMessage(ctx, chat.ID, parentID); err == nil {
+	if parent, err := s.repos.Messages.GetMessage(ctx, chat.ID, parentID); err == nil {
 		parentText = parent.Text
 		parentFrom = parent.FromNick
 	}
@@ -214,7 +214,7 @@ func (s *Service) ensureFederatedThread(ctx context.Context, chat *model.Chat, t
 		ParentMessageFrom: parentFrom,
 		CreatedAt:         createdAt,
 	}
-	created, err := s.store.UpsertRemoteThread(ctx, thread)
+	created, err := s.repos.Threads.UpsertRemoteThread(ctx, thread)
 	if err != nil {
 		return err
 	}

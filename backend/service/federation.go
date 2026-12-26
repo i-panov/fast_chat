@@ -216,7 +216,7 @@ func (s *Service) validFileIDsForMembers(ctx context.Context, members, fileIDs [
 	valid := make([]string, 0, len(fileIDs))
 
 	for _, fid := range fileIDs {
-		file, err := s.store.GetFile(ctx, fid)
+		file, err := s.repos.Files.GetFile(ctx, fid)
 		if err != nil {
 			continue
 		}
@@ -275,19 +275,19 @@ func (s *Service) CreateFederatedChat(
 		return ChatView{}, false, err
 	}
 
-	if existing, ok := s.store.GetChat(ctx, chatID); ok {
+	if existing, ok := s.repos.Chats.GetChat(ctx, chatID); ok {
 		if existing.RemoteServer != remoteServer || existing.Type != callChatTypePrivate || !sameMemberSet(existing.Members, members) {
 			return ChatView{}, false, ErrFederatedMembersNotValid
 		}
 		if botID != "" && (existing.BotID != botID || existing.BotEncryptionMode != mode) {
-			if err := s.store.SetChatBot(ctx, chatID, botID, mode); err != nil {
+			if err := s.repos.Chats.SetChatBot(ctx, chatID, botID, mode); err != nil {
 				return ChatView{}, false, err
 			}
 			for _, memberID := range members {
 				if memberID == botID {
 					continue
 				}
-				if err := s.store.CreateBotChat(ctx, botID, memberID, chatID); err != nil {
+				if err := s.repos.Bots.CreateBotChat(ctx, botID, memberID, chatID); err != nil {
 					return ChatView{}, false, err
 				}
 			}
@@ -304,13 +304,13 @@ func (s *Service) CreateFederatedChat(
 		BotEncryptionMode: mode,
 	}
 
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		return ChatView{}, false, err
 	}
 	if botID != "" {
 		for _, memberID := range members {
 			if memberID != botID {
-				if err := s.store.CreateBotChat(ctx, botID, memberID, chatID); err != nil {
+				if err := s.repos.Bots.CreateBotChat(ctx, botID, memberID, chatID); err != nil {
 					return ChatView{}, false, err
 				}
 			}
@@ -337,7 +337,7 @@ func (s *Service) federatedBotChatMode(ctx context.Context, botID, localServer s
 	if !UserIDBelongsToServer(botID, localServer) || !containsMember(members, botID) {
 		return "", ErrFederatedMembersNotValid
 	}
-	bot, ok := s.store.GetBot(ctx, botID)
+	bot, ok := s.repos.Bots.GetBot(ctx, botID)
 	if !ok || !bot.IsActive {
 		return "", ErrBotNotActive
 	}
@@ -352,7 +352,7 @@ func (s *Service) SearchFederatedUsers(ctx context.Context, query string) []mode
 		return []model.PublicUser{}
 	}
 
-	users := s.store.SearchUsers(ctx, query, "")
+	users := s.repos.Users.SearchUsers(ctx, query, "")
 	if users == nil {
 		return []model.PublicUser{}
 	}
@@ -383,6 +383,8 @@ type FederatedInboundMessage struct {
 	Encrypted        bool
 	EncryptedPayload string
 	Files            []model.FileInfo
+	ReplyMarkup      *model.InlineKeyboardMarkup
+	Mentions         []string
 }
 
 // SendFederatedMessage validates and persists an inbound federated message,
@@ -424,7 +426,7 @@ func (s *Service) SendFederatedMessage(
 
 	if chat.BotID != "" {
 		mode := chat.BotEncryptionMode
-		if bot, ok := s.store.GetBot(ctx, chat.BotID); ok {
+		if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok {
 			mode = bot.EncryptionMode
 		}
 		if mode == EncryptionModeE2EE {
@@ -482,6 +484,9 @@ func (s *Service) SendFederatedMessage(
 	if in.Location != nil && !ValidCoords(in.Location.Lat, in.Location.Lng) {
 		return nil, ErrInvalidCoordinates
 	}
+	if err := validateInlineKeyboard(in.ReplyMarkup); err != nil {
+		return nil, err
+	}
 
 	now := time.Now().UTC()
 	createdAt := in.CreatedAt
@@ -500,15 +505,17 @@ func (s *Service) SendFederatedMessage(
 		EncryptedPayload: in.EncryptedPayload,
 		CreatedAt:        createdAt,
 		Location:         in.Location,
+		ReplyMarkup:      in.ReplyMarkup,
+		Mentions:         sanitizeMentions(in.Mentions, chat.Members),
 	}
 
 	if in.ReplyToID != "" {
-		if parent, err := s.store.GetMessage(ctx, chat.ID, in.ReplyToID); err == nil {
+		if parent, err := s.repos.Messages.GetMessage(ctx, chat.ID, in.ReplyToID); err == nil {
 			msg.ReplyTo = &model.ReplyToInfo{
 				MessageID: in.ReplyToID,
 				Text:      parent.Text,
 				FromNick:  parent.FromNick,
-				Files:     s.store.GetMessageFilesForReply(ctx, parent.ID),
+				Files:     s.repos.Messages.GetMessageFilesForReply(ctx, parent.ID),
 				Location:  parent.Location,
 			}
 		}
@@ -520,7 +527,7 @@ func (s *Service) SendFederatedMessage(
 		}
 	}
 
-	created, err := s.store.AddRawMessageOnce(ctx, msg)
+	created, err := s.repos.Messages.AddRawMessageOnce(ctx, msg)
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +543,7 @@ func (s *Service) SendFederatedMessage(
 			if fromServer := RemoteServerFromID(in.FromID); fromServer != "" {
 				sourceServer = fromServer
 			}
-			err := s.store.CreateRemoteFile(ctx, &model.File{
+			err := s.repos.Files.CreateRemoteFile(ctx, &model.File{
 				ID:           fileInfo.ID,
 				Hash:         fileInfo.Hash,
 				MimeType:     fileInfo.MimeType,
@@ -549,7 +556,7 @@ func (s *Service) SendFederatedMessage(
 				// The id already belongs to a file of this server. Attaching it
 				// to the peer's message would hand its bytes to every member, so
 				// only an upload of a chat member may be reused here.
-				existing, getErr := s.store.GetFile(ctx, fileInfo.ID)
+				existing, getErr := s.repos.Files.GetFile(ctx, fileInfo.ID)
 				if getErr != nil || !containsMember(chat.Members, existing.UploadedBy) {
 					continue
 				}
@@ -559,23 +566,30 @@ func (s *Service) SendFederatedMessage(
 			fileIDs = append(fileIDs, fileInfo.ID)
 		}
 		if created {
-			if err := s.store.SetMessageFiles(ctx, msg.ID, fileIDs); err != nil {
+			if err := s.repos.Messages.SetMessageFiles(ctx, msg.ID, fileIDs); err != nil {
 				return nil, err
 			}
-		} else if err := s.store.AddMessageFiles(ctx, msg.ID, fileIDs); err != nil {
+		} else if err := s.repos.Messages.AddMessageFiles(ctx, msg.ID, fileIDs); err != nil {
 			// A replay may repair missing attachments, but must never replace
 			// the list already stored for the message.
 			return nil, err
 		}
-		files, err := s.store.GetMessageFiles(ctx, msg.ID)
+		files, err := s.repos.Messages.GetMessageFiles(ctx, msg.ID)
 		if err != nil {
 			log().Warn("failed to load federated message files", "err", err)
 		}
 		msg.Files = files
 	}
 
+	if in.ReplyMarkup != nil && created {
+		if err := s.repos.Messages.SetMessageReplyMarkup(ctx, msg.ID, in.ReplyMarkup); err != nil {
+			return nil, err
+		}
+		msg.ReplyMarkup = in.ReplyMarkup
+	}
+
 	// A message (new or replayed) brings a chat back to a member who hid it.
-	if err := s.store.ClearChatDeletesForChat(ctx, chat.ID); err != nil {
+	if err := s.repos.Chats.ClearChatDeletesForChat(ctx, chat.ID); err != nil {
 		log().Warn("failed to unhide chat after a federated message", "chat", chat.ID, "err", err)
 	}
 
@@ -629,7 +643,7 @@ func (s *Service) EditFederatedMessage(
 	editTTL int,
 ) (*model.Message, error) {
 
-	stored, err := s.store.GetMessage(ctx, chat.ID, messageID)
+	stored, err := s.repos.Messages.GetMessage(ctx, chat.ID, messageID)
 	if err != nil {
 		return nil, ErrMessageNotFound
 	}
@@ -669,11 +683,24 @@ func (s *Service) applyFederatedEditAt(
 		return nil, err
 	}
 
-	if err := s.store.EditRawMessageAt(
+	if err := s.repos.Messages.EditRawMessageAt(
 		ctx, chat.ID, messageID, edit.Text, editedAt, updatedAt,
 		edit.Location, edit.ClearLocation, edit.EncryptedPtr, edit.EncryptedPayloadPtr,
 	); err != nil {
 		return nil, err
+	}
+
+	if edit.SetReplyMarkup {
+		if err := s.repos.Messages.SetMessageReplyMarkup(ctx, messageID, edit.ReplyMarkup); err != nil {
+			return nil, err
+		}
+	}
+
+	if edit.SetMentions {
+		mentions := sanitizeMentions(edit.Mentions, chat.Members)
+		if err := s.repos.Messages.SetMessageMentions(ctx, messageID, mentions); err != nil {
+			return nil, err
+		}
 	}
 
 	if edit.FileIDs != nil {
@@ -685,7 +712,7 @@ func (s *Service) applyFederatedEditAt(
 		// empty list clears them.
 		validIDs := s.validFileIDsForMembers(ctx, chat.Members, edit.FileIDs)
 
-		if err := s.store.SetMessageFiles(ctx, messageID, validIDs); err != nil {
+		if err := s.repos.Messages.SetMessageFiles(ctx, messageID, validIDs); err != nil {
 			log().Info("federated edit: failed to set message files", "err", err)
 		}
 	}
@@ -693,12 +720,12 @@ func (s *Service) applyFederatedEditAt(
 	// Re-read the row so the response carries the full state (reply context,
 	// files, thread, location) instead of a hand-built subset that the client
 	// would merge over its cached message.
-	updated, gerr := s.store.GetMessage(ctx, chat.ID, messageID)
+	updated, gerr := s.repos.Messages.GetMessage(ctx, chat.ID, messageID)
 	if gerr != nil {
 		return nil, gerr
 	}
 
-	files, _ := s.store.GetMessageFiles(ctx, messageID) //nolint:errcheck // best-effort: failure is not actionable
+	files, _ := s.repos.Messages.GetMessageFiles(ctx, messageID) //nolint:errcheck // best-effort: failure is not actionable
 	updated.Files = files
 
 	if threadID != "" {
@@ -740,6 +767,9 @@ func (s *Service) forwardFederatedEdit(
 		keyLocation:         edit.RawLocation, "clearLocation": edit.ClearLocation,
 		"fileIDs": edit.FileIDs,
 	}
+	if edit.SetMentions {
+		body["mentions"] = edit.Mentions
+	}
 	for _, domain := range s.RelayDomains(chat, s.remoteServerFromID(fromID)) {
 		s.queueFederation(ctx, domain, "PATCH", federation.MessagePath(chat.ID, threadID, messageID), body)
 	}
@@ -754,7 +784,7 @@ func (s *Service) DeleteFederatedMessage(
 	deleteTTL int,
 ) error {
 
-	stored, err := s.store.GetMessage(ctx, chat.ID, messageID)
+	stored, err := s.repos.Messages.GetMessage(ctx, chat.ID, messageID)
 	if err != nil {
 		return ErrMessageNotFound
 	}
@@ -771,7 +801,7 @@ func (s *Service) DeleteFederatedMessage(
 		return ErrDeleteWindowExpired
 	}
 
-	if err := s.store.DeleteRawMessage(ctx, chat.ID, messageID); err != nil {
+	if err := s.repos.Messages.DeleteRawMessage(ctx, chat.ID, messageID); err != nil {
 		return err
 	}
 
@@ -830,14 +860,16 @@ type SyncFederatedResponse struct {
 // or the peer was unreachable for too long), so a correction cannot be lost
 // with the queue.
 type FederatedEditDTO struct {
-	ChatID           string          `json:"chatId"`
-	MessageID        string          `json:"messageId"`
-	ThreadID         string          `json:"threadId,omitempty"`
-	Text             string          `json:"text"`
-	FileIDs          []string        `json:"fileIDs,omitempty"`
-	Location         *model.Location `json:"location,omitempty"`
-	Encrypted        bool            `json:"encrypted"`
-	EncryptedPayload string          `json:"encryptedPayload"`
+	ChatID           string                      `json:"chatId"`
+	MessageID        string                      `json:"messageId"`
+	ThreadID         string                      `json:"threadId,omitempty"`
+	Text             string                      `json:"text"`
+	FileIDs          []string                    `json:"fileIDs,omitempty"`
+	Location         *model.Location             `json:"location,omitempty"`
+	ReplyMarkup      *model.InlineKeyboardMarkup `json:"replyMarkup,omitempty"`
+	Mentions         *[]string                   `json:"mentions,omitempty"`
+	Encrypted        bool                        `json:"encrypted"`
+	EncryptedPayload string                      `json:"encryptedPayload"`
 	// EditedAt is the source instant. The receiver keeps it on the row and
 	// drops a replay that is not newer than the edit already applied.
 	EditedAt time.Time `json:"editedAt"`
@@ -871,7 +903,7 @@ func (s *Service) SyncFederated(
 	limit int,
 ) (SyncFederatedResponse, error) {
 
-	fedChatIDs, err := s.store.GetFederatedChatIDs(ctx, serverDomain)
+	fedChatIDs, err := s.repos.Chats.GetFederatedChatIDs(ctx, serverDomain)
 	if err != nil {
 		return SyncFederatedResponse{}, err
 	}
@@ -880,27 +912,27 @@ func (s *Service) SyncFederated(
 	// committed during this request must stay ahead of the saved cursor.
 	serverNow := time.Now().UTC()
 
-	msgPage, err := s.store.MessagesChangedSince(ctx, fedChatIDs, since, sinceID, limit)
+	msgPage, err := s.repos.Messages.MessagesChangedSince(ctx, fedChatIDs, since, sinceID, limit)
 	if err != nil {
 		return SyncFederatedResponse{}, err
 	}
-	threadPage, err := s.store.ThreadMessagesChangedSince(ctx, fedChatIDs, since, sinceID, limit)
+	threadPage, err := s.repos.Threads.ThreadMessagesChangedSince(ctx, fedChatIDs, since, sinceID, limit)
 	if err != nil {
 		return SyncFederatedResponse{}, err
 	}
-	deletedPage, err := s.store.DeletedMessagesSince(ctx, fedChatIDs, since, sinceID, limit)
+	deletedPage, err := s.repos.Messages.DeletedMessagesSince(ctx, fedChatIDs, since, sinceID, limit)
 	if err != nil {
 		return SyncFederatedResponse{}, err
 	}
-	reactionPage, err := s.store.ReactionsChangedSince(ctx, fedChatIDs, since, sinceID, limit)
+	reactionPage, err := s.repos.Reactions.ReactionsChangedSince(ctx, fedChatIDs, since, sinceID, limit)
 	if err != nil {
 		return SyncFederatedResponse{}, err
 	}
-	reactionDeletionPage, err := s.store.ReactionDeletionsSince(ctx, fedChatIDs, since, sinceID, limit)
+	reactionDeletionPage, err := s.repos.Reactions.ReactionDeletionsSince(ctx, fedChatIDs, since, sinceID, limit)
 	if err != nil {
 		return SyncFederatedResponse{}, err
 	}
-	editPage, err := s.store.EditedMessagesSince(ctx, fedChatIDs, since, sinceID, limit)
+	editPage, err := s.repos.Messages.EditedMessagesSince(ctx, fedChatIDs, since, sinceID, limit)
 	if err != nil {
 		return SyncFederatedResponse{}, err
 	}
@@ -945,6 +977,8 @@ func (s *Service) SyncFederated(
 			Text:             msg.Text,
 			FileIDs:          fileIDs,
 			Location:         msg.Location,
+			ReplyMarkup:      msg.ReplyMarkup,
+			Mentions:         mentionsPointer(msg.Mentions),
 			Encrypted:        msg.Encrypted,
 			EncryptedPayload: msg.EncryptedPayload,
 			EditedAt:         *msg.EditedAt,
@@ -985,7 +1019,7 @@ func (s *Service) federatedChats(ctx context.Context, chatIDs []string) ([]Feder
 		return []FederatedChatDTO{}, nil
 	}
 
-	chats, err := s.store.GetChatsByIDs(ctx, chatIDs)
+	chats, err := s.repos.Chats.GetChatsByIDs(ctx, chatIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1005,7 +1039,7 @@ func (s *Service) federatedChats(ctx context.Context, chatIDs []string) ([]Feder
 
 	var activeCalls map[string]*model.GroupCall
 	if len(ownedIDs) > 0 {
-		activeCalls, err = s.store.ActiveGroupCallsByChats(ctx, ownedIDs)
+		activeCalls, err = s.repos.GroupCalls.ActiveGroupCallsByChats(ctx, ownedIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -1045,7 +1079,7 @@ func (s *Service) RenameFederatedGroup(ctx context.Context, chatID, name string)
 	if name == "" || utf8.RuneCountInString(name) > groupNameMaxLen {
 		return ChatView{}, ErrGroupNameInvalid
 	}
-	updated, err := s.store.UpdateChatName(ctx, chatID, name)
+	updated, err := s.repos.Chats.UpdateChatName(ctx, chatID, name)
 	if err != nil {
 		return ChatView{}, err
 	}
@@ -1068,10 +1102,10 @@ func (s *Service) DeleteFederatedGroup(ctx context.Context, chat *model.Chat) er
 	// itself is about to be deleted. Folding this into DeleteChat's
 	// transaction would restructure the local deletion path for no replica
 	// benefit.
-	if err := s.store.DeleteGroupCallsByChat(ctx, chat.ID); err != nil {
+	if err := s.repos.GroupCalls.DeleteGroupCallsByChat(ctx, chat.ID); err != nil {
 		return err
 	}
-	if err := s.store.DeleteChat(ctx, chat.ID); err != nil {
+	if err := s.repos.Chats.DeleteChat(ctx, chat.ID); err != nil {
 		return err
 	}
 	for _, memberID := range chat.Members {
@@ -1113,7 +1147,7 @@ func (s *Service) CreateFederatedGroup(
 			// A local member must be a real account: a ghost id would create
 			// a chat nobody can leave or open, and would leave a phantom row
 			// in every member list.
-			if _, ok := s.store.GetUserByID(ctx, memberID); !ok {
+			if _, ok := s.repos.Users.GetUserByID(ctx, memberID); !ok {
 				return ChatView{}, false, ErrFederatedMembersNotValid
 			}
 		}
@@ -1121,12 +1155,12 @@ func (s *Service) CreateFederatedGroup(
 	if !local {
 		return ChatView{}, false, ErrFederatedMembersNotValid
 	}
-	if existing, ok := s.store.GetChat(ctx, chatID); ok {
+	if existing, ok := s.repos.Chats.GetChat(ctx, chatID); ok {
 		if existing.RemoteServer != ownerServer || existing.OwnerID != ownerID {
 			return ChatView{}, false, ErrFederatedMembersNotValid
 		}
 		for _, memberID := range members {
-			if err := s.store.AddChatMember(ctx, chatID, memberID, 0); err != nil {
+			if err := s.repos.Chats.AddChatMember(ctx, chatID, memberID, 0); err != nil {
 				return ChatView{}, false, err
 			}
 		}
@@ -1150,7 +1184,7 @@ func (s *Service) CreateFederatedGroup(
 		CreatedAt:    time.Now().UTC(),
 		RemoteServer: ownerServer,
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		return ChatView{}, false, err
 	}
 	enriched := s.EnrichChat(ctx, chat)
@@ -1178,6 +1212,8 @@ func (s *Service) forwardFederatedGroupMessage(ctx context.Context, chat *model.
 		keyEncrypted:        in.Encrypted,
 		keyEncryptedPayload: in.EncryptedPayload,
 		keyFiles:            in.Files,
+		keyReplyMarkup:      in.ReplyMarkup,
+		"mentions":          in.Mentions,
 	}
 	if in.ThreadID != "" {
 		body["threadId"] = in.ThreadID
@@ -1191,4 +1227,11 @@ func (s *Service) forwardFederatedGroupMessage(ctx context.Context, chat *model.
 	for _, domain := range s.RelayDomains(chat, s.remoteServerFromID(in.FromID)) {
 		s.queueFederation(ctx, domain, "POST", path, body)
 	}
+}
+
+func mentionsPointer(mentions []string) *[]string {
+	if mentions == nil {
+		mentions = []string{}
+	}
+	return &mentions
 }

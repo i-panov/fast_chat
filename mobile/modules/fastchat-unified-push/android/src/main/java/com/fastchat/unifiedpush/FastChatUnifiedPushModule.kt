@@ -153,10 +153,39 @@ class FastChatUnifiedPushModule : Module() {
       context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
       promise.resolve(null)
     }
+
+    // The alias map is decrypted in JS with the account key and mirrored here
+    // so the PushService process can rename the sender even while the app is
+    // killed (when JS cannot decrypt anything).
+    AsyncFunction("setContactAliases") { aliases: Map<String, Any?>, promise: Promise ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        promise.resolve(null)
+        return@AsyncFunction
+      }
+      val editor = context.getSharedPreferences(ALIASES_PREFS, Context.MODE_PRIVATE).edit().clear()
+      for ((contactId, rawAlias) in aliases) {
+        val alias = (rawAlias as? String)?.trim().orEmpty()
+        if (contactId.isNotBlank() && alias.isNotEmpty()) {
+          editor.putString(contactId, alias)
+        }
+      }
+      editor.apply()
+      promise.resolve(null)
+    }
+
+    AsyncFunction("clearContactAliases") { promise: Promise ->
+      val context = appContext.reactContext?.applicationContext
+      if (context != null) {
+        context.getSharedPreferences(ALIASES_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+      }
+      promise.resolve(null)
+    }
   }
 
   companion object {
     internal const val PREFS = "fastchat_unifiedpush"
+    internal const val ALIASES_PREFS = "fastchat_contact_aliases"
     internal const val KEY_URL = "endpoint_url"
     internal const val KEY_PUBKEY = "endpoint_pubkey"
     internal const val KEY_AUTH = "endpoint_auth"

@@ -1,4 +1,5 @@
 import type { Participant } from "livekit-client";
+import { NativeModules, Platform } from "react-native";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MobileGroupCall } from "../../app/hooks/call/useMobileGroupCall.ts";
 import {
@@ -48,6 +49,7 @@ function makeGroupCall(
 		],
 		micEnabled: true,
 		cameraEnabled: true,
+		screenShareEnabled: false,
 		encrypted: true,
 		mediaWarning: null,
 		audioOnly: false,
@@ -63,6 +65,7 @@ function makeGroupCall(
 		leave: vi.fn(async () => undefined),
 		setMicEnabled: vi.fn(async () => undefined),
 		setCameraEnabled: vi.fn(async () => undefined),
+		setScreenShareEnabled: vi.fn(async () => undefined),
 		switchCamera: vi.fn(async () => undefined),
 		...overrides,
 	};
@@ -101,6 +104,8 @@ describe("GroupCallScreen", () => {
 			expect(groupCall.setMicEnabled).toHaveBeenCalledWith(false);
 			await pressByTestId(rendered.container, "group-call-camera");
 			expect(groupCall.setCameraEnabled).toHaveBeenCalledWith(false);
+			await pressByTestId(rendered.container, "group-call-screen-share");
+			expect(groupCall.setScreenShareEnabled).toHaveBeenCalledWith(true);
 			await pressByTestId(rendered.container, "group-call-switch-camera");
 			expect(groupCall.switchCamera).toHaveBeenCalledTimes(1);
 			await pressByTestId(rendered.container, "group-call-audio-only");
@@ -111,6 +116,34 @@ describe("GroupCallScreen", () => {
 			expect(groupCall.leave).toHaveBeenCalledTimes(1);
 		} finally {
 			await rendered.unmount();
+		}
+	});
+
+	it("opens the ReplayKit picker before sharing the screen on iOS", async () => {
+		const platform = Platform as unknown as { OS: string };
+		const originalOS = platform.OS;
+		const modules = NativeModules as Record<string, unknown>;
+		const originalModules = modules.LKRNScreenCapturePickerViewManager;
+		const show = vi.fn(async () => undefined);
+		platform.OS = "ios";
+		modules.LKRNScreenCapturePickerViewManager = { show };
+		const groupCall = makeGroupCall();
+		const rendered = await renderScreen(
+			<GroupCallScreen
+				groupCall={groupCall}
+				title="Team"
+				onMinimize={vi.fn()}
+			/>,
+		);
+		try {
+			await pressByTestId(rendered.container, "group-call-screen-share");
+			await Promise.resolve();
+			expect(show).toHaveBeenCalledWith(1);
+			expect(groupCall.setScreenShareEnabled).toHaveBeenCalledWith(true);
+		} finally {
+			await rendered.unmount();
+			platform.OS = originalOS;
+			modules.LKRNScreenCapturePickerViewManager = originalModules;
 		}
 	});
 

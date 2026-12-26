@@ -140,12 +140,12 @@ func TestSendMessageRetryDoesNotResendOrFabricate(t *testing.T) {
 	bob := "bob:test"
 
 	for _, nick := range []string{"alice", "bob"} {
-		if _, err := svc.store.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
+		if _, err := svc.repos.Users.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	chat, err := svc.store.CreateChat(ctx, alice, bob, "")
+	chat, err := svc.repos.Chats.CreateChat(ctx, alice, bob, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestSendMessageRetryDoesNotResendOrFabricate(t *testing.T) {
 		t.Errorf("retry re-broadcast %v; members already received this message", got)
 	}
 
-	stored, err := svc.store.GetMessage(ctx, chat.ID, "msg-1")
+	stored, err := svc.repos.Messages.GetMessage(ctx, chat.ID, "msg-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,17 +199,17 @@ func TestSendMessageRejectsIDUsedByAnotherChat(t *testing.T) {
 	carol := "carol:test"
 
 	for _, nick := range []string{"alice", "bob", "carol"} {
-		if _, err := svc.store.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
+		if _, err := svc.repos.Users.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	chatOne, err := svc.store.CreateChat(ctx, alice, bob, "")
+	chatOne, err := svc.repos.Chats.CreateChat(ctx, alice, bob, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chatTwo, err := svc.store.CreateChat(ctx, alice, carol, "")
+	chatTwo, err := svc.repos.Chats.CreateChat(ctx, alice, carol, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,11 +231,11 @@ func TestNewMessageEventCarriesTheMessageDirectly(t *testing.T) {
 	alice := "alice:test"
 	bob := "bob:test"
 	for _, nick := range []string{"alice", "bob"} {
-		if _, err := svc.store.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
+		if _, err := svc.repos.Users.CreateUser(ctx, nick+"@example.com", nick, "test", time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
-	chat, err := svc.store.CreateChat(ctx, alice, bob, "")
+	chat, err := svc.repos.Chats.CreateChat(ctx, alice, bob, "")
 	if err != nil {
 		t.Fatal(err)
 	}

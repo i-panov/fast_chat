@@ -12,10 +12,10 @@ import (
 func lastSeenFor(t *testing.T, s *Service, userID string, at time.Time) {
 	t.Helper()
 
-	if _, _, err := s.store.CreateSession(context.Background(), userID, "test-device", "Test", "ua", time.Hour); err != nil {
+	if _, _, err := s.repos.Auth.CreateSession(context.Background(), userID, "test-device", "Test", "ua", time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.DB().Model(&model.Session{}).
+	if err := s.testDB().Model(&model.Session{}).
 		Where("user_id = ?", userID).
 		Update("last_seen_at", at).Error; err != nil {
 		t.Fatal(err)
@@ -56,11 +56,11 @@ func TestChatViewCarriesLastSeenForPrivateMembersOnly(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestChatViewCarriesLastSeenForPrivateMembersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, ok := s.store.GetChat(ctx, private.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, private.ID)
 	if !ok {
 		t.Fatal("private chat is missing")
 	}
@@ -86,7 +86,7 @@ func TestChatViewCarriesLastSeenForPrivateMembersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	groupChat, ok := s.store.GetChat(ctx, group.ID)
+	groupChat, ok := s.repos.Chats.GetChat(ctx, group.ID)
 	if !ok {
 		t.Fatal("group chat is missing")
 	}
@@ -108,7 +108,7 @@ func TestChatViewCarriesLastSeenForPrivateMembersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	botModel, ok := s.store.GetChat(ctx, botChat.ID)
+	botModel, ok := s.repos.Chats.GetChat(ctx, botChat.ID)
 	if !ok {
 		t.Fatal("bot chat is missing")
 	}
@@ -118,7 +118,7 @@ func TestChatViewCarriesLastSeenForPrivateMembersOnly(t *testing.T) {
 	}
 
 	// The self chat has one member and must never carry the field.
-	self, err := s.store.EnsureSelfChat(ctx, alice.ID)
+	self, err := s.repos.Chats.EnsureSelfChat(ctx, alice.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,11 +134,11 @@ func TestSyncChatsCarryLastSeenForPrivateMembersOnly(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestSyncChatsCarryLastSeenForPrivateMembersOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	chats, err := s.store.GetUserChatsE(ctx, alice.ID)
+	chats, err := s.repos.Users.GetUserChatsE(ctx, alice.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,17 +194,17 @@ func TestSyncMasksBlockedPeerPresence(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	lastSeenFor(t, s, alice.ID, time.Now().UTC().Add(-time.Hour))
-	s.store.SetPresence(alice.ID, true)
+	s.repos.Presence.SetPresence(alice.ID, true)
 	private, err := s.CreatePrivateChat(ctx, alice.ID, bob.ID, false)
 	if err != nil {
 		t.Fatal(err)
@@ -244,11 +244,11 @@ func TestBlockedPeerDoesNotLeakLastSeen(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestBlockedPeerDoesNotLeakLastSeen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	chat, ok := s.store.GetChat(ctx, private.ID)
+	chat, ok := s.repos.Chats.GetChat(ctx, private.ID)
 	if !ok {
 		t.Fatal("private chat is missing")
 	}
@@ -282,23 +282,23 @@ func TestOfflinePresenceEventCarriesLastSeen(t *testing.T) {
 	s.events = recorder
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	carol, err := s.store.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
+	carol, err := s.repos.Users.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dave, err := s.store.CreateUser(ctx, "dave@test.local", "dave", "localhost:8080", time.Hour)
+	dave, err := s.repos.Users.CreateUser(ctx, "dave@test.local", "dave", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	erin, err := s.store.CreateUser(ctx, "erin@test.local", "erin", "localhost:8080", time.Hour)
+	erin, err := s.repos.Users.CreateUser(ctx, "erin@test.local", "erin", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestBotPresenceNeverCarriesLastSeen(t *testing.T) {
 	s.events = recorder
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,11 +402,11 @@ func TestOnlinePresenceEventHasNoLastSeen(t *testing.T) {
 	s.events = recorder
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}

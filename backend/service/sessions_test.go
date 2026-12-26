@@ -16,7 +16,7 @@ import (
 func loginDevice(t *testing.T, s *Service, email, deviceID string) *VerifyCodeResult {
 	t.Helper()
 
-	s.store.StoreCode(email, "123456", time.Minute)
+	s.repos.Auth.StoreCode(email, "123456", time.Minute)
 
 	res, err := s.VerifyCode(context.Background(), email, "123456", DeviceInfo{ID: deviceID, Name: deviceID})
 	if err != nil {
@@ -34,7 +34,7 @@ func TestVerifyCodeSecondDeviceKeepsFirstSession(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	user, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	user, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestVerifyCodeSecondDeviceKeepsFirstSession(t *testing.T) {
 		t.Fatal("tokens must differ")
 	}
 
-	if _, _, ok := s.store.GetSessionByToken(ctx, first.Token); !ok {
+	if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, first.Token); !ok {
 		t.Fatal("first session must survive the second login")
 	}
 }
@@ -55,7 +55,7 @@ func TestListSessionsReturnsEveryDevice(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	user, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	user, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestRefreshSessionRotatesOnlyOneDevice(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	user, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	user, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,15 +101,15 @@ func TestRefreshSessionRotatesOnlyOneDevice(t *testing.T) {
 	// The replaced token of the refreshed device stays usable during the
 	// grace window (another tab of the same device may still use it), and the
 	// issued token works.
-	if _, _, ok := s.store.GetSessionByToken(ctx, first.Token); !ok {
+	if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, first.Token); !ok {
 		t.Error("the replaced token must stay valid during the grace window")
 	}
 
-	if _, _, ok := s.store.GetSessionByToken(ctx, token); !ok {
+	if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, token); !ok {
 		t.Error("the refreshed token must work")
 	}
 
-	if _, _, ok := s.store.GetSessionByToken(ctx, second.Token); !ok {
+	if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, second.Token); !ok {
 		t.Error("refresh must not touch the other device")
 	}
 }
@@ -118,7 +118,7 @@ func TestLogoutRevokesOnlyOneDevice(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	user, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	user, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,11 +130,11 @@ func TestLogoutRevokesOnlyOneDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, ok := s.store.GetSessionByToken(ctx, first.Token); ok {
+	if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, first.Token); ok {
 		t.Error("the logged-out device must stop working")
 	}
 
-	if _, _, ok := s.store.GetSessionByToken(ctx, second.Token); !ok {
+	if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, second.Token); !ok {
 		t.Error("logout must not touch the other device")
 	}
 }
@@ -143,7 +143,7 @@ func TestLogoutAllRevokesEveryDevice(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	user, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	user, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestLogoutAllRevokesEveryDevice(t *testing.T) {
 	}
 
 	for _, token := range []string{user.Token, first.Token, second.Token} {
-		if _, _, ok := s.store.GetSessionByToken(ctx, token); ok {
+		if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, token); ok {
 			t.Errorf("token %q must be revoked by logout-all", token)
 		}
 	}
@@ -167,7 +167,7 @@ func TestTrimSessionsRevokesOldestDevice(t *testing.T) {
 	s.cfg.Auth.MaxSessionsPerUser = 2
 	ctx := context.Background()
 
-	user, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	user, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,12 +175,12 @@ func TestTrimSessionsRevokesOldestDevice(t *testing.T) {
 	first := loginDevice(t, s, user.Email, "dev-1")
 	second := loginDevice(t, s, user.Email, "dev-2") // third session: trims the oldest.
 
-	if _, _, ok := s.store.GetSessionByToken(ctx, user.Token); ok {
+	if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, user.Token); ok {
 		t.Error("the oldest session must be trimmed above the cap")
 	}
 
 	for _, token := range []string{first.Token, second.Token} {
-		if _, _, ok := s.store.GetSessionByToken(ctx, token); !ok {
+		if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, token); !ok {
 			t.Errorf("token %q must survive the trim", token)
 		}
 	}
@@ -190,7 +190,7 @@ func TestCompleteRegistrationCreatesSession(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
-	s.store.StoreCode("alice@test.local", "123456", time.Minute)
+	s.repos.Auth.StoreCode("alice@test.local", "123456", time.Minute)
 
 	verified, err := s.VerifyCode(ctx, "alice@test.local", "123456", DeviceInfo{})
 	if err != nil {
@@ -214,7 +214,7 @@ func TestCompleteRegistrationCreatesSession(t *testing.T) {
 		t.Errorf("deviceID = %q, want dev-1", res.Session.DeviceID)
 	}
 
-	if _, _, ok := s.store.GetSessionByToken(ctx, res.Token); !ok {
+	if _, _, ok := s.repos.Auth.GetSessionByToken(ctx, res.Token); !ok {
 		t.Error("the registration token must authenticate")
 	}
 }
@@ -230,7 +230,7 @@ func TestLogoutReleasesSessionResources(t *testing.T) {
 
 	ctx := context.Background()
 
-	user, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	user, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,10 +242,10 @@ func TestLogoutReleasesSessionResources(t *testing.T) {
 		firstEndpoint  = "https://fcm.googleapis.com/fcm/send/one"
 		secondEndpoint = "https://fcm.googleapis.com/fcm/send/two"
 	)
-	if _, err := s.store.AddPushSubscriptionForSession(ctx, user.ID, first.Session.ID, firstEndpoint, "p256dh", "auth"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(ctx, user.ID, first.Session.ID, firstEndpoint, "p256dh", "auth"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.AddPushSubscriptionForSession(ctx, user.ID, second.Session.ID, secondEndpoint, "p256dh", "auth"); err != nil {
+	if _, err := s.repos.Push.AddPushSubscriptionForSession(ctx, user.ID, second.Session.ID, secondEndpoint, "p256dh", "auth"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -269,7 +269,7 @@ func TestLogoutReleasesSessionResources(t *testing.T) {
 		t.Error("the other session must keep its SSE connection")
 	}
 
-	subs, err := s.store.GetPushSubscriptionsByUser(ctx, user.ID)
+	subs, err := s.repos.Push.GetPushSubscriptionsByUser(ctx, user.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestCompleteRegistrationValidatesDisplayName(t *testing.T) {
 	register := func(email, username, displayName string) (*RegistrationResult, error) {
 		t.Helper()
 
-		s.store.StoreCode(email, "123456", time.Minute)
+		s.repos.Auth.StoreCode(email, "123456", time.Minute)
 		verified, err := s.VerifyCode(ctx, email, "123456", DeviceInfo{})
 		if err != nil {
 			t.Fatal(err)
@@ -331,7 +331,7 @@ func TestCompleteRegistrationValidatesDisplayName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, ok := s.store.GetUserByID(ctx, res.User.ID)
+	user, ok := s.repos.Users.GetUserByID(ctx, res.User.ID)
 	if !ok || user.DisplayName != "dave" {
 		t.Fatalf("display name = %q, want the username fallback", user.DisplayName)
 	}

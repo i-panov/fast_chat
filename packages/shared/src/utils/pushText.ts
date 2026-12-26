@@ -45,3 +45,20 @@ export function callPushBody(
 
 	return language === "ru" ? "Входящий звонок" : "Incoming call";
 }
+
+// pushTitleWithAlias replaces the sender nickname in a notification title with
+// the recipient's private alias when one exists. Titles carrying a chat or
+// channel name (not the sender) are left untouched.
+export function pushTitleWithAlias(
+	title: string,
+	fromId: string | undefined,
+	fromNick: string | undefined,
+	aliases: Record<string, string>,
+): string {
+	if (fromId === undefined || fromId === "") return title;
+	if (fromNick === undefined || fromNick === "" || title !== fromNick) {
+		return title;
+	}
+	const alias = aliases[fromId]?.trim();
+	return alias !== undefined && alias !== "" ? alias : title;
+}

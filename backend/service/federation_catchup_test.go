@@ -62,7 +62,7 @@ func TestCatchupAppliesThePeerDelta(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	chat, ok := s.store.GetChat(ctx, "chat-1")
+	chat, ok := s.repos.Chats.GetChat(ctx, "chat-1")
 	if !ok {
 		t.Fatal("the chat of the peer was not created")
 	}
@@ -75,7 +75,7 @@ func TestCatchupAppliesThePeerDelta(t *testing.T) {
 		t.Errorf("members = %v, want two", chat.Members)
 	}
 
-	msg, err := s.store.GetMessage(ctx, "chat-1", "msg-1")
+	msg, err := s.repos.Messages.GetMessage(ctx, "chat-1", "msg-1")
 	if err != nil {
 		t.Fatalf("the message of the peer was not stored: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestCatchupAppliesThePeerDelta(t *testing.T) {
 	}
 
 	// The cursor moved to the moment the peer reported.
-	if cursor := s.store.GetFederationCursor(ctx, "remote.test"); !cursor.After(created) {
+	if cursor := s.repos.Federation.GetFederationCursor(ctx, "remote.test"); !cursor.After(created) {
 		t.Errorf("cursor = %v, want a moment after %v", cursor, created)
 	}
 }
@@ -123,7 +123,7 @@ func TestCatchupIsIdempotent(t *testing.T) {
 	s.catchupPeer(ctx, "remote.test")
 
 	var count int64
-	if err := s.store.DB().Model(&model.Message{}).Where("id = ?", "msg-1").Count(&count).Error; err != nil {
+	if err := s.testDB().Model(&model.Message{}).Where("id = ?", "msg-1").Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,12 +138,12 @@ func TestCatchupUpdatesTheChatMembers(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestCatchupUpdatesTheChatMembers(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	updated, ok := s.store.GetChat(ctx, chat.ID)
+	updated, ok := s.repos.Chats.GetChat(ctx, chat.ID)
 	if !ok {
 		t.Fatal("the chat is gone")
 	}
@@ -191,12 +191,12 @@ func TestCatchupKeepsTheMembersOfAnEmptyReport(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	chat, err := s.store.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestCatchupKeepsTheMembersOfAnEmptyReport(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	updated, ok := s.store.GetChat(ctx, chat.ID)
+	updated, ok := s.repos.Chats.GetChat(ctx, chat.ID)
 	if !ok {
 		t.Fatal("the chat is gone")
 	}
@@ -234,7 +234,7 @@ func TestCatchupUsesTheCursor(t *testing.T) {
 	ctx := context.Background()
 
 	since := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
-	if err := s.store.SetFederationCursor(ctx, "remote.test", since); err != nil {
+	if err := s.repos.Federation.SetFederationCursor(ctx, "remote.test", since); err != nil {
 		t.Fatal(err)
 	}
 
@@ -257,7 +257,7 @@ func TestCatchupUsesTheCursor(t *testing.T) {
 		t.Errorf("since = %q, want %q", got, since.Format(time.RFC3339))
 	}
 
-	if cursor := s.store.GetFederationCursor(ctx, "remote.test"); !cursor.Equal(serverNow) {
+	if cursor := s.repos.Federation.GetFederationCursor(ctx, "remote.test"); !cursor.Equal(serverNow) {
 		t.Errorf("cursor = %v, want %v", cursor, serverNow)
 	}
 }
@@ -269,7 +269,7 @@ func TestCatchupKeepsTheCursorOnAnUnparsableNextSince(t *testing.T) {
 	ctx := context.Background()
 
 	since := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
-	if err := s.store.SetFederationCursor(ctx, "remote.test", since); err != nil {
+	if err := s.repos.Federation.SetFederationCursor(ctx, "remote.test", since); err != nil {
 		t.Fatal(err)
 	}
 
@@ -282,7 +282,7 @@ func TestCatchupKeepsTheCursorOnAnUnparsableNextSince(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	if cursor := s.store.GetFederationCursor(ctx, "remote.test"); !cursor.Equal(since) {
+	if cursor := s.repos.Federation.GetFederationCursor(ctx, "remote.test"); !cursor.Equal(since) {
 		t.Errorf("cursor = %v, want the unchanged %v", cursor, since)
 	}
 }
@@ -294,7 +294,7 @@ func TestCatchupAppliesParticipantMessageToOwnedGroup(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -305,7 +305,7 @@ func TestCatchupAppliesParticipantMessageToOwnedGroup(t *testing.T) {
 		Members:   []string{"alice:localhost:8080", "bob:remote.test"},
 		CreatedAt: time.Now().UTC().Add(-time.Minute),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -325,7 +325,7 @@ func TestCatchupAppliesParticipantMessageToOwnedGroup(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	if _, err := s.store.GetMessage(ctx, "group-1", "msg-1"); err != nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, "group-1", "msg-1"); err != nil {
 		t.Fatalf("the participant message was not applied to the owned group: %v", err)
 	}
 }
@@ -336,7 +336,7 @@ func TestCatchupRejectsForeignAuthorInOwnedGroup(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	if _, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -347,7 +347,7 @@ func TestCatchupRejectsForeignAuthorInOwnedGroup(t *testing.T) {
 		Members:   []string{"alice:localhost:8080", "bob:remote.test", "carol:evil.test"},
 		CreatedAt: time.Now().UTC().Add(-time.Minute),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -367,7 +367,7 @@ func TestCatchupRejectsForeignAuthorInOwnedGroup(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	if _, err := s.store.GetMessage(ctx, "group-1", "msg-1"); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, "group-1", "msg-1"); err == nil {
 		t.Fatal("the peer wrote a message for a user of another server")
 	}
 }
@@ -380,7 +380,7 @@ func TestCatchupSkipsAPoisonedThreadRow(t *testing.T) {
 
 	// The thread exists, but belongs to another chat: the row can never be
 	// applied, no matter how often it is retried.
-	if _, err := s.store.UpsertRemoteThread(ctx, &model.Thread{
+	if _, err := s.repos.Threads.UpsertRemoteThread(ctx, &model.Thread{
 		ID: "foreign-thread", ChatID: "another-chat", CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
@@ -411,11 +411,11 @@ func TestCatchupSkipsAPoisonedThreadRow(t *testing.T) {
 
 	// The row is skipped as permanent, so the cursor still advances and the
 	// chat of the peer keeps flowing.
-	if cursor := s.store.GetFederationCursor(ctx, "remote.test"); !cursor.After(created) {
+	if cursor := s.repos.Federation.GetFederationCursor(ctx, "remote.test"); !cursor.After(created) {
 		t.Errorf("cursor = %v, want it past %v (the poisoned row pinned it)", cursor, created)
 	}
 
-	if _, err := s.store.GetMessage(ctx, "chat-1", "msg-1"); err == nil {
+	if _, err := s.repos.Messages.GetMessage(ctx, "chat-1", "msg-1"); err == nil {
 		t.Fatal("the poisoned row was applied")
 	}
 }
@@ -440,7 +440,7 @@ func TestCatchupAppliesActiveGroupCallReplica(t *testing.T) {
 		t.Fatal("chat was not applied")
 	}
 
-	call, found := s.store.GetActiveGroupCall(ctx, "chat-1")
+	call, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1")
 	if !found || call.ID != "call-1" || call.OwnerServer != "remote.test" {
 		t.Fatalf("call = %+v, found = %v", call, found)
 	}
@@ -456,7 +456,7 @@ func TestCatchupAppliesActiveGroupCallReplica(t *testing.T) {
 	if !s.ensureRemoteChat(ctx, "remote.test", update) {
 		t.Fatal("chat update was not applied")
 	}
-	if _, found := s.store.GetActiveGroupCall(ctx, "chat-1"); found {
+	if _, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1"); found {
 		t.Fatal("replica call is still active")
 	}
 }
@@ -466,25 +466,25 @@ func TestFederatedChatsIncludesActiveGroupCallOnlyForOwner(t *testing.T) {
 	ctx := context.Background()
 	started := time.Now().UTC()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	local, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.store.CreateGroupCall(ctx, local.ID, alice.ID, "call-local", "card-local"); err != nil {
+	if _, _, err := s.repos.GroupCalls.CreateGroupCall(ctx, local.ID, alice.ID, "call-local", "card-local"); err != nil {
 		t.Fatal(err)
 	}
 	replicaID := "chat-replica"
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: replicaID, Type: chatTypeGroup, Members: []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-replica", ChatID: replicaID, Room: "chat:" + replicaID,
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -492,11 +492,11 @@ func TestFederatedChatsIncludesActiveGroupCallOnlyForOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	private, err := s.store.CreateChat(ctx, alice.ID, "bob:remote.test", "")
+	private, err := s.repos.Chats.CreateChat(ctx, alice.ID, "bob:remote.test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.store.CreateGroupCall(ctx, private.ID, alice.ID, "call-private", "card-private"); err != nil {
+	if _, _, err := s.repos.GroupCalls.CreateGroupCall(ctx, private.ID, alice.ID, "call-private", "card-private"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -525,13 +525,13 @@ func TestCatchupKeepsNewerReplicaOverStaleCatchupView(t *testing.T) {
 	ctx := context.Background()
 	started := time.Now().UTC()
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup, Members: []string{"alice:localhost:8080", "bob:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-new", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: "bob:remote.test", StartedAt: started,
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -553,7 +553,7 @@ func TestCatchupKeepsNewerReplicaOverStaleCatchupView(t *testing.T) {
 		t.Fatal("a stale replica update must count as an applied chat")
 	}
 
-	active, found := s.store.GetActiveGroupCall(ctx, "chat-1")
+	active, found := s.repos.GroupCalls.GetActiveGroupCall(ctx, "chat-1")
 	if !found || active.ID != "call-new" {
 		t.Fatalf("active = %+v, want call-new", active)
 	}
@@ -571,13 +571,13 @@ func TestCatchupDoesNotResurrectEndedReplicaCall(t *testing.T) {
 	endedAt := time.Now().UTC()
 	members := []string{"alice:localhost:8080", "bob:remote.test"}
 
-	if err := s.store.CreateRemoteChat(ctx, &model.Chat{
+	if err := s.repos.Chats.CreateRemoteChat(ctx, &model.Chat{
 		ID: "chat-1", Type: chatTypeGroup, Members: members,
 		RemoteServer: "remote.test", CreatedAt: started,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: "chat-1", Room: "chat:chat-1",
 		StartedBy: "bob:remote.test", StartedAt: started,
 		EndedAt: &endedAt, Status: model.GroupCallStatusEnded, EndReason: "empty",
@@ -599,7 +599,7 @@ func TestCatchupDoesNotResurrectEndedReplicaCall(t *testing.T) {
 		t.Fatal("a stale active view must be a deliberate skip")
 	}
 
-	call, found := s.store.GetGroupCall(ctx, "call-1")
+	call, found := s.repos.GroupCalls.GetGroupCall(ctx, "call-1")
 	if !found || call.Status != model.GroupCallStatusEnded || call.EndReason != "empty" {
 		t.Fatalf("call = %+v, found = %v; an ended replica was resurrected", call, found)
 	}
@@ -622,7 +622,7 @@ func countRecordedEvents(recorder *eventRecorder, name string) int {
 func chatByID(t *testing.T, svc *Service, chatID string) *model.Chat {
 	t.Helper()
 
-	chat, ok := svc.store.GetChat(context.Background(), chatID)
+	chat, ok := svc.repos.Chats.GetChat(context.Background(), chatID)
 	if !ok {
 		t.Fatalf("chat %s is missing", chatID)
 	}
@@ -664,11 +664,11 @@ func TestCatchupMessageReachesAClientSyncedAfterItWasSent(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
+	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -750,7 +750,7 @@ func TestCatchupRejectsForgedChatReports(t *testing.T) {
 			if skipped := s.ensureRemoteChatAt(ctx, "remote.test", &tc.chat, time.Time{}); !skipped {
 				t.Errorf("the forged report was retried instead of skipped")
 			}
-			if _, ok := s.store.GetChat(ctx, tc.chat.ID); ok {
+			if _, ok := s.repos.Chats.GetChat(ctx, tc.chat.ID); ok {
 				t.Fatalf("the forged chat %q was stored", tc.chat.ID)
 			}
 		})
@@ -769,15 +769,15 @@ func TestCatchupAcceptsRealChatReports(t *testing.T) {
 	if skipped := s.ensureRemoteChatAt(ctx, "remote.test", &priv, time.Time{}); !skipped {
 		t.Fatal("a valid private replica was not created")
 	}
-	if _, ok := s.store.GetChat(ctx, "real-private"); !ok {
+	if _, ok := s.repos.Chats.GetChat(ctx, "real-private"); !ok {
 		t.Fatal("the private replica is missing")
 	}
 
-	localOwner, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	localOwner, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	group, err := s.store.CreateGroupChat(ctx, "team", localOwner.ID, []string{"bob:remote.test"}, "")
+	group, err := s.repos.Chats.CreateGroupChat(ctx, "team", localOwner.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -800,7 +800,7 @@ func TestRenameFederatedGroupCountsRunes(t *testing.T) {
 		Members: []string{"alice:localhost:8080", "bob:remote.test"}, RemoteServer: "remote.test",
 		CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -825,7 +825,7 @@ func TestCatchupAppliesEdits(t *testing.T) {
 		ID: "c1", Members: []string{"a:localhost:8080", "b:remote.test"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC().Add(-time.Hour),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SendFederatedMessage(ctx, chat, &FederatedInboundMessage{
@@ -847,7 +847,7 @@ func TestCatchupAppliesEdits(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	msg, err := s.store.GetMessage(ctx, "c1", "m1")
+	msg, err := s.repos.Messages.GetMessage(ctx, "c1", "m1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -874,7 +874,7 @@ func TestCatchupAppliesEdits(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	msg, err = s.store.GetMessage(ctx, "c1", "m1")
+	msg, err = s.repos.Messages.GetMessage(ctx, "c1", "m1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -890,15 +890,15 @@ func TestCatchupSkipsUnauthorisedAndUnknownEdits(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
 
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.store.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "mine", "m1", "", nil, false, ""); err != nil {
+	if _, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "mine", "m1", "", nil, false, ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -916,7 +916,7 @@ func TestCatchupSkipsUnauthorisedAndUnknownEdits(t *testing.T) {
 
 	s.catchupPeer(ctx, "remote.test")
 
-	msg, err := s.store.GetMessage(ctx, chat.ID, "m1")
+	msg, err := s.repos.Messages.GetMessage(ctx, chat.ID, "m1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -926,7 +926,7 @@ func TestCatchupSkipsUnauthorisedAndUnknownEdits(t *testing.T) {
 
 	// The skipped rows must not pin the cursor: the page counted as applied
 	// and the cursor moved to the peer's clock.
-	if cursor := s.store.GetFederationCursor(ctx, "remote.test"); cursor.IsZero() {
+	if cursor := s.repos.Federation.GetFederationCursor(ctx, "remote.test"); cursor.IsZero() {
 		t.Fatal("the cursor did not advance past a page of skipped edits")
 	}
 }

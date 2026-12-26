@@ -36,6 +36,7 @@ export function ChatHeaderBar({
 	pinnedCount,
 	onGroupCall,
 	onOpenPins,
+	onOpenInfo,
 	onStartSelection,
 	onBack,
 	onSettings,
@@ -51,6 +52,7 @@ export function ChatHeaderBar({
 	pinnedCount: number;
 	onGroupCall: () => void;
 	onOpenPins: () => void;
+	onOpenInfo: () => void;
 	onStartSelection?: () => void;
 	onBack: () => void;
 	onSettings: () => void;
@@ -67,9 +69,17 @@ export function ChatHeaderBar({
 			>
 				<Ionicons name="chevron-back" size={22} color={colors.accent} />
 			</Pressable>
-			<Text style={styles.title} numberOfLines={1}>
-				{title}
-			</Text>
+			<Pressable
+				testID="chat-info-open"
+				style={styles.titleButton}
+				accessibilityRole="button"
+				accessibilityLabel={t("chat.info")}
+				onPress={onOpenInfo}
+			>
+				<Text style={styles.title} numberOfLines={1}>
+					{title}
+				</Text>
+			</Pressable>
 			{callPeer !== undefined ? (
 				<Pressable
 					testID="call-start"
@@ -324,6 +334,7 @@ const styles = StyleSheet.create({
 		gap: 2,
 		paddingHorizontal: 6,
 	},
+	titleButton: { flex: 1, minWidth: 0 },
 	title: {
 		color: colors.text,
 		fontSize: fontSizes.lg,

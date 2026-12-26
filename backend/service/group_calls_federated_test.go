@@ -120,7 +120,7 @@ func newFedGroupCallService(t *testing.T) (*Service, *fakeLiveKitAdmin, *fakeFed
 	s.SetFederationClient(fed)
 
 	ctx := context.Background()
-	if _, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour); err != nil {
+	if _, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	chat := &model.Chat{
@@ -128,7 +128,7 @@ func newFedGroupCallService(t *testing.T) (*Service, *fakeLiveKitAdmin, *fakeFed
 		Members:      []string{"alice:remote.test", "bob:localhost:8080"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 	return s, admin, fed, chat.ID
@@ -143,11 +143,11 @@ func TestJoinFederatedGroupCallCreatesOwnerCall(t *testing.T) {
 	s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}})
 
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestJoinFederatedGroupCallCreatesOwnerCall(t *testing.T) {
 		t.Fatalf("startedBy = %q", join.Call.StartedBy)
 	}
 
-	messages, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	messages, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,11 +187,11 @@ func TestJoinFederatedGroupCallRecreatesCardWithDisplayName(t *testing.T) {
 	s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}})
 
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,14 +199,14 @@ func TestJoinFederatedGroupCallRecreatesCardWithDisplayName(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	messages, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	messages, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(messages) != 1 || messages[0].Kind != model.MessageKindGroupCall {
 		t.Fatalf("messages = %+v", messages)
 	}
-	if err := s.store.DB().Where("id = ?", messages[0].ID).Delete(&model.Message{}).Error; err != nil {
+	if err := s.testDB().Where("id = ?", messages[0].ID).Delete(&model.Message{}).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -215,7 +215,7 @@ func TestJoinFederatedGroupCallRecreatesCardWithDisplayName(t *testing.T) {
 	if _, err := s.JoinFederatedGroupCall(ctx, "remote.test", "bob:remote.test", chat.ID, "Bob"); err != nil {
 		t.Fatal(err)
 	}
-	messages, _, _, err = s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	messages, _, _, err = s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,11 +233,11 @@ func TestJoinFederatedGroupCallFallsBackToUserIDForInvalidName(t *testing.T) {
 	s.SetLiveKitAdmin(&fakeLiveKitAdmin{rooms: map[string][]calls.LiveKitParticipant{}})
 
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestJoinFederatedGroupCallFallsBackToUserIDForInvalidName(t *testing.T) {
 		t.Fatalf("token name = %q, want the user id fallback", grants.Name)
 	}
 
-	messages, _, _, err := s.store.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
+	messages, _, _, err := s.repos.Messages.GetMessagesPaginatedE(ctx, chat.ID, 10, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,11 +267,11 @@ func TestJoinFederatedGroupCallValidatesPeerAndChat(t *testing.T) {
 		APIKey: "k", APISecret: "0123456789abcdef0123456789abcdef",
 	}
 	ctx := context.Background()
-	alice, err := s.store.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.store.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
+	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestJoinFederatedGroupCallValidatesPeerAndChat(t *testing.T) {
 		Members:      []string{"alice:remote.test", "bob:localhost:8080"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, replica); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, replica); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.JoinFederatedGroupCall(ctx, "localhost:8080", "bob:localhost:8080", replica.ID, "Bob"); !errors.Is(err, ErrGroupCallNotGroup) {
@@ -316,15 +316,15 @@ func TestJoinGroupCallRejectsReplicaWithLocalBot(t *testing.T) {
 	s.SetFederationClient(fed)
 	ctx := context.Background()
 
-	bot, err := s.store.CreateUser(ctx, "bot@test.local", "bot", "localhost:8080", time.Hour)
+	bot, err := s.repos.Users.CreateUser(ctx, "bot@test.local", "bot", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.DB().Model(&model.User{}).Where("id = ?", bot.ID).
+	if err := s.testDB().Model(&model.User{}).Where("id = ?", bot.ID).
 		Update("is_bot", true).Error; err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.store.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
+	bob, err := s.repos.Users.CreateUser(ctx, "bob@test.local", "bob", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestJoinGroupCallRejectsReplicaWithLocalBot(t *testing.T) {
 		Members:      []string{bot.ID, bob.ID},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, chat); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -354,10 +354,10 @@ func TestJoinGroupCallFailsWhenReplicaCannotBeCached(t *testing.T) {
 		Members:      []string{"alice:remote.test", "bob:localhost:8080"},
 		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
 	}
-	if err := s.store.CreateRemoteChat(ctx, other); err != nil {
+	if err := s.repos.Chats.CreateRemoteChat(ctx, other); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.store.UpsertFederatedGroupCall(ctx, &model.GroupCall{
+	if err := s.repos.GroupCalls.UpsertFederatedGroupCall(ctx, &model.GroupCall{
 		ID: "call-1", ChatID: other.ID, Room: liveKitRoom(other.ID),
 		StartedBy: "alice:remote.test", StartedAt: time.Now().UTC(),
 		Status: model.GroupCallStatusActive, OwnerServer: "remote.test",
@@ -374,7 +374,7 @@ func TestJoinGroupCallFailsWhenReplicaCannotBeCached(t *testing.T) {
 	if _, err := s.JoinGroupCall(ctx, "bob:localhost:8080", chatID); !errors.Is(err, ErrGroupCallUnavailable) {
 		t.Fatalf("error = %v, want ErrGroupCallUnavailable", err)
 	}
-	if _, ok := s.store.GetActiveGroupCall(ctx, chatID); ok {
+	if _, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); ok {
 		t.Fatal("a failed join cache left an active replica")
 	}
 }
@@ -382,7 +382,7 @@ func TestJoinGroupCallFailsWhenReplicaCannotBeCached(t *testing.T) {
 func TestJoinGroupCallRejectsLocalNonMemberOfReplica(t *testing.T) {
 	s, _, fed, chatID := newFedGroupCallService(t)
 	ctx := context.Background()
-	carol, err := s.store.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
+	carol, err := s.repos.Users.CreateUser(ctx, "carol@test.local", "carol", "localhost:8080", time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +414,7 @@ func TestJoinGroupCallRejectsForeignReplicaChatID(t *testing.T) {
 	if _, err := s.JoinGroupCall(context.Background(), "bob:localhost:8080", chatID); !errors.Is(err, ErrGroupCallUnavailable) {
 		t.Fatalf("error = %v, want ErrGroupCallUnavailable", err)
 	}
-	if _, ok := s.store.GetActiveGroupCall(context.Background(), chatID); ok {
+	if _, ok := s.repos.GroupCalls.GetActiveGroupCall(context.Background(), chatID); ok {
 		t.Fatal("a view for another chat must not be cached")
 	}
 }
@@ -436,7 +436,7 @@ func TestJoinGroupCallNormalizesReplicaRoom(t *testing.T) {
 	if join.Call.Room != liveKitRoom(chatID) {
 		t.Fatalf("returned room = %q, want %q", join.Call.Room, liveKitRoom(chatID))
 	}
-	replica, ok := s.store.GetActiveGroupCall(context.Background(), chatID)
+	replica, ok := s.repos.GroupCalls.GetActiveGroupCall(context.Background(), chatID)
 	if !ok {
 		t.Fatal("the join response was not cached as a replica")
 	}
@@ -458,7 +458,7 @@ func TestJoinGroupCallRejectsEndedReplicaView(t *testing.T) {
 	if _, err := s.JoinGroupCall(context.Background(), "bob:localhost:8080", chatID); !errors.Is(err, ErrGroupCallUnavailable) {
 		t.Fatalf("error = %v, want ErrGroupCallUnavailable", err)
 	}
-	if _, ok := s.store.GetGroupCall(context.Background(), view.Call.ID); ok {
+	if _, ok := s.repos.GroupCalls.GetGroupCall(context.Background(), view.Call.ID); ok {
 		t.Fatal("an ended owner view must not be cached")
 	}
 }
@@ -493,7 +493,7 @@ func TestJoinGroupCallProxiesReplicaToOwner(t *testing.T) {
 	if payload["userId"] != "bob:localhost:8080" || payload["displayName"] != "bob" {
 		t.Fatalf("body = %+v", payload)
 	}
-	replica, ok := s.store.GetActiveGroupCall(context.Background(), chatID)
+	replica, ok := s.repos.GroupCalls.GetActiveGroupCall(context.Background(), chatID)
 	if !ok {
 		t.Fatal("the join response was not cached as a replica")
 	}

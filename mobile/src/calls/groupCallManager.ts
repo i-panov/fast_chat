@@ -64,6 +64,7 @@ export class GroupCallManager {
 	private videoParticipantIds: string[] = [];
 	private canSwitchCamera = false;
 	private facingMode: "user" | "environment" = "user";
+	private screenShareEnabled = false;
 	private audioStarted = false;
 
 	readonly room: Room;
@@ -108,6 +109,8 @@ export class GroupCallManager {
 			.on(RoomEvent.TrackUnsubscribed, () => this.emit())
 			.on(RoomEvent.TrackMuted, () => this.emit())
 			.on(RoomEvent.TrackUnmuted, () => this.emit())
+			.on(RoomEvent.LocalTrackPublished, () => this.syncScreenShareState())
+			.on(RoomEvent.LocalTrackUnpublished, () => this.syncScreenShareState())
 			.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
 				this.activeSpeakerIds = speakers.map((speaker) => speaker.identity);
 				this.afterTopologyChange();
@@ -167,6 +170,7 @@ export class GroupCallManager {
 			cameraEnabled = false;
 		}
 
+		this.syncScreenShareState();
 		await this.refreshCameraCapability();
 		this.applyVideoPolicy();
 		this.emit();
@@ -230,9 +234,32 @@ export class GroupCallManager {
 		this.canSwitchCamera = true;
 	}
 
+	async setScreenShareEnabled(enabled: boolean): Promise<void> {
+		await this.room.localParticipant.setScreenShareEnabled(enabled);
+		this.syncScreenShareState();
+	}
+
+	private syncScreenShareState(): void {
+		this.screenShareEnabled =
+			this.room.localParticipant.isScreenShareEnabled === true ||
+			this.room.localParticipant.getTrackPublication(Track.Source.ScreenShare)
+				?.track !== undefined;
+		this.emit();
+	}
+
+	isScreenShareEnabled(): boolean {
+		return this.screenShareEnabled;
+	}
+
 	async setAudioOnly(enabled: boolean): Promise<void> {
 		this.audioOnly = enabled;
 		if (enabled) {
+			if (this.screenShareEnabled) {
+				await this.room.localParticipant
+					.setScreenShareEnabled(false)
+					.catch(() => undefined);
+				this.syncScreenShareState();
+			}
 			await this.room.localParticipant.setCameraEnabled(false).catch(() => {});
 		}
 		this.applyVideoPolicy();
@@ -369,6 +396,16 @@ export class GroupCallManager {
 			const allow = visibleIds.length < cap;
 			if (publication.isSubscribed !== allow) {
 				publication.setSubscribed(allow);
+			}
+			const screenPublication = participant.getTrackPublication(
+				Track.Source.ScreenShare,
+			) as RemoteTrackPublication | undefined;
+			if (
+				screenPublication !== undefined &&
+				typeof screenPublication.setSubscribed === "function" &&
+				screenPublication.isSubscribed !== !this.audioOnly
+			) {
+				screenPublication.setSubscribed(!this.audioOnly);
 			}
 			if (allow) {
 				visibleIds.push(participant.identity);

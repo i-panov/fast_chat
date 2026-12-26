@@ -66,7 +66,7 @@ func (s *Service) UpdateDisplayName(ctx context.Context, userID, name string) (m
 		return model.PublicUser{}, err
 	}
 
-	user, ok := s.store.GetUserByID(ctx, userID)
+	user, ok := s.repos.Users.GetUserByID(ctx, userID)
 	if !ok {
 		return model.PublicUser{}, ErrUserNotFound
 	}
@@ -75,12 +75,12 @@ func (s *Service) UpdateDisplayName(ctx context.Context, userID, name string) (m
 	// event. Cheap request, expensive fan-out: skip it.
 	if user.DisplayName == name {
 		public := user.Public()
-		public.Online = s.store.IsOnline(userID)
+		public.Online = s.repos.Presence.IsOnline(userID)
 
 		return public, nil
 	}
 
-	if err := s.store.UpdateUserDisplayName(ctx, userID, name); err != nil {
+	if err := s.repos.Users.UpdateUserDisplayName(ctx, userID, name); err != nil {
 		if errors.Is(err, store.ErrUserNotFound) {
 			return model.PublicUser{}, ErrUserNotFound
 		}
@@ -88,7 +88,7 @@ func (s *Service) UpdateDisplayName(ctx context.Context, userID, name string) (m
 		return model.PublicUser{}, err
 	}
 
-	user, ok = s.store.GetUserByID(ctx, userID)
+	user, ok = s.repos.Users.GetUserByID(ctx, userID)
 	if !ok {
 		return model.PublicUser{}, ErrUserNotFound
 	}
@@ -105,11 +105,11 @@ func (s *Service) publishUserUpdate(ctx context.Context, user *model.User) {
 	public := user.Public()
 	// The row carries no presence: Online is a live in-memory fact. Sending
 	// the stored false would tell every client the user just went offline.
-	public.Online = s.store.IsOnline(user.ID)
+	public.Online = s.repos.Presence.IsOnline(user.ID)
 	recipients := []string{user.ID}
 	seen := map[string]struct{}{user.ID: {}}
 
-	for _, chat := range s.store.GetUserChats(ctx, user.ID) {
+	for _, chat := range s.repos.Users.GetUserChats(ctx, user.ID) {
 		for _, memberID := range chat.Members {
 			if _, ok := seen[memberID]; ok {
 				continue
