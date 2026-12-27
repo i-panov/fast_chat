@@ -50,8 +50,7 @@ func botFromContext(ctx context.Context, svc *service.Service) (*model.Bot, *mod
 	return bot, user, nil
 }
 
-//nolint:cyclop // the Bot API error mapper has one branch per sentinel
-//nolint:gocyclo // one flat mapping table for all bot API errors
+//nolint:cyclop,gocyclo // the Bot API error mapper has one branch per sentinel
 func botError(err error) error {
 	if mapped := botChannelKeyError(err); mapped != nil {
 		return mapped
