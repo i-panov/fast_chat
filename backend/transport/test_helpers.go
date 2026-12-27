@@ -44,7 +44,7 @@ func newTestHub() *sse.Hub {
 
 func testAPIConfig() *config.Config {
 	return &config.Config{
-		Server:           config.ServerConfig{Domain: "localhost:8080", Port: 8080},
+		Server:           config.ServerConfig{Domain: "localhost:8080", Port: 8080, DocsEnabled: true},
 		CORS:             config.CORSConfig{Origin: "*"},
 		Auth:             config.AuthConfig{TokenExpiry: 24 * time.Hour, TokenExpiryWarning: 5 * time.Minute, MaxSessionsPerUser: 50},
 		Email:            config.EmailConfig{DebugMode: false},

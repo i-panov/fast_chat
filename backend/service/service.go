@@ -75,6 +75,23 @@ type Service struct {
 	// five-minute expiry sweep.
 	botPresenceMu sync.Mutex
 	botLastSeen   map[string]time.Time
+	// fedPolicy caches the federation policy briefly: every inbound federated
+	// request asks for it, and a SQLite round-trip per request is avoidable.
+	fedPolicyMu sync.RWMutex
+	fedPolicy   *model.FederationPolicy
+	fedPolicyAt time.Time
+	// channelSearchMu guards the federated channel-search cache and per-user
+	// search budget (each search fans out to up to 16 peers).
+	channelSearchMu    sync.Mutex
+	channelSearchCache map[string]channelSearchCacheEntry
+	channelSearchRate  map[string][]time.Time
+	// fedCallRate is the per-(peer, callee) inbound federated call budget.
+	fedCallRateMu sync.Mutex
+	fedCallRate   map[string][]time.Time
+	// botUpdateWake wakes long-polling bots immediately when an update is
+	// appended, replacing the 100 ms SELECT loop.
+	botUpdateMu   sync.Mutex
+	botUpdateWake map[string]chan struct{}
 	// masterBotOnce makes the legacy identity migration a startup concern
 	// instead of an immediate write transaction on every root bot message.
 	masterBotOnce sync.Once

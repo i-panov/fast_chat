@@ -23,10 +23,14 @@ func (s *Service) markChannelMessagesRead(
 	if err != nil {
 		return err
 	}
+	blocked := s.blockedPeerSet(ctx, userID)
 	for idx := range messages {
 		count, changed := counts[messages[idx].ID]
 		authorID := messages[idx].FromID
-		if !changed || authorID == "" || authorID == userID || s.IsBlockedBetween(ctx, userID, authorID) {
+		if !changed || authorID == "" || authorID == userID {
+			continue
+		}
+		if _, hidden := blocked[authorID]; hidden {
 			continue
 		}
 		s.sendEvent(authorID, sse.Event{
@@ -93,12 +97,16 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 
 	// Collect unique authors (excluding self and anyone in a block with the
 	// reader): a read receipt is a signal, and a block must silence it too.
+	blocked := s.blockedPeerSet(ctx, userID)
 	authors := make(map[string]bool)
-	for i := range messages {
-		if messages[i].FromID == userID || s.IsBlockedBetween(ctx, userID, messages[i].FromID) {
+	for idx := range messages {
+		if messages[idx].FromID == userID {
 			continue
 		}
-		authors[messages[i].FromID] = true
+		if _, hidden := blocked[messages[idx].FromID]; hidden {
+			continue
+		}
+		authors[messages[idx].FromID] = true
 	}
 
 	for authorID := range authors {

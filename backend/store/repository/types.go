@@ -41,3 +41,14 @@ type ChannelSearchHit struct {
 	MemberCount int
 	Subscribed  bool
 }
+
+// MessageEditExtras carries the optional side updates of a message edit so
+// text, location, markup, mentions and attachments commit in one transaction.
+type MessageEditExtras struct {
+	SetReplyMarkup bool
+	ReplyMarkup    *model.InlineKeyboardMarkup
+	SetMentions    bool
+	Mentions       []string
+	SetFiles       bool
+	FileIDs        []string
+}

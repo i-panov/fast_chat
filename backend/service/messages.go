@@ -14,6 +14,7 @@ import (
 	"fast_chat/model"
 	"fast_chat/sse"
 	"fast_chat/store"
+	"fast_chat/store/repository"
 )
 
 // Message domain errors. Handlers map a specific error to an HTTP status and a
@@ -978,28 +979,40 @@ func (s *Service) EditMessage(
 		return model.Message{}, EditPayload{}, ErrEmptyMessage
 	}
 
-	updated, err := s.repos.Messages.EditMessage(
+	extras := repository.MessageEditExtras{
+		SetReplyMarkup: edit.SetReplyMarkup,
+		ReplyMarkup:    edit.ReplyMarkup,
+		SetFiles:       edit.FileIDs != nil || len(edit.FileHashes) > 0,
+		FileIDs:        fileIDs,
+	}
+	var mentions []string
+	if edit.SetMentions {
+		var members []string
+		if hasChat {
+			members = chat.Members
+		}
+		mentions = sanitizeMentions(edit.Mentions, members)
+		extras.SetMentions = true
+		extras.Mentions = mentions
+	}
+	updated, err := s.repos.Messages.EditMessageWithExtras(
 		ctx, chatID, threadID, messageID, userID, edit.Text,
 		edit.Location, edit.ClearLocation, edit.EncryptedPtr, edit.EncryptedPayloadPtr,
+		extras,
 	)
 	if err != nil {
 		return model.Message{}, EditPayload{}, err
 	}
-
-	// A client that sends only hashes still replaces the attachments, so the
-	// decision to rewrite them is taken from the request, not from the
-	// resolved list.
-	if edit.SetReplyMarkup {
-		if err := s.repos.Messages.SetMessageReplyMarkup(ctx, messageID, edit.ReplyMarkup); err != nil {
-			log().Info("failed to set message reply markup", "err", err)
-		}
-	}
 	if edit.SetMentions {
-		s.applyEditMentions(ctx, chat, hasChat, &msg, &updated, edit, threadID, userID)
-	}
-	if edit.FileIDs != nil || len(edit.FileHashes) > 0 {
-		if err := s.repos.Messages.SetMessageFiles(ctx, messageID, fileIDs); err != nil {
-			log().Info("failed to set message files", "err", err)
+		updated.Mentions = mentions
+		edit.Mentions = mentions
+		if hasChat {
+			for _, recipientID := range mentions {
+				if recipientID == userID || slices.Contains(msg.Mentions, recipientID) {
+					continue
+				}
+				s.SendPushForMessage(ctx, chat, &updated, threadID, recipientID)
+			}
 		}
 	}
 
@@ -1018,40 +1031,6 @@ func (s *Service) EditMessage(
 	updated.Reactions = reactionSeed[0].Reactions
 
 	return updated, *edit, nil
-}
-
-// applyEditMentions replaces the stored mention ids and notifies newly
-// mentioned members with the same mention push as a fresh message.
-func (s *Service) applyEditMentions(
-	ctx context.Context,
-	chat *model.Chat,
-	hasChat bool,
-	previous *model.Message,
-	updated *model.Message,
-	edit *EditPayload,
-	threadID, userID string,
-) {
-
-	var members []string
-	if hasChat {
-		members = chat.Members
-	}
-	mentions := sanitizeMentions(edit.Mentions, members)
-	if err := s.repos.Messages.SetMessageMentions(ctx, updated.ID, mentions); err != nil {
-		log().Info("failed to set message mentions", "err", err)
-		return
-	}
-	updated.Mentions = mentions
-	edit.Mentions = mentions
-	if !hasChat {
-		return
-	}
-	for _, recipientID := range mentions {
-		if recipientID == userID || slices.Contains(previous.Mentions, recipientID) {
-			continue
-		}
-		s.SendPushForMessage(ctx, chat, updated, threadID, recipientID)
-	}
 }
 
 // BroadcastMessageUpdated fans out an edit/update event to every chat member.

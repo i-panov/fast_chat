@@ -8,7 +8,6 @@ import (
 	"errors"
 	"regexp"
 	"strings"
-	"time"
 )
 
 const (
@@ -53,8 +52,6 @@ const (
 	// maxBotCallbackAnswerRunes mirrors the Telegram limit for the text of a
 	// callback answer. The text is pushed to the user over SSE.
 	maxBotCallbackAnswerRunes = 200
-	// botPollInterval is how often a long poll re-checks the update table.
-	botPollInterval = 100 * time.Millisecond
 )
 
 var botBaseRE = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9_]{0,26}[a-z0-9])?$`)

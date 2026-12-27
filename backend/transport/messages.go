@@ -521,11 +521,8 @@ func sendMessage(
 		return msg, false, nil
 	}
 
-	// The attachments are not federated: the peer does not have the file, and
-	// there is no endpoint that would hand it over. A message with an
-	// attachment therefore reaches the peer without it. Sending the file is a
-	// separate feature: it needs an endpoint, a size policy and a transfer of
-	// the encrypted content.
+	// Federated attachments travel as metadata placeholders: the peer stores
+	// the file id/remote server and proxies the bytes on demand.
 	payload := map[string]any{
 		"id":               msg.ID,
 		"fromId":           msg.FromID,
@@ -551,13 +548,7 @@ func sendMessage(
 		fedPost(ctx, fed, domain, path, payload)
 	}
 
-	for _, memberID := range chat.Members {
-		if memberID == user.ID {
-			continue
-		}
-
-		svc.SendPushForMessage(ctx, chat, msg, threadID, memberID)
-	}
+	svc.SendPushForMessageToMembers(ctx, chat, msg, threadID, user.ID)
 
 	return msg, true, nil
 }

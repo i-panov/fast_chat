@@ -17,6 +17,7 @@ import (
 type stubDeadLetterFederation struct {
 	overflow int
 	replayed []string
+	woken    int
 }
 
 func (f *stubDeadLetterFederation) URL(remoteServer, path string) string {
@@ -33,6 +34,10 @@ func (f *stubDeadLetterFederation) DeadLetterDropped() int {
 
 func (f *stubDeadLetterFederation) EnqueueRaw(_ context.Context, remoteServer, method, path string, body []byte) {
 	f.replayed = append(f.replayed, remoteServer+" "+method+" "+path+" "+string(body))
+}
+
+func (f *stubDeadLetterFederation) WakeOutbox() {
+	f.woken++
 }
 
 func TestAdminListFederationDeadLetters(t *testing.T) {
@@ -135,10 +140,17 @@ func TestAdminReplayFederationDeadLetter(t *testing.T) {
 	if err := s.AdminReplayFederationDeadLetter(ctx, alice.ID, letter.ID); err != nil {
 		t.Fatal(err)
 	}
-	if len(fed.replayed) != 1 ||
-		fed.replayed[0] != `peer.test PATCH /api/federated/chats/chat-1/messages/m1 {"text":"fixed"}` {
+	var ops []model.FederationOp
+	if err := s.testDB().Find(&ops).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) != 1 || ops[0].RemoteServer != "peer.test" || ops[0].Method != http.MethodPatch ||
+		ops[0].Path != "/api/federated/chats/chat-1/messages/m1" || ops[0].Body != `{"text":"fixed"}` {
 
-		t.Fatalf("replayed = %q", fed.replayed)
+		t.Fatalf("replayed ops = %+v, want one stored operation", ops)
+	}
+	if fed.woken != 1 {
+		t.Fatalf("outbox wake count = %d, want 1", fed.woken)
 	}
 
 	if _, err := s.repos.Federation.GetFederationDeadLetter(ctx, letter.ID); !errors.Is(err, store.ErrFederationDeadLetterNotFound) {

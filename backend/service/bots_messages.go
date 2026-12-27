@@ -35,6 +35,42 @@ func (s *Service) GetBotByToken(ctx context.Context, token string) (*model.Bot, 
 
 // PollBotUpdates implements long polling. A small DB poll is enough for the
 // single-process SQLite deployment; a notifier can replace it later.
+func (s *Service) botUpdateWaiter(botID string) chan struct{} {
+	s.botUpdateMu.Lock()
+	defer s.botUpdateMu.Unlock()
+	if s.botUpdateWake == nil {
+		s.botUpdateWake = make(map[string]chan struct{})
+	}
+	ch := s.botUpdateWake[botID]
+	if ch == nil {
+		ch = make(chan struct{}, 1)
+		s.botUpdateWake[botID] = ch
+	}
+	return ch
+}
+
+func (s *Service) notifyBotUpdate(botID string) {
+	s.botUpdateMu.Lock()
+	ch := s.botUpdateWake[botID]
+	s.botUpdateMu.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// appendBotUpdate stores a bot update and wakes a waiting long poll.
+func (s *Service) appendBotUpdate(ctx context.Context, botID, updateType, payload string) (*model.BotUpdate, error) {
+	update, err := s.repos.Bots.AppendBotUpdate(ctx, botID, updateType, payload)
+	if err == nil {
+		s.notifyBotUpdate(botID)
+	}
+	return update, err
+}
+
 func (s *Service) PollBotUpdates(ctx context.Context, botID string, offset uint64, limit int, timeout time.Duration) ([]model.BotUpdate, error) {
 	s.pruneBotDataOnce(ctx)
 	if offset > 0 {
@@ -49,7 +85,10 @@ func (s *Service) PollBotUpdates(ctx context.Context, botID string, offset uint6
 		timeout = MaxBotPollTimeout
 	}
 	deadline := time.Now().Add(timeout)
-	ticker := time.NewTicker(botPollInterval)
+	waiter := s.botUpdateWaiter(botID)
+	// The wake channel delivers local updates immediately; the fallback ticker
+	// keeps multi-process/edge cases working without a 10 Hz DB poll per bot.
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 
 	for {
@@ -63,6 +102,7 @@ func (s *Service) PollBotUpdates(ctx context.Context, botID string, offset uint6
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-waiter:
 		case <-ticker.C:
 		}
 	}
@@ -280,8 +320,8 @@ func (s *Service) sendBotMessage(
 				Event: eventNewMessage,
 				Data:  maskChannelMessageForViewer(chat, recipient, msg),
 			})
-			s.SendPushForMessage(ctx, chat, msg, "", recipient)
 		}
+		s.SendPushForMessageToMembers(ctx, chat, msg, "", "")
 		if chat.RemoteServer != "" && s.fed != nil {
 			s.queueFederation(ctx, chat.RemoteServer, "POST", federation.ChatMessagesPath(chat.ID, ""), map[string]any{
 				"id": msg.ID, "fromId": botID, "fromNick": user.DisplayName,
@@ -335,7 +375,7 @@ func (s *Service) AppendBotMessageUpdate(ctx context.Context, chatID string, msg
 	if err != nil {
 		return
 	}
-	if _, err := s.repos.Bots.AppendBotUpdate(ctx, bc.BotID, "message", string(payload)); err != nil {
+	if _, err := s.appendBotUpdate(ctx, bc.BotID, "message", string(payload)); err != nil {
 		log().Warn("failed to append bot update", "err", err)
 	}
 }

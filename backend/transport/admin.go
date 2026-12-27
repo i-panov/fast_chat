@@ -162,15 +162,8 @@ func RegisterAdmin(api huma.API, svc *service.Service) {
 		if input.Body.IsAdmin == nil && input.Body.Banned == nil {
 			return nil, &statusError{ErrorMessage: "nothing to update", code: http.StatusBadRequest}
 		}
-		if input.Body.IsAdmin != nil {
-			if err := svc.AdminSetUserAdmin(ctx, user.ID, input.UserID, *input.Body.IsAdmin); err != nil {
-				return nil, mapAdminError(err)
-			}
-		}
-		if input.Body.Banned != nil {
-			if err := svc.AdminSetUserBanned(ctx, user.ID, input.UserID, *input.Body.Banned); err != nil {
-				return nil, mapAdminError(err)
-			}
+		if err := svc.AdminPatchUser(ctx, user.ID, input.UserID, input.Body.IsAdmin, input.Body.Banned); err != nil {
+			return nil, mapAdminError(err)
 		}
 
 		return adminStatusOK(), nil

@@ -76,8 +76,12 @@ type federationStore struct {
 }
 
 func (a federationStore) GetPeerKey(domain string) (string, bool) {
-	pk, ok := a.repos.GetPeerKey(context.Background(), domain)
-	if !ok {
+	pk, err := a.repos.GetPeerKeyE(context.Background(), domain)
+	if err != nil {
+		log().Warn("failed to read pinned peer key", "domain", domain, "err", err)
+		return "", false
+	}
+	if pk == nil {
 		return "", false
 	}
 
@@ -124,6 +128,10 @@ func (s *Service) AdminSetFederationPolicy(ctx context.Context, actorID string, 
 	if err := s.repos.Federation.SetFederationPolicy(ctx, policy); err != nil {
 		return err
 	}
+	s.fedPolicyMu.Lock()
+	s.fedPolicy = &policy
+	s.fedPolicyAt = time.Now()
+	s.fedPolicyMu.Unlock()
 
 	if entry := auditEntry(ctx, actorID, "set_federation_policy", "federation", "policy", policy.Mode); entry != nil {
 		_ = s.repos.Admin.AddAdminAudit(ctx, entry) //nolint:errcheck // audit write is best-effort
@@ -132,12 +140,27 @@ func (s *Service) AdminSetFederationPolicy(ctx context.Context, actorID string, 
 	return nil
 }
 
+const federationPolicyCacheTTL = 2 * time.Second
+
 // FederationPolicyAllowed exposes the policy check to the federation manager.
 func (s *Service) FederationPolicyAllowed(domain string) bool {
+	now := time.Now()
+	s.fedPolicyMu.RLock()
+	if s.fedPolicy != nil && now.Sub(s.fedPolicyAt) < federationPolicyCacheTTL {
+		cached := *s.fedPolicy
+		s.fedPolicyMu.RUnlock()
+		return store.PeerAllowed(cached, domain)
+	}
+	s.fedPolicyMu.RUnlock()
+
 	policy, err := s.repos.Federation.GetFederationPolicy(context.Background())
 	if err != nil {
 		log().Warn("federation policy could not be read, denying peer", "domain", domain, "err", err)
 		return false
 	}
+	s.fedPolicyMu.Lock()
+	s.fedPolicy = &policy
+	s.fedPolicyAt = time.Now()
+	s.fedPolicyMu.Unlock()
 	return store.PeerAllowed(policy, domain)
 }

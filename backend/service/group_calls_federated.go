@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"fast_chat/calls"
 	"fast_chat/federation"
+	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
 	"fast_chat/store"
@@ -544,14 +546,19 @@ func (s *Service) applyFederatedGroupCallStarted(ctx context.Context, chat *mode
 		return ErrInvalidGroupCallEvent
 	}
 
+	if !ids.ValidOpaqueID(event.Card.ID) || !ids.ValidOpaqueID(event.Call.ID) {
+		return ErrInvalidGroupCallEvent
+	}
+	card := sanitizeFederatedGroupCallCard(event.Card)
+
 	stopped, err := s.upsertFederatedStartedCall(ctx, chat, call, event)
 	if err != nil || stopped {
 		return err
 	}
 
 	view := groupCallView(call)
-	event.Card.GroupCall = &view
-	inserted, usable, err := s.ensureFederatedGroupCallCard(ctx, chat, event.Card)
+	card.GroupCall = &view
+	inserted, usable, err := s.ensureFederatedGroupCallCard(ctx, chat, card)
 	if err != nil || !usable {
 		return err
 	}
@@ -571,7 +578,7 @@ func (s *Service) applyFederatedGroupCallStarted(ctx context.Context, chat *mode
 
 	if inserted {
 		for _, memberID := range chat.Members {
-			s.sendEvent(memberID, sse.Event{Event: eventNewMessage, Data: event.Card})
+			s.sendEvent(memberID, sse.Event{Event: eventNewMessage, Data: card})
 		}
 	}
 	// A start that arrives long after the call began is a recovery: send the
@@ -581,15 +588,15 @@ func (s *Service) applyFederatedGroupCallStarted(ctx context.Context, chat *mode
 	} else {
 		started := groupCallStartedEvent{
 			Call:          view,
-			CardMessageID: event.Card.ID,
-			StartedByName: s.groupCallStarterName(ctx, call, event.Card),
+			CardMessageID: card.ID,
+			StartedByName: s.groupCallStarterName(ctx, call, card),
 		}
 		for _, memberID := range chat.Members {
 			s.sendEvent(memberID, sse.Event{Event: eventGroupCallStarted, Data: started})
 		}
 		// A push for an old call may arrive after it is over; only a fresh
 		// start asks offline members to join.
-		s.pushGroupCallStarted(ctx, chat, call, event.Card)
+		s.pushGroupCallStarted(ctx, chat, call, card)
 	}
 
 	return nil
@@ -648,6 +655,27 @@ func (s *Service) upsertFederatedStartedCall(
 // report whether this call inserted it and whether the event may continue; a
 // card id owned by another chat is a permanent skip, because retrying can never
 // make the id point at this chat.
+// sanitizeFederatedGroupCallCard bounds the peer-controlled text fields of a
+// system call card before it is persisted and fanned out.
+func sanitizeFederatedGroupCallCard(card *model.Message) *model.Message {
+	sanitized := *card
+	sanitized.FromNick = sanitizeFederatedNick(card.FromNick)
+	sanitized.Text = sanitizeFederatedDisplayText(card.Text)
+	if utf8.RuneCountInString(sanitized.Text) > MaxMessageLen {
+		sanitized.Text = string([]rune(sanitized.Text)[:MaxMessageLen])
+	}
+	if len(sanitized.EncryptedPayload) > MaxEncryptedPayloadLen {
+		sanitized.EncryptedPayload = ""
+	}
+	sanitized.Files = nil
+	sanitized.ReplyTo = nil
+	sanitized.Location = nil
+	sanitized.Mentions = nil
+	sanitized.ReplyMarkup = nil
+	sanitized.Kind = model.MessageKindGroupCall
+	return &sanitized
+}
+
 func (s *Service) ensureFederatedGroupCallCard(ctx context.Context, chat *model.Chat, card *model.Message) (bool, bool, error) {
 	inserted, err := s.repos.GroupCalls.UpsertGroupCallCard(ctx, card)
 	if err != nil {

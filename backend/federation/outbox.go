@@ -123,6 +123,8 @@ func (c *Client) enqueue(ctx context.Context, remoteServer, method, path string,
 	bodyBytes, err := marshalBody(body)
 	if err != nil {
 		slog.Error("federation operation could not be encoded", "method", method, "path", path, "err", err)
+		c.deadLetter(ctx, &model.FederationOp{RemoteServer: remoteServer, Method: method, Path: path},
+			"marshal failed: "+err.Error())
 		return
 	}
 
@@ -221,43 +223,59 @@ func (c *Client) RunOutbox(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-c.wake:
-			c.drainOutbox(ctx)
+			c.dispatchOutbox(ctx)
 		case <-ticker.C:
-			c.drainOutbox(ctx)
+			c.dispatchOutbox(ctx)
 		}
 	}
 }
 
-func (c *Client) drainOutbox(ctx context.Context) {
+// dispatchOutbox starts one drain per idle peer and returns a WaitGroup that
+// tracks them; RunOutbox does not wait so a slow peer cannot delay the next
+// tick for the others. drainOutbox waits for tests and synchronous callers.
+func (c *Client) dispatchOutbox(ctx context.Context) *sync.WaitGroup {
 	ops, err := c.outbox.DueFederationOps(ctx, outboxBatchSize)
 	if err != nil {
 		slog.Error("federation outbox could not be read", "err", err)
-		return
+		return nil
 	}
 
-	// Deliver each peer's queue in its own goroutine. The order inside one
-	// peer is preserved (the store hands the operations out in order and a
-	// failure stops that peer's queue), but an unreachable or tarpitting peer
-	// no longer holds back every other peer for its whole retry budget.
 	byPeer := make(map[string][]*model.FederationOp)
-
 	for _, op := range ops {
 		byPeer[op.RemoteServer] = append(byPeer[op.RemoteServer], op)
 	}
 
-	var wg sync.WaitGroup
-
+	wg := &sync.WaitGroup{}
 	for peer, peerOps := range byPeer {
-		wg.Add(1)
+		c.peerDrainMu.Lock()
+		if c.peerDraining == nil {
+			c.peerDraining = make(map[string]bool)
+		}
+		if c.peerDraining[peer] {
+			c.peerDrainMu.Unlock()
+			continue
+		}
+		c.peerDraining[peer] = true
+		c.peerDrainMu.Unlock()
 
+		wg.Add(1)
 		go func(peer string, peerOps []*model.FederationOp) {
 			defer wg.Done()
-
+			defer func() {
+				c.peerDrainMu.Lock()
+				delete(c.peerDraining, peer)
+				c.peerDrainMu.Unlock()
+			}()
 			c.drainPeer(ctx, peer, peerOps)
 		}(peer, peerOps)
 	}
+	return wg
+}
 
-	wg.Wait()
+func (c *Client) drainOutbox(ctx context.Context) {
+	if wg := c.dispatchOutbox(ctx); wg != nil {
+		wg.Wait()
+	}
 }
 
 // drainPeer delivers the operations of one peer in order. The first failure
@@ -266,6 +284,12 @@ func (c *Client) drainOutbox(ctx context.Context) {
 func (c *Client) drainPeer(ctx context.Context, peer string, ops []*model.FederationOp) {
 	for _, op := range ops {
 		err := c.deliverOp(ctx, op)
+		var statusErr *StatusError
+		if errors.As(err, &statusErr) && statusErr.Status == http.StatusNotFound && op.Method == http.MethodDelete {
+			// DELETE is idempotent: a resource that is already gone is the
+			// desired postcondition, not a permanent failure to dead-letter.
+			err = nil
+		}
 		if err == nil {
 			if delErr := c.outbox.DeleteFederationOp(ctx, op.ID); delErr != nil {
 				slog.Error("federation operation could not be removed from the queue", "opID", op.ID, "err", delErr)

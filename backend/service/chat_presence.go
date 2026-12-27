@@ -28,6 +28,7 @@ func (s *Service) BroadcastUserStatus(ctx context.Context, userID string, online
 	// per recipient instead of reordering the chats keeps a block in a
 	// direct chat from silencing the group presence the recipient saw
 	// before.
+	blockedPeers := s.blockedPeerSet(ctx, userID)
 	privateEligible := make(map[string]bool)
 	blockedInPrivate := make(map[string]bool)
 	for _, chat := range chats {
@@ -38,7 +39,7 @@ func (s *Service) BroadcastUserStatus(ctx context.Context, userID string, online
 			if memberID == userID {
 				continue
 			}
-			if s.IsBlockedBetween(ctx, userID, memberID) {
+			if _, blocked := blockedPeers[memberID]; blocked {
 				blockedInPrivate[memberID] = true
 			} else {
 				privateEligible[memberID] = true

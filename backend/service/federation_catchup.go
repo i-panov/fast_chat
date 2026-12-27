@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -62,9 +63,21 @@ func (s *Service) catchupOnce(ctx context.Context) {
 		return
 	}
 
+	// Poll peers in parallel with a small worker cap: one unreachable peer
+	// took up to ~33 seconds and delayed every other peer's catch-up.
+	const catchupWorkers = 4
+	sem := make(chan struct{}, catchupWorkers)
+	var wg sync.WaitGroup
 	for _, peer := range servers {
-		s.catchupPeer(ctx, peer)
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(peer string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			s.catchupPeer(ctx, peer)
+		}(peer)
 	}
+	wg.Wait()
 }
 
 // maxCatchupRounds bounds one peer's catch-up: a peer receiving live
@@ -728,6 +741,11 @@ func (s *Service) syncRemoteChatMembers(ctx context.Context, peer string, existi
 	}
 
 	if sameMemberSet(existing.Members, chat.Members) {
+		return true
+	}
+	if existing.Type == chatTypePrivate && !FederatedChatMembersValid(chat.Members, peer, s.ServerDomain()) {
+		log().Warn("federated private chat membership shape rejected",
+			"peer", peer, "chatID", existing.ID, "members", chat.Members)
 		return true
 	}
 

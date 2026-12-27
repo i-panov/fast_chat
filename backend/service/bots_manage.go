@@ -33,7 +33,11 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	if _, ok := s.repos.Users.GetUserByID(ctx, ownerID); !ok {
 		return nil, ErrUserNotFound
 	}
-	if s.repos.Bots.CountBotsByOwner(ctx, ownerID) >= MaxBotsPerOwner {
+	count, err := s.repos.Bots.CountBotsByOwnerE(ctx, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	if count >= MaxBotsPerOwner {
 		return nil, ErrBotQuotaExceeded
 	}
 	if _, ok := s.repos.Users.GetUserByID(ctx, username+":"+s.ServerDomain()); ok {
@@ -43,7 +47,7 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	if displayName == "" {
 		displayName = username
 	}
-	displayName, err := normalizeDisplayName(displayName)
+	displayName, err = normalizeDisplayName(displayName)
 	if err != nil {
 		return nil, ErrBotDisplayNameInvalid
 	}
@@ -64,6 +68,9 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	// One transaction: a failure between the two inserts must not leave a
 	// bot-shaped users row that occupies the username forever.
 	if err := s.repos.Bots.CreateBotAccount(ctx, user, bot); err != nil {
+		if errors.Is(err, store.ErrBotQuotaExceeded) {
+			return nil, ErrBotQuotaExceeded
+		}
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return nil, ErrBotUsernameTaken
 		}

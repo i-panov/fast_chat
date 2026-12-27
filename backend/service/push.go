@@ -7,7 +7,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"fast_chat/model"
 	"fast_chat/push"
@@ -18,10 +20,42 @@ import (
 // burst of goroutines would pile up for the sum of those timeouts.
 const maxConcurrentPushes = 8
 
+const (
+	pushQueueSize = 1024
+)
+
+type pushJob struct {
+	//nolint:containedctx // the job keeps caller context values for detached delivery
+	ctx     context.Context
+	ps      pushSender
+	payload []byte
+	subs    []model.PushSubscription
+}
+
 var (
 	pushSendSem      = make(chan struct{}, maxConcurrentPushes)
+	pushQueue        = make(chan pushJob, pushQueueSize)
+	pushWorkersOnce  sync.Once
 	droppedPushCount atomic.Int64
 )
+
+func startPushWorkers() {
+	for range maxConcurrentPushes {
+		go func() {
+			for job := range pushQueue {
+				select {
+				case pushSendSem <- struct{}{}:
+				default:
+				}
+				job.ps.SendToUser(context.WithoutCancel(job.ctx), job.payload, job.subs)
+				select {
+				case <-pushSendSem:
+				default:
+				}
+			}
+		}()
+	}
+}
 
 // DroppedPushes reports how many push fan-outs were dropped because the sender
 // was saturated.
@@ -50,15 +84,20 @@ func sendPushBounded(ctx context.Context, ps pushSender, payload []byte, subs []
 	default:
 	}
 
-	select {
-	case pushSendSem <- struct{}{}:
-		go func() {
-			defer func() { <-pushSendSem }()
-			ps.SendToUser(context.WithoutCancel(ctx), payload, subs)
-		}()
-	default:
+	pushWorkersOnce.Do(startPushWorkers)
+	if !tryEnqueuePush(pushQueue, pushJob{ctx: ctx, ps: ps, payload: payload, subs: subs}) {
 		droppedPushCount.Add(1)
-		log().Warn("push dropped: sender saturated")
+		log().Warn("push dropped: queue full")
+	}
+}
+
+//nolint:gocritic // queued job value is passed once per enqueue
+func tryEnqueuePush(queue chan pushJob, job pushJob) bool {
+	select {
+	case queue <- job:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -164,21 +203,77 @@ func (s *Service) offlinePushSubscriptions(ctx context.Context, userID string) [
 	if err != nil || len(subs) == 0 {
 		return nil
 	}
+	return s.filterOfflineSubscriptions(ctx, userID, subs, nil)
+}
 
-	sessionIDs := make([]string, 0, len(subs))
-	for _, sub := range subs {
-		if sub.SessionID != "" {
-			sessionIDs = append(sessionIDs, sub.SessionID)
+// offlinePushSubscriptionsBatch loads and filters subscriptions for many
+// recipients with one subscriptions query and one sessions query.
+func (s *Service) offlinePushSubscriptionsBatch(ctx context.Context, userIDs []string) map[string][]model.PushSubscription {
+	out := make(map[string][]model.PushSubscription)
+	if len(userIDs) == 0 {
+		return out
+	}
+	subsByUser, err := s.repos.Push.GetPushSubscriptionsByUsers(ctx, userIDs)
+	if err != nil {
+		return out
+	}
+	var allSubs []model.PushSubscription
+	for _, subs := range subsByUser {
+		allSubs = append(allSubs, subs...)
+	}
+	if len(allSubs) == 0 {
+		return out
+	}
+	sessionIDs := make([]string, 0, len(allSubs))
+	for i := range allSubs {
+		if allSubs[i].SessionID != "" {
+			sessionIDs = append(sessionIDs, allSubs[i].SessionID)
 		}
 	}
-
 	sessions, err := s.repos.Auth.GetSessionsByIDs(ctx, sessionIDs)
 	if err != nil {
-		return nil
+		return out
 	}
+	for userID, subs := range subsByUser {
+		if filtered := s.filterOfflineSubscriptionsWithSessions(userID, subs, sessions); len(filtered) > 0 {
+			out[userID] = filtered
+		}
+	}
+	return out
+}
+
+func (s *Service) filterOfflineSubscriptions(
+	ctx context.Context,
+	userID string,
+	subs []model.PushSubscription,
+	sessions map[string]model.Session,
+) []model.PushSubscription {
+
+	if sessions == nil {
+		sessionIDs := make([]string, 0, len(subs))
+		for i := range subs {
+			if subs[i].SessionID != "" {
+				sessionIDs = append(sessionIDs, subs[i].SessionID)
+			}
+		}
+		loaded, err := s.repos.Auth.GetSessionsByIDs(ctx, sessionIDs)
+		if err != nil {
+			return nil
+		}
+		sessions = loaded
+	}
+	return s.filterOfflineSubscriptionsWithSessions(userID, subs, sessions)
+}
+
+func (s *Service) filterOfflineSubscriptionsWithSessions(
+	userID string,
+	subs []model.PushSubscription,
+	sessions map[string]model.Session,
+) []model.PushSubscription {
 
 	out := make([]model.PushSubscription, 0, len(subs))
-	for _, sub := range subs {
+	for i := range subs {
+		sub := subs[i]
 		if sub.SessionID == "" {
 			if s.repos.Presence.IsOnline(userID) {
 				continue
@@ -186,14 +281,10 @@ func (s *Service) offlinePushSubscriptions(ctx context.Context, userID string) [
 			out = append(out, sub)
 			continue
 		}
-		// A revoked session must never receive a push, even when its
-		// subscription row survived the revocation. An expired one still
-		// does, so a closed app can be notified.
 		session, ok := sessions[sub.SessionID]
 		if !ok || session.RevokedAt != nil {
 			continue
 		}
-
 		if s.repos.Presence.IsSessionOnline(sub.SessionID) {
 			continue
 		}
@@ -202,32 +293,9 @@ func (s *Service) offlinePushSubscriptions(ctx context.Context, userID string) [
 	return out
 }
 
-// SendPushForMessage sends a push notification for a message to the recipient
-// sessions that are offline. It is a no-op when push is disabled or every
-// session of the recipient is online.
-func (s *Service) SendPushForMessage(
-	ctx context.Context,
-	chat *model.Chat,
-	msg *model.Message,
-	threadID,
-	recipientID string,
-) {
-
-	if s.push == nil {
-		return
-	}
-
-	// A caller without a message (or a chat) has nothing to notify about;
-	// dereferencing them below would panic the request.
-	if msg == nil || chat == nil {
-		return
-	}
-
-	subs := s.offlinePushSubscriptions(ctx, recipientID)
-	if len(subs) == 0 {
-		return
-	}
-
+// buildMessagePushPayload builds the notification for one recipient. The
+// boolean reports whether a payload was produced.
+func buildMessagePushPayload(chat *model.Chat, msg *model.Message, threadID, recipientID string) ([]byte, bool) {
 	body := ""
 	if chat.BotID != "" && !msg.Encrypted {
 		// Plaintext bot chats can show a short preview; encrypted ones must not.
@@ -264,13 +332,72 @@ func (s *Service) SendPushForMessage(
 		Tag:   "chat-" + chat.ID,
 		Data:  data,
 	}
-
 	raw, err := json.Marshal(payload)
 	if err != nil {
+		return nil, false
+	}
+	return raw, true
+}
+
+// SendPushForMessage sends a push notification for a message to the recipient
+// sessions that are offline. It is a no-op when push is disabled or every
+// session of the recipient is online.
+func (s *Service) SendPushForMessage(
+	ctx context.Context,
+	chat *model.Chat,
+	msg *model.Message,
+	threadID,
+	recipientID string,
+) {
+
+	if s.push == nil {
 		return
 	}
-
+	if msg == nil || chat == nil {
+		return
+	}
+	subs := s.offlinePushSubscriptions(ctx, recipientID)
+	if len(subs) == 0 {
+		return
+	}
+	raw, ok := buildMessagePushPayload(chat, msg, threadID, recipientID)
+	if !ok {
+		return
+	}
 	sendPushBounded(ctx, s.push, raw, subs)
+}
+
+// SendPushForMessageToMembers sends the message push to every offline member
+// except excludeID, batching subscription and session lookups.
+func (s *Service) SendPushForMessageToMembers(
+	ctx context.Context,
+	chat *model.Chat,
+	msg *model.Message,
+	threadID,
+	excludeID string,
+) {
+
+	if s.push == nil || chat == nil || msg == nil {
+		return
+	}
+	recipients := make([]string, 0, len(chat.Members))
+	for _, memberID := range chat.Members {
+		if memberID == excludeID || memberID == msg.FromID {
+			continue
+		}
+		recipients = append(recipients, memberID)
+	}
+	subsByUser := s.offlinePushSubscriptionsBatch(ctx, recipients)
+	for _, recipientID := range recipients {
+		subs := subsByUser[recipientID]
+		if len(subs) == 0 {
+			continue
+		}
+		raw, ok := buildMessagePushPayload(chat, msg, threadID, recipientID)
+		if ok {
+			sendPushBounded(ctx, s.push, raw, subs)
+		}
+	}
 }
 
 // SendTestPush sends a test notification to every push subscription of the
@@ -282,6 +409,8 @@ func (s *Service) SendTestPush(ctx context.Context, userID string) (int, []error
 	if s.push == nil {
 		return 0, nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 
 	subs, err := s.repos.Push.GetPushSubscriptionsByUser(ctx, userID)
 	if err != nil {

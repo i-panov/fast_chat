@@ -40,5 +40,5 @@ func (s *Service) SetContactAlias(ctx context.Context, ownerID, contactID, ciphe
 }
 
 func (s *Service) DeleteContactAlias(ctx context.Context, ownerID, contactID string) error {
-	return s.repos.Aliases.DeleteContactAlias(ctx, ownerID, contactID)
+	return s.repos.Aliases.DeleteContactAlias(ctx, ownerID, strings.TrimSpace(contactID))
 }

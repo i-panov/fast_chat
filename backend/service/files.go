@@ -250,7 +250,7 @@ func (s *Service) DedupFileByHash(ctx context.Context, upload *FileUpload) (File
 		return FileUploadCheck{File: exact, ExactMatch: true}, true, nil
 	}
 
-	if existing, ok := s.repos.Files.FindFileByHash(ctx, upload.Hash); ok && s.storedBlobExists(existing.StoragePath) {
+	if existing, ok := s.repos.Files.FindFileByHashForUploader(ctx, upload.Hash, upload.Uploader); ok && s.storedBlobExists(existing.StoragePath) {
 		// The new record counts toward the caller's unattached quota just
 		// like a fresh upload, so recheck under the same fileMu before
 		// inserting — otherwise a dedup-hit bypasses the quota entirely.
@@ -310,10 +310,15 @@ func (s *Service) UserCanAccessFile(ctx context.Context, userID, fileID string) 
 		return true
 	}
 
-	// Profile avatars are public to authenticated users: they are shown in
-	// search results and chat member lists outside any shared chat.
-	if ids, err := s.repos.Users.GetUsersByAvatarFileID(ctx, fileID); err == nil && len(ids) > 0 {
-		return true
+	// Profile avatars are visible to authenticated users, except to someone
+	// in a block relationship with the avatar owner.
+	if owners, err := s.repos.Users.GetUsersByAvatarFileID(ctx, fileID); err == nil && len(owners) > 0 {
+		for _, ownerID := range owners {
+			if !s.IsBlockedBetween(ctx, userID, ownerID) {
+				return true
+			}
+		}
+		return false
 	}
 
 	return s.canReachFileThroughChat(ctx, userID, fileID)

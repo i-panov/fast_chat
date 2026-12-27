@@ -21,12 +21,29 @@ func (s *Store) UnblockUser(ctx context.Context, blockerID, blockedID string) er
 
 // IsBlockedBetween reports whether either direction of the pair is blocked.
 func (s *Store) IsBlockedBetween(ctx context.Context, firstID, secondID string) bool {
+	blocked, err := s.IsBlockedBetweenE(ctx, firstID, secondID)
+	return err == nil && blocked
+}
+
+// IsBlockedBetweenE reports the block state and propagates storage failures.
+func (s *Store) IsBlockedBetweenE(ctx context.Context, firstID, secondID string) (bool, error) {
 	var count int64
 	err := s.db.WithContext(ctx).Model(&model.UserBlock{}).
 		Where("(blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
 			firstID, secondID, secondID, firstID).
 		Count(&count).Error
-	return err == nil && count > 0
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// CountBlocksByUser counts rows of one blocker, used to bound the block list.
+func (s *Store) CountBlocksByUser(ctx context.Context, blockerID string) (int64, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&model.UserBlock{}).
+		Where("blocker_id = ?", blockerID).Count(&count).Error
+	return count, err
 }
 
 // BlockedIDs returns the users blocked by userID.

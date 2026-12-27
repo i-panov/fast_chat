@@ -86,12 +86,22 @@ func (s *Store) GetBotByTokenHash(ctx context.Context, tokenHash string) (*model
 // unbounded way to burn globally unique usernames, since every retired name
 // stays reserved for the history.
 func (s *Store) CountBotsByOwner(ctx context.Context, ownerID string) int64 {
-	var count int64
-	if err := s.db.WithContext(ctx).Model(&model.Bot{}).
-		Where("owner_id = ?", ownerID).Count(&count).Error; err != nil {
+	count, err := s.CountBotsByOwnerE(ctx, ownerID)
+	if err != nil {
 		slog.Warn("CountBotsByOwner failed", "err", err)
 	}
 	return count
+}
+
+// CountBotsByOwnerE reports the owned bot count and propagates storage errors.
+func (s *Store) CountBotsByOwnerE(ctx context.Context, ownerID string) (int64, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&model.Bot{}).
+		Where("owner_id = ?", ownerID).Count(&count).Error
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 func (s *Store) ListBotsByOwner(ctx context.Context, ownerID string) ([]model.Bot, error) {
@@ -137,6 +147,7 @@ func (s *Store) SoftDeleteBot(ctx context.Context, botUserID string, audit *mode
 
 func (s *Store) UpdateBotToken(ctx context.Context, userID, tokenHash, prefix string) error {
 	res := s.db.WithContext(ctx).Model(&model.Bot{}).
+		Scopes(aliveBots).
 		Where("user_id = ?", userID).
 		Updates(map[string]any{
 			"token_hash": tokenHash, "token_prefix": prefix, fieldUpdatedAt: time.Now().UTC(),
@@ -155,14 +166,19 @@ func (s *Store) SetBotActive(ctx context.Context, userID string, active bool, au
 		// An explicit state change supersedes the ban marker. Without clearing
 		// it, an unban later restores a bot that an admin had just switched off
 		// on purpose.
-		if err := tx.Model(&model.Bot{}).
+		res := tx.Model(&model.Bot{}).
+			Scopes(aliveBots).
 			Where("user_id = ?", userID).
 			Updates(map[string]any{
 				fieldIsActive:      active,
 				fieldDisabledByBan: false,
 				fieldUpdatedAt:     time.Now().UTC(),
-			}).Error; err != nil {
-			return err
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrBotNotFound
 		}
 
 		return insertAuditTx(tx, audit)
@@ -204,11 +220,11 @@ func (s *Store) GetBotChatByChatID(ctx context.Context, chatID string) (*model.B
 
 func (s *Store) CreateBotChat(ctx context.Context, botID, userID, chatID string) error {
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "bot_id"}, {Name: colUserID}},
+		Columns: []clause.Column{{Name: colBotID}, {Name: colUserID}},
 		// Reopening a bot chat after the old row was deleted otherwise kept
 		// the stale chat_id and every bot operation failed with "chat not
 		// found" while the UI showed a fresh chat.
-		DoUpdates: clause.AssignmentColumns([]string{"chat_id", "created_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{colChatID, "created_at"}),
 	}).Create(&model.BotChat{BotID: botID, UserID: userID, ChatID: chatID, CreatedAt: time.Now().UTC()}).Error
 }
 
@@ -385,3 +401,9 @@ func (s *Store) GetBotsByUserIDs(ctx context.Context, userIDs []string) map[stri
 	}
 	return out
 }
+
+// ErrBotQuotaExceeded is returned when an owner already owns the maximum
+// number of bot identities.
+var ErrBotQuotaExceeded = errors.New("bot quota exceeded")
+
+const maxBotsPerOwnerStore = 20

@@ -290,6 +290,52 @@ func (s *Service) AdminSetUserAdmin(ctx context.Context, actorID, targetID strin
 	return nil
 }
 
+// AdminPatchUser applies role and ban changes atomically. The self-action and
+// target validation match the single-field endpoints; the store transaction
+// guarantees both fields commit or neither does.
+func (s *Service) AdminPatchUser(ctx context.Context, actorID, targetID string, isAdmin, banned *bool) error {
+	if err := s.requireAdmin(ctx, actorID); err != nil {
+		return err
+	}
+	if targetID == actorID && ((isAdmin != nil && !*isAdmin) || (banned != nil && *banned)) {
+		return ErrAdminSelfAction
+	}
+	if isAdmin == nil && banned == nil {
+		return nil
+	}
+	target, err := s.repos.Admin.AdminGetUser(ctx, targetID)
+	if err != nil {
+		return mapAdminStoreError(err)
+	}
+	if target.IsBot {
+		return ErrAdminTargetInvalid
+	}
+	var adminEntry, banEntry *model.AdminAuditLog
+	finalAdmin := target.IsAdmin
+	if isAdmin != nil {
+		finalAdmin = *isAdmin
+		adminEntry = auditEntry(ctx, actorID, "user.admin", "user", targetID,
+			map[bool]string{true: "granted", false: "revoked"}[*isAdmin])
+	}
+	if banned != nil {
+		banEntry = auditEntry(ctx, actorID, "user.ban", "user", targetID,
+			map[bool]string{true: "banned", false: "unbanned"}[*banned])
+	}
+	if err := s.repos.Admin.AdminPatchUser(ctx, targetID, isAdmin, banned, adminEntry, banEntry); err != nil {
+		return mapAdminStoreError(err)
+	}
+	if isAdmin != nil {
+		s.sendEvent(targetID, sse.Event{Event: eventUserRoleUpdated, Data: userRoleEvent{ID: targetID, IsAdmin: finalAdmin}})
+	}
+	if banned != nil && *banned {
+		if s.hub != nil {
+			s.hub.CloseUserSessions(targetID)
+		}
+		s.kickBannedFromGroupCalls(ctx, targetID)
+	}
+	return nil
+}
+
 // AdminSetUserBanned bans or unbans an account. A ban also revokes the
 // account's sessions inside the same transaction.
 func (s *Service) AdminSetUserBanned(ctx context.Context, actorID, targetID string, banned bool) error {
@@ -387,16 +433,18 @@ func (s *Service) AdminDeleteChat(ctx context.Context, actorID, chatID string) e
 	}
 
 	entry := auditEntry(ctx, actorID, "chat.delete", "chat", chatID, chatDetail(chat))
-	if call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID); ok &&
-		!s.groupCallIsReplica(call) &&
-		s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
-
-		if err := s.livekit.CloseRoom(ctx, call.Room); err != nil {
-			log().Warn("failed to close the group call room", "room", call.Room, "err", err)
-		}
-	}
+	activeCall, hadActiveCall := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
 	if err := s.repos.Admin.DeleteChatAsAdmin(ctx, chatID, entry); err != nil {
 		return mapAdminStoreError(err)
+	}
+	// Close the SFU room only after the database commit succeeded: a failed
+	// delete must not kill a call of a chat that still exists.
+	if hadActiveCall && !s.groupCallIsReplica(activeCall) &&
+		s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled {
+
+		if err := s.livekit.CloseRoom(ctx, activeCall.Room); err != nil {
+			log().Warn("failed to close the group call room", "room", activeCall.Room, "err", err)
+		}
 	}
 
 	groupPath := federation.Path("groups", chatID)
@@ -599,24 +647,19 @@ func (s *Service) AdminReplayFederationDeadLetter(ctx context.Context, actorID, 
 		return err
 	}
 
-	letter, err := s.repos.Federation.GetFederationDeadLetter(ctx, letterID)
+	if _, ok := s.fed.(federationReplayer); !ok {
+		return ErrAdminReplayUnavailable
+	}
+	op, err := s.repos.Federation.ReplayFederationDeadLetter(ctx, letterID)
 	if err != nil {
 		return mapAdminStoreError(err)
 	}
-
-	replayer, ok := s.fed.(federationReplayer)
-	if !ok {
-		return ErrAdminReplayUnavailable
-	}
-
-	replayer.EnqueueRaw(ctx, letter.RemoteServer, letter.Method, letter.Path, []byte(letter.Body))
-
-	if err := s.repos.Federation.DeleteFederationDeadLetter(ctx, letterID); err != nil {
-		return mapAdminStoreError(err)
+	if waker, ok := s.fed.(interface{ WakeOutbox() }); ok {
+		waker.WakeOutbox()
 	}
 
 	entry := auditEntry(ctx, actorID, "federation.dead_letter.replay", "federation_dead_letter", letterID,
-		letter.RemoteServer+" "+letter.Method+" "+letter.Path)
+		op.RemoteServer+" "+op.Method+" "+op.Path)
 	if err := s.repos.Admin.AddAdminAudit(ctx, entry); err != nil {
 		log().Warn("failed to record the dead-letter replay", "letterID", letterID, "err", err)
 	}

@@ -37,6 +37,7 @@ import (
 // Transport is the Huma v2 HTTP API serving all migrated domains.
 type Transport struct {
 	mux *chi.Mux
+	api huma.API
 }
 
 // Deps carries the collaborators the Huma transport needs.
@@ -75,10 +76,18 @@ func New(deps *Deps) *Transport {
 	mux.NotFound(routeMiss(http.StatusNotFound))
 	mux.MethodNotAllowed(routeMiss(http.StatusMethodNotAllowed))
 
-	// Self-hosted API documentation (no third-party CDN).
-	registerDocs(mux)
+	// Self-hosted API documentation (no third-party CDN) is opt-in: the spec
+	// fingerprints the deployed API to unauthenticated clients.
+	docsEnabled := deps.Cfg != nil && deps.Cfg.Server.DocsEnabled
+	if docsEnabled {
+		registerDocs(mux)
+	}
 
 	humaConfig := newHumaConfig("Fast Chat", "1.0.0")
+	if !docsEnabled {
+		humaConfig.OpenAPIPath = ""
+		humaConfig.SchemasPath = ""
+	}
 	// Body limits: Huma's per-operation default (1MB) matches the pre-migration
 	// maxBody wrapper; the upload operation overrides it with uploads.max_file_bytes.
 	humaConfig.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
@@ -111,7 +120,7 @@ func New(deps *Deps) *Transport {
 		BuildNumber:      deps.BuildNumber,
 		WebClientVersion: deps.WebClientVersion,
 	}
-	transport := &Transport{mux: mux}
+	transport := &Transport{mux: mux, api: api}
 	transport.registerSSE(api, deps.Hub, deps.Store, deps.Svc, cfg)
 	RegisterAuth(api, deps.Svc, deps.Store, deps.Hub, apiCfg)
 	RegisterUsers(api, deps.Store, deps.Svc, deps.FedClient, cfg, apiCfg)

@@ -538,6 +538,10 @@ var sentinelErrors = []sentinelErrPair{
 		},
 	},
 	{
+		sentinel: service.ErrCallRateLimited,
+		target:   &statusError{ErrorMessage: service.ErrCallRateLimited.Error(), code: http.StatusTooManyRequests},
+	},
+	{
 		sentinel: service.ErrEmptyOffer,
 		target:   &statusError{ErrorMessage: "the offer of a call is empty", code: http.StatusBadRequest},
 	},

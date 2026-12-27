@@ -52,102 +52,147 @@ func (s *Store) EditMessage(
 	encryptedPayload *string,
 ) (model.Message, error) {
 
+	return s.EditMessageWithExtras(ctx, chatID, threadID, messageID, userID, newText,
+		location, clearLocation, encrypted, encryptedPayload, MessageEditExtras{})
+}
+
+// EditMessageWithExtras applies the message edit and all optional side
+// updates (reply markup, mentions, attachments) in one write transaction.
+//
+//nolint:funlen,gocyclo,cyclop,gocognit,gocritic // one validation/update transaction shared with the legacy wrapper
+func (s *Store) EditMessageWithExtras(
+	ctx context.Context,
+	chatID, threadID, messageID, userID, newText string,
+	location *model.Location,
+	clearLocation bool,
+	encrypted *bool,
+	encryptedPayload *string,
+	extras MessageEditExtras,
+) (model.Message, error) {
+
 	if threadID != "" {
 		var thread model.Thread
-
 		if err := s.db.WithContext(ctx).First(&thread, "id = ?", threadID).Error; err != nil {
 			return model.Message{}, ErrThreadNotFound
 		}
-
 		if thread.ChatID != chatID {
 			return model.Message{}, ErrThreadNotFound
 		}
 	}
 
-	var msg model.Message
-
-	if err := s.db.WithContext(ctx).Where("chat_id = ? AND id = ?", chatID, messageID).First(&msg).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return model.Message{}, ErrMessageNotFound
+	var result model.Message
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var msg model.Message
+		if err := tx.Where("chat_id = ? AND id = ?", chatID, messageID).First(&msg).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrMessageNotFound
+			}
+			return err
+		}
+		if msg.FromID != userID {
+			return ErrNotYourMessage
+		}
+		if err := rejectSystemMessage(&msg); err != nil {
+			return err
+		}
+		if msg.ThreadID != threadID {
+			return ErrMessageNotFound
 		}
 
-		return model.Message{}, err
-	}
-
-	if msg.FromID != userID {
-		return model.Message{}, ErrNotYourMessage
-	}
-	if err := rejectSystemMessage(&msg); err != nil {
-		return model.Message{}, err
-	}
-
-	// The message must live in the addressed container: without this a
-	// thread id from the same chat addresses a chat-level message and vice
-	// versa.
-	if msg.ThreadID != threadID {
-		return model.Message{}, ErrMessageNotFound
-	}
-
-	now := time.Now().UTC()
-	msg.Text = newText
-	msg.EditedAt = &now
-	msg.UpdatedAt = now
-
-	updates := map[string]any{
-		fieldText:      newText,
-		fieldEditedAt:  &now,
-		fieldUpdatedAt: now,
-	}
-
-	// Patch semantics: only update encryption fields when the client
-	// explicitly sent them. Otherwise a location-only edit would wipe
-	// the ciphertext of an encrypted message.
-	if encrypted != nil {
-		msg.Encrypted = *encrypted
-		updates["encrypted"] = *encrypted
-	}
-	if encryptedPayload != nil {
-		msg.EncryptedPayload = *encryptedPayload
-		updates["encrypted_payload"] = *encryptedPayload
-	}
-
-	switch {
-	case clearLocation:
-		updates["location"] = nil
-		msg.Location = nil
-
-	case location != nil:
-		raw, err := json.Marshal(location)
-		if err != nil {
-			return model.Message{}, err
+		now := time.Now().UTC()
+		msg.Text = newText
+		msg.EditedAt = &now
+		msg.UpdatedAt = now
+		updates := map[string]any{
+			fieldText:      newText,
+			fieldEditedAt:  &now,
+			fieldUpdatedAt: now,
+		}
+		if encrypted != nil {
+			msg.Encrypted = *encrypted
+			updates["encrypted"] = *encrypted
+		}
+		if encryptedPayload != nil {
+			msg.EncryptedPayload = *encryptedPayload
+			updates["encrypted_payload"] = *encryptedPayload
+		}
+		switch {
+		case clearLocation:
+			updates["location"] = nil
+			msg.Location = nil
+		case location != nil:
+			raw, err := json.Marshal(location)
+			if err != nil {
+				return err
+			}
+			updates["location"] = string(raw)
+			msg.Location = location
+		}
+		update := tx.Model(&model.Message{}).Where("chat_id = ? AND id = ?", chatID, messageID).Updates(updates)
+		if update.Error != nil {
+			return update.Error
+		}
+		if update.RowsAffected == 0 {
+			return ErrMessageNotFound
 		}
 
-		updates["location"] = string(raw)
-		msg.Location = location
-	}
+		if extras.SetReplyMarkup {
+			data, err := json.Marshal(extras.ReplyMarkup)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Message{}).Where("id = ?", messageID).
+				Update("reply_markup", string(data)).Error; err != nil {
+				return err
+			}
+			msg.ReplyMarkup = extras.ReplyMarkup
+		}
+		if extras.SetMentions {
+			mentions := extras.Mentions
+			if mentions == nil {
+				mentions = []string{}
+			}
+			data, err := json.Marshal(mentions)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Message{}).Where("id = ?", messageID).
+				Update("mentions", string(data)).Error; err != nil {
+				return err
+			}
+			msg.Mentions = mentions
+		}
+		if extras.SetFiles {
+			if err := tx.Where("message_id = ?", messageID).Delete(&model.MessageFile{}).Error; err != nil {
+				return err
+			}
+			if len(extras.FileIDs) > 0 {
+				rows := make([]model.MessageFile, 0, len(extras.FileIDs))
+				for _, fid := range extras.FileIDs {
+					rows = append(rows, model.MessageFile{MessageID: messageID, FileID: fid})
+				}
+				if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
+					return err
+				}
+			}
+		}
 
-	result := s.db.WithContext(ctx).Model(&model.Message{}).Where("chat_id = ? AND id = ?", chatID, messageID).Updates(updates)
-	if result.Error != nil {
-		return model.Message{}, result.Error
+		// The thread preview is a snapshot taken at creation: an edited parent
+		// must not keep showing its old text in the thread list.
+		if err := tx.Model(&model.Thread{}).
+			Where("chat_id = ? AND parent_message_id = ?", chatID, messageID).
+			Update("parent_message_text", newText).Error; err != nil {
+			slog.Warn("failed to refresh the thread preview after an edit", "messageID", messageID, "err", err)
+		}
+		result = msg
+		return nil
+	})
+	if err != nil {
+		return model.Message{}, err
 	}
-
-	// A concurrent delete removes the row between the read above and this
-	// write: Updates then reports success with zero affected rows. Verify
-	// the row is still there instead of answering with a stale copy.
-	if result.RowsAffected == 0 {
-		return model.Message{}, ErrMessageNotFound
-	}
-
-	// The thread preview is a snapshot taken at creation: an edited parent
-	// must not keep showing its old text in the thread list.
-	if err := s.db.WithContext(ctx).Model(&model.Thread{}).
-		Where("chat_id = ? AND parent_message_id = ?", chatID, messageID).
-		Update("parent_message_text", newText).Error; err != nil {
-		slog.Warn("failed to refresh the thread preview after an edit", "messageID", messageID, "err", err)
-	}
-
-	return msg, nil
+	return result, nil
 }
+
 func (s *Store) SetMessageFiles(ctx context.Context, messageID string, fileIDs []string) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Same existence gate as AddMessageFiles: link rows must not

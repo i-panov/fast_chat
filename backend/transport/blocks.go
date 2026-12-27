@@ -2,15 +2,17 @@ package transport
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"fast_chat/model"
+	"fast_chat/service"
 	"fast_chat/store"
 )
 
-func registerUserBlocks(api huma.API, st *store.Store) {
+func registerUserBlocks(api huma.API, st *store.Store, svc *service.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-blocked-users",
 		Method:      http.MethodGet,
@@ -40,8 +42,15 @@ func registerUserBlocks(api huma.API, st *store.Store) {
 		if input.UserID == user.ID {
 			return nil, &statusError{ErrorMessage: "cannot block yourself", code: http.StatusBadRequest}
 		}
-		if err := st.BlockUser(ctx, user.ID, input.UserID); err != nil {
-			return nil, errInternal
+		if err := svc.BlockUser(ctx, user.ID, input.UserID); err != nil {
+			switch {
+			case errors.Is(err, service.ErrCannotBlockSelf), errors.Is(err, service.ErrBlockTargetNotAllowed):
+				return nil, &statusError{ErrorMessage: err.Error(), code: http.StatusBadRequest}
+			case errors.Is(err, service.ErrTooManyBlocks):
+				return nil, &statusError{ErrorMessage: err.Error(), code: http.StatusConflict}
+			default:
+				return nil, errInternal
+			}
 		}
 		return listBlocks(ctx, st, user.ID)
 	})

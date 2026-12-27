@@ -364,7 +364,7 @@ func registerServeFile(api huma.API, st *store.Store, svc *service.Service, fed 
 				}
 
 				w.Header().Set("Content-Disposition", filestage.ContentDisposition(disposition, originalName))
-				w.Header().Set("Cache-Control", "private, max-age="+strconv.Itoa(mimeCacheMaxAge))
+				w.Header().Set("Cache-Control", "private, no-store")
 
 				if remoteResp != nil {
 					writeFederatedFile(w, remoteResp, releaseSlot, input.FileID, config.TransferTimeout(cfg.Uploads.MaxFileBytes))

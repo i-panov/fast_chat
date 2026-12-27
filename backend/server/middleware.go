@@ -139,27 +139,29 @@ func requestLogMiddleware(next http.Handler) http.Handler {
 
 		// Capture the response status without buffering the whole body.
 		wrapped := &statusWriter{ResponseWriter: w}
+		reqCtx := r.Context()
+		defer func() {
+			elapsed := time.Since(start)
+			id := httputil.GetRequestID(reqCtx)
+
+			level := slog.LevelInfo
+			if wrapped.status >= http.StatusBadRequest {
+				level = slog.LevelWarn
+			}
+
+			slog.LogAttrs(
+				reqCtx,
+				level,
+				"request completed",
+				slog.String("method", r.Method),
+				slog.String("path", r.URL.Path),
+				slog.Int("status", wrapped.status),
+				slog.Duration("duration", elapsed),
+				slog.String("remote_addr", r.RemoteAddr),
+				slog.String("request_id", id),
+			)
+		}()
 		next.ServeHTTP(wrapped, r)
-
-		elapsed := time.Since(start)
-		id := httputil.GetRequestID(r.Context())
-
-		level := slog.LevelInfo
-		if wrapped.status >= http.StatusBadRequest {
-			level = slog.LevelWarn
-		}
-
-		slog.LogAttrs(
-			r.Context(),
-			level,
-			"request completed",
-			slog.String("method", r.Method),
-			slog.String("path", r.URL.Path),
-			slog.Int("status", wrapped.status),
-			slog.Duration("duration", elapsed),
-			slog.String("remote_addr", r.RemoteAddr),
-			slog.String("request_id", id),
-		)
 	})
 }
 

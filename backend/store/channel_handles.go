@@ -31,7 +31,7 @@ func (s *Store) ReserveChannelHandle(ctx context.Context, handle, chatID string,
 
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "handle"}},
-		DoUpdates: clause.AssignmentColumns([]string{"chat_id", "reserved_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{colChatID, "reserved_at"}),
 	}).Create(&reservation).Error
 }
 

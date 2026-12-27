@@ -2,16 +2,23 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"fast_chat/model"
 )
 
+// ErrPushEndpointInUse is returned when a browser endpoint is already
+// subscribed by another account; an endpoint is a capability URL and must not
+// be silently transferred between users.
+var ErrPushEndpointInUse = errors.New("push endpoint is already subscribed")
+
 // AddPushSubscriptionForSession creates or refreshes the subscription of a
-// session. The endpoint is unique across the table: the same browser endpoint
-// re-subscribing for another session moves the row to that session.
+// session. The endpoint is unique across the table; a row owned by another
+// user is rejected instead of transferred.
 func (s *Store) AddPushSubscriptionForSession(
 	ctx context.Context,
 	userID, sessionID, endpoint, p256dh, auth string,
@@ -27,27 +34,53 @@ func (s *Store) AddPushSubscriptionForSession(
 		CreatedAt: time.Now().UTC(),
 	}
 
-	if err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "endpoint"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			colUserID:    userID,
-			"session_id": sessionID,
-			"p256_dh":    p256dh,
-			"auth":       auth,
-		}),
-	}).Create(sub).Error; err != nil {
-		return nil, err
-	}
-
-	// OnConflict keeps the existing row (and its id) on a re-subscribe,
-	// so the fresh GenerateID above is not the stored one. Re-read by the
-	// unique endpoint to return the id the client must use to delete it.
 	var stored model.PushSubscription
-	if err := s.db.WithContext(ctx).Where("endpoint = ?", endpoint).First(&stored).Error; err != nil {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing model.PushSubscription
+		findErr := tx.Where("endpoint = ?", endpoint).First(&existing).Error
+		switch {
+		case findErr == nil && existing.UserID != userID:
+			return ErrPushEndpointInUse
+		case findErr != nil && !errors.Is(findErr, gorm.ErrRecordNotFound):
+			return findErr
+		}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "endpoint"}},
+			DoUpdates: clause.Assignments(map[string]any{
+				colUserID:    userID,
+				"session_id": sessionID,
+				"p256_dh":    p256dh,
+				"auth":       auth,
+			}),
+		}).Create(sub).Error; err != nil {
+			return err
+		}
+		return tx.Where("endpoint = ?", endpoint).First(&stored).Error
+	})
+	if err != nil {
 		return nil, err
 	}
-
 	return &stored, nil
+}
+
+// GetPushSubscriptionsByUsers loads subscriptions for many recipients in one
+// query per chunk, so a group message fan-out does not cost two queries per
+// member.
+func (s *Store) GetPushSubscriptionsByUsers(ctx context.Context, userIDs []string) (map[string][]model.PushSubscription, error) {
+	out := make(map[string][]model.PushSubscription, len(userIDs))
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	for chunk := range chunked(userIDs, deleteBatchIDs) {
+		var subs []model.PushSubscription
+		if err := s.db.WithContext(ctx).Where("user_id IN ?", chunk).Find(&subs).Error; err != nil {
+			return nil, err
+		}
+		for i := range subs {
+			out[subs[i].UserID] = append(out[subs[i].UserID], subs[i])
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) GetPushSubscriptionsByUser(ctx context.Context, userID string) ([]model.PushSubscription, error) {

@@ -16,7 +16,10 @@ import (
 //
 // The migration is a no-op when the new account already exists or the legacy
 // one never did.
-const colBotID = "bot_id"
+const (
+	colBotID  = "bot_id"
+	colChatID = "chat_id"
+)
 
 // ErrMasterBotNameTaken reports that the new built-in bot name belongs to an
 // account that is not the built-in bot. The server must not adopt it.

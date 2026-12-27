@@ -37,6 +37,8 @@ func (f *fakeDeadLetterFederation) EnqueueRaw(_ context.Context, remoteServer, m
 	f.replayed = append(f.replayed, remoteServer+" "+method+" "+path+" "+string(body))
 }
 
+func (f *fakeDeadLetterFederation) WakeOutbox() {}
+
 type adminDeadLettersPage struct {
 	Items []struct {
 		ID        string `json:"id"`
@@ -144,17 +146,21 @@ func assertDeadLetterItem(t *testing.T, page adminDeadLettersPage, droppedAt tim
 // assertDeadLetterReplay replays the letter and checks the whole round trip:
 // the operation goes back to the outbox with its stored body, the row leaves
 // the queue, the action lands in the audit log, and a second replay is a 404.
-func assertDeadLetterReplay(t *testing.T, tr *Transport, st *store.Store, fed *fakeDeadLetterFederation, token, letterID string) {
+func assertDeadLetterReplay(t *testing.T, tr *Transport, st *store.Store, _ *fakeDeadLetterFederation, token, letterID string) {
 	t.Helper()
 
 	rec := adminRequest(t, tr, http.MethodPost, "/api/admin/federation/dead-letters/"+letterID+"/replay", token, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("replay = %d: %s", rec.Code, rec.Body.String())
 	}
-	if len(fed.replayed) != 1 ||
-		fed.replayed[0] != `peer.test POST /api/federated/chats/chat-1/messages {"id":"m1"}` {
+	var ops []model.FederationOp
+	if err := st.DB().Where("remote_server = ?", "peer.test").Find(&ops).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(ops) != 1 || ops[0].Method != http.MethodPost ||
+		ops[0].Path != "/api/federated/chats/chat-1/messages" || ops[0].Body != `{"id":"m1"}` {
 
-		t.Fatalf("replayed = %q", fed.replayed)
+		t.Fatalf("replayed ops = %+v", ops)
 	}
 
 	if _, err := st.GetFederationDeadLetter(context.Background(), letterID); err == nil {

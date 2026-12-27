@@ -41,6 +41,7 @@ type AdminRepository interface {
 	AdminFederationPeers(ctx context.Context) ([]string, error)
 	AdminGetUser(ctx context.Context, userID string) (*model.User, error)
 	AdminListAudit(ctx context.Context, limit int) ([]model.AdminAuditLog, error)
+	AdminPatchUser(ctx context.Context, userID string, isAdmin, banned *bool, adminAudit, banAudit *model.AdminAuditLog) error
 	AdminListBots(ctx context.Context) ([]model.Bot, error)
 	AdminListChats(ctx context.Context, query string, limit, offset int) ([]model.Chat, int64, error)
 	AdminListUsers(ctx context.Context, query string, limit, offset int) ([]model.User, int64, error)
@@ -80,8 +81,10 @@ type AuthRepository interface {
 type BlockRepository interface {
 	BlockUser(ctx context.Context, blockerID, blockedID string) error
 	BlockedByIDs(ctx context.Context, userID string) ([]string, error)
+	CountBlocksByUser(ctx context.Context, blockerID string) (int64, error)
 	BlockedIDs(ctx context.Context, userID string) ([]string, error)
 	IsBlockedBetween(ctx context.Context, firstID, secondID string) bool
+	IsBlockedBetweenE(ctx context.Context, firstID, secondID string) (bool, error)
 	UnblockUser(ctx context.Context, blockerID, blockedID string) error
 }
 
@@ -90,6 +93,8 @@ type BotRepository interface {
 	AnswerBotCallbackQuery(ctx context.Context, id, botID, text string, showAlert bool) error
 	AppendBotUpdate(ctx context.Context, botID, updateType, payload string) (*model.BotUpdate, error)
 	CountBotsByOwner(ctx context.Context, ownerID string) int64
+	CountBotsByOwnerE(ctx context.Context, ownerID string) (int64, error)
+	OpenBotChat(ctx context.Context, userID, botID, encryptionMode string) (*model.Chat, error)
 	CreateBot(ctx context.Context, bot *model.Bot, initialChat *model.Chat) error
 	CreateBotAccount(ctx context.Context, user *model.User, bot *model.Bot) error
 	CreateBotCallbackQuery(ctx context.Context, q *model.BotCallbackQuery) error
@@ -168,7 +173,9 @@ type FederationRepository interface {
 	GetFederationDeadLetter(ctx context.Context, id string) (*model.FederationDeadLetter, error)
 	GetFederationPolicy(ctx context.Context) (model.FederationPolicy, error)
 	GetPeerKey(ctx context.Context, domain string) (*model.PeerKey, bool)
+	GetPeerKeyE(ctx context.Context, domain string) (*model.PeerKey, error)
 	ListFederationDeadLetters(ctx context.Context, limit int) ([]model.FederationDeadLetter, error)
+	ReplayFederationDeadLetter(ctx context.Context, letterID string) (*model.FederationOp, error)
 	ListPeerKeys(ctx context.Context) ([]model.PeerKey, error)
 	SetFederationCursor(ctx context.Context, remoteServer string, at time.Time) error
 	SetFederationPolicy(ctx context.Context, p model.FederationPolicy) error
@@ -245,9 +252,10 @@ type MessageRepository interface {
 	DeleteMessage(ctx context.Context, chatID, messageID, userID string) error
 	DeleteRawMessage(ctx context.Context, chatID, messageID string) error
 	DeletedMessagesSince(ctx context.Context, chatIDs []string, since time.Time, sinceID string, limit int) (DeltaPage[model.DeletedMessage], error)
-	EditMessage(ctx context.Context, chatID, threadID, messageID, userID, newText string, location *model.Location, clearLocation bool, encrypted *bool, encryptedPayload *string) (model.Message, error) //nolint:lll // signature mirrors the storage contract
-	EditRawMessage(ctx context.Context, chatID, messageID, text string, editedAt time.Time, location *model.Location, clearLocation bool, encrypted *bool, encryptedPayload *string) error                //nolint:lll // signature mirrors the storage contract
-	EditRawMessageAt(ctx context.Context, chatID, messageID, text string, editedAt, updatedAt time.Time, location *model.Location, clearLocation bool, encrypted *bool, encryptedPayload *string) error   //nolint:lll // signature mirrors the storage contract
+	EditMessage(ctx context.Context, chatID, threadID, messageID, userID, newText string, location *model.Location, clearLocation bool, encrypted *bool, encryptedPayload *string) (model.Message, error)                                     //nolint:lll // signature mirrors the storage contract
+	EditMessageWithExtras(ctx context.Context, chatID, threadID, messageID, userID, newText string, location *model.Location, clearLocation bool, encrypted *bool, encryptedPayload *string, extras MessageEditExtras) (model.Message, error) //nolint:lll // signature mirrors the storage contract
+	EditRawMessage(ctx context.Context, chatID, messageID, text string, editedAt time.Time, location *model.Location, clearLocation bool, encrypted *bool, encryptedPayload *string) error                                                    //nolint:lll // signature mirrors the storage contract
+	EditRawMessageAt(ctx context.Context, chatID, messageID, text string, editedAt, updatedAt time.Time, location *model.Location, clearLocation bool, encrypted *bool, encryptedPayload *string) error                                       //nolint:lll // signature mirrors the storage contract
 	EditedMessagesSince(ctx context.Context, chatIDs []string, since time.Time, sinceID string, limit int) (DeltaPage[model.Message], error)
 	GetMessage(ctx context.Context, chatID, messageID string) (model.Message, error)
 	GetMessageByID(ctx context.Context, messageID string) (model.Message, error)
@@ -282,6 +290,7 @@ type PresenceRepository interface {
 type PushRepository interface {
 	AddPushSubscriptionForSession(ctx context.Context, userID, sessionID, endpoint, p256dh, auth string) (*model.PushSubscription, error)
 	GetPushSubscriptionsByUser(ctx context.Context, userID string) ([]model.PushSubscription, error)
+	GetPushSubscriptionsByUsers(ctx context.Context, userIDs []string) (map[string][]model.PushSubscription, error)
 }
 
 type ReadRepository interface {

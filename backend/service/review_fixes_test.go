@@ -694,38 +694,27 @@ func TestSyncReturnsEmptySlicesNotNull(t *testing.T) {
 func TestPushBoundedDropsWhenSaturated(t *testing.T) {
 	before := DroppedPushes()
 
-	// Occupy every slot.
-	for range maxConcurrentPushes {
-		pushSendSem <- struct{}{}
+	// A full bounded queue rejects a new job instead of blocking.
+	queue := make(chan pushJob, 1)
+	if !tryEnqueuePush(queue, pushJob{ps: noopPush{}}) {
+		t.Fatal("first enqueue must succeed")
+	}
+	if tryEnqueuePush(queue, pushJob{ps: noopPush{}}) {
+		t.Fatal("enqueue into a full queue must be rejected")
 	}
 
-	defer func() {
-		for range maxConcurrentPushes {
-			<-pushSendSem
-		}
-	}()
-
-	called := make(chan struct{}, 1)
-
-	// With a saturated semaphore the payload must be dropped, never delivered.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		sendPushBounded(context.Background(), blockingPush{ch: called}, []byte("x"), nil)
-	}()
-
-	<-done
-
-	select {
-	case <-called:
-		t.Fatal("saturated sender must drop, not call")
-	default:
-	}
-
+	// A caller whose context is already gone is dropped before enqueue.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	sendPushBounded(ctx, blockingPush{ch: make(chan struct{}, 1)}, []byte("x"), nil)
 	if got := DroppedPushes(); got != before+1 {
 		t.Fatalf("dropped = %d, want %d", got, before+1)
 	}
 }
+
+type noopPush struct{}
+
+func (noopPush) SendToUser(_ context.Context, _ []byte, _ []model.PushSubscription) {}
 
 type blockingPush struct {
 	ch chan struct{}

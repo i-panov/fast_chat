@@ -172,6 +172,11 @@ type Client struct {
 	dlqMu       sync.Mutex
 	deadLetters []DeadLetter
 	dlqDropped  int
+
+	// peerDrainMu guards peerDraining: one in-flight drain per peer, while
+	// different peers drain independently without blocking the next tick.
+	peerDrainMu  sync.Mutex
+	peerDraining map[string]bool
 }
 
 // NewClient builds a client that signs requests with the manager's key and
@@ -179,12 +184,13 @@ type Client struct {
 func NewClient(m *Manager, domain, scheme string, timeoutSec int, allowPrivate bool) *Client {
 	domain = feddomain.Normalize(domain)
 	return &Client{
-		manager: m,
-		http:    NewSafeHTTPClient(time.Duration(timeoutSec)*time.Second, allowPrivate),
-		scheme:  scheme,
-		domain:  domain,
-		wake:    make(chan struct{}, 1),
-		sem:     make(chan struct{}, maxConcurrentRequests),
+		manager:      m,
+		http:         NewSafeHTTPClient(time.Duration(timeoutSec)*time.Second, allowPrivate),
+		scheme:       scheme,
+		domain:       domain,
+		wake:         make(chan struct{}, 1),
+		sem:          make(chan struct{}, maxConcurrentRequests),
+		peerDraining: make(map[string]bool),
 	}
 }
 
@@ -216,6 +222,8 @@ func (c *Client) Request(ctx context.Context, method, urlStr string, body any) (
 
 // RequestWithLimit is Request with a caller-chosen response cap, for the few
 // callers that still buffer a response larger than the JSON-oriented default.
+//
+//nolint:gocognit // retries, status mapping and body caps share one request loop
 func (c *Client) RequestWithLimit(ctx context.Context, method, urlStr string, body any, limit int64) ([]byte, error) {
 	var bodyBytes []byte
 
@@ -286,6 +294,13 @@ func (c *Client) RequestWithLimit(ctx context.Context, method, urlStr string, bo
 		resp, err := c.signedHTTPClient().Do(req)
 		if err != nil {
 			lastErr = err
+			// A POST is not idempotent: a transport error may happen after the
+			// peer already applied the operation, and retrying would duplicate
+			// it. Only safe methods are retried inline; POST goes through the
+			// durable outbox whose retry semantics are explicit.
+			if method == http.MethodPost || attempt >= retryCount-1 {
+				break
+			}
 
 			if attempt < retryCount-1 {
 				backoff := time.Duration(1<<attempt) * time.Second
@@ -520,6 +535,15 @@ func (c *Client) CloseWaitContext(ctx context.Context) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+}
+
+// WakeOutbox signals the outbox worker that an operation was inserted
+// directly into the durable queue (the atomic dead-letter replay path).
+func (c *Client) WakeOutbox() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
 	}
 }
 

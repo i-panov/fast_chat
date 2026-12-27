@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -147,6 +148,9 @@ func RegisterPush(api huma.API, st *store.Store, svc *service.Service, pushPubli
 			ctx, user.ID, user.SessionID, input.Body.Endpoint, input.Body.P256DH, input.Body.Auth,
 		)
 		if err != nil {
+			if errors.Is(err, store.ErrPushEndpointInUse) {
+				return nil, &statusError{ErrorMessage: "push endpoint is already subscribed", code: http.StatusConflict}
+			}
 			slog.Error("failed to save push subscription", "err", err)
 			return nil, &statusError{ErrorMessage: "failed to save subscription", code: http.StatusInternalServerError}
 		}

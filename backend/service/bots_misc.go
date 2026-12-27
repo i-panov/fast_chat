@@ -41,17 +41,13 @@ func (s *Service) OpenBotChat(ctx context.Context, userID, username string) (Cha
 			return s.EnrichChat(ctx, chat), nil
 		}
 	}
-	chat, err := s.repos.Chats.CreateChat(ctx, userID, botUser.ID, "")
+	// Validation, chat creation, bot metadata and the bot_chats lookup live
+	// in one transaction: a failure mid-way must not strand a chat the bot
+	// never answers in.
+	chat, err := s.repos.Bots.OpenBotChat(ctx, userID, botUser.ID, bot.EncryptionMode)
 	if err != nil {
 		return ChatView{}, err
 	}
-	if err := s.repos.Chats.SetChatBot(ctx, chat.ID, botUser.ID, bot.EncryptionMode); err != nil {
-		return ChatView{}, err
-	}
-	if err := s.repos.Bots.CreateBotChat(ctx, botUser.ID, userID, chat.ID); err != nil {
-		return ChatView{}, err
-	}
-	chat.BotID = botUser.ID
 	view := s.EnrichChat(ctx, chat)
 	s.sendEvent(userID, sse.Event{Event: eventChatCreated, Data: view})
 	return view, nil
@@ -185,7 +181,7 @@ func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, message
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.repos.Bots.AppendBotUpdate(ctx, bc.BotID, "callback_query", string(payload)); err != nil {
+	if _, err := s.appendBotUpdate(ctx, bc.BotID, "callback_query", string(payload)); err != nil {
 		return nil, err
 	}
 	return query, nil

@@ -12,6 +12,7 @@ import (
 	"fast_chat/calls"
 	"fast_chat/config"
 	"fast_chat/federation"
+	"fast_chat/internal/ids"
 	"fast_chat/internal/turn"
 	"fast_chat/sse"
 )
@@ -222,7 +223,38 @@ func (s *Service) federatedInviteEvent(
 // call and notifies them. A repeated invite for the same call re-sends the
 // notification instead of failing: the owner retries until it gets a 200.
 // A genuinely conflicting reservation stays a busy-callee rejection.
+func (s *Service) allowFederatedCallInvite(owner, calleeID string) bool {
+	const maxPerHour = 10
+	key := owner + "\x00" + calleeID
+	now := time.Now()
+	cutoff := now.Add(-time.Hour)
+	s.fedCallRateMu.Lock()
+	defer s.fedCallRateMu.Unlock()
+	if s.fedCallRate == nil {
+		s.fedCallRate = make(map[string][]time.Time)
+	}
+	hits := s.fedCallRate[key]
+	kept := hits[:0]
+	for _, at := range hits {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= maxPerHour {
+		s.fedCallRate[key] = kept
+		return false
+	}
+	s.fedCallRate[key] = append(kept, now)
+	return true
+}
+
 func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chatID, callerID, calleeID, offer string, iceServers any) error {
+	if !ids.ValidOpaqueID(callID) {
+		return ErrCallNotFound
+	}
+	if !s.allowFederatedCallInvite(owner, calleeID) {
+		return ErrCallRateLimited
+	}
 	sanitizedICE, err := sanitizeFederatedICE(iceServers)
 	if err != nil {
 		return err

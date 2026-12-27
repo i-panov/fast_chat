@@ -41,7 +41,7 @@ func TestShutdownEndsCallsBeforeTheHub(t *testing.T) {
 
 	hub := sse.NewHub(time.Minute)
 	cfg := &config.Config{
-		Server: config.ServerConfig{Domain: "localhost:8080", Port: 8080},
+		Server: config.ServerConfig{Domain: "localhost:8080", Port: 8080, DocsEnabled: true},
 		CORS:   config.CORSConfig{Origin: "*"},
 	}
 	svc := service.New(st, cfg, hub, nil)
@@ -105,7 +105,7 @@ func TestShutdownDrainsWithAnOpenSSEStream(t *testing.T) {
 	st := store.New(db)
 
 	cfg := &config.Config{
-		Server: config.ServerConfig{Domain: "localhost:8080", Port: 8080},
+		Server: config.ServerConfig{Domain: "localhost:8080", Port: 8080, DocsEnabled: true},
 		CORS:   config.CORSConfig{Origin: "*"},
 		Auth:   config.AuthConfig{TokenExpiry: 24 * time.Hour, TokenExpiryWarning: 5 * time.Minute},
 	}
@@ -347,7 +347,7 @@ func TestServeUntilSignalReturnsNilOnShutdown(t *testing.T) {
 // testConfig is the minimal config the shutdown paths need.
 func testConfig() *config.Config {
 	return &config.Config{
-		Server: config.ServerConfig{Domain: "localhost:8080", Port: 8080},
+		Server: config.ServerConfig{Domain: "localhost:8080", Port: 8080, DocsEnabled: true},
 		CORS:   config.CORSConfig{Origin: "*"},
 		Auth:   config.AuthConfig{TokenExpiry: 24 * time.Hour, TokenExpiryWarning: 5 * time.Minute},
 		RateLimits: config.RateLimitsConfig{

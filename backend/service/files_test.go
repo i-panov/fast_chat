@@ -161,9 +161,9 @@ func TestDedupFileByHash_NewNameNewRecord(t *testing.T) {
 	}
 }
 
-// A second user uploading the same content gets their own record: the record
-// carries the uploader, and only the uploader may attach the file.
-func TestDedupFileByHash_OtherUserGetsOwnRecord(t *testing.T) {
+// A second user uploading the same content is not told that somebody else
+// already stored that hash: cross-user dedup would be an existence oracle.
+func TestDedupFileByHash_DoesNotExposeOtherUsersHash(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 
@@ -183,17 +183,8 @@ func TestDedupFileByHash_OtherUserGetsOwnRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !deduped {
-		t.Fatal("expected deduped")
-	}
-	if check.File == nil || check.File.ID == first.ID {
-		t.Fatalf("expected a separate record for the second uploader, got %+v", check.File)
-	}
-	if check.File.UploadedBy != "bob:local" {
-		t.Fatalf("expected the record to belong to bob, got %q", check.File.UploadedBy)
-	}
-	if check.File.StoragePath != first.StoragePath {
-		t.Fatalf("expected the physical file to be shared, got %q", check.File.StoragePath)
+	if deduped || check.File != nil {
+		t.Fatalf("another user's hash must not be revealed as deduped: deduped=%v file=%+v", deduped, check.File)
 	}
 }
 

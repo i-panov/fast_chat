@@ -58,6 +58,82 @@ func (s *Store) AdminListUsers(ctx context.Context, query string, limit, offset 
 	return users, total, nil
 }
 
+// AdminPatchUser applies the admin-role and ban changes of one moderation
+// request in a single transaction: two separate calls could commit one field
+// and fail on the other.
+//
+//nolint:gocognit,nestif // validation and both field updates share one transaction
+func (s *Store) AdminPatchUser(
+	ctx context.Context,
+	userID string,
+	isAdmin, banned *bool,
+	adminAudit, banAudit *model.AdminAuditLog,
+) error {
+
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var target model.User
+		if err := tx.Where("id = ?", userID).First(&target).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrUserNotFound
+			}
+			return err
+		}
+		finalAdmin := target.IsAdmin
+		if isAdmin != nil {
+			finalAdmin = *isAdmin
+		}
+		finalBanned := target.Banned
+		if banned != nil {
+			finalBanned = *banned
+		}
+		// Losing an active administrator (demotion or ban) must leave at
+		// least one other active administrator.
+		if target.IsAdmin && !target.Banned && (!finalAdmin || finalBanned) {
+			active, err := countOtherAdmins(tx, userID)
+			if err != nil {
+				return err
+			}
+			if active == 0 {
+				return ErrLastAdmin
+			}
+		}
+		if isAdmin != nil {
+			if err := tx.Model(&model.User{}).Where("id = ?", userID).
+				Update("is_admin", *isAdmin).Error; err != nil {
+				return err
+			}
+			if err := insertAuditTx(tx, adminAudit); err != nil {
+				return err
+			}
+		}
+		if banned != nil {
+			if err := tx.Model(&model.User{}).Where("id = ?", userID).
+				Update("banned", *banned).Error; err != nil {
+				return err
+			}
+			if !*banned {
+				if err := tx.Model(&model.Bot{}).
+					Where("owner_id = ? AND disabled_by_ban = ?", userID, true).
+					Updates(map[string]any{fieldIsActive: true, fieldDisabledByBan: false}).Error; err != nil {
+					return err
+				}
+			} else {
+				if err := tx.Model(&model.Bot{}).Where("owner_id = ? AND is_active = ?", userID, true).
+					Updates(map[string]any{fieldIsActive: false, fieldDisabledByBan: true}).Error; err != nil {
+					return err
+				}
+				if _, err := revokeAllSessionsTx(tx, userID, time.Now().UTC()); err != nil {
+					return err
+				}
+			}
+			if err := insertAuditTx(tx, banAudit); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // AdminSetUserAdmin grants or revokes the administrator role. The last-admin
 // check and the update share one transaction.
 func (s *Store) AdminSetUserAdmin(ctx context.Context, userID string, admin bool, audit *model.AdminAuditLog) error {
@@ -134,7 +210,7 @@ func (s *Store) AdminSetUserBanned(ctx context.Context, userID string, banned bo
 			// switched off earlier must stay off.
 			if err := tx.Model(&model.Bot{}).
 				Where("owner_id = ? AND disabled_by_ban = ?", userID, true).
-				Updates(map[string]any{fieldIsActive: true, "disabled_by_ban": false}).Error; err != nil {
+				Updates(map[string]any{fieldIsActive: true, fieldDisabledByBan: false}).Error; err != nil {
 				return err
 			}
 			return insertAuditTx(tx, audit)
@@ -143,7 +219,7 @@ func (s *Store) AdminSetUserBanned(ctx context.Context, userID string, banned bo
 		// Bots keep their own API token and bypass the user session check:
 		// disabling the owned bots closes that write path too.
 		if err := tx.Model(&model.Bot{}).Where("owner_id = ? AND is_active = ?", userID, true).
-			Updates(map[string]any{fieldIsActive: false, "disabled_by_ban": true}).Error; err != nil {
+			Updates(map[string]any{fieldIsActive: false, fieldDisabledByBan: true}).Error; err != nil {
 			return err
 		}
 

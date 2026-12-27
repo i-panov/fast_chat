@@ -295,12 +295,47 @@ func NewSafeHTTPClient(timeout time.Duration, allowPrivate bool) *http.Client {
 // isUnsafeIP reports whether an IP must never be dialed for federation
 // (SSRF protection).
 func isUnsafeIP(ip net.IP) bool {
-	return ip.IsLoopback() ||
+	if ip.IsLoopback() ||
 		ip.IsPrivate() ||
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||
 		ip.IsUnspecified() ||
-		ip.IsMulticast()
+		ip.IsMulticast() ||
+		!ip.IsGlobalUnicast() {
+
+		return true
+	}
+	for _, cidr := range unsafeFederationNets {
+		if cidr.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// unsafeFederationNets lists special-purpose IPv4/IPv6 ranges that some
+// OS/stacks route locally or that only exist for documentation/benchmarks.
+var unsafeFederationNets = mustParseCIDRs(
+	"100.64.0.0/10",   // CGNAT shared address space
+	"192.0.0.0/24",    // IETF protocol assignments
+	"192.0.2.0/24",    // TEST-NET-1
+	"198.18.0.0/15",   // benchmarking
+	"198.51.100.0/24", // TEST-NET-2
+	"203.0.113.0/24",  // TEST-NET-3
+	"240.0.0.0/4",     // reserved / broadcast
+	"2001:db8::/32",   // IPv6 documentation
+)
+
+func mustParseCIDRs(values ...string) []*net.IPNet {
+	out := make([]*net.IPNet, 0, len(values))
+	for _, value := range values {
+		_, network, err := net.ParseCIDR(value)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, network)
+	}
+	return out
 }
 
 // Close stops the manager's background goroutines. It is safe to call more
@@ -311,6 +346,10 @@ func (m *Manager) Close() {
 		close(m.closeCh)
 	})
 }
+
+// ErrFederationKeyMissing reports a key directory that has a public key but no
+// private key; generating a new identity silently would break every TOFU pin.
+var ErrFederationKeyMissing = errors.New("federation private key missing next to public key")
 
 // LoadOrGenerateKeys loads an existing RSA key pair or generates a new one.
 func LoadOrGenerateKeys(keyDir string) (*rsa.PrivateKey, error) {
@@ -323,9 +362,15 @@ func LoadOrGenerateKeys(keyDir string) (*rsa.PrivateKey, error) {
 	}
 
 	privPath := filepath.Join(keyDir, privFileName)
+	pubPath := filepath.Join(keyDir, pubFileName)
 
 	if _, err := os.Stat(privPath); err == nil {
 		return loadPrivateKey(privPath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("failed to stat federation private key: %w", err)
+	}
+	if _, err := os.Stat(pubPath); err == nil {
+		return nil, fmt.Errorf("%w: %s", ErrFederationKeyMissing, pubPath)
 	}
 
 	slog.Info("generating new federation RSA key pair", "dir", keyDir)
@@ -386,7 +431,7 @@ func (m *Manager) Verify(ctx context.Context, serverDomain, signature, method, r
 		return false
 	}
 
-	publicKey := m.getPublicKey(ctx, serverDomain)
+	publicKey, versions, pending := m.lookupVerifyKey(ctx, serverDomain)
 	if publicKey == nil {
 		return false
 	}
@@ -400,6 +445,9 @@ func (m *Manager) Verify(ctx context.Context, serverDomain, signature, method, r
 	hash := sha256.Sum256([]byte(data))
 
 	if rsa.VerifyPKCS1v15(publicKey, crypto.SHA256, hash[:], sigBytes) != nil {
+		return false
+	}
+	if pending && !m.confirmVerifiedKey(serverDomain, publicKey, versions) {
 		return false
 	}
 
@@ -502,6 +550,67 @@ func (m *Manager) ProtocolVersion(ctx context.Context, serverDomain string) (int
 	}
 	return best, nil
 }
+
+// lookupVerifyKey resolves the key for an inbound signature check. A key of an
+// unknown peer is fetched but NOT pinned until the signature verifies: pinning
+// on an anonymous request let anyone mint arbitrary peer pins and pollute the
+// key table/map.
+func (m *Manager) lookupVerifyKey(ctx context.Context, serverDomain string) (*rsa.PublicKey, []int, bool) {
+	if serverDomain == "" || !m.peerAllowed(serverDomain) || !isValidFederationDomain(serverDomain) {
+		return nil, nil, false
+	}
+	if serverDomain == m.serverDomain {
+		return m.publicKey, nil, false
+	}
+
+	m.mu.RLock()
+	entry, cached := m.pubKeyCache[serverDomain]
+	negExpiry, negOk := m.negCache[serverDomain]
+	_, pinned := m.pinnedKeys[serverDomain]
+	m.mu.RUnlock()
+
+	if cached && time.Now().Before(entry.expiresAt) {
+		return entry.key, nil, false
+	}
+	if negOk && time.Now().Before(negExpiry) {
+		return nil, nil, false
+	}
+	if pinned {
+		return m.getPublicKey(ctx, serverDomain), nil, false
+	}
+
+	key, versions, err := m.fetchWellKnown(ctx, serverDomain)
+	if err != nil {
+		slog.Warn("failed to fetch .well-known", "server", serverDomain, "err", err)
+		m.mu.Lock()
+		m.rememberNegativeLocked(serverDomain)
+		m.mu.Unlock()
+		return nil, nil, false
+	}
+	return key, versions, true
+}
+
+// confirmVerifiedKey pins a newly fetched peer key only after a valid
+// signature proved the peer actually owns it.
+func (m *Manager) confirmVerifiedKey(serverDomain string, key *rsa.PublicKey, versions []int) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if pinned, ok := m.pinnedKeys[serverDomain]; ok {
+		if !pinned.Equal(key) {
+			return false
+		}
+	} else {
+		m.pinKeyLocked(serverDomain, key)
+	}
+	m.storeKeyLocked(serverDomain, &cacheEntry{
+		key:       key,
+		versions:  versions,
+		expiresAt: time.Now().Add(m.cacheDuration),
+	})
+	delete(m.negCache, serverDomain)
+	return true
+}
+
 func (m *Manager) publicKeyPEM() (string, error) {
 	pubBytes, err := x509.MarshalPKIXPublicKey(m.publicKey)
 	if err != nil {

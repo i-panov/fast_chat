@@ -86,4 +86,6 @@ DoS). Отсюда же следствие: смена политики дейс
 - Ключи в БД — единственный источник истины для пинов; ручная правка таблицы в
   обход админки не поддерживается (только через `DELETE`/`POST`).
 
+[^2]: backend/federation/outbox.go §dispatchOutbox, backend/federation/federation.go §lookupVerifyKey/confirmVerifiedKey, §LoadOrGenerateKeys, §isUnsafeIP; backend/federation/client.go §RequestWithLimit; backend/store/federation.go §ReplayFederationDeadLetter — добор ревью 2026-12-26: TOFU-пин только после проверки подписи, per-peer async outbox, запрет inline retry POST, атомарный replay DLQ, защита от потери ключа и SSRF-диапазоны.
+
 [^1]: backend/internal/feddomain/feddomain.go §Normalize, §NormalizeList; backend/store/federation_policy.go §GetFederationPolicy, §SetFederationPolicy, §PeerAllowed; backend/service/peer_keys.go §AdminSetFederationPolicy; backend/service/sync.go §syncCursorSafetyLag; backend/service/federation_catchup.go §clampPeerCursor.

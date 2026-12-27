@@ -264,7 +264,7 @@ func TestClientRetriesTransportError(t *testing.T) {
 	flaky := &flakyRoundTripper{remaining: 1, next: srv.Client().Transport}
 	c.SetHTTPClient(&http.Client{Transport: flaky})
 
-	body, err := c.Request(context.Background(), http.MethodPost, srv.URL+"/retry", map[string]string{"a": "b"})
+	body, err := c.Request(context.Background(), http.MethodPut, srv.URL+"/retry", map[string]string{"a": "b"})
 	if err != nil {
 		t.Fatalf("request after one transient failure: %v", err)
 	}
@@ -493,14 +493,13 @@ func TestSafeDialerDialsSafeLiteral(t *testing.T) {
 		t.Fatalf("transport is %T, want *http.Transport", client.Transport)
 	}
 
-	// 192.0.2.1 is TEST-NET-1: not in any unsafe range, so the dial is
-	// always attempted. Whether it succeeds depends on the environment
-	// (sandboxes may intercept outbound TCP); either outcome proves the
-	// address passed the SSRF check.
+	// 8.8.8.8 is a public address outside every blocked special-purpose
+	// range, so the dial is always attempted. Whether it succeeds depends on
+	// the environment; either outcome proves the address passed the check.
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
-	conn, err := transport.DialContext(ctx, "tcp", "192.0.2.1:80")
+	conn, err := transport.DialContext(ctx, "tcp", "8.8.8.8:80")
 	if conn != nil {
 		_ = conn.Close()
 	}

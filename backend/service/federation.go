@@ -131,8 +131,6 @@ func FederatedChatMembersValid(members []string, remoteServer, localServer strin
 // chat enters the local graph. An update of a chat this server already knows
 // carries the peer's authoritative membership correction, and its owner field
 // is not read at all, so only the shape of the ids is checked there.
-//
-//nolint:gocyclo,cyclop // shape checks per chat type stay together for clarity
 func validFederatedChatReport(chat *FederatedChatDTO, peer, localDomain string, creating bool) error {
 	if !ids.ValidOpaqueID(chat.ID) {
 		return fmt.Errorf("%w: chat id %q", ErrFederatedChatInvalid, chat.ID)
@@ -183,15 +181,15 @@ func validFederatedChatReport(chat *FederatedChatDTO, peer, localDomain string, 
 		// The owner is on the reporting server or on this one (a local group
 		// the peer still holds); a third server's group must come from that
 		// server, or the replica would be owned by the wrong host.
-		if !UserIDBelongsToServer(chat.OwnerID, peer) && !UserIDBelongsToServer(chat.OwnerID, localDomain) {
-			return fmt.Errorf("%w: group %q owner %q is on a third server", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
+		if !UserIDBelongsToServer(chat.OwnerID, peer) {
+			return fmt.Errorf("%w: group %q owner %q is not on the reporting server", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
 		}
 	case chatTypeChannel:
 		if chat.OwnerID == "" || !containsMember(chat.Members, chat.OwnerID) {
 			return fmt.Errorf("%w: channel %q owner %q is not a member", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
 		}
-		if !UserIDBelongsToServer(chat.OwnerID, peer) && !UserIDBelongsToServer(chat.OwnerID, localDomain) {
-			return fmt.Errorf("%w: channel %q owner %q is on a third server", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
+		if !UserIDBelongsToServer(chat.OwnerID, peer) {
+			return fmt.Errorf("%w: channel %q owner %q is not on the reporting server", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
 		}
 	}
 
@@ -288,6 +286,9 @@ func (s *Service) CreateFederatedChat(
 
 	if !FederatedChatMembersValid(members, remoteServer, localServer) {
 		return ChatView{}, false, ErrFederatedMembersNotValid
+	}
+	if len(members) == 2 && s.IsBlockedBetween(ctx, members[0], members[1]) {
+		return ChatView{}, false, ErrUserBlocked
 	}
 	mode, err := s.federatedBotChatMode(ctx, botID, localServer, members)
 	if err != nil {
@@ -682,12 +683,7 @@ func (s *Service) SendFederatedMessage(
 		}
 	}
 
-	for _, memberID := range chat.Members {
-		if memberID == in.FromID {
-			continue
-		}
-		s.SendPushForMessage(ctx, chat, msg, msg.ThreadID, memberID)
-	}
+	s.SendPushForMessageToMembers(ctx, chat, msg, msg.ThreadID, in.FromID)
 
 	return msg, nil
 }

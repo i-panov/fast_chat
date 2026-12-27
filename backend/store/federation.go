@@ -212,3 +212,32 @@ func (s *Store) DeleteFederationDeadLetter(ctx context.Context, id string) error
 
 	return nil
 }
+
+// ReplayFederationDeadLetter atomically moves a dead letter back into the
+// outbox and removes it from the dead-letter queue, so a crash cannot replay
+// the same operation twice.
+func (s *Store) ReplayFederationDeadLetter(ctx context.Context, letterID string) (*model.FederationOp, error) {
+	var op *model.FederationOp
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var letter model.FederationDeadLetter
+		if err := tx.First(&letter, "id = ?", letterID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrFederationDeadLetterNotFound
+			}
+			return err
+		}
+		now := time.Now().UTC()
+		op = &model.FederationOp{
+			ID: GenerateID(), RemoteServer: letter.RemoteServer, Method: letter.Method,
+			Path: letter.Path, Body: letter.Body, CreatedAt: now, NextAttemptAt: now,
+		}
+		if err := tx.Create(op).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", letterID).Delete(&model.FederationDeadLetter{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return op, nil
+}

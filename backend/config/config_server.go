@@ -28,6 +28,9 @@ type ServerConfig struct {
 	PublicDomain string `yaml:"public_domain"`
 	Domain       string `yaml:"-"` // computed from PublicDomain or Host + Port
 	StaticDir    string `yaml:"static_dir"`
+	// DocsEnabled serves /docs and /openapi.json. Off by default: the spec
+	// fingerprints the deployed API version to unauthenticated clients.
+	DocsEnabled bool `yaml:"docs_enabled"`
 	// TrustedProxies lists the IPs/CIDRs of reverse proxies in front of this
 	// server, so the client address can be recovered from X-Forwarded-For.
 	//

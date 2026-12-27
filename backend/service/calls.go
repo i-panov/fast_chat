@@ -36,12 +36,13 @@ const (
 )
 
 var (
-	ErrCallNotFound   = errors.New("call not found")
-	ErrNotParticipant = errors.New("not a participant of the call")
-	ErrNotPrivateChat = errors.New("calls are only possible in a private chat")
-	ErrRemoteCallee   = errors.New("federated calls are unavailable")
-	ErrEmptyOffer     = errors.New("the offer of a call is empty")
-	ErrCallWithSelf   = errors.New("cannot call yourself")
+	ErrCallNotFound    = errors.New("call not found")
+	ErrNotParticipant  = errors.New("not a participant of the call")
+	ErrNotPrivateChat  = errors.New("calls are only possible in a private chat")
+	ErrRemoteCallee    = errors.New("federated calls are unavailable")
+	ErrEmptyOffer      = errors.New("the offer of a call is empty")
+	ErrCallRateLimited = errors.New("call invitations are rate limited")
+	ErrCallWithSelf    = errors.New("cannot call yourself")
 )
 
 // SetCallManager attaches the call registry to the service.

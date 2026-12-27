@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
@@ -133,7 +132,7 @@ func registerBotsFiles(api huma.API, st *store.Store, svc *service.Service, fed 
 			}
 
 			w.Header().Set("Content-Disposition", filestage.ContentDisposition(disposition, file.OriginalName))
-			w.Header().Set("Cache-Control", "private, max-age="+strconv.Itoa(mimeCacheMaxAge))
+			w.Header().Set("Cache-Control", "private, no-store")
 
 			if remoteResp != nil {
 				writeFederatedFile(w, remoteResp, releaseSlot, file.ID, botTransferTimeout)

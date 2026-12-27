@@ -9,4 +9,5 @@ type (
 	ReactionAggregateChange = repository.ReactionAggregateChange
 	ReadStatusChange        = repository.ReadStatusChange
 	ChannelSearchHit        = repository.ChannelSearchHit
+	MessageEditExtras       = repository.MessageEditExtras
 )

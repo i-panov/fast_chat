@@ -143,8 +143,12 @@ func TestCatchupUpdatesTheChatMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	chat, err := s.repos.Chats.CreateChat(ctx, alice.ID, "bob:remote.test", "remote.test")
-	if err != nil {
+	chat := &model.Chat{
+		ID: "group-catchup-members", Type: chatTypeGroup, Name: "team",
+		OwnerID: "bob:remote.test", Members: []string{alice.ID, "bob:remote.test"},
+		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
+	}
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 
@@ -153,7 +157,8 @@ func TestCatchupUpdatesTheChatMembers(t *testing.T) {
 			ServerNow: time.Now().UTC(),
 			Chats: []FederatedChatDTO{{
 				ID:        chat.ID,
-				Type:      "private",
+				Type:      "group",
+				OwnerID:   "bob:remote.test",
 				Members:   []string{alice.ID, "bob:remote.test", "carol:remote.test"},
 				CreatedAt: chat.CreatedAt,
 			}},
@@ -894,8 +899,12 @@ func TestCatchupSkipsUnauthorisedAndUnknownEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.repos.Chats.CreateGroupChat(ctx, "team", alice.ID, []string{"bob:remote.test"}, "")
-	if err != nil {
+	chat := &model.Chat{
+		ID: "group-catchup-members", Type: chatTypeGroup, Name: "team",
+		OwnerID: "bob:remote.test", Members: []string{alice.ID, "bob:remote.test"},
+		RemoteServer: "remote.test", CreatedAt: time.Now().UTC(),
+	}
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := s.repos.Messages.AddMessage(ctx, chat.ID, "", alice.ID, "alice", "mine", "m1", "", nil, false, ""); err != nil {

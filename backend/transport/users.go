@@ -29,7 +29,7 @@ func RegisterUsers(api huma.API, st *store.Store, svc *service.Service, fed *fed
 	registerUserKeys(api, st, fed, cfg)
 	registerKeyBackup(api, st)
 	registerUserAvatar(api, st)
-	registerUserBlocks(api, st)
+	registerUserBlocks(api, st, svc)
 	registerUserDevices(api, st)
 	registerUserAliases(api, svc)
 }

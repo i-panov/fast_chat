@@ -51,9 +51,46 @@ const (
 // SearchChannels finds public channels for the signed-in viewer: local
 // channels, subscribed replicas, and public channels on known federation
 // peers. An explicit handle@domain query resolves that one remote card.
+const (
+	channelSearchCacheTTL   = 30 * time.Second
+	channelSearchRateLimit  = 10
+	channelSearchRateWindow = time.Minute
+)
+
+type channelSearchCacheEntry struct {
+	results   []ChannelSearchResult
+	expiresAt time.Time
+}
+
+func (s *Service) allowChannelSearch(viewerID string) bool {
+	now := time.Now()
+	cutoff := now.Add(-channelSearchRateWindow)
+	s.channelSearchMu.Lock()
+	defer s.channelSearchMu.Unlock()
+	if s.channelSearchRate == nil {
+		s.channelSearchRate = make(map[string][]time.Time)
+	}
+	hits := s.channelSearchRate[viewerID]
+	kept := hits[:0]
+	for _, at := range hits {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= channelSearchRateLimit {
+		s.channelSearchRate[viewerID] = kept
+		return false
+	}
+	s.channelSearchRate[viewerID] = append(kept, now)
+	return true
+}
+
 func (s *Service) SearchChannels(ctx context.Context, viewerID, query string) []ChannelSearchResult {
 	raw := strings.TrimSpace(query)
 	if utf8.RuneCountInString(raw) < MinSearchRunes {
+		return []ChannelSearchResult{}
+	}
+	if !s.allowChannelSearch(viewerID) {
 		return []ChannelSearchResult{}
 	}
 
@@ -247,6 +284,15 @@ func (s *Service) searchPeerChannels(ctx context.Context, query string) []Channe
 	if s.fed == nil {
 		return []ChannelSearchResult{}
 	}
+	now := time.Now()
+	s.channelSearchMu.Lock()
+	if cached, ok := s.channelSearchCache[query]; ok && now.Before(cached.expiresAt) {
+		out := append([]ChannelSearchResult(nil), cached.results...)
+		s.channelSearchMu.Unlock()
+		return out
+	}
+	s.channelSearchMu.Unlock()
+
 	peers := s.channelSearchPeers(ctx)
 	if len(peers) == 0 {
 		return []ChannelSearchResult{}
@@ -271,7 +317,15 @@ func (s *Service) searchPeerChannels(ctx context.Context, query string) []Channe
 	for batch := range batches {
 		results = append(results, batch...)
 	}
-
+	s.channelSearchMu.Lock()
+	if s.channelSearchCache == nil || len(s.channelSearchCache) > 256 {
+		s.channelSearchCache = make(map[string]channelSearchCacheEntry)
+	}
+	s.channelSearchCache[query] = channelSearchCacheEntry{
+		results:   append([]ChannelSearchResult(nil), results...),
+		expiresAt: time.Now().Add(channelSearchCacheTTL),
+	}
+	s.channelSearchMu.Unlock()
 	return results
 }
 
