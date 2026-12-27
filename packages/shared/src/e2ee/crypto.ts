@@ -1,6 +1,10 @@
 import { getCrypto } from "../runtime.ts";
 import type { FileKey } from "../types/api.ts";
-import { decodeBase64, encodeBase64Url, encodeBase64 } from "../utils/base64.ts";
+import {
+	decodeBase64,
+	encodeBase64,
+	encodeBase64Url,
+} from "../utils/base64.ts";
 import { utf8Decode, utf8Encode } from "../utils/utf8.ts";
 
 export { decodeBase64, samePublicKey } from "../utils/base64.ts";
@@ -163,7 +167,7 @@ export function canonicalAccountPublicKey(publicKey: string): string {
 
 // signAccountKeyBinding signs the account encryption key with the account
 // identity key so recipients can verify the key against a pinned identity.
-export async function signAccountKeyBinding(
+export function signAccountKeyBinding(
 	identity: IdentityKeyPair,
 	publicKey: string,
 	version: number,

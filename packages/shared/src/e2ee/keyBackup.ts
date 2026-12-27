@@ -124,8 +124,18 @@ async function uploadPublicKeyIfNeeded(
 		const identity = await ensureIdentityKeys(scope);
 		if (accountScope() !== scope) throw new Error(ACCOUNT_CHANGED);
 		const version = await getMyKeyVersion(scope);
-		const keySig = await signAccountKeyBinding(identity, current.publicKey, version);
-		await uploadPublicKey(token, current.publicKey, identity.publicKey, version, keySig);
+		const keySig = await signAccountKeyBinding(
+			identity,
+			current.publicKey,
+			version,
+		);
+		await uploadPublicKey(
+			token,
+			current.publicKey,
+			identity.publicKey,
+			version,
+			keySig,
+		);
 		await metaRepo.setNoNotifyFor(scope, PUBLIC_KEY_UPLOADED_META, true);
 	} catch (err) {
 		if (err instanceof Error && err.message === ACCOUNT_CHANGED) throw err;
@@ -173,7 +183,11 @@ async function uploadKeyBackupLocked(
 		server.identityPublicKey === ""
 	) {
 		try {
-			const keySig = await signAccountKeyBinding(identityKeyPair, currentKey.publicKey, version);
+			const keySig = await signAccountKeyBinding(
+				identityKeyPair,
+				currentKey.publicKey,
+				version,
+			);
 			await uploadPublicKey(
 				token,
 				currentKey.publicKey,

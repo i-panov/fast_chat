@@ -122,8 +122,18 @@ async function rotateEncryptionKeyLocked(
 	notifyKeyMaterialChanged(scope);
 
 	try {
-		const keySig = await signAccountKeyBinding(identity, next.publicKey, version);
-		await uploadPublicKey(token, next.publicKey, identity.publicKey, version, keySig);
+		const keySig = await signAccountKeyBinding(
+			identity,
+			next.publicKey,
+			version,
+		);
+		await uploadPublicKey(
+			token,
+			next.publicKey,
+			identity.publicKey,
+			version,
+			keySig,
+		);
 		await metaRepo.setNoNotifyFor(scope, PUBLIC_KEY_UPLOADED_META, true);
 	} catch (err) {
 		throw new KeyPublishError(err);
