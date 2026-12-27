@@ -95,6 +95,10 @@ type Service struct {
 	// fedUserSearchRate bounds remote peer user-catalog enumeration.
 	fedUserSearchMu   sync.Mutex
 	fedUserSearchRate map[string][]time.Time
+	// botCallbackRate limits inline-button presses per user (each press
+	// persists a callback row and a bot update).
+	botCallbackMu   sync.Mutex
+	botCallbackRate map[string][]time.Time
 	// groupCallReservations holds short-lived join reservations so concurrent
 	// joins cannot all pass the participant cap before clients connect.
 	groupCallReserveMu sync.Mutex

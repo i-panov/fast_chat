@@ -35,6 +35,7 @@ var (
 	ErrBotNotActive           = errors.New("bot is not active")
 	ErrBotSelfChat            = errors.New("cannot open a bot chat with a bot")
 	ErrBotMarkupInvalid       = errors.New("invalid inline keyboard")
+	ErrBotCallbackRateLimited = errors.New("too many button presses")
 	ErrBotEncryptionRequired  = errors.New("encrypted message required for this bot")
 	ErrBotEncryptionForbidden = errors.New("plaintext message required for this bot")
 	ErrBotActionInvalid       = errors.New("unsupported bot action")

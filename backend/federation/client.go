@@ -572,9 +572,9 @@ func (c *Client) httpClient() *http.Client {
 }
 
 // signedHTTPClient returns the client for a signed request with the redirect
-// policy enforced. An injected test client is honoured, but its redirects are
-// still vetted: a test that points at an httptest server must not silently
-// disable the delivery guarantee that the redirect guard protects.
+// policy enforced. A test-injected client with its own CheckRedirect keeps
+// that policy (tests may deliberately use a custom transport policy); the
+// production client has CheckRedirect unset and gets noCrossHostRedirect.
 func (c *Client) signedHTTPClient() *http.Client {
 	base := c.httpClient()
 	if base == nil {

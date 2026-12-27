@@ -380,6 +380,7 @@ func (s *Service) SearchFederatedUsersForPeer(ctx context.Context, peer, query s
 	return s.searchFederatedUsers(ctx, query)
 }
 
+//nolint:dupl // small independent window limiter; sharing a helper is not worth coupling domains
 func (s *Service) allowFederatedUserSearch(peer string) bool {
 	const maxPerMinute = 120
 	now := time.Now()

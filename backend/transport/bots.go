@@ -51,6 +51,7 @@ func botFromContext(ctx context.Context, svc *service.Service) (*model.Bot, *mod
 }
 
 //nolint:cyclop // the Bot API error mapper has one branch per sentinel
+//nolint:gocyclo // one flat mapping table for all bot API errors
 func botError(err error) error {
 	if mapped := botChannelKeyError(err); mapped != nil {
 		return mapped
@@ -88,6 +89,8 @@ func botError(err error) error {
 		return &statusError{ErrorMessage: service.ErrDisplayNameInvalid.Error(), code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrBotIdentityRequired):
 		return &statusError{ErrorMessage: "bot identity required", code: http.StatusForbidden}
+	case errors.Is(err, service.ErrBotCallbackRateLimited):
+		return &statusError{ErrorMessage: err.Error(), code: http.StatusTooManyRequests}
 	case errors.Is(err, service.ErrBotAnswerTooLong):
 		return &statusError{ErrorMessage: "callback answer is too long", code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrBotActionInvalid):

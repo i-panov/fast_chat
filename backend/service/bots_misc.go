@@ -117,7 +117,36 @@ func (s *Service) SetBotEncryptionKey(ctx context.Context, botID, publicKey, ide
 }
 
 // CreateBotCallback records a button press and queues a callback_query update.
+//
+//nolint:dupl // small independent window limiter; sharing a helper is not worth coupling domains
+func (s *Service) allowBotCallback(userID string) bool {
+	const maxPerMinute = 30
+	now := time.Now()
+	cutoff := now.Add(-time.Minute)
+	s.botCallbackMu.Lock()
+	defer s.botCallbackMu.Unlock()
+	if s.botCallbackRate == nil {
+		s.botCallbackRate = make(map[string][]time.Time)
+	}
+	hits := s.botCallbackRate[userID]
+	kept := hits[:0]
+	for _, at := range hits {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= maxPerMinute {
+		s.botCallbackRate[userID] = kept
+		return false
+	}
+	s.botCallbackRate[userID] = append(kept, now)
+	return true
+}
+
 func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, messageID, data string) (*model.BotCallbackQuery, error) {
+	if !s.allowBotCallback(userID) {
+		return nil, ErrBotCallbackRateLimited
+	}
 	bc, ok := s.repos.Bots.GetBotChatByChatID(ctx, chatID)
 	if !ok || bc.UserID != userID {
 		return nil, ErrChatNotFound
