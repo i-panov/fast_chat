@@ -103,12 +103,17 @@ object FastChatFileIntents {
 
   fun toContentUri(context: Context, uriString: String): Uri? {
     val parsed = Uri.parse(uriString)
-    if (parsed.scheme == "content") return parsed
+    val authority = "${context.packageName}.fastchat.files"
+    if (parsed.scheme == "content") {
+      // Only accept our own FileProvider URIs; never forward an arbitrary
+      // content:// URI supplied by JS or a file name.
+      return if (parsed.authority == authority) parsed else null
+    }
     val path = if (parsed.scheme == "file") parsed.path ?: uriString else uriString
     val file = File(path)
     if (!file.exists()) return null
     return try {
-      FileProvider.getUriForFile(context, "${context.packageName}.fastchat.files", file)
+      FileProvider.getUriForFile(context, authority, file)
     } catch (_: Exception) {
       null
     }

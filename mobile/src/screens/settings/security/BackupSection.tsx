@@ -9,6 +9,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import {
 	ActivityIndicator,
+	Alert,
 	Pressable,
 	StyleSheet,
 	Text,
@@ -147,7 +148,16 @@ export function BackupSection({ token }: { token: string }) {
 					style={styles.secondaryButton}
 					disabled={busy !== null}
 					onPress={() => {
-						void remove();
+						Alert.alert(t("Delete key backup"), t("backup.deleteConfirm"), [
+							{ text: t("Cancel"), style: "cancel" },
+							{
+								text: t("Delete"),
+								style: "destructive",
+								onPress: () => {
+									void remove();
+								},
+							},
+						]);
 					}}
 				>
 					<Text style={styles.dangerText}>

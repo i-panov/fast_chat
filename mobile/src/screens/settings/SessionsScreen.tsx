@@ -9,6 +9,7 @@ import { formatTime } from "@fastchat/shared/utils/chat";
 import { useCallback, useEffect, useState } from "react";
 import {
 	ActivityIndicator,
+	Alert,
 	Pressable,
 	ScrollView,
 	StyleSheet,
@@ -24,6 +25,8 @@ interface SessionsScreenProps {
 	token: string;
 	onBack: () => void;
 }
+
+const LOGOUT_ALL_LABEL = "Log out all sessions";
 
 export function SessionsScreen({
 	session,
@@ -117,7 +120,20 @@ export function SessionsScreen({
 							style={styles.smallButton}
 							disabled={revoking !== null}
 							onPress={() => {
-								void revoke(item.id);
+								Alert.alert(
+									t("End this session?"),
+									t("The device will be signed out immediately."),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: t("End session"),
+											style: "destructive",
+											onPress: () => {
+												void revoke(item.id);
+											},
+										},
+									],
+								);
 							}}
 						>
 							<Text style={styles.removeText}>
@@ -132,11 +148,20 @@ export function SessionsScreen({
 					style={styles.dangerButton}
 					disabled={revoking !== null}
 					onPress={() => {
-						void logoutAll();
+						Alert.alert(t(LOGOUT_ALL_LABEL), t("sessions.logoutAllConfirm"), [
+							{ text: t("Cancel"), style: "cancel" },
+							{
+								text: t(LOGOUT_ALL_LABEL),
+								style: "destructive",
+								onPress: () => {
+									void logoutAll();
+								},
+							},
+						]);
 					}}
 				>
 					<Text style={styles.dangerButtonText}>
-						{revoking === "all" ? t("Logging out…") : t("Log out all sessions")}
+						{revoking === "all" ? t("Logging out…") : t(LOGOUT_ALL_LABEL)}
 					</Text>
 				</Pressable>
 				<Pressable style={styles.secondaryButton} onPress={() => void load()}>

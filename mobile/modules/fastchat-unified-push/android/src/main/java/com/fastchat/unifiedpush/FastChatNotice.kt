@@ -27,7 +27,9 @@ internal object FastChatNotice {
   fun show(context: Context, payload: Map<String, String>) {
     val callId = payload["callId"].orEmpty()
     val callKind = payload["callKind"].orEmpty()
-    val isCall = callId.isNotBlank() && callKind.isNotBlank()
+    val safeCallId = SAFE_ID.matches(callId)
+    val safeCallKind = if (callKind == "direct" || callKind == "group") callKind else ""
+    val isCall = safeCallId && safeCallKind.isNotEmpty()
     ensureChannel(context, CHANNEL_ID, CHANNEL_NAME, "New messages")
     if (isCall) {
       ensureChannel(context, CALL_CHANNEL_ID, CALL_CHANNEL_NAME, "Incoming calls")
@@ -50,9 +52,10 @@ internal object FastChatNotice {
       localizedMessageBody(chatName, title)
     }
     val tag = payload["tag"].orEmpty()
-    val chatId = payload["chatId"].orEmpty()
-    val threadId = payload["threadId"].orEmpty()
-    val notificationId = notificationId(tag, chatId, payload["messageId"].orEmpty())
+    val chatId = payload["chatId"].orEmpty().takeIf { SAFE_ID.matches(it) }.orEmpty()
+    val threadId = payload["threadId"].orEmpty().takeIf { SAFE_ID.matches(it) }.orEmpty()
+    val messageId = payload["messageId"].orEmpty().takeIf { SAFE_ID.matches(it) }.orEmpty()
+    val notificationId = notificationId(tag, chatId, messageId)
 
     // The URI is the React Native Linking contract: on a cold start
     // Linking.getInitialURL() returns it, and on a warm start the "url"
@@ -62,10 +65,14 @@ internal object FastChatNotice {
     val intent = Intent(Intent.ACTION_VIEW).apply {
       setPackage(context.packageName)
       setClassName(context.packageName, "com.fastchat.mobile.MainActivity")
-      data = Uri.parse("fastchat://chat/$chatId")
+      data = Uri.Builder()
+        .scheme("fastchat")
+        .authority("chat")
+        .appendPath(chatId)
+        .build()
       putExtra("chatId", chatId)
       putExtra("threadId", threadId)
-      putExtra("messageId", payload["messageId"].orEmpty())
+      putExtra("messageId", messageId)
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
     }
     val pendingIntent = PendingIntent.getActivity(
@@ -103,24 +110,33 @@ internal object FastChatNotice {
       builder.setGroup(tag)
     }
     if (isCall) {
-      if (callKind == "group") {
+      val nonce = java.util.UUID.randomUUID().toString()
+      FastChatNotificationActions.storeAction(
+        context,
+        nonce,
+        callId,
+        if (safeCallKind == "group") "join" else "accept",
+      )
+      if (safeCallKind == "group") {
         builder.addAction(
           android.R.drawable.ic_menu_call,
           "Join",
-          callActionIntent(context, notificationId, callId, chatId, "join"),
+          callActionIntent(context, notificationId, callId, chatId, "join", nonce),
         )
       } else {
         builder.addAction(
           android.R.drawable.ic_menu_call,
           "Accept",
-          callActionIntent(context, notificationId, callId, chatId, "accept"),
-        )
-        builder.addAction(
-          android.R.drawable.ic_menu_close_clear_cancel,
-          "Decline",
-          callActionIntent(context, notificationId, callId, chatId, "decline"),
+          callActionIntent(context, notificationId, callId, chatId, "accept", nonce),
         )
       }
+      val declineNonce = java.util.UUID.randomUUID().toString()
+      FastChatNotificationActions.storeAction(context, declineNonce, callId, "decline")
+      builder.addAction(
+        android.R.drawable.ic_menu_close_clear_cancel,
+        "Decline",
+        callActionIntent(context, notificationId, callId, chatId, "decline", declineNonce),
+      )
     }
     NotificationManagerCompat.from(context).notify(tag.ifBlank { null }, notificationId, builder.build())
   }
@@ -131,11 +147,20 @@ internal object FastChatNotice {
     callId: String,
     chatId: String,
     action: String,
+    nonce: String,
   ): PendingIntent {
+    val uri = Uri.Builder()
+      .scheme("fastchat")
+      .authority("call")
+      .appendPath(callId)
+      .appendQueryParameter("action", action)
+      .appendQueryParameter("chatId", chatId)
+      .appendQueryParameter("nonce", nonce)
+      .build()
     val intent = Intent(Intent.ACTION_VIEW).apply {
       setPackage(context.packageName)
       setClassName(context.packageName, "com.fastchat.mobile.MainActivity")
-      data = Uri.parse("fastchat://call/$callId?action=$action&chatId=$chatId")
+      data = uri
       putExtra("callId", callId)
       putExtra("callAction", action)
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -155,6 +180,10 @@ internal object FastChatNotice {
       Context.MODE_PRIVATE,
     )
     return prefs.getString(fromId, null)?.trim()?.takeIf { it.isNotEmpty() }
+  }
+
+  companion object {
+    private val SAFE_ID = Regex("[A-Za-z0-9_-]{1,128}")
   }
 
   private fun localizedMessageBody(chatName: String, title: String): String {

@@ -49,6 +49,14 @@ export function useThreadMessages(params: {
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const cursorRef = useRef<string | null>(null);
 	const lockRevision = useLocalLockRevision();
+	const decryptCacheRef = useRef(
+		new Map<string, { updatedAt: string; decrypted: Message }>(),
+	);
+	useEffect(() => {
+		void lockRevision;
+		void userId;
+		decryptCacheRef.current.clear();
+	}, [lockRevision, userId]);
 
 	const loadFromDb = useCallback(async (): Promise<ChatMessage[]> => {
 		const rows = await platform.storage.threadMessages.getByThread(threadId);
@@ -59,9 +67,17 @@ export function useThreadMessages(params: {
 			locked = false;
 		}
 		const key = locked ? null : await getMyKeyPair();
+		if (locked) decryptCacheRef.current.clear();
 		const out: ChatMessage[] = [];
 		for (const stored of rows) {
 			if (stored.status === "deleted") continue;
+			const cached = locked
+				? undefined
+				: decryptCacheRef.current.get(stored.id);
+			if (cached !== undefined && cached.updatedAt === stored._updatedAt) {
+				out.push(toThreadClientMessage(stored, cached.decrypted));
+				continue;
+			}
 			const { _updatedAt: _updated, threadId: _tid, ...rest } = stored;
 			void _updated;
 			void _tid;
@@ -74,6 +90,17 @@ export function useThreadMessages(params: {
 				userId === undefined || locked
 					? inputMessage
 					: await decryptMessage(inputMessage, userId, key);
+			if (!locked && userId !== undefined) {
+				const cache = decryptCacheRef.current;
+				cache.set(stored.id, {
+					updatedAt: stored._updatedAt,
+					decrypted,
+				});
+				if (cache.size > 1000) {
+					const oldest = cache.keys().next();
+					if (!oldest.done) cache.delete(oldest.value);
+				}
+			}
 			out.push(toThreadClientMessage(stored, decrypted));
 		}
 		return out;

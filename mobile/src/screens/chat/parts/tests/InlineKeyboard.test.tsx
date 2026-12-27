@@ -13,6 +13,7 @@ const TOKEN = "tok";
 const CHAT_ID = "chat-1";
 const MESSAGE_ID = "msg-1";
 const DOCS_URL = "https://example.com/docs";
+const BUTTON_0_0 = "inline-keyboard-btn-0-0";
 
 const mocks = vi.hoisted(() => ({
 	pressBotCallback: vi.fn(async () => ({
@@ -106,7 +107,7 @@ describe("InlineKeyboard", () => {
 			/>,
 		);
 		try {
-			await pressByTestId(rendered.container, "inline-keyboard-btn-0-0");
+			await pressByTestId(rendered.container, BUTTON_0_0);
 			await flush();
 			expect(
 				findAllByText(rendered.container, "Failed to send message").length,
@@ -135,10 +136,7 @@ describe("InlineKeyboard", () => {
 			/>,
 		);
 		try {
-			const flatNo = flattenButtonStyle(
-				rendered.container,
-				"inline-keyboard-btn-0-0",
-			);
+			const flatNo = flattenButtonStyle(rendered.container, BUTTON_0_0);
 			const flatLong = flattenButtonStyle(
 				rendered.container,
 				"inline-keyboard-btn-0-1",
@@ -150,6 +148,31 @@ describe("InlineKeyboard", () => {
 
 			await pressByTestId(rendered.container, "inline-keyboard-btn-1-0");
 			expect(openSpy).toHaveBeenCalledWith(DOCS_URL);
+		} finally {
+			openSpy.mockRestore();
+			await rendered.unmount();
+		}
+	});
+
+	it("refuses non-http(s) URL schemes", async () => {
+		const openSpy = vi.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+		const rendered = await renderScreen(
+			<InlineKeyboard
+				token={TOKEN}
+				chatId={CHAT_ID}
+				messageId={MESSAGE_ID}
+				markup={{
+					inline_keyboard: [[{ text: "Call", url: "tel:12345" }]],
+				}}
+			/>,
+		);
+		try {
+			const button = findByTestId(rendered.container, BUTTON_0_0);
+			expect(button.props.disabled).toBe(true);
+			await pressByTestId(rendered.container, BUTTON_0_0).catch(
+				() => undefined,
+			);
+			expect(openSpy).not.toHaveBeenCalled();
 		} finally {
 			openSpy.mockRestore();
 			await rendered.unmount();

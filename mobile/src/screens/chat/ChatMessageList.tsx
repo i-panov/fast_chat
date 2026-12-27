@@ -11,6 +11,7 @@ import {
 	View,
 } from "react-native";
 import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
+import { ErrorBoundary } from "../../components/ErrorBoundary.tsx";
 import { useI18n } from "../../i18n/store.ts";
 import { colors, radii, spacing } from "../../platform/theme.ts";
 import { MessageBubble } from "./MessageBubble.tsx";
@@ -186,31 +187,35 @@ export function ChatMessageList({
 									time={formatTime(change.createdAt)}
 								/>
 							) : null}
-							<MessageBubble
-								item={item}
-								own={item.fromId === userId}
-								token={token}
-								chatId={chatId}
-								userId={userId}
-								selected={
-									selectionMode
-										? (selectedIds?.has(item.id) ?? false)
-										: selectedId === item.id
-								}
-								selectionMode={selectionMode}
-								pinned={pinnedIds.has(item.id)}
-								focused={highlightId === item.id}
-								authorAvatarUrl={authorAvatarById?.get(item.fromId)}
-								contactAliases={contactAliases}
-								onPress={() => {
-									if (selectionMode) onToggleSelect?.(item);
-									else onSelect(selectedId === item.id ? null : item.id);
-								}}
-								onToggleReaction={(emoji) => onToggleReaction(item, emoji)}
-								threadId={threadsByParent?.get(item.id)?.id}
-								threadMessageCount={threadsByParent?.get(item.id)?.messageCount}
-								onOpenThread={() => onOpenThread(item)}
-							/>
+							<ErrorBoundary variant="inline" resetKey={item.id}>
+								<MessageBubble
+									item={item}
+									own={item.fromId === userId}
+									token={token}
+									chatId={chatId}
+									userId={userId}
+									selected={
+										selectionMode
+											? (selectedIds?.has(item.id) ?? false)
+											: selectedId === item.id
+									}
+									selectionMode={selectionMode}
+									pinned={pinnedIds.has(item.id)}
+									focused={highlightId === item.id}
+									authorAvatarUrl={authorAvatarById?.get(item.fromId)}
+									contactAliases={contactAliases}
+									onPress={() => {
+										if (selectionMode) onToggleSelect?.(item);
+										else onSelect(selectedId === item.id ? null : item.id);
+									}}
+									onToggleReaction={(emoji) => onToggleReaction(item, emoji)}
+									threadId={threadsByParent?.get(item.id)?.id}
+									threadMessageCount={
+										threadsByParent?.get(item.id)?.messageCount
+									}
+									onOpenThread={() => onOpenThread(item)}
+								/>
+							</ErrorBoundary>
 						</View>
 					);
 				}}

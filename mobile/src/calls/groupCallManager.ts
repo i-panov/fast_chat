@@ -19,6 +19,7 @@ import {
 	RoomEvent,
 	Track,
 } from "livekit-client";
+import { getNativeDeviceProfile } from "../../modules/fastchat-unified-push/index.ts";
 
 export type GroupCallPhase =
 	| "idle"
@@ -70,6 +71,7 @@ export class GroupCallManager {
 	readonly room: Room;
 
 	constructor() {
+		const nativeProfile = getNativeDeviceProfile();
 		const nav =
 			typeof navigator === "undefined"
 				? undefined
@@ -77,9 +79,31 @@ export class GroupCallManager {
 						hardwareConcurrency?: number;
 						deviceMemory?: number;
 					});
-		const cores = nav?.hardwareConcurrency ?? 8;
-		const memory = nav?.deviceMemory ?? 8;
-		if (isWeakCallDevice(cores, memory)) {
+		const nativeCores =
+			typeof nativeProfile?.cores === "number" && nativeProfile.cores > 0
+				? nativeProfile.cores
+				: undefined;
+		const nativeMemoryGb =
+			typeof nativeProfile?.totalMemMb === "number" &&
+			nativeProfile.totalMemMb > 0
+				? nativeProfile.totalMemMb / 1024
+				: undefined;
+		const navCores =
+			typeof nav?.hardwareConcurrency === "number"
+				? nav.hardwareConcurrency
+				: undefined;
+		const navMemory =
+			typeof nav?.deviceMemory === "number" ? nav.deviceMemory : undefined;
+		const cores = nativeCores ?? navCores;
+		const memory = nativeMemoryGb ?? navMemory;
+		// React Native's navigator does not expose either metric. Without a
+		// native profile, assume a weak device and start with a conservative
+		// video ladder instead of sending full quality to an unknown phone.
+		if (cores === undefined || memory === undefined) {
+			this.baseVideoCap = 4;
+			this.videoCap = 4;
+			this.lowQuality = true;
+		} else if (isWeakCallDevice(cores, memory)) {
 			this.baseVideoCap = 4;
 			this.videoCap = 4;
 			this.lowQuality = true;

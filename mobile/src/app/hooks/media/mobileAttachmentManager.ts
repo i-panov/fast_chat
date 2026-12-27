@@ -2,6 +2,12 @@ import { apiUrl } from "@fastchat/shared/api/runtime";
 import type { FileInfo, Message } from "@fastchat/shared/types/api";
 import { Directory, File as ExpoFile, Paths } from "expo-file-system";
 import { translate } from "../../../i18n/store.ts";
+import {
+	attachmentCacheKeyFor,
+	attachmentFileFor,
+	attachmentRoot,
+	enforceAttachmentCacheRetention,
+} from "../../../platform/attachmentStore.ts";
 import { resolveMobileObjectUrl } from "../../../platform/files.ts";
 import {
 	completeDownloadNotification,
@@ -77,15 +83,6 @@ function safeFileName(name: string): string {
 	return cleaned.slice(-160);
 }
 
-function cacheName(
-	userId: string,
-	file: FileInfo,
-	keyPresent: boolean,
-): string {
-	const cacheKey = `${userId}:${file.id}:${file.url}:${keyPresent ? "enc" : "plain"}`;
-	return `fastchat-${cacheKey.replace(/[^A-Za-z0-9_.-]/g, "_")}`;
-}
-
 function fileKeyOf(message: Message, file: FileInfo) {
 	return (
 		(file.hash === undefined ? undefined : message.fileKeys?.[file.hash]) ??
@@ -94,7 +91,7 @@ function fileKeyOf(message: Message, file: FileInfo) {
 }
 
 export function attachmentCacheKey(params: MobileAttachmentParams): string {
-	return cacheName(
+	return attachmentCacheKeyFor(
 		params.userId,
 		params.file,
 		fileKeyOf(params.message, params.file) !== undefined,
@@ -102,8 +99,12 @@ export function attachmentCacheKey(params: MobileAttachmentParams): string {
 }
 
 export function attachmentFile(params: MobileAttachmentParams): ExpoFile {
-	const dir = new Directory(Paths.cache, attachmentCacheKey(params));
-	return new ExpoFile(dir, safeFileName(params.file.originalName));
+	return attachmentFileFor({
+		userId: params.userId,
+		file: params.file,
+		keyPresent: fileKeyOf(params.message, params.file) !== undefined,
+		name: safeFileName(params.file.originalName),
+	});
 }
 
 function expectedSize(file: FileInfo): number | null {
@@ -239,10 +240,11 @@ async function materializeNow(
 	}
 	if (target.exists) cleanupFile(target);
 	try {
-		new Directory(Paths.cache, key).create({
+		new Directory(attachmentRoot(), key).create({
 			intermediates: true,
 			idempotent: true,
 		});
+		enforceAttachmentCacheRetention();
 	} catch {
 		// The move below reports a clearer failure if the directory is missing.
 	}
@@ -340,6 +342,7 @@ async function materializeNow(
 				await moveToTarget(tempDecrypted, target);
 			}
 		}
+		enforceAttachmentCacheRetention();
 		updateSnapshot(key, {
 			status: "ready",
 			uri: target.uri,

@@ -17,6 +17,8 @@ export const FastChatUnifiedPushNative = requireOptionalNativeModule<{
 	getSavedDistributor(): string | null;
 	getAckDistributor(): string | null;
 	getStoredEndpoint(): NativePushEndpoint | null;
+	getDeviceProfile?(): { cores?: number; totalMemMb?: number } | null;
+	consumeCallAction?(callId: string, action: string, nonce: string): boolean;
 	register(distributor?: string | null, vapid?: string | null): Promise<void>;
 	openDistributor(distributor?: string | null): Promise<boolean>;
 	unregister(): Promise<void>;
@@ -28,6 +30,38 @@ export const FastChatUnifiedPushNative = requireOptionalNativeModule<{
 		listener: (event: Record<string, unknown>) => void,
 	): { remove(): void };
 } | null>("FastChatUnifiedPush");
+
+export function consumeNativeCallAction(
+	callId: string,
+	action: string,
+	nonce: string | null,
+): boolean {
+	const native = FastChatUnifiedPushNative;
+	if (native === null || typeof native.consumeCallAction !== "function") {
+		return false;
+	}
+	if (nonce === null || nonce === "") return false;
+	try {
+		return native.consumeCallAction(callId, action, nonce) === true;
+	} catch {
+		return false;
+	}
+}
+
+export function getNativeDeviceProfile(): {
+	cores?: number;
+	totalMemMb?: number;
+} | null {
+	const native = FastChatUnifiedPushNative;
+	if (native === null || typeof native.getDeviceProfile !== "function") {
+		return null;
+	}
+	try {
+		return native.getDeviceProfile() ?? null;
+	} catch {
+		return null;
+	}
+}
 
 export function isUnifiedPushNativeAvailable(): boolean {
 	return FastChatUnifiedPushNative !== null;

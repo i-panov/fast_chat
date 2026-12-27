@@ -3,14 +3,18 @@ export type NotificationTapTarget =
 	| { kind: "invite"; token: string }
 	| { kind: "none" };
 
+const SAFE_NOTIFICATION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 export function notificationTapTarget(
 	data: Record<string, unknown> | undefined,
 ): NotificationTapTarget {
 	if (data === undefined) return { kind: "none" };
-	const chatId = typeof data.chatId === "string" ? data.chatId.trim() : "";
+	const rawChatId = typeof data.chatId === "string" ? data.chatId.trim() : "";
+	const chatId = SAFE_NOTIFICATION_ID.test(rawChatId) ? rawChatId : "";
 	if (chatId !== "") {
-		const threadId =
+		const rawThreadId =
 			typeof data.threadId === "string" ? data.threadId.trim() : "";
+		const threadId = SAFE_NOTIFICATION_ID.test(rawThreadId) ? rawThreadId : "";
 		return threadId !== ""
 			? { kind: "chat", chatId, threadId }
 			: { kind: "chat", chatId };

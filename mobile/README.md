@@ -257,3 +257,11 @@ npm run test -w @fastchat/mobile
   Apple Developer/Expo credentials; в Linux-окружении iOS-цель не собирается
   (проверка — `expo run:ios` на macOS).
 - **Direct 1-1 звонки:** screen share не добавлялся (только групповые).
+
+## Безопасность локальных данных (mobile)
+
+- Android: `android:allowBackup="false"` и собственные `fastchat_backup_rules.xml`/`fastchat_data_extraction_rules.xml` (исключают Auto Backup и device-to-device transfer целиком); правила также накатываются config plugin `plugins/withFastChatBackupPolicy.js` при `expo prebuild`.
+- iOS: тот же plugin добавляет в `AppDelegate` исключение `Documents`, `Library/SQLite` и `Library/Application Support` из iCloud/iTunes backup (`isExcludedFromBackup`). На Linux-окружении iOS-цель не собирается — проверить на macOS/Xcode.
+- SQLite-базы (`fastchat_*.db`, `fastchat_background.db`) не шифруются SQLCipher'ом; приватные ключи E2EE защищаются PIN-обёрткой (когда локальный PIN включён), а токен фоновой сессии хранится в SecureStore (в SQLite остаётся только `account_key`). Базы и каталог `cache/fastchat-attachments/` исключены из бэкапов ОС.
+- Расшифрованные вложения лежат на диске в `cache/fastchat-attachments/` в открытом виде: шифрование файлового кэша на диске пока не реализовано, поэтому кэш ограничен по размеру/числу (200 МБ / 80 файлов) и очищается при удалении сообщения/чата, локе, выходе и удалении аккаунта. `FileProvider` отдаёт наружу только этот каталог.
+- Push-payload считается недоверенным: id проверяются по `[A-Za-z0-9_-]{1,128}`, действия звонка из уведомления привязаны к одноразовому nonce в SharedPreferences; внешние deep links `fastchat://call/...?action=...` не принимают/не подключают звонок, а `accept`/`join` требуют подтверждения в приложении.

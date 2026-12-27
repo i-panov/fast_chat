@@ -1,7 +1,9 @@
+/* eslint-disable max-lines, max-lines-per-function -- channel settings screen owns profile, members, invites and danger actions. */
 import { apiUrl } from "@fastchat/shared/api/runtime";
 import type { Chat, MemberInfo } from "@fastchat/shared/types/api";
 import { useState } from "react";
 import {
+	Alert,
 	Pressable,
 	ScrollView,
 	Share,
@@ -265,7 +267,20 @@ export function ChannelSettingsScreen({
 								void settings.toggleRole(member.id, promote);
 							}}
 							onRemove={() => {
-								void settings.removeMember(member.id);
+								Alert.alert(
+									t("Remove member?"),
+									t("chat.removeMemberConfirm", { nick: member.nick }),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: t("Remove"),
+											style: "destructive",
+											onPress: () => {
+												void settings.removeMember(member.id);
+											},
+										},
+									],
+								);
 							}}
 						/>
 					))}
@@ -317,7 +332,20 @@ export function ChannelSettingsScreen({
 										style={styles.smallButton}
 										disabled={settings.busy !== null}
 										onPress={() => {
-											void settings.revokeInviteLink(invite.token);
+											Alert.alert(
+												t("Revoke invite link?"),
+												t("The invite link will stop working."),
+												[
+													{ text: t("Cancel"), style: "cancel" },
+													{
+														text: t("Revoke"),
+														style: "destructive",
+														onPress: () => {
+															void settings.revokeInviteLink(invite.token);
+														},
+													},
+												],
+											);
 										}}
 									>
 										<Text style={styles.removeText}>{t("Revoke")}</Text>
@@ -328,37 +356,71 @@ export function ChannelSettingsScreen({
 					</View>
 				) : null}
 
-				<View style={styles.card}>
-					{settings.error !== null ? (
-						<Text style={styles.error}>{settings.error}</Text>
-					) : null}
-					{settings.notice !== null ? (
-						<Text style={styles.notice}>{settings.notice}</Text>
-					) : null}
-					{!isOwner ? (
+				{settings.error !== null || settings.notice !== null ? (
+					<View style={styles.card}>
+						{settings.error !== null ? (
+							<Text style={styles.error}>{settings.error}</Text>
+						) : null}
+						{settings.notice !== null ? (
+							<Text style={styles.notice}>{settings.notice}</Text>
+						) : null}
+					</View>
+				) : null}
+				{!isOwner ? (
+					<View style={styles.card}>
 						<Pressable
 							style={styles.secondaryButton}
 							disabled={settings.busy !== null}
 							onPress={() => {
-								void settings.removeMember(userId);
+								Alert.alert(
+									t("Leave channel?"),
+									t("You will stop receiving posts from this channel."),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: t("Leave channel"),
+											style: "destructive",
+											onPress: () => {
+												void settings.removeMember(userId);
+											},
+										},
+									],
+								);
 							}}
 						>
 							<Text style={styles.secondaryButtonText}>
 								{t("Leave channel")}
 							</Text>
 						</Pressable>
-					) : (
+					</View>
+				) : (
+					<View style={styles.card}>
 						<Pressable
 							style={styles.dangerButton}
 							disabled={settings.busy !== null}
 							onPress={() => {
-								void settings.deleteChannel();
+								Alert.alert(
+									t("Delete channel?"),
+									t(
+										"The channel and all its messages will be deleted for everyone.",
+									),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: t("Delete channel"),
+											style: "destructive",
+											onPress: () => {
+												void settings.deleteChannel();
+											},
+										},
+									],
+								);
 							}}
 						>
 							<Text style={styles.dangerButtonText}>{t("Delete channel")}</Text>
 						</Pressable>
-					)}
-				</View>
+					</View>
+				)}
 			</ScrollView>
 		</KeyboardScreen>
 	);

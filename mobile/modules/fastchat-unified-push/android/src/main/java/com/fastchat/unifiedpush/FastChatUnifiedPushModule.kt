@@ -54,6 +54,25 @@ class FastChatUnifiedPushModule : Module() {
       UnifiedPush.getAckDistributor(context)?.takeIf { it.isNotBlank() }
     }
 
+    Function("getDeviceProfile") {
+      val context = appContext.reactContext?.applicationContext
+        ?: return@Function null as Map<String, Any?>?
+      val activityManager =
+        context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+      val memoryInfo = android.app.ActivityManager.MemoryInfo()
+      activityManager?.getMemoryInfo(memoryInfo)
+      val totalMem = if (memoryInfo.totalMem > 0) memoryInfo.totalMem else 0L
+      mapOf(
+        "cores" to Runtime.getRuntime().availableProcessors(),
+        "totalMemMb" to (totalMem / (1024 * 1024)).toDouble(),
+      )
+    }
+
+    Function("consumeCallAction") { callId: String, action: String, nonce: String ->
+      val context = appContext.reactContext?.applicationContext ?: return@Function false
+      FastChatNotificationActions.consume(context, nonce, callId, action)
+    }
+
     Function("getStoredEndpoint") {
       val context = appContext.reactContext?.applicationContext ?: return@Function null
       // The endpoint belongs to the saved subscription, not to whether a
@@ -78,15 +97,29 @@ class FastChatUnifiedPushModule : Module() {
       val installed = UnifiedPush.getDistributors(context)
       val requested = distributor?.takeIf { it.isNotBlank() && it in installed }
       val saved = UnifiedPush.getSavedDistributor(context)?.takeIf { it.isNotBlank() && it in installed }
-      // Prefer an explicit choice, then the saved distributor, then ntfy
-      // (the reference UnifiedPush distributor), then any installed one.
+      // Never silently promote an arbitrary installed app into the push
+      // channel. Use an explicit/saved choice, or ntfy when present; otherwise
+      // ask the user to pick a distributor.
       val distributorToUse =
         requested
           ?: saved
           ?: installed.firstOrNull { it == NTFY_PACKAGE }
-          ?: installed.firstOrNull()
       if (distributorToUse == null) {
-        promise.reject(CodedException("NO_DISTRIBUTOR", "No UnifiedPush distributor is installed", null))
+        if (installed.isNotEmpty()) {
+          android.util.Log.w(
+            "FastChatPush",
+            "No explicit UnifiedPush distributor selected; installed: ${installed.joinToString()}",
+          )
+          promise.reject(
+            CodedException(
+              "NO_DISTRIBUTOR_SELECTED",
+              "Choose a UnifiedPush distributor before connecting",
+              null,
+            ),
+          )
+        } else {
+          promise.reject(CodedException("NO_DISTRIBUTOR", "No UnifiedPush distributor is installed", null))
+        }
         return@AsyncFunction
       }
       UnifiedPush.saveDistributor(context, distributorToUse)
@@ -119,8 +152,13 @@ class FastChatUnifiedPushModule : Module() {
       val target = distributor?.takeIf { it.isNotBlank() && it in installed }
         ?: UnifiedPush.getSavedDistributor(context)?.takeIf { it.isNotBlank() && it in installed }
         ?: installed.firstOrNull { it == NTFY_PACKAGE }
-        ?: installed.firstOrNull()
       if (target == null) {
+        if (installed.isNotEmpty()) {
+          android.util.Log.w(
+            "FastChatPush",
+            "No explicit UnifiedPush distributor selected; not opening arbitrary app",
+          )
+        }
         promise.reject(CodedException("NO_DISTRIBUTOR", "No UnifiedPush distributor is installed", null))
         return@AsyncFunction
       }
@@ -247,22 +285,36 @@ class FastChatUnifiedPushService : PushService() {
       return try {
         val obj = org.json.JSONObject(text)
         val data = obj.optJSONObject("data")
+        val chatId = data?.optString("chatId").orEmpty()
+        val messageId = data?.optString("messageId").orEmpty()
+        val threadId = data?.optString("threadId").orEmpty()
+        val callId = data?.optString("callId").orEmpty()
+        val rawCallKind = data?.optString("callKind").orEmpty()
+        // The push transport is untrusted: drop payloads with malformed ids
+        // or an unknown call kind instead of turning them into actions.
+        for (value in listOf(chatId, messageId, threadId, callId)) {
+          if (value.isNotEmpty() && !SAFE_ID.matches(value)) return null
+        }
+        val callKind = if (rawCallKind == "direct" || rawCallKind == "group") rawCallKind else ""
+        if (callId.isNotEmpty() && callKind.isEmpty()) return null
         mapOf(
-          "title" to obj.optString("title"),
-          "body" to obj.optString("body"),
-          "tag" to obj.optString("tag"),
-          "chatId" to data?.optString("chatId").orEmpty(),
-          "messageId" to data?.optString("messageId").orEmpty(),
-          "threadId" to data?.optString("threadId").orEmpty(),
-          "callId" to data?.optString("callId").orEmpty(),
-          "callKind" to data?.optString("callKind").orEmpty(),
-          "chatName" to data?.optString("chatName").orEmpty(),
-          "fromId" to data?.optString("fromId").orEmpty(),
-          "fromNick" to data?.optString("fromNick").orEmpty(),
+          "title" to obj.optString("title").take(200),
+          "body" to obj.optString("body").take(2000),
+          "tag" to obj.optString("tag").take(128),
+          "chatId" to chatId,
+          "messageId" to messageId,
+          "threadId" to threadId,
+          "callId" to callId,
+          "callKind" to callKind,
+          "chatName" to data?.optString("chatName").orEmpty().take(200),
+          "fromId" to data?.optString("fromId").orEmpty().take(128),
+          "fromNick" to data?.optString("fromNick").orEmpty().take(200),
         )
       } catch (_: Exception) {
         null
       }
     }
+
+    private val SAFE_ID = Regex("[A-Za-z0-9_-]{1,128}")
   }
 }

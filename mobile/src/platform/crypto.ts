@@ -398,8 +398,25 @@ export const mobileCrypto: CryptoPort = {
 		);
 	},
 	async pbkdf2Sha256(password, salt, iterations, keyBytes) {
-		return ownBytes(
-			QuickCrypto.pbkdf2Sync(password, salt, iterations, keyBytes, "sha256"),
-		);
+		return new Promise<Uint8Array>((resolve, reject) => {
+			try {
+				QuickCrypto.pbkdf2(
+					password,
+					salt,
+					iterations,
+					keyBytes,
+					"sha256",
+					(error, derivedKey) => {
+						if (error !== null && error !== undefined) {
+							reject(error instanceof Error ? error : new Error(String(error)));
+							return;
+						}
+						resolve(ownBytes(derivedKey ?? new Uint8Array(keyBytes)));
+					},
+				);
+			} catch (error) {
+				reject(error instanceof Error ? error : new Error(String(error)));
+			}
+		});
 	},
 };

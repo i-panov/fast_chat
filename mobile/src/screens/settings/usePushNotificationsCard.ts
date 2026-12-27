@@ -34,6 +34,8 @@ export interface PushNotice {
 type Translate = (key: string) => string;
 type Setter<T> = (value: T) => void;
 
+const NTFY_DISTRIBUTOR = "io.heckel.ntfy";
+
 export function distributorOf(
 	diagnostics: UnifiedPushDiagnostics | null,
 ): string | null {
@@ -41,13 +43,14 @@ export function distributorOf(
 		diagnostics?.savedDistributor ??
 		diagnostics?.ackDistributor ??
 		diagnostics?.storedDistributor ??
-		diagnostics?.distributors[0] ??
-		null
+		(diagnostics?.distributors.includes(NTFY_DISTRIBUTOR) === true
+			? NTFY_DISTRIBUTOR
+			: null)
 	);
 }
 
 function isNtfyDistributor(distributor: string | null): boolean {
-	return distributor === "io.heckel.ntfy";
+	return distributor === NTFY_DISTRIBUTOR;
 }
 
 function errorMessage(err: unknown): string {
@@ -70,6 +73,9 @@ export function describePushError(
 	t: Translate,
 ): string {
 	const message = errorMessage(err);
+	if (message.includes("NO_DISTRIBUTOR_SELECTED")) {
+		return t("Choose a distributor to receive push notifications");
+	}
 	if (message.includes("NO_DISTRIBUTOR")) return t(NO_DISTRIBUTOR_KEY);
 	if (message.includes("endpoint not yet available")) {
 		return ntfy

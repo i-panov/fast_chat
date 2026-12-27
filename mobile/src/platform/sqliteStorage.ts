@@ -25,6 +25,7 @@ import type {
 } from "@fastchat/shared/types/storage";
 import { compareChats } from "@fastchat/shared/utils/chatOrder";
 import { compareByCreatedAt } from "@fastchat/shared/utils/ordering";
+import type { SecureValueStore } from "./authStorage.ts";
 import { writeBytesToCacheFile } from "./mobileFile.ts";
 
 export type SqliteValue = string | number | null | Uint8Array;
@@ -56,27 +57,167 @@ export interface SqliteStorageOptions {
 		next: FileInfo[] | undefined,
 	) => void;
 	dropDecryptedFiles?: (files: FileInfo[] | undefined) => Promise<void>;
+	// Background outbox needs the session token while the UI process is dead.
+	// Production passes SecureStore so the token never lands in plaintext SQLite.
+	backgroundTokenStore?: SecureValueStore;
 }
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS messages (id TEXT NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (chat_id, id));
 CREATE INDEX IF NOT EXISTS messages_chat_id ON messages (chat_id);
-CREATE TABLE IF NOT EXISTS thread_messages (id TEXT PRIMARY KEY NOT NULL, thread_id TEXT NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS thread_messages (id TEXT NOT NULL, thread_id TEXT NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (chat_id, id));
 CREATE INDEX IF NOT EXISTS thread_messages_thread_id ON thread_messages (thread_id);
 CREATE INDEX IF NOT EXISTS thread_messages_chat_id ON thread_messages (chat_id);
 CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS threads_chat_id ON threads (chat_id);
-CREATE TABLE IF NOT EXISTS outbox (op_id TEXT PRIMARY KEY NOT NULL, created_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS outbox (op_id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS outbox_chat_id ON outbox (chat_id);
 CREATE TABLE IF NOT EXISTS pending_blobs (id TEXT PRIMARY KEY NOT NULL, meta TEXT NOT NULL, bytes BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS background_session (slot TEXT PRIMARY KEY NOT NULL, token TEXT NOT NULL, account_key TEXT NOT NULL);
 `;
 
+const BACKGROUND_SCHEMA_SQL =
+	"CREATE TABLE IF NOT EXISTS background_session (slot TEXT PRIMARY KEY NOT NULL, account_key TEXT NOT NULL);";
+
 const BACKGROUND_NAME = "fastchat_background";
+const BACKGROUND_TOKEN_KEY = "fastchat.backgroundSessionToken";
+
+async function tablePrimaryKey(
+	db: SqliteExecutor,
+	table: string,
+): Promise<string[]> {
+	const rows = await db.getAllAsync<{ name: string; pk: number }>(
+		`PRAGMA table_info(${table})`,
+	);
+	return rows
+		.filter((row) => Number(row.pk) > 0)
+		.sort((a, b) => Number(a.pk) - Number(b.pk))
+		.map((row) => row.name);
+}
+
+async function tableColumns(
+	db: SqliteExecutor,
+	table: string,
+): Promise<string[]> {
+	const rows = await db.getAllAsync<{ name: string }>(
+		`PRAGMA table_info(${table})`,
+	);
+	return rows.map((row) => row.name);
+}
+
+async function migrateCompositePrimaryKey(
+	db: SqliteExecutor,
+	table: "messages" | "thread_messages",
+): Promise<void> {
+	const primaryKey = await tablePrimaryKey(db, table);
+	if (primaryKey.length === 0) return;
+	if (primaryKey.includes("chat_id") && primaryKey.includes("id")) return;
+	await db.withTransaction(async (tx) => {
+		if (table === "messages") {
+			await tx.execAsync(
+				"CREATE TABLE messages_pk (id TEXT NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (chat_id, id));",
+			);
+			await tx.execAsync(
+				"INSERT OR REPLACE INTO messages_pk (id, chat_id, updated_at, data) SELECT id, chat_id, updated_at, data FROM messages;",
+			);
+		} else {
+			await tx.execAsync(
+				"CREATE TABLE thread_messages_pk (id TEXT NOT NULL, thread_id TEXT NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (chat_id, id));",
+			);
+			await tx.execAsync(
+				"INSERT OR REPLACE INTO thread_messages_pk (id, thread_id, chat_id, updated_at, data) SELECT id, thread_id, chat_id, updated_at, data FROM thread_messages;",
+			);
+		}
+		await tx.execAsync(`DROP TABLE ${table};`);
+		await tx.execAsync(`ALTER TABLE ${table}_pk RENAME TO ${table};`);
+		if (table === "messages") {
+			await tx.execAsync(
+				"CREATE INDEX IF NOT EXISTS messages_chat_id ON messages (chat_id);",
+			);
+		} else {
+			await tx.execAsync(
+				"CREATE INDEX IF NOT EXISTS thread_messages_thread_id ON thread_messages (thread_id);",
+			);
+			await tx.execAsync(
+				"CREATE INDEX IF NOT EXISTS thread_messages_chat_id ON thread_messages (chat_id);",
+			);
+		}
+	});
+}
+
+async function migrateOutboxChatId(db: SqliteExecutor): Promise<void> {
+	const columns = await tableColumns(db, "outbox");
+	if (columns.length === 0 || columns.includes("chat_id")) return;
+	await db.withTransaction(async (tx) => {
+		await tx.execAsync(
+			"ALTER TABLE outbox ADD COLUMN chat_id TEXT NOT NULL DEFAULT '';",
+		);
+		await tx.execAsync(
+			"UPDATE outbox SET chat_id = COALESCE(json_extract(data, '$.chatId'), '');",
+		);
+		await tx.execAsync(
+			"CREATE INDEX IF NOT EXISTS outbox_chat_id ON outbox (chat_id);",
+		);
+	});
+}
+
+async function migrateAccountSchema(db: SqliteExecutor): Promise<void> {
+	await migrateCompositePrimaryKey(db, "messages");
+	await migrateCompositePrimaryKey(db, "thread_messages");
+	await migrateOutboxChatId(db);
+}
+
+async function migrateBackgroundSchema(db: SqliteExecutor): Promise<void> {
+	const columns = await tableColumns(db, "background_session");
+	if (columns.length === 0 || !columns.includes("token")) return;
+	// Legacy plaintext token column: migrate only the account key. The token
+	// is rewritten to SecureStore on the next foreground session sync.
+	let accountKey = "";
+	try {
+		const row = await db.getFirstAsync<{ account_key: string }>(
+			"SELECT account_key FROM background_session WHERE slot = 'active'",
+		);
+		accountKey = row?.account_key ?? "";
+	} catch {
+		accountKey = "";
+	}
+	await db.withTransaction(async (tx) => {
+		await tx.execAsync("DROP TABLE background_session;");
+		await tx.execAsync(BACKGROUND_SCHEMA_SQL);
+		if (accountKey !== "") {
+			await tx.runAsync(
+				"INSERT OR REPLACE INTO background_session (slot, account_key) VALUES ('active', ?)",
+				[accountKey],
+			);
+		}
+	});
+	try {
+		// Scrub the dropped plaintext token from free pages/WAL as well.
+		await db.execAsync("VACUUM;");
+		await db.execAsync("PRAGMA wal_checkpoint(TRUNCATE);");
+	} catch {
+		// Best-effort on older SQLite builds.
+	}
+}
 
 function accountDatabaseName(key: string | null): string {
 	return `fastchat_${encodeURIComponent(key ?? "anon")}`;
+}
+
+function memorySecureStore(): SecureValueStore {
+	const values = new Map<string, string>();
+	return {
+		async getItem(key) {
+			return values.get(key) ?? null;
+		},
+		async setItem(key, value) {
+			values.set(key, value);
+		},
+		async deleteItem(key) {
+			values.delete(key);
+		},
+	};
 }
 
 function json(value: unknown): string {
@@ -246,6 +387,8 @@ export function createSqliteStorage(
 	const releaseFiles = options.releaseFiles ?? (() => {});
 	const dropReplaced = options.dropReplacedFiles ?? (() => {});
 	const dropDecrypted = options.dropDecryptedFiles ?? (async () => {});
+	const backgroundTokens: SecureValueStore =
+		options.backgroundTokenStore ?? memorySecureStore();
 
 	let activeKey: string | null = null;
 	const databases = new Map<string, Promise<SqliteExecutor>>();
@@ -363,6 +506,7 @@ export function createSqliteStorage(
 	async function openNamed(
 		name: string,
 		schema: string,
+		migrate?: (raw: SqliteExecutor) => Promise<void>,
 	): Promise<SqliteExecutor> {
 		const raw = await provider.open(name);
 		try {
@@ -376,6 +520,7 @@ export function createSqliteStorage(
 		} catch {
 			// Older backends may not support it; retry loop still applies.
 		}
+		if (migrate !== undefined) await migrate(raw);
 		await raw.execAsync(schema);
 		return serializeExecutor(raw, name);
 	}
@@ -384,10 +529,12 @@ export function createSqliteStorage(
 		const name = accountDatabaseName(key);
 		let pending = databases.get(name);
 		if (pending === undefined) {
-			pending = openNamed(name, SCHEMA_SQL).catch((error: unknown) => {
-				databases.delete(name);
-				throw error;
-			});
+			pending = openNamed(name, SCHEMA_SQL, migrateAccountSchema).catch(
+				(error: unknown) => {
+					databases.delete(name);
+					throw error;
+				},
+			);
 			databases.set(name, pending);
 		}
 		return pending;
@@ -401,7 +548,8 @@ export function createSqliteStorage(
 		if (backgroundDb === null) {
 			backgroundDb = openNamed(
 				BACKGROUND_NAME,
-				"CREATE TABLE IF NOT EXISTS background_session (slot TEXT PRIMARY KEY NOT NULL, token TEXT NOT NULL, account_key TEXT NOT NULL);",
+				BACKGROUND_SCHEMA_SQL,
+				migrateBackgroundSchema,
 			).catch((error: unknown) => {
 				backgroundDb = null;
 				throw error;
@@ -419,6 +567,41 @@ export function createSqliteStorage(
 		const row = await db.getFirstAsync<{ data: string }>(
 			`SELECT data FROM ${table} WHERE ${idColumn} = ?`,
 			[id],
+		);
+		return row === null ? undefined : parseJson<T>(row.data);
+	}
+
+	async function readMessageRow<T extends { chatId: string; id: string }>(
+		db: SqliteExecutor,
+		table: "messages" | "thread_messages",
+		chatId: string,
+		id: string,
+	): Promise<T | undefined> {
+		const row = await db.getFirstAsync<{ data: string }>(
+			`SELECT data FROM ${table} WHERE chat_id = ? AND id = ?`,
+			[chatId, id],
+		);
+		return row === null ? undefined : parseJson<T>(row.data);
+	}
+
+	async function readMessagesById<T>(
+		db: SqliteExecutor,
+		table: "messages" | "thread_messages",
+		id: string,
+	): Promise<T[]> {
+		const rows = await db.getAllAsync<{ data: string }>(
+			`SELECT data FROM ${table} WHERE id = ?`,
+			[id],
+		);
+		return rows.map((row) => parseJson<T>(row.data));
+	}
+
+	async function readThreadMessageRow<
+		T extends { threadId: string; chatId: string; id: string },
+	>(db: SqliteExecutor, threadId: string, id: string): Promise<T | undefined> {
+		const row = await db.getFirstAsync<{ data: string }>(
+			"SELECT data FROM thread_messages WHERE thread_id = ? AND id = ?",
+			[threadId, id],
 		);
 		return row === null ? undefined : parseJson<T>(row.data);
 	}
@@ -471,8 +654,8 @@ export function createSqliteStorage(
 
 	async function writeOutbox(db: SqliteExecutor, op: OutboxOp): Promise<void> {
 		await db.runAsync(
-			"INSERT OR REPLACE INTO outbox (op_id, created_at, data) VALUES (?, ?, ?)",
-			[op.opId, op.createdAt, json(op)],
+			"INSERT OR REPLACE INTO outbox (op_id, chat_id, created_at, data) VALUES (?, ?, ?, ?)",
+			[op.opId, op.chatId, op.createdAt, json(op)],
 		);
 	}
 
@@ -538,10 +721,10 @@ export function createSqliteStorage(
 		return {
 			async upsertMessage(message, status) {
 				assertScope("messages");
-				const existing = await readRow<StoredMessage>(
+				const existing = await readMessageRow<StoredMessage>(
 					tx,
 					"messages",
-					"id",
+					message.chatId,
 					message.id,
 				);
 				await writeMessage(tx, buildStoredMessage(existing, message, status));
@@ -549,10 +732,10 @@ export function createSqliteStorage(
 			},
 			async upsertThreadMessage(message, threadId, status) {
 				assertScope("threadMessages");
-				const existing = await readRow<StoredThreadMessage>(
+				const existing = await readMessageRow<StoredThreadMessage>(
 					tx,
 					"thread_messages",
-					"id",
+					message.chatId,
 					message.id,
 				);
 				await writeThreadMessage(
@@ -585,15 +768,13 @@ export function createSqliteStorage(
 			},
 			async applyDeleteMessage(chatId, messageId) {
 				assertScope("messages");
-				const existing = await readRow<StoredMessage>(
+				const existing = await readMessageRow<StoredMessage>(
 					tx,
 					"messages",
-					"id",
+					chatId,
 					messageId,
 				);
-				if (existing === undefined || existing.chatId !== chatId) {
-					return undefined;
-				}
+				if (existing === undefined) return undefined;
 				await writeMessage(tx, {
 					...existing,
 					status: "deleted",
@@ -603,15 +784,12 @@ export function createSqliteStorage(
 			},
 			async applyDeleteThreadMessage(threadId, messageId) {
 				assertScope("threadMessages");
-				const existing = await readRow<StoredThreadMessage>(
+				const existing = await readThreadMessageRow<StoredThreadMessage>(
 					tx,
-					"thread_messages",
-					"id",
+					threadId,
 					messageId,
 				);
-				if (existing === undefined || existing.threadId !== threadId) {
-					return undefined;
-				}
+				if (existing === undefined) return undefined;
 				await writeThreadMessage(tx, {
 					...existing,
 					status: "deleted",
@@ -621,32 +799,31 @@ export function createSqliteStorage(
 			},
 			async removeMessage(chatId, messageId) {
 				assertScope("messages");
-				const existing = await readRow<StoredMessage>(
+				const existing = await readMessageRow<StoredMessage>(
 					tx,
 					"messages",
-					"id",
+					chatId,
 					messageId,
 				);
-				if (existing === undefined || existing.chatId !== chatId) {
-					return undefined;
-				}
-				await tx.runAsync("DELETE FROM messages WHERE id = ?", [messageId]);
+				if (existing === undefined) return undefined;
+				await tx.runAsync("DELETE FROM messages WHERE chat_id = ? AND id = ?", [
+					chatId,
+					messageId,
+				]);
 				return existing.files;
 			},
 			async removeThreadMessage(threadId, messageId) {
 				assertScope("threadMessages");
-				const existing = await readRow<StoredThreadMessage>(
+				const existing = await readThreadMessageRow<StoredThreadMessage>(
 					tx,
-					"thread_messages",
-					"id",
+					threadId,
 					messageId,
 				);
-				if (existing === undefined || existing.threadId !== threadId) {
-					return undefined;
-				}
-				await tx.runAsync("DELETE FROM thread_messages WHERE id = ?", [
-					messageId,
-				]);
+				if (existing === undefined) return undefined;
+				await tx.runAsync(
+					"DELETE FROM thread_messages WHERE chat_id = ? AND id = ?",
+					[existing.chatId, messageId],
+				);
 				return existing.files;
 			},
 			async removeOutbox(opId) {
@@ -847,50 +1024,64 @@ export function createSqliteStorage(
 		async removeMany(ids) {
 			if (ids.length === 0) return;
 			const db = await activeDatabase();
-			const chatIDs = new Set(ids);
+			const placeholders = ids.map(() => "?").join(", ");
 			const droppedFiles: FileInfo[][] = [];
 			await db.withTransaction(async (tx) => {
-				for (const id of ids) {
-					await tx.runAsync("DELETE FROM chats WHERE id = ?", [id]);
-				}
+				await tx.runAsync(
+					`DELETE FROM chats WHERE id IN (${placeholders})`,
+					ids,
+				);
 				const messageRows = await tx.getAllAsync<{ data: string }>(
-					"SELECT data FROM messages",
+					`SELECT data FROM messages WHERE chat_id IN (${placeholders})`,
+					ids,
 				);
 				for (const row of messageRows) {
 					const message = parseJson<StoredMessage>(row.data);
-					if (!chatIDs.has(message.chatId)) continue;
 					if (message.files !== undefined) droppedFiles.push(message.files);
-					await tx.runAsync("DELETE FROM messages WHERE id = ?", [message.id]);
 				}
+				await tx.runAsync(
+					`DELETE FROM messages WHERE chat_id IN (${placeholders})`,
+					ids,
+				);
 				const threadMessageRows = await tx.getAllAsync<{ data: string }>(
-					"SELECT data FROM thread_messages",
+					`SELECT data FROM thread_messages WHERE chat_id IN (${placeholders})`,
+					ids,
 				);
 				for (const row of threadMessageRows) {
 					const message = parseJson<StoredThreadMessage>(row.data);
-					if (!chatIDs.has(message.chatId)) continue;
 					if (message.files !== undefined) droppedFiles.push(message.files);
-					await tx.runAsync("DELETE FROM thread_messages WHERE id = ?", [
-						message.id,
-					]);
 				}
-				for (const id of ids) {
-					await tx.runAsync("DELETE FROM threads WHERE chat_id = ?", [id]);
-				}
-				const outboxRows = await tx.getAllAsync<{ data: string }>(
-					"SELECT data FROM outbox",
+				await tx.runAsync(
+					`DELETE FROM thread_messages WHERE chat_id IN (${placeholders})`,
+					ids,
 				);
+				await tx.runAsync(
+					`DELETE FROM threads WHERE chat_id IN (${placeholders})`,
+					ids,
+				);
+				const outboxRows = await tx.getAllAsync<{ data: string }>(
+					`SELECT data FROM outbox WHERE chat_id IN (${placeholders})`,
+					ids,
+				);
+				const pendingIds: string[] = [];
 				for (const row of outboxRows) {
 					const op = parseJson<OutboxOp>(row.data);
-					if (!chatIDs.has(op.chatId)) continue;
-					await tx.runAsync("DELETE FROM outbox WHERE op_id = ?", [op.opId]);
-					for (const pendingId of pendingFileIds(op)) {
-						await tx.runAsync("DELETE FROM pending_blobs WHERE id = ?", [
-							pendingId,
-						]);
-					}
+					pendingIds.push(...pendingFileIds(op));
+				}
+				await tx.runAsync(
+					`DELETE FROM outbox WHERE chat_id IN (${placeholders})`,
+					ids,
+				);
+				for (const pendingId of pendingIds) {
+					await tx.runAsync("DELETE FROM pending_blobs WHERE id = ?", [
+						pendingId,
+					]);
 				}
 			});
-			for (const files of droppedFiles) releaseFiles(files);
+			for (const files of droppedFiles) {
+				releaseFiles(files);
+				await dropDecrypted(files);
+			}
 			notify();
 		},
 		async updateMemberStatus(userId, online, lastSeenAt) {
@@ -1011,30 +1202,27 @@ export function createSqliteStorage(
 			return rows.map((row) => parseJson<StoredMessage>(row.data));
 		},
 		async getById(chatId, messageId) {
-			const existing = await readRow<StoredMessage>(
+			return readMessageRow<StoredMessage>(
 				await activeDatabase(),
 				"messages",
-				"id",
+				chatId,
 				messageId,
 			);
-			return existing !== undefined && existing.chatId === chatId
-				? existing
-				: undefined;
 		},
 		async getByIdAny(messageId) {
-			return readRow<StoredMessage>(
+			const rows = await readMessagesById<StoredMessage>(
 				await activeDatabase(),
 				"messages",
-				"id",
 				messageId,
 			);
+			return rows[0];
 		},
 		async upsert(message, status) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredMessage>(
+			const existing = await readMessageRow<StoredMessage>(
 				db,
 				"messages",
-				"id",
+				message.chatId,
 				message.id,
 			);
 			await writeMessage(db, buildStoredMessage(existing, message, status));
@@ -1043,13 +1231,13 @@ export function createSqliteStorage(
 		},
 		async updateReactions(chatId, messageId, reactions) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredMessage>(
+			const existing = await readMessageRow<StoredMessage>(
 				db,
 				"messages",
-				"id",
+				chatId,
 				messageId,
 			);
-			if (existing === undefined || existing.chatId !== chatId) return;
+			if (existing === undefined) return;
 			await writeMessage(db, {
 				...existing,
 				reactions,
@@ -1066,10 +1254,10 @@ export function createSqliteStorage(
 			}> = [];
 			await db.withTransaction(async (tx) => {
 				for (const message of list) {
-					const existing = await readRow<StoredMessage>(
+					const existing = await readMessageRow<StoredMessage>(
 						tx,
 						"messages",
-						"id",
+						message.chatId,
 						message.id,
 					);
 					await writeMessage(tx, buildStoredMessage(existing, message, status));
@@ -1084,13 +1272,13 @@ export function createSqliteStorage(
 		},
 		async applyDelete(chatId, messageId) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredMessage>(
+			const existing = await readMessageRow<StoredMessage>(
 				db,
 				"messages",
-				"id",
+				chatId,
 				messageId,
 			);
-			if (existing === undefined || existing.chatId !== chatId) {
+			if (existing === undefined) {
 				notify();
 				return;
 			}
@@ -1105,27 +1293,30 @@ export function createSqliteStorage(
 		},
 		async remove(chatId, messageId) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredMessage>(
+			const existing = await readMessageRow<StoredMessage>(
 				db,
 				"messages",
-				"id",
+				chatId,
 				messageId,
 			);
-			if (existing === undefined || existing.chatId !== chatId) return;
-			await db.runAsync("DELETE FROM messages WHERE id = ?", [messageId]);
+			if (existing === undefined) return;
+			await db.runAsync("DELETE FROM messages WHERE chat_id = ? AND id = ?", [
+				chatId,
+				messageId,
+			]);
 			releaseFiles(existing.files);
 			await dropDecrypted(existing.files);
 			notify();
 		},
 		async markStatus(chatId, messageId, status) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredMessage>(
+			const existing = await readMessageRow<StoredMessage>(
 				db,
 				"messages",
-				"id",
+				chatId,
 				messageId,
 			);
-			if (existing === undefined || existing.chatId !== chatId) return;
+			if (existing === undefined) return;
 			await writeMessage(db, { ...existing, status });
 			notify();
 		},
@@ -1140,8 +1331,8 @@ export function createSqliteStorage(
 				for (const row of rows) {
 					const message = parseJson<StoredMessage>(row.data);
 					if (message.files !== undefined) dropped.push(message.files);
-					await tx.runAsync("DELETE FROM messages WHERE id = ?", [message.id]);
 				}
+				await tx.runAsync("DELETE FROM messages WHERE chat_id = ?", [chatId]);
 			});
 			for (const files of dropped) {
 				releaseFiles(files);
@@ -1158,56 +1349,59 @@ export function createSqliteStorage(
 		},
 		async updateDeliveryStatus(messageId, deliveryStatus, readBy) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredMessage>(
+			const rows = await readMessagesById<StoredMessage>(
 				db,
 				"messages",
-				"id",
 				messageId,
 			);
-			if (existing === undefined) return;
-			const updated: StoredMessage = {
-				...existing,
-				deliveryStatus,
-				_updatedAt: new Date().toISOString(),
-			};
-			if (readBy !== undefined) updated.readBy = readBy;
-			await writeMessage(db, updated);
+			if (rows.length === 0) return;
+			for (const existing of rows) {
+				const updated: StoredMessage = {
+					...existing,
+					deliveryStatus,
+					_updatedAt: new Date().toISOString(),
+				};
+				if (readBy !== undefined) updated.readBy = readBy;
+				await writeMessage(db, updated);
+			}
 			notify();
 		},
 		async updateViewCount(messageId, viewCount) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredMessage>(
+			const rows = await readMessagesById<StoredMessage>(
 				db,
 				"messages",
-				"id",
 				messageId,
 			);
-			if (existing === undefined) return;
-			if ((existing.viewCount ?? 0) >= viewCount) return;
-			await writeMessage(db, {
-				...existing,
-				viewCount,
-				_updatedAt: new Date().toISOString(),
-			});
-			notify();
+			let changed = false;
+			for (const existing of rows) {
+				if ((existing.viewCount ?? 0) >= viewCount) continue;
+				changed = true;
+				await writeMessage(db, {
+					...existing,
+					viewCount,
+					_updatedAt: new Date().toISOString(),
+				});
+			}
+			if (changed) notify();
 		},
 		async markAsRead(messageIds) {
 			if (messageIds.length === 0) return;
 			const db = await activeDatabase();
 			await db.withTransaction(async (tx) => {
 				for (const id of messageIds) {
-					const existing = await readRow<StoredMessage>(
+					const rows = await readMessagesById<StoredMessage>(
 						tx,
 						"messages",
-						"id",
 						id,
 					);
-					if (existing === undefined) continue;
-					await writeMessage(tx, {
-						...existing,
-						deliveryStatus: "read",
-						_updatedAt: new Date().toISOString(),
-					});
+					for (const existing of rows) {
+						await writeMessage(tx, {
+							...existing,
+							deliveryStatus: "read",
+							_updatedAt: new Date().toISOString(),
+						});
+					}
 				}
 			});
 			notify();
@@ -1236,12 +1430,15 @@ export function createSqliteStorage(
 				for (const row of rows) {
 					const message = parseJson<StoredThreadMessage>(row.data);
 					if (message.files !== undefined) dropped.push(message.files);
-					await tx.runAsync("DELETE FROM thread_messages WHERE id = ?", [
-						message.id,
-					]);
 				}
+				await tx.runAsync("DELETE FROM thread_messages WHERE chat_id = ?", [
+					chatId,
+				]);
 			});
-			for (const files of dropped) releaseFiles(files);
+			for (const files of dropped) {
+				releaseFiles(files);
+				await dropDecrypted(files);
+			}
 			notify();
 		},
 		async getByThread(threadId) {
@@ -1257,30 +1454,26 @@ export function createSqliteStorage(
 				);
 		},
 		async getById(threadId, messageId) {
-			const existing = await readRow<StoredThreadMessage>(
+			return readThreadMessageRow<StoredThreadMessage>(
 				await activeDatabase(),
-				"thread_messages",
-				"id",
+				threadId,
 				messageId,
 			);
-			return existing !== undefined && existing.threadId === threadId
-				? existing
-				: undefined;
 		},
 		async getByIdAny(messageId) {
-			return readRow<StoredThreadMessage>(
+			const rows = await readMessagesById<StoredThreadMessage>(
 				await activeDatabase(),
 				"thread_messages",
-				"id",
 				messageId,
 			);
+			return rows[0];
 		},
 		async upsert(message, threadId, status) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredThreadMessage>(
+			const existing = await readMessageRow<StoredThreadMessage>(
 				db,
 				"thread_messages",
-				"id",
+				message.chatId,
 				message.id,
 			);
 			await writeThreadMessage(
@@ -1292,13 +1485,12 @@ export function createSqliteStorage(
 		},
 		async updateReactions(threadId, messageId, reactions) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredThreadMessage>(
+			const existing = await readThreadMessageRow<StoredThreadMessage>(
 				db,
-				"thread_messages",
-				"id",
+				threadId,
 				messageId,
 			);
-			if (existing === undefined || existing.threadId !== threadId) return;
+			if (existing === undefined) return;
 			await writeThreadMessage(db, {
 				...existing,
 				reactions,
@@ -1315,10 +1507,10 @@ export function createSqliteStorage(
 			}> = [];
 			await db.withTransaction(async (tx) => {
 				for (const message of list) {
-					const existing = await readRow<StoredThreadMessage>(
+					const existing = await readMessageRow<StoredThreadMessage>(
 						tx,
 						"thread_messages",
-						"id",
+						message.chatId,
 						message.id,
 					);
 					await writeThreadMessage(
@@ -1336,13 +1528,12 @@ export function createSqliteStorage(
 		},
 		async applyDelete(threadId, messageId) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredThreadMessage>(
+			const existing = await readThreadMessageRow<StoredThreadMessage>(
 				db,
-				"thread_messages",
-				"id",
+				threadId,
 				messageId,
 			);
-			if (existing === undefined || existing.threadId !== threadId) {
+			if (existing === undefined) {
 				notify();
 				return;
 			}
@@ -1352,87 +1543,91 @@ export function createSqliteStorage(
 				files: undefined,
 			});
 			releaseFiles(existing.files);
+			await dropDecrypted(existing.files);
 			notify();
 		},
 		async remove(threadId, messageId) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredThreadMessage>(
+			const existing = await readThreadMessageRow<StoredThreadMessage>(
 				db,
-				"thread_messages",
-				"id",
+				threadId,
 				messageId,
 			);
-			if (existing === undefined || existing.threadId !== threadId) return;
-			await db.runAsync("DELETE FROM thread_messages WHERE id = ?", [
-				messageId,
-			]);
+			if (existing === undefined) return;
+			await db.runAsync(
+				"DELETE FROM thread_messages WHERE chat_id = ? AND id = ?",
+				[existing.chatId, messageId],
+			);
 			releaseFiles(existing.files);
+			await dropDecrypted(existing.files);
 			notify();
 		},
 		async markStatus(threadId, messageId, status) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredThreadMessage>(
+			const existing = await readThreadMessageRow<StoredThreadMessage>(
 				db,
-				"thread_messages",
-				"id",
+				threadId,
 				messageId,
 			);
-			if (existing === undefined || existing.threadId !== threadId) return;
+			if (existing === undefined) return;
 			await writeThreadMessage(db, { ...existing, status });
 			notify();
 		},
 		async updateDeliveryStatus(messageId, deliveryStatus, readBy) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredThreadMessage>(
+			const rows = await readMessagesById<StoredThreadMessage>(
 				db,
 				"thread_messages",
-				"id",
 				messageId,
 			);
-			if (existing === undefined) return;
-			const updated: StoredThreadMessage = {
-				...existing,
-				deliveryStatus,
-				_updatedAt: new Date().toISOString(),
-			};
-			if (readBy !== undefined) updated.readBy = readBy;
-			await writeThreadMessage(db, updated);
+			if (rows.length === 0) return;
+			for (const existing of rows) {
+				const updated: StoredThreadMessage = {
+					...existing,
+					deliveryStatus,
+					_updatedAt: new Date().toISOString(),
+				};
+				if (readBy !== undefined) updated.readBy = readBy;
+				await writeThreadMessage(db, updated);
+			}
 			notify();
 		},
 		async updateViewCount(messageId, viewCount) {
 			const db = await activeDatabase();
-			const existing = await readRow<StoredThreadMessage>(
+			const rows = await readMessagesById<StoredThreadMessage>(
 				db,
 				"thread_messages",
-				"id",
 				messageId,
 			);
-			if (existing === undefined) return;
-			if ((existing.viewCount ?? 0) >= viewCount) return;
-			await writeThreadMessage(db, {
-				...existing,
-				viewCount,
-				_updatedAt: new Date().toISOString(),
-			});
-			notify();
+			let changed = false;
+			for (const existing of rows) {
+				if ((existing.viewCount ?? 0) >= viewCount) continue;
+				changed = true;
+				await writeThreadMessage(db, {
+					...existing,
+					viewCount,
+					_updatedAt: new Date().toISOString(),
+				});
+			}
+			if (changed) notify();
 		},
 		async markAsRead(messageIds) {
 			if (messageIds.length === 0) return;
 			const db = await activeDatabase();
 			await db.withTransaction(async (tx) => {
 				for (const id of messageIds) {
-					const existing = await readRow<StoredThreadMessage>(
+					const rows = await readMessagesById<StoredThreadMessage>(
 						tx,
 						"thread_messages",
-						"id",
 						id,
 					);
-					if (existing === undefined) continue;
-					await writeThreadMessage(tx, {
-						...existing,
-						deliveryStatus: "read",
-						_updatedAt: new Date().toISOString(),
-					});
+					for (const existing of rows) {
+						await writeThreadMessage(tx, {
+							...existing,
+							deliveryStatus: "read",
+							_updatedAt: new Date().toISOString(),
+						});
+					}
 				}
 			});
 			notify();
@@ -1531,15 +1726,14 @@ export function createSqliteStorage(
 		async removeByChat(chatId) {
 			const db = await activeDatabase();
 			const rows = await db.getAllAsync<{ data: string }>(
-				"SELECT data FROM outbox",
+				"SELECT data FROM outbox WHERE chat_id = ?",
+				[chatId],
 			);
-			const ops = rows
-				.map((row) => parseJson<OutboxOp>(row.data))
-				.filter((op) => op.chatId === chatId);
+			const ops = rows.map((row) => parseJson<OutboxOp>(row.data));
 			if (ops.length === 0) return;
 			await db.withTransaction(async (tx) => {
+				await tx.runAsync("DELETE FROM outbox WHERE chat_id = ?", [chatId]);
 				for (const op of ops) {
-					await tx.runAsync("DELETE FROM outbox WHERE op_id = ?", [op.opId]);
 					for (const blobId of pendingFileIds(op)) {
 						await tx.runAsync("DELETE FROM pending_blobs WHERE id = ?", [
 							blobId,
@@ -1608,18 +1802,20 @@ export function createSqliteStorage(
 		},
 		async readBackgroundSession() {
 			const db = await backgroundDatabase();
-			const row = await db.getFirstAsync<{
-				token: string;
-				account_key: string;
-			}>(
-				"SELECT token, account_key FROM background_session WHERE slot = 'active'",
+			const row = await db.getFirstAsync<{ account_key: string }>(
+				"SELECT account_key FROM background_session WHERE slot = 'active'",
 			);
 			if (row === null) return null;
-			return { token: row.token, accountKey: row.account_key };
+			const token = await backgroundTokens.getItem(BACKGROUND_TOKEN_KEY);
+			if (token === null || token === "") return null;
+			return { token, accountKey: row.account_key };
 		},
 		async clearBackgroundSession() {
 			const db = await backgroundDatabase();
 			await db.runAsync("DELETE FROM background_session WHERE slot = 'active'");
+			await backgroundTokens
+				.deleteItem(BACKGROUND_TOKEN_KEY)
+				.catch(() => undefined);
 		},
 		setBackgroundSession(session) {
 			void (async () => {
@@ -1629,11 +1825,13 @@ export function createSqliteStorage(
 						await db.runAsync(
 							"DELETE FROM background_session WHERE slot = 'active'",
 						);
+						await backgroundTokens.deleteItem(BACKGROUND_TOKEN_KEY);
 					} else {
 						await db.runAsync(
-							"INSERT OR REPLACE INTO background_session (slot, token, account_key) VALUES ('active', ?, ?)",
-							[session.token, session.accountKey],
+							"INSERT OR REPLACE INTO background_session (slot, account_key) VALUES ('active', ?)",
+							[session.accountKey],
 						);
+						await backgroundTokens.setItem(BACKGROUND_TOKEN_KEY, session.token);
 					}
 				} catch {
 					// Background-session mirror is best-effort, like the web adapter.
@@ -1655,28 +1853,26 @@ export function createSqliteStorage(
 			let changed = false;
 			await db.withTransaction(async (tx) => {
 				for (const table of ["messages", "thread_messages"] as const) {
-					const existing = await readRow<StoredMessage | StoredThreadMessage>(
-						tx,
-						table,
-						"id",
-						messageId,
-					);
-					if (existing === undefined) continue;
-					if (
-						existing.deliveryStatus === "read" &&
-						existing.readBy?.includes(readerId) === true
-					) {
-						continue;
+					const rows = await readMessagesById<
+						StoredMessage | StoredThreadMessage
+					>(tx, table, messageId);
+					for (const existing of rows) {
+						if (
+							existing.deliveryStatus === "read" &&
+							existing.readBy?.includes(readerId) === true
+						) {
+							continue;
+						}
+						changed = true;
+						const updated = {
+							...existing,
+							deliveryStatus: "read" as const,
+							readBy: appendReader(existing.readBy, readerId),
+							_updatedAt: new Date().toISOString(),
+						};
+						if (table === "messages") await writeMessage(tx, updated);
+						else await writeThreadMessage(tx, updated as StoredThreadMessage);
 					}
-					changed = true;
-					const updated = {
-						...existing,
-						deliveryStatus: "read" as const,
-						readBy: appendReader(existing.readBy, readerId),
-						_updatedAt: new Date().toISOString(),
-					};
-					if (table === "messages") await writeMessage(tx, updated);
-					else await writeThreadMessage(tx, updated as StoredThreadMessage);
 				}
 			});
 			if (changed) notify();
@@ -1686,22 +1882,20 @@ export function createSqliteStorage(
 			let changed = false;
 			await db.withTransaction(async (tx) => {
 				for (const table of ["messages", "thread_messages"] as const) {
-					const existing = await readRow<StoredMessage | StoredThreadMessage>(
-						tx,
-						table,
-						"id",
-						messageId,
-					);
-					if (existing === undefined) continue;
-					if ((existing.viewCount ?? 0) >= viewCount) continue;
-					changed = true;
-					const updated = {
-						...existing,
-						viewCount,
-						_updatedAt: new Date().toISOString(),
-					};
-					if (table === "messages") await writeMessage(tx, updated);
-					else await writeThreadMessage(tx, updated as StoredThreadMessage);
+					const rows = await readMessagesById<
+						StoredMessage | StoredThreadMessage
+					>(tx, table, messageId);
+					for (const existing of rows) {
+						if ((existing.viewCount ?? 0) >= viewCount) continue;
+						changed = true;
+						const updated = {
+							...existing,
+							viewCount,
+							_updatedAt: new Date().toISOString(),
+						};
+						if (table === "messages") await writeMessage(tx, updated);
+						else await writeThreadMessage(tx, updated as StoredThreadMessage);
+					}
 				}
 			});
 			if (changed) notify();
@@ -1711,22 +1905,21 @@ export function createSqliteStorage(
 			let changed = false;
 			await db.withTransaction(async (tx) => {
 				for (const table of ["messages", "thread_messages"] as const) {
-					const existing = await readRow<StoredMessage | StoredThreadMessage>(
-						tx,
-						table,
-						"id",
-						messageId,
-					);
-					if (existing === undefined || existing.status === "deleted") continue;
-					if (sameReactions(existing.reactions, reactions)) continue;
-					changed = true;
-					const updated = {
-						...existing,
-						reactions,
-						_updatedAt: new Date().toISOString(),
-					};
-					if (table === "messages") await writeMessage(tx, updated);
-					else await writeThreadMessage(tx, updated as StoredThreadMessage);
+					const rows = await readMessagesById<
+						StoredMessage | StoredThreadMessage
+					>(tx, table, messageId);
+					for (const existing of rows) {
+						if (existing.status === "deleted") continue;
+						if (sameReactions(existing.reactions, reactions)) continue;
+						changed = true;
+						const updated = {
+							...existing,
+							reactions,
+							_updatedAt: new Date().toISOString(),
+						};
+						if (table === "messages") await writeMessage(tx, updated);
+						else await writeThreadMessage(tx, updated as StoredThreadMessage);
+					}
 				}
 			});
 			if (changed) notify();

@@ -30,4 +30,13 @@ describe("notification tap targets", () => {
 		expect(notificationTapTarget({})).toEqual({ kind: "none" });
 		expect(notificationTapTarget({ chatId: "  " })).toEqual({ kind: "none" });
 	});
+
+	it("rejects malformed push chat ids", () => {
+		expect(notificationTapTarget({ chatId: "../evil" })).toEqual({
+			kind: "none",
+		});
+		expect(
+			notificationTapTarget({ chatId: "c1", threadId: "bad/thread" }),
+		).toEqual({ kind: "chat", chatId: "c1" });
+	});
 });

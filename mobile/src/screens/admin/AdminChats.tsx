@@ -9,6 +9,7 @@ import type { Message } from "@fastchat/shared/types/api";
 import { useCallback, useEffect, useState } from "react";
 import {
 	ActivityIndicator,
+	Alert,
 	FlatList,
 	Pressable,
 	StyleSheet,
@@ -18,6 +19,7 @@ import {
 } from "react-native";
 import { useI18n } from "../../i18n/store.ts";
 
+// eslint-disable-next-line max-lines-per-function -- admin chat browser wires list, detail and confirmations in one screen.
 export function AdminChats({ token }: { token: string }) {
 	const { t } = useI18n();
 	const [query, setQuery] = useState("");
@@ -159,7 +161,20 @@ export function AdminChats({ token }: { token: string }) {
 							<Pressable
 								style={styles.button}
 								onPress={() => {
-									void deleteMessage(item);
+									Alert.alert(
+										t("admin.deleteMessageTitle"),
+										t("admin.deleteMessageConfirm"),
+										[
+											{ text: t("Cancel"), style: "cancel" },
+											{
+												text: t("admin.delete"),
+												style: "destructive",
+												onPress: () => {
+													void deleteMessage(item);
+												},
+											},
+										],
+									);
 								}}
 							>
 								<Text style={styles.removeText}>{t("Delete message")}</Text>
@@ -187,27 +202,43 @@ export function AdminChats({ token }: { token: string }) {
 				keyExtractor={(item) => item.id}
 				contentContainerStyle={styles.list}
 				renderItem={({ item }) => (
-					<Pressable
-						style={styles.row}
-						onPress={() => {
-							void openChat(item);
-						}}
-					>
-						<Text style={styles.title}>
-							{item.name || t("(unnamed)")} · {item.type}
-						</Text>
-						<Text style={styles.meta}>
-							{item.id} · owner {item.ownerId}
-						</Text>
+					<View style={styles.row}>
+						<Pressable
+							onPress={() => {
+								void openChat(item);
+							}}
+						>
+							<Text style={styles.title}>
+								{item.name || t("(unnamed)")} · {item.type}
+							</Text>
+							<Text style={styles.meta}>
+								{item.id} · owner {item.ownerId}
+							</Text>
+						</Pressable>
 						<Pressable
 							style={styles.button}
 							onPress={() => {
-								void deleteChat(item);
+								Alert.alert(
+									t("admin.deleteChatTitle"),
+									t("admin.deleteChatConfirm", {
+										chat: item.name || item.id,
+									}),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: t("admin.delete"),
+											style: "destructive",
+											onPress: () => {
+												void deleteChat(item);
+											},
+										},
+									],
+								);
 							}}
 						>
 							<Text style={styles.removeText}>{t("Delete chat")}</Text>
 						</Pressable>
-					</Pressable>
+					</View>
 				)}
 			/>
 		</View>

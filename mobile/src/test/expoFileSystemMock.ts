@@ -60,6 +60,28 @@ export class Directory {
 		return true;
 	}
 	create(_options?: { intermediates?: boolean; idempotent?: boolean }): void {}
+	list(): Array<Directory | File> {
+		const prefix = `${this.uri.replace(/\/$/, "")}/`;
+		const entries = new Map<string, "file" | "dir">();
+		for (const uri of files.keys()) {
+			if (!uri.startsWith(prefix)) continue;
+			const rest = uri.slice(prefix.length);
+			const slash = rest.indexOf("/");
+			if (slash === -1) entries.set(rest, "file");
+			else entries.set(rest.slice(0, slash), "dir");
+		}
+		return [...entries.entries()].map(([name, kind]) =>
+			kind === "dir"
+				? new Directory(`${prefix}${name}`)
+				: new File(`${prefix}${name}`),
+		);
+	}
+	delete(): void {
+		const prefix = `${this.uri.replace(/\/$/, "")}/`;
+		for (const uri of [...files.keys()]) {
+			if (uri === this.uri || uri.startsWith(prefix)) files.delete(uri);
+		}
+	}
 }
 
 export class File {

@@ -133,6 +133,7 @@ export async function createMobilePlatform(
 				fileLifecycle.dropReplacedLocalFileUrls(previous, next),
 			dropDecryptedFiles: (filesList) =>
 				fileLifecycle.dropDecryptedFiles(filesList),
+			backgroundTokenStore: options.secureStore ?? expoSecureValueStore,
 		},
 	);
 	const network = options.network ?? createMobileNetwork(netInfoSource);

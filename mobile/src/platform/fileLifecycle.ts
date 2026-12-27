@@ -3,6 +3,7 @@ import type {
 	FilesPort,
 } from "@fastchat/shared/ports/platform";
 import type { FileInfo } from "@fastchat/shared/types/api";
+import { dropAttachmentFiles } from "./attachmentStore.ts";
 import type { MobileFileCache } from "./fileCache.ts";
 
 function isLocalPreview(url: string | undefined): url is string {
@@ -32,6 +33,7 @@ export function createMobileFileLifecycle(
 			for (const file of filesList ?? []) {
 				fileCache.dropForFileUrl(file.url);
 			}
+			await dropAttachmentFiles(filesList);
 		},
 	};
 }

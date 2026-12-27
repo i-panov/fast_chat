@@ -1,8 +1,10 @@
+import { isPlaintextChat } from "@fastchat/shared/chat/messageSender";
 import type { Chat } from "@fastchat/shared/types/api";
 import { chatTitle } from "@fastchat/shared/utils/chat";
 import { useState } from "react";
 import {
 	ActivityIndicator,
+	Alert,
 	FlatList,
 	Modal,
 	Pressable,
@@ -19,6 +21,7 @@ interface ForwardModalProps {
 	visible: boolean;
 	platform: MobilePlatform;
 	userId: string;
+	sourceEncrypted: boolean;
 	onClose: () => void;
 	onForward: (targetChatId: string) => Promise<boolean>;
 }
@@ -27,6 +30,7 @@ export function ForwardModal({
 	visible,
 	platform,
 	userId,
+	sourceEncrypted,
 	onClose,
 	onForward,
 }: ForwardModalProps) {
@@ -62,6 +66,30 @@ export function ForwardModal({
 		}
 	}
 
+	function requestForward(chat: Chat): void {
+		if (busyId !== null) return;
+		if (sourceEncrypted && isPlaintextChat(chat)) {
+			Alert.alert(
+				t("Forward from encrypted chat?"),
+				t(
+					"This message will be sent to an unencrypted chat, where the server can read it.",
+				),
+				[
+					{ text: t("Cancel"), style: "cancel" },
+					{
+						text: t("Forward"),
+						style: "destructive",
+						onPress: () => {
+							void forwardTo(chat);
+						},
+					},
+				],
+			);
+			return;
+		}
+		void forwardTo(chat);
+	}
+
 	return (
 		<Modal visible={visible} animationType="slide" onRequestClose={onClose}>
 			<View style={styles.root}>
@@ -93,7 +121,7 @@ export function ForwardModal({
 							style={styles.row}
 							disabled={busyId !== null}
 							onPress={() => {
-								void forwardTo(item);
+								requestForward(item);
 							}}
 						>
 							<Text style={styles.chatName} numberOfLines={1}>

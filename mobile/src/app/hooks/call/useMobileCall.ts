@@ -294,7 +294,8 @@ export function useMobileCall(
 
 	// A notification action may arrive while the app was in the background:
 	// reconcile first so the server's ringing call is loaded into the manager
-	// before accept/reject runs.
+	// before accept/reject runs. Accepting never starts media without an
+	// explicit in-app confirmation, even for a validated notification action.
 	const handleAction = useCallback(
 		async (action: "accept" | "decline", callId: string) => {
 			if (manager === null) return;
@@ -306,15 +307,27 @@ export function useMobileCall(
 			);
 			const current = manager.state();
 			if (current.phase !== "incoming" || current.callId !== callId) return;
-			try {
-				if (action === "accept") {
-					await manager.accept();
-				} else {
+			if (action === "decline") {
+				try {
 					await manager.reject();
+				} catch (error) {
+					reportError(error);
 				}
-			} catch (error) {
-				reportError(error);
+				return;
 			}
+			Alert.alert(
+				translate("Accept call?"),
+				translate("Accepting the call turns on your microphone and camera."),
+				[
+					{ text: translate("call.cancel"), style: "cancel" },
+					{
+						text: translate("call.accept"),
+						onPress: () => {
+							void manager.accept().catch(reportError);
+						},
+					},
+				],
+			);
 		},
 		[manager, reportError],
 	);

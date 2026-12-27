@@ -1,3 +1,5 @@
+const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 export function inviteTokenFromUrl(url: string): string | null {
 	const match = /(?:^|\/)join\/([A-Za-z0-9_-]+)/.exec(url);
 	return match === null ? null : match[1];
@@ -12,6 +14,7 @@ export interface CallNotificationAction {
 	callId: string;
 	action: "accept" | "decline" | "join" | "open";
 	chatId: string | null;
+	nonce: string | null;
 }
 
 export function callActionFromUrl(url: string): CallNotificationAction | null {
@@ -23,5 +26,10 @@ export function callActionFromUrl(url: string): CallNotificationAction | null {
 	const raw = params.get("action");
 	const action =
 		raw === "accept" || raw === "decline" || raw === "join" ? raw : "open";
-	return { callId, action, chatId: params.get("chatId") };
+	const rawChatId = params.get("chatId");
+	const chatId =
+		rawChatId !== null && SAFE_ID.test(rawChatId) ? rawChatId : null;
+	const rawNonce = params.get("nonce");
+	const nonce = rawNonce !== null && SAFE_ID.test(rawNonce) ? rawNonce : null;
+	return { callId, action, chatId, nonce };
 }

@@ -6,6 +6,7 @@ import {
 	LOCAL_PIN_PATTERN,
 	LocalLockThrottledError,
 	requestLocalLock,
+	unlockLocalPin,
 	WeakLocalPinError,
 } from "@fastchat/shared/e2ee/localLock";
 import {
@@ -17,6 +18,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import {
 	ActivityIndicator,
+	Alert,
 	Pressable,
 	StyleSheet,
 	Switch,
@@ -34,15 +36,21 @@ function errorMessage(error: unknown): string {
 			seconds: error.retryAfterSeconds,
 		});
 	}
-	if (error instanceof Error) return error.message;
+	if (error instanceof Error) {
+		if (error.message === "wrong password") return translate("Wrong PIN");
+		return error.message;
+	}
 	return translate("Request failed");
 }
 
+// eslint-disable-next-line max-lines-per-function -- PIN setup, disable confirmation and background toggle share one card.
 export function LocalPinSection({ locked }: { locked: boolean }) {
 	const { t } = useI18n();
 	const [pinEnabled, setPinEnabled] = useState(false);
 	const [pin, setPin] = useState("");
 	const [confirm, setConfirm] = useState("");
+	const [disablePin, setDisablePin] = useState("");
+	const [confirmingDisable, setConfirmingDisable] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
@@ -115,21 +123,76 @@ export function LocalPinSection({ locked }: { locked: boolean }) {
 						{t("Local PIN is enabled.")}{" "}
 						{locked ? t("Keys are locked.") : t("Keys are unlocked.")}
 					</Text>
-					<Pressable
-						style={styles.secondaryButton}
-						disabled={busy || locked}
-						onPress={() => {
-							void run(async () => {
-								await disableLocalPin();
-								setPinEnabled(false);
-								setNotice(t("Local PIN disabled"));
-							});
-						}}
-					>
-						<Text style={styles.secondaryButtonText}>
-							{t("Disable local PIN")}
-						</Text>
-					</Pressable>
+					{confirmingDisable ? (
+						<>
+							<TextInput
+								style={styles.input}
+								placeholder={t("Current PIN")}
+								placeholderTextColor="#6b7280"
+								keyboardType="number-pad"
+								secureTextEntry
+								maxLength={6}
+								value={disablePin}
+								onChangeText={(value) =>
+									setDisablePin(value.replace(/\D/g, "").slice(0, 6))
+								}
+								editable={!busy}
+							/>
+							<Pressable
+								style={styles.secondaryButton}
+								disabled={busy || disablePin.length !== 6}
+								onPress={() => {
+									void run(async () => {
+										await unlockLocalPin(disablePin);
+										await disableLocalPin();
+										setPinEnabled(false);
+										setConfirmingDisable(false);
+										setDisablePin("");
+										setNotice(t("Local PIN disabled"));
+									});
+								}}
+							>
+								<Text style={styles.secondaryButtonText}>
+									{t("Confirm disable PIN")}
+								</Text>
+							</Pressable>
+							<Pressable
+								style={styles.secondaryButton}
+								disabled={busy}
+								onPress={() => {
+									setConfirmingDisable(false);
+									setDisablePin("");
+								}}
+							>
+								<Text style={styles.secondaryButtonText}>{t("Cancel")}</Text>
+							</Pressable>
+						</>
+					) : (
+						<Pressable
+							style={styles.secondaryButton}
+							disabled={busy || locked}
+							onPress={() => {
+								Alert.alert(
+									t("Disable local PIN?"),
+									t(
+										"Disable the PIN? The master key will be stored unencrypted on this device again.",
+									),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: t("Disable local PIN"),
+											style: "destructive",
+											onPress: () => setConfirmingDisable(true),
+										},
+									],
+								);
+							}}
+						>
+							<Text style={styles.secondaryButtonText}>
+								{t("Disable local PIN")}
+							</Text>
+						</Pressable>
+					)}
 					<Pressable
 						style={styles.secondaryButton}
 						disabled={busy || locked}

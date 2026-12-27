@@ -3,6 +3,7 @@ import type { AdminUser } from "@fastchat/shared/api/admin";
 import { useCallback, useEffect, useState } from "react";
 import {
 	ActivityIndicator,
+	Alert,
 	FlatList,
 	Pressable,
 	StyleSheet,
@@ -91,7 +92,22 @@ export function AdminUsers({ token }: { token: string }) {
 								style={styles.button}
 								disabled={busyId !== null}
 								onPress={() => {
-									void patch(item, { isAdmin: !item.isAdmin });
+									Alert.alert(
+										item.isAdmin
+											? t("admin.revokeAdminConfirm")
+											: t("admin.grantAdminConfirm"),
+										undefined,
+										[
+											{ text: t("Cancel"), style: "cancel" },
+											{
+												text: t("admin.confirm"),
+												style: item.isAdmin ? "destructive" : "default",
+												onPress: () => {
+													void patch(item, { isAdmin: !item.isAdmin });
+												},
+											},
+										],
+									);
 								}}
 							>
 								<Text style={styles.buttonText}>
@@ -102,7 +118,22 @@ export function AdminUsers({ token }: { token: string }) {
 								style={styles.button}
 								disabled={busyId !== null}
 								onPress={() => {
-									void patch(item, { banned: !item.banned });
+									Alert.alert(
+										item.banned
+											? t("admin.unbanConfirm")
+											: t("admin.banConfirm"),
+										undefined,
+										[
+											{ text: t("Cancel"), style: "cancel" },
+											{
+												text: t("admin.confirm"),
+												style: item.banned ? "default" : "destructive",
+												onPress: () => {
+													void patch(item, { banned: !item.banned });
+												},
+											},
+										],
+									);
 								}}
 							>
 								<Text style={styles.removeText}>

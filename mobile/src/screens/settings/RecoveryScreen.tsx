@@ -1,6 +1,5 @@
 import { E2EBackupError } from "@fastchat/shared/e2ee/backup";
 import {
-	clearServerKeyBackup,
 	discardRecoveryAndGenerate,
 	ensureAccountKeys,
 	getServerBackupState,
@@ -62,13 +61,11 @@ export function RecoveryScreen({ token, onBack, onDone }: RecoveryScreenProps) {
 		};
 	}, [token]);
 
-	async function restore(): Promise<void> {
-		if (busy !== null || password === "") return;
+	async function finishRestore(clearLock: boolean): Promise<void> {
 		setBusy("restore");
 		setError(null);
 		try {
-			await verifyBackupPassword(token, password);
-			if (await hasLocalLock()) {
+			if (clearLock) {
 				await clearLocalLockAndKeys();
 			}
 			await restoreKeyPairFromBackup(token, password);
@@ -79,6 +76,33 @@ export function RecoveryScreen({ token, onBack, onDone }: RecoveryScreenProps) {
 		} catch (err) {
 			setError(errorMessage(err));
 		} finally {
+			setBusy(null);
+		}
+	}
+
+	async function restore(): Promise<void> {
+		if (busy !== null || password === "") return;
+		setBusy("restore");
+		setError(null);
+		try {
+			await verifyBackupPassword(token, password);
+			if (await hasLocalLock()) {
+				setBusy(null);
+				Alert.alert(t("Local PIN lock"), t("backup.recoveryRemovesLock"), [
+					{ text: t("Cancel"), style: "cancel" },
+					{
+						text: t("Restore from backup"),
+						style: "destructive",
+						onPress: () => {
+							void finishRestore(true);
+						},
+					},
+				]);
+				return;
+			}
+			await finishRestore(false);
+		} catch (err) {
+			setError(errorMessage(err));
 			setBusy(null);
 		}
 	}
@@ -100,7 +124,8 @@ export function RecoveryScreen({ token, onBack, onDone }: RecoveryScreenProps) {
 							setBusy("fresh");
 							setError(null);
 							try {
-								await clearServerKeyBackup(token).catch(() => undefined);
+								// Shared publishes the replacement key before removing the
+								// old server backup, so a failure keeps the old backup.
 								await discardRecoveryAndGenerate(token, {
 									resetLocalLock: true,
 									allowIdentityRollback: true,

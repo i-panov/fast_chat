@@ -38,6 +38,7 @@
       ],
       "./plugins/withFastChatUnifiedPush.js",
       "./plugins/withAndroidNotifications.js",
+      "./plugins/withFastChatBackupPolicy.js",
       "./plugins/withIosScreenBroadcast.js",
       "expo-video",
       [

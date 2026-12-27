@@ -1,5 +1,6 @@
 import { blockUser } from "@fastchat/shared/api";
 import * as Clipboard from "expo-clipboard";
+import { Alert } from "react-native";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../../../../app/hooks/useLiveData.ts";
 import { findAllByText, renderScreen } from "../../../../test/renderScreen.tsx";
@@ -73,14 +74,23 @@ function renderActions(
 describe("SelectedMessageActions parity actions", () => {
 	it("copies text and blocks the sender on someone else's message", async () => {
 		const copySpy = vi.spyOn(Clipboard, "setStringAsync");
+		const alertSpy = vi
+			.spyOn(Alert, "alert")
+			.mockImplementation((_title, _message, buttons) => {
+				const confirm = buttons?.find((button) => button.text === "Block user");
+				confirm?.onPress?.();
+			});
 		const rendered = await renderActions(message, {});
 		try {
 			pressLabel(rendered.container, "Copy");
 			expect(copySpy).toHaveBeenCalledWith("hello");
 			pressLabel(rendered.container, "Block user");
 			await Promise.resolve();
+			await Promise.resolve();
+			expect(alertSpy).toHaveBeenCalled();
 			expect(blockUser).toHaveBeenCalledWith("tok", "u2");
 		} finally {
+			alertSpy.mockRestore();
 			copySpy.mockRestore();
 			await rendered.unmount();
 		}

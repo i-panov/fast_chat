@@ -1,6 +1,7 @@
 import type { Chat, MemberInfo } from "@fastchat/shared/types/api";
 import {
 	ActivityIndicator,
+	Alert,
 	Pressable,
 	ScrollView,
 	StyleSheet,
@@ -174,7 +175,20 @@ export function GroupSettingsScreen({
 							}
 							busy={settings.busy !== null}
 							onRemove={() => {
-								void settings.removeMember(member.id);
+								Alert.alert(
+									t("Remove member?"),
+									t("chat.removeMemberConfirm", { nick: member.nick }),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: t("Remove"),
+											style: "destructive",
+											onPress: () => {
+												void settings.removeMember(member.id);
+											},
+										},
+									],
+								);
 							}}
 						/>
 					))}
@@ -190,34 +204,66 @@ export function GroupSettingsScreen({
 					/>
 				</View>
 
+				{settings.error !== null || settings.notice !== null ? (
+					<View style={styles.card}>
+						{settings.error !== null ? (
+							<Text style={styles.error}>{settings.error}</Text>
+						) : null}
+						{settings.notice !== null ? (
+							<Text style={styles.notice}>{settings.notice}</Text>
+						) : null}
+					</View>
+				) : null}
 				<View style={styles.card}>
-					{settings.error !== null ? (
-						<Text style={styles.error}>{settings.error}</Text>
-					) : null}
-					{settings.notice !== null ? (
-						<Text style={styles.notice}>{settings.notice}</Text>
-					) : null}
 					<Pressable
 						style={styles.secondaryButton}
 						disabled={settings.busy !== null}
 						onPress={() => {
-							void settings.removeMember(userId);
+							Alert.alert(
+								t("Leave group?"),
+								t("chat.leaveGroupConfirmName", { name: chatData.name }),
+								[
+									{ text: t("Cancel"), style: "cancel" },
+									{
+										text: t("Leave group"),
+										style: "destructive",
+										onPress: () => {
+											void settings.removeMember(userId);
+										},
+									},
+								],
+							);
 						}}
 					>
 						<Text style={styles.secondaryButtonText}>{t("Leave group")}</Text>
 					</Pressable>
-					{isOwner ? (
+				</View>
+				{isOwner ? (
+					<View style={styles.card}>
 						<Pressable
 							style={styles.dangerButton}
 							disabled={settings.busy !== null}
 							onPress={() => {
-								void settings.deleteGroup();
+								Alert.alert(
+									t("Delete group?"),
+									t("chat.deleteGroupConfirmName", { name: chatData.name }),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: t("Delete group"),
+											style: "destructive",
+											onPress: () => {
+												void settings.deleteGroup();
+											},
+										},
+									],
+								);
 							}}
 						>
 							<Text style={styles.dangerButtonText}>{t("Delete group")}</Text>
 						</Pressable>
-					) : null}
-				</View>
+					</View>
+				) : null}
 			</ScrollView>
 		</KeyboardScreen>
 	);

@@ -10,6 +10,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import {
 	ActivityIndicator,
+	Alert,
 	Pressable,
 	ScrollView,
 	StyleSheet,
@@ -20,6 +21,7 @@ import {
 import { useI18n } from "../../i18n/store.ts";
 
 const MODES: FederationPolicy["mode"][] = ["open", "allowlist", "blocklist"];
+const DELETE_KEY_LABEL = "Delete key";
 
 export function AdminFederation({ token }: { token: string }) {
 	const { t } = useI18n();
@@ -151,10 +153,25 @@ export function AdminFederation({ token }: { token: string }) {
 						style={styles.smallButton}
 						disabled={busy}
 						onPress={() => {
-							void deleteKey(key);
+							Alert.alert(
+								t(DELETE_KEY_LABEL),
+								t("Delete pinned key for {{domain}}?", {
+									domain: key.domain,
+								}),
+								[
+									{ text: t("Cancel"), style: "cancel" },
+									{
+										text: t(DELETE_KEY_LABEL),
+										style: "destructive",
+										onPress: () => {
+											void deleteKey(key);
+										},
+									},
+								],
+							);
 						}}
 					>
-						<Text style={styles.removeText}>{t("Delete key")}</Text>
+						<Text style={styles.removeText}>{t(DELETE_KEY_LABEL)}</Text>
 					</Pressable>
 				</View>
 			))}

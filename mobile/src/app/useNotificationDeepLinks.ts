@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Linking } from "react-native";
+import { consumeNativeCallAction } from "../../modules/fastchat-unified-push/index.ts";
 import { subscribeNotificationTaps } from "../platform/localNotifications.ts";
 import { callActionFromUrl, chatIdFromUrl } from "./links.ts";
 
@@ -43,11 +44,21 @@ export function useNotificationDeepLinks(args: DeepLinkArgs): void {
 					callbacksRef.current.onOpenChat(call.chatId);
 				}
 				if (call.action !== "open") {
-					callbacksRef.current.onCallAction?.(
-						call.action,
+					// Only notification PendingIntents carry a one-time native
+					// nonce. An external fastchat:// link must not accept or
+					// join a call with microphone/camera.
+					const trusted = consumeNativeCallAction(
 						call.callId,
-						call.chatId,
+						call.action,
+						call.nonce,
 					);
+					if (trusted) {
+						callbacksRef.current.onCallAction?.(
+							call.action,
+							call.callId,
+							call.chatId,
+						);
+					}
 				}
 				return;
 			}

@@ -154,6 +154,14 @@ export function useChatMessages(params: {
 	const messagesRef = useRef<ChatMessage[]>([]);
 	messagesRef.current = messages;
 	const lockRevision = useLocalLockRevision();
+	const decryptCacheRef = useRef(
+		new Map<string, { updatedAt: string; decrypted: Message }>(),
+	);
+	useEffect(() => {
+		void lockRevision;
+		void userId;
+		decryptCacheRef.current.clear();
+	}, [lockRevision, userId]);
 
 	const decryptRows = useCallback(
 		async (rows: StoredMessage[]): Promise<ChatMessage[]> => {
@@ -164,6 +172,7 @@ export function useChatMessages(params: {
 				locked = false;
 			}
 			const key = locked ? null : await getMyKeyPair();
+			if (locked) decryptCacheRef.current.clear();
 			const visible = rows.filter((stored) => stored.status !== "deleted");
 			const out: ChatMessage[] = [];
 			const BATCH = 8;
@@ -171,6 +180,15 @@ export function useChatMessages(params: {
 				const chunk = visible.slice(i, i + BATCH);
 				const decrypted = await Promise.all(
 					chunk.map(async (stored) => {
+						const cached = locked
+							? undefined
+							: decryptCacheRef.current.get(stored.id);
+						if (
+							cached !== undefined &&
+							cached.updatedAt === stored._updatedAt
+						) {
+							return toClientMessage(stored, cached.decrypted);
+						}
 						const { _updatedAt: _updated, ...rest } = stored;
 						void _updated;
 						const inputMessage: Message = {
@@ -181,6 +199,17 @@ export function useChatMessages(params: {
 							userId === undefined || locked
 								? inputMessage
 								: await decryptMessage(inputMessage, userId, key);
+						if (!locked && userId !== undefined) {
+							const cache = decryptCacheRef.current;
+							cache.set(stored.id, {
+								updatedAt: stored._updatedAt,
+								decrypted: plain,
+							});
+							if (cache.size > 1000) {
+								const oldest = cache.keys().next();
+								if (!oldest.done) cache.delete(oldest.value);
+							}
+						}
 						return toClientMessage(stored, plain);
 					}),
 				);
@@ -339,9 +368,13 @@ export function useChatPreviews(
 	const [previews, setPreviews] = useState<Map<string, ChatLocalPreview>>(
 		() => new Map(),
 	);
+	const previewCacheRef = useRef(
+		new Map<string, { updatedAt: string; preview: ChatLocalPreview | null }>(),
+	);
 
 	useEffect(() => {
 		void lockRevision;
+		previewCacheRef.current.clear();
 		let alive = true;
 		const resolve = async () => {
 			if (!alive || messageIds.length === 0) {
@@ -350,6 +383,7 @@ export function useChatPreviews(
 			}
 			try {
 				if ((await hasLocalLock()) && !isLocalLockUnlocked()) {
+					previewCacheRef.current.clear();
 					if (alive) setPreviews(new Map());
 					return;
 				}
@@ -358,21 +392,31 @@ export function useChatPreviews(
 				for (const id of messageIds) {
 					const stored = await platform.storage.messages.getByIdAny(id);
 					if (stored === undefined || !alive) continue;
+					const cached = previewCacheRef.current.get(id);
+					if (cached !== undefined && cached.updatedAt === stored._updatedAt) {
+						if (cached.preview !== null) next.set(id, cached.preview);
+						continue;
+					}
 					const decrypted = await decryptMessage(stored, userId, key);
-					if (decrypted.undecryptable === true) continue;
-					const text = markdownPreview(decrypted.text);
-					if (text !== "") {
-						next.set(id, { id, text });
-						continue;
+					let preview: ChatLocalPreview | null = null;
+					if (decrypted.undecryptable !== true) {
+						const text = markdownPreview(decrypted.text);
+						if (text !== "") {
+							preview = { id, text };
+						} else {
+							const file = decrypted.files?.[0];
+							if (file !== undefined) {
+								preview = { id, kind: file.fileType };
+							} else if (decrypted.location !== undefined) {
+								preview = { id, kind: "location" };
+							}
+						}
 					}
-					const file = decrypted.files?.[0];
-					if (file !== undefined) {
-						next.set(id, { id, kind: file.fileType });
-						continue;
-					}
-					if (decrypted.location !== undefined) {
-						next.set(id, { id, kind: "location" });
-					}
+					previewCacheRef.current.set(id, {
+						updatedAt: stored._updatedAt,
+						preview,
+					});
+					if (preview !== null) next.set(id, preview);
 				}
 				if (alive) setPreviews(next);
 			} catch {

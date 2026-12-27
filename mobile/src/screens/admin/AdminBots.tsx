@@ -3,6 +3,7 @@ import type { AdminBot } from "@fastchat/shared/api/admin";
 import { useCallback, useEffect, useState } from "react";
 import {
 	ActivityIndicator,
+	Alert,
 	FlatList,
 	Pressable,
 	StyleSheet,
@@ -69,7 +70,24 @@ export function AdminBots({ token }: { token: string }) {
 						<Pressable
 							style={styles.button}
 							onPress={() => {
-								void toggle(item);
+								Alert.alert(
+									item.isActive ? t("admin.disable") : t("admin.enable"),
+									item.isActive
+										? t("admin.disableBotConfirm")
+										: t("admin.enableBotConfirm"),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: item.isActive
+												? t("admin.disable")
+												: t("admin.enable"),
+											style: item.isActive ? "destructive" : "default",
+											onPress: () => {
+												void toggle(item);
+											},
+										},
+									],
+								);
 							}}
 						>
 							<Text style={styles.buttonText}>

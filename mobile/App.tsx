@@ -10,6 +10,7 @@ import { installSystemBackHandler } from "./src/app/navigation/useSystemBack.ts"
 import { useKeyRecovery } from "./src/app/useKeyRecovery.ts";
 import { useMobileClient } from "./src/app/useMobileClient.ts";
 import { useNotificationDeepLinks } from "./src/app/useNotificationDeepLinks.ts";
+import { ErrorBoundary } from "./src/components/ErrorBoundary.tsx";
 import { loadLocalePreference } from "./src/i18n/persistence.ts";
 import { useI18n } from "./src/i18n/store.ts";
 import { expoSecureValueStore } from "./src/platform/expoSecureStore.ts";
@@ -397,6 +398,7 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 export default function App() {
 	const { t } = useI18n();
 	const [state, setState] = useState<BootState>({ kind: "loading" });
+	const [shellRevision, setShellRevision] = useState(0);
 
 	useEffect(() => installSystemBackHandler(), []);
 
@@ -462,7 +464,9 @@ export default function App() {
 					/>
 				) : null}
 				{state.kind === "ready" ? (
-					<MobileApp platform={state.platform} />
+					<ErrorBoundary onReset={() => setShellRevision((value) => value + 1)}>
+						<MobileApp key={shellRevision} platform={state.platform} />
+					</ErrorBoundary>
 				) : null}
 			</SafeAreaView>
 		</SafeAreaProvider>

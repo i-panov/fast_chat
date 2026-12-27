@@ -1,12 +1,13 @@
 import { groupCallAvailability } from "@fastchat/shared/calls/groupCallAvailability";
 import type { Chat, TypingPayload } from "@fastchat/shared/types/api";
 import { useEffect } from "react";
+import { Alert } from "react-native";
 import type { GroupCallBus } from "../../app/hooks/call/groupCallBus.ts";
 import type { MobileCall } from "../../app/hooks/call/useMobileCall.ts";
 import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import type { useMobileMessageActions } from "../../app/hooks/useMobileMessageActions.ts";
 import { useContactAliases } from "../../app/settings/useContactAliases.ts";
-import { useI18n } from "../../i18n/store.ts";
+import { translate, useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 import { ChatInfoModal } from "../chatInfo/ChatInfoModal.tsx";
 import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
@@ -77,8 +78,24 @@ function useGroupJoinRequest(
 			done?.();
 			return;
 		}
+		// Clear the pending request after the first attempt so it cannot
+		// auto-join later when the user revisits the chat.
 		done?.();
-		void join();
+		Alert.alert(
+			translate("Join group call?"),
+			translate(
+				"Joining turns on your microphone and camera unless you disable them.",
+			),
+			[
+				{ text: translate("Cancel"), style: "cancel" },
+				{
+					text: translate("call.join"),
+					onPress: () => {
+						void join();
+					},
+				},
+			],
+		);
 	}, [request, chatId, phase, join, done]);
 }
 
@@ -328,9 +345,23 @@ export function ChatScreen({
 				onGroupCall={() => {
 					if (groupInCall) {
 						setGroupCallMinimized(false);
-					} else {
-						void groupCall.join();
+						return;
 					}
+					Alert.alert(
+						t("Join group call?"),
+						t(
+							"Joining turns on your microphone and camera unless you disable them.",
+						),
+						[
+							{ text: t("Cancel"), style: "cancel" },
+							{
+								text: t("call.join"),
+								onPress: () => {
+									void groupCall.join();
+								},
+							},
+						],
+					);
 				}}
 				onBack={onBack}
 				onSettings={() => setSettingsOpen(true)}

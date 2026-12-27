@@ -218,15 +218,116 @@ describe("SQLite StoragePort", () => {
 		expect(await storage.pendingBlobs.get("b1")).toBeUndefined();
 	});
 
-	it("persists the background session separately", async () => {
-		storage.setBackgroundSession({ token: "tok", accountKey: "alice:test" });
+	it("isolates message ids per chat and migrates legacy primary keys", async () => {
+		await storage.messages.upsert(
+			message("same", { chatId: "c1", text: "one" }),
+		);
+		await storage.messages.upsert(
+			message("same", { chatId: "c2", text: "two" }),
+		);
+		expect((await storage.messages.getById("c1", "same"))?.text).toBe("one");
+		expect((await storage.messages.getById("c2", "same"))?.text).toBe("two");
+		await storage.messages.remove("c2", "same");
+		expect((await storage.messages.getById("c1", "same"))?.text).toBe("one");
+		expect(await storage.messages.getById("c2", "same")).toBeUndefined();
+
+		await storage.threadMessages.upsert(
+			message("t-same", { chatId: "c1", threadId: "t1" }),
+			"t1",
+		);
+		await storage.threadMessages.upsert(
+			message("t-same", { chatId: "c2", threadId: "t2" }),
+			"t2",
+		);
+		expect((await storage.threadMessages.getById("t1", "t-same"))?.chatId).toBe(
+			"c1",
+		);
+		expect((await storage.threadMessages.getById("t2", "t-same"))?.chatId).toBe(
+			"c2",
+		);
+
+		const legacyProvider = createNodeSqliteProvider();
+		const legacyName = `fastchat_${encodeURIComponent("alice:test")}`;
+		const raw = await legacyProvider.open(legacyName);
+		await raw.execAsync(
+			"CREATE TABLE messages (id TEXT PRIMARY KEY NOT NULL, chat_id TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);",
+		);
+		const legacyOne = {
+			...message("m1", { chatId: "c1", text: "legacy one" }),
+			status: "sent",
+			_updatedAt: "2026-01-01T00:00:00.000Z",
+		};
+		await raw.runAsync(
+			"INSERT INTO messages (id, chat_id, updated_at, data) VALUES (?, ?, ?, ?)",
+			[
+				legacyOne.id,
+				legacyOne.chatId,
+				legacyOne._updatedAt,
+				JSON.stringify(legacyOne),
+			],
+		);
+		const legacyStorage = createSqliteStorage(legacyProvider, {
+			onChange: vi.fn(),
+		});
+		legacyStorage.setActiveAccountKey("alice:test");
+		expect(await legacyStorage.messages.getById("c1", "m1")).toMatchObject({
+			text: "legacy one",
+		});
+		await legacyStorage.messages.upsert(
+			message("m1", { chatId: "c2", text: "new chat same id" }),
+		);
+		expect(await legacyStorage.messages.getById("c1", "m1")).toMatchObject({
+			text: "legacy one",
+		});
+		expect(await legacyStorage.messages.getById("c2", "m1")).toMatchObject({
+			text: "new chat same id",
+		});
+	});
+
+	it("persists the background session token outside SQLite", async () => {
+		storage.setBackgroundSession({
+			token: "secret-tok",
+			accountKey: "alice:test",
+		});
 		// setBackgroundSession mirrors the async adapter; flush microtasks.
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(await storage.readBackgroundSession()).toEqual({
-			token: "tok",
+			token: "secret-tok",
 			accountKey: "alice:test",
 		});
+		const bg = await provider.open("fastchat_background");
+		const row = await bg.getFirstAsync<Record<string, unknown>>(
+			"SELECT * FROM background_session WHERE slot = 'active'",
+		);
+		expect(row).toEqual({ slot: "active", account_key: "alice:test" });
+		expect(JSON.stringify(row)).not.toContain("secret-tok");
 		await storage.clearBackgroundSession();
 		expect(await storage.readBackgroundSession()).toBeNull();
+	});
+
+	it("drops the legacy plaintext background token during migration", async () => {
+		const legacyProvider = createNodeSqliteProvider();
+		const bg = await legacyProvider.open("fastchat_background");
+		await bg.execAsync(
+			"CREATE TABLE background_session (slot TEXT PRIMARY KEY NOT NULL, token TEXT NOT NULL, account_key TEXT NOT NULL);",
+		);
+		await bg.runAsync(
+			"INSERT INTO background_session (slot, token, account_key) VALUES ('active', 'legacy-token', 'alice:test')",
+		);
+		const legacyStorage = createSqliteStorage(legacyProvider, {
+			onChange: vi.fn(),
+		});
+		expect(await legacyStorage.readBackgroundSession()).toBeNull();
+		legacyStorage.setBackgroundSession({
+			token: "fresh-token",
+			accountKey: "alice:test",
+		});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		const row = await bg.getFirstAsync<Record<string, unknown>>(
+			"SELECT * FROM background_session WHERE slot = 'active'",
+		);
+		expect(row).toEqual({ slot: "active", account_key: "alice:test" });
+		expect(JSON.stringify(row)).not.toContain("legacy-token");
+		expect(JSON.stringify(row)).not.toContain("fresh-token");
 	});
 });

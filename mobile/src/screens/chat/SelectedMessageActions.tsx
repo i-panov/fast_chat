@@ -172,11 +172,31 @@ export function SelectedMessageActions({
 			}}
 			onBlock={() => {
 				if (message === null || !canBlock) return;
-				void blockUser(token, message.fromId)
-					.catch((err: unknown) =>
-						setError(err instanceof Error ? err.message : t("Request failed")),
-					)
-					.finally(onClose);
+				const target = message;
+				Alert.alert(
+					t("Block this user?"),
+					t("They will no longer be able to message or call you."),
+					[
+						{ text: t("Cancel"), style: "cancel" },
+						{
+							text: t("Block user"),
+							style: "destructive",
+							onPress: () => {
+								void blockUser(token, target.fromId)
+									.then(() => {
+										Alert.alert(t("User blocked"));
+									})
+									.catch((err: unknown) => {
+										Alert.alert(
+											t("Request failed"),
+											err instanceof Error ? err.message : undefined,
+										);
+									})
+									.finally(onClose);
+							},
+						},
+					],
+				);
 			}}
 			onSelect={() => {
 				if (message !== null) onStartSelection?.(message.id);

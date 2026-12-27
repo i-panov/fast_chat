@@ -35,6 +35,10 @@ export function InlineKeyboard({
 	const rows = inlineKeyboardRows(markup);
 	if (rows.length === 0) return null;
 
+	const safeUrl = (url: string | undefined): string | null => {
+		if (url === undefined) return null;
+		return /^https?:\/\//i.test(url) ? url : null;
+	};
 	const press = async (key: string, data: string): Promise<void> => {
 		if (busyKey !== null) return;
 		setBusyKey(key);
@@ -76,10 +80,15 @@ export function InlineKeyboard({
 										{ flexGrow: inlineKeyboardButtonWeight(button.text) },
 										disabled || kind === "none" ? styles.disabled : null,
 									]}
-									disabled={disabled || kind === "none"}
+									disabled={
+										disabled ||
+										kind === "none" ||
+										(kind === "url" && safeUrl(button.url) === null)
+									}
 									onPress={() => {
 										if (kind === "url") {
-											void Linking.openURL(button.url ?? "");
+											const url = safeUrl(button.url);
+											if (url !== null) void Linking.openURL(url);
 											return;
 										}
 										if (kind === "callback" && button.callback_data) {

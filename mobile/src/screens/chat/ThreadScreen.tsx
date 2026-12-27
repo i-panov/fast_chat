@@ -206,6 +206,7 @@ export function ThreadScreen({
 				visible={composer.forwarding !== null}
 				platform={platform}
 				userId={userId}
+				sourceEncrypted={composer.forwarding?.encrypted === true}
 				onClose={() => composer.setForwarding(null)}
 				onForward={async (targetChatId) => {
 					const target = composer.forwarding;

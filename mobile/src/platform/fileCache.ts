@@ -1,4 +1,5 @@
 import type { FileCachePort, FilesPort } from "@fastchat/shared/ports/platform";
+import { clearAttachmentDiskCache } from "./attachmentStore.ts";
 
 const MAX_REMEMBERED = 8;
 const MAX_ACCOUNT_FILES = 200;
@@ -27,6 +28,7 @@ export function createMobileFileCache(files: FilesPort): MobileFileCache {
 		async clearDecryptedFileCache(accountKey) {
 			const key = accountKey ?? "anon";
 			decrypted.delete(key);
+			clearAttachmentDiskCache();
 			for (const [cacheKey, url] of [...remembered]) {
 				if (cacheKey.startsWith(`decrypted:${key}:`)) {
 					files.revokeObjectUrl(url);

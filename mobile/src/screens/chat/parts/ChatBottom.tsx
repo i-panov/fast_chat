@@ -32,6 +32,7 @@ function ChatModals(props: {
 	platform: MobilePlatform;
 	userId: string;
 	forwarding: ChatMessage | null;
+	sourceEncrypted: boolean;
 	onCloseForward: () => void;
 	onForward: (targetChatId: string) => Promise<boolean>;
 }) {
@@ -51,6 +52,7 @@ function ChatModals(props: {
 				visible={props.forwarding !== null}
 				platform={props.platform}
 				userId={props.userId}
+				sourceEncrypted={props.sourceEncrypted}
 				onClose={props.onCloseForward}
 				onForward={props.onForward}
 			/>
@@ -247,6 +249,7 @@ export function ChatBottom(props: ChatBottomProps) {
 				platform={props.platform}
 				userId={props.userId}
 				forwarding={composer.forwarding}
+				sourceEncrypted={composer.forwarding?.encrypted === true}
 				onCloseForward={() => composer.setForwarding(null)}
 				onForward={async (targetChatId) => {
 					const target = composer.forwarding;
