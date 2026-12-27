@@ -214,3 +214,44 @@ func TestChannelKeyViewHidesRotationMetadataFromSubscriber(t *testing.T) {
 		t.Fatal("publishing a new key version must clear the rotation flag")
 	}
 }
+
+func TestSanitizeFederatedICE(t *testing.T) {
+	valid := map[string]any{
+		"stun": []string{"stun:stun.example.com:3478"},
+		"turn": []map[string]any{{
+			"urls": []string{"turns:turn.example.com:5349"}, "username": "u", "credential": "c",
+		}},
+	}
+	if _, err := sanitizeFederatedICE(valid); err != nil {
+		t.Fatalf("valid ICE rejected: %v", err)
+	}
+	bad := []any{
+		map[string]any{"turn": []map[string]any{{"urls": []string{"http://evil.example"}, "username": "u", "credential": "c"}}},
+		map[string]any{"stun": []string{"turn:stun.example.com"}},
+		map[string]any{"turn": []map[string]any{{"urls": []string{"turn:t.example.com"}, "username": "u\n", "credential": "c"}}},
+		"not-an-object",
+	}
+	for i, raw := range bad {
+		if _, err := sanitizeFederatedICE(raw); !errors.Is(err, ErrInvalidIceServers) {
+			t.Fatalf("case %d: error = %v, want ErrInvalidIceServers", i, err)
+		}
+	}
+}
+
+func TestPutGroupCallKeyOnlyRekeyOwner(t *testing.T) {
+	s, _, alice, bob, chatID := newGroupCallService(t)
+	ctx := context.Background()
+	if _, err := s.JoinGroupCall(ctx, alice.ID, chatID); err != nil {
+		t.Fatal(err)
+	}
+	call, ok := s.repos.GroupCalls.GetActiveGroupCall(ctx, chatID)
+	if !ok {
+		t.Fatal("call not active")
+	}
+	if err := s.PutGroupCallKey(ctx, bob.ID, call.ID, 1, `[{"to":"x"}]`); !errors.Is(err, ErrGroupCallKeyForbidden) {
+		t.Fatalf("non-owner publish error = %v, want ErrGroupCallKeyForbidden", err)
+	}
+	if err := s.PutGroupCallKey(ctx, alice.ID, call.ID, 1, `[{"to":"x"}]`); err != nil {
+		t.Fatalf("owner publish failed: %v", err)
+	}
+}

@@ -175,6 +175,10 @@ var errThreadNotFound = &statusError{ErrorMessage: "thread not found", code: htt
 
 var sentinelErrors = []sentinelErrPair{
 	{
+		sentinel: service.ErrInvalidIceServers,
+		target:   &statusError{ErrorMessage: "invalid ice servers", code: http.StatusBadRequest},
+	},
+	{
 		sentinel: service.ErrFederationPolicyInvalid,
 		target:   &statusError{ErrorMessage: "invalid federation policy", code: http.StatusBadRequest},
 	},
@@ -618,6 +622,10 @@ var sentinelErrors = []sentinelErrPair{
 			ErrorCode:    "group-call-key-stale",
 			code:         http.StatusConflict,
 		},
+	},
+	{
+		sentinel: service.ErrGroupCallKeyForbidden,
+		target:   &statusError{ErrorMessage: service.ErrGroupCallKeyForbidden.Error(), code: http.StatusForbidden},
 	},
 	{
 		sentinel: service.ErrGroupCallKeyNotFound,

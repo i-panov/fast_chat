@@ -468,6 +468,9 @@ var (
 	// ErrInvalidGroupCallEnvelopes means the envelope payload is not a JSON
 	// array or exceeds the size bound.
 	ErrInvalidGroupCallEnvelopes = errors.New("group call envelopes must be a JSON array under 64 KiB")
+	// ErrGroupCallKeyForbidden means a chat member tried to publish a key
+	// version without being the designated rekey owner.
+	ErrGroupCallKeyForbidden = errors.New("only the designated rekey owner may publish group call keys")
 )
 
 const (
@@ -481,7 +484,12 @@ type groupCallKeyEvent struct {
 	CallID    string          `json:"callId"`
 	Version   int             `json:"version"`
 	Envelopes json.RawMessage `json:"envelopes"`
+	CreatedBy string          `json:"createdBy,omitempty"`
 }
+
+// maxGroupCallKeyVersionStep bounds a single version jump so one member cannot
+// pin the version near the integer limit and block every later rotation.
+const maxGroupCallKeyVersionStep = 100
 
 // PutGroupCallKey publishes a new E2EE key version for an active call. The
 // caller must be a chat member; a LiveKit connection is not required yet,
@@ -519,6 +527,24 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 		return s.putFederatedGroupCallKey(ctx, userID, call, version, envelopes)
 	}
 
+	// Only the designated rekey owner may publish; without participants the
+	// starter is the owner. Publishing from any member let a malicious member
+	// replace the key with envelopes only for themselves and strangle the call.
+	owner := call.RekeyBy
+	if owner == "" {
+		owner = call.StartedBy
+	}
+	if owner != "" && userID != owner {
+		return ErrGroupCallKeyForbidden
+	}
+	if latest, ok := s.repos.GroupCalls.LatestGroupCallKey(ctx, callID); ok {
+		if version <= latest.Version || version > latest.Version+maxGroupCallKeyVersionStep {
+			return ErrGroupCallKeyStale
+		}
+	} else if version != 1 {
+		return ErrGroupCallKeyStale
+	}
+
 	if err := s.repos.GroupCalls.PutGroupCallKey(ctx, &model.GroupCallKey{
 		CallID:    callID,
 		Version:   version,
@@ -529,7 +555,7 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 		return err
 	}
 
-	event := groupCallKeyEvent{CallID: callID, Version: version, Envelopes: json.RawMessage(envelopes)}
+	event := groupCallKeyEvent{CallID: callID, Version: version, Envelopes: json.RawMessage(envelopes), CreatedBy: userID}
 	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventGroupCallKey, Data: event})
 	}

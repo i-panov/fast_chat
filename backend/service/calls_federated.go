@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"fast_chat/calls"
@@ -113,6 +114,81 @@ func (s *Service) localICE(userID string) map[string]any {
 	return map[string]any{"stun": stun, "turn": turnServers}
 }
 
+// ErrInvalidIceServers rejects an ICE configuration supplied by a peer: only
+// STUN/TURN URLs with bounded lengths and no control characters are forwarded.
+var ErrInvalidIceServers = errors.New("invalid ICE server configuration")
+
+const (
+	maxFederatedICEServers = 8
+	maxFederatedICEURLs    = 8
+	maxFederatedICEURLLen  = 512
+	maxFederatedICECredLen = 256
+)
+
+// sanitizeFederatedICE validates a peer-supplied iceServers JSON value against
+// the same shape this server emits (ICEConfig{stun, turn}). A peer could
+// otherwise force arbitrary TURN relays or bloat every SSE event.
+//
+//nolint:nilnil // an absent iceServers field is represented as nil with no error
+func sanitizeFederatedICE(raw any) (any, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil || len(encoded) > 64<<10 {
+		return nil, ErrInvalidIceServers
+	}
+	var cfg config.ICEConfig
+	if err := json.Unmarshal(encoded, &cfg); err != nil {
+		return nil, ErrInvalidIceServers
+	}
+	if len(cfg.STUN) > maxFederatedICEServers || len(cfg.TURN) > maxFederatedICEServers {
+		return nil, ErrInvalidIceServers
+	}
+	for _, entry := range cfg.STUN {
+		if !validFederatedICEURL(entry, true) {
+			return nil, ErrInvalidIceServers
+		}
+	}
+	for _, server := range cfg.TURN {
+		if len(server.URLs) == 0 || len(server.URLs) > maxFederatedICEURLs ||
+			len(server.Username) > maxFederatedICECredLen ||
+			len(server.Credential) > maxFederatedICECredLen ||
+			hasControlChars(server.Username) || hasControlChars(server.Credential) {
+
+			return nil, ErrInvalidIceServers
+		}
+		for _, entry := range server.URLs {
+			if !validFederatedICEURL(entry, false) {
+				return nil, ErrInvalidIceServers
+			}
+		}
+	}
+	return cfg, nil
+}
+
+func validFederatedICEURL(raw string, stunOnly bool) bool {
+	if raw == "" || len(raw) > maxFederatedICEURLLen || hasControlChars(raw) || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	lower := strings.ToLower(raw)
+	valid := strings.HasPrefix(lower, "stun:") || strings.HasPrefix(lower, "stuns:") ||
+		strings.HasPrefix(lower, "turn:") || strings.HasPrefix(lower, "turns:")
+	if !stunOnly {
+		return valid
+	}
+	return strings.HasPrefix(lower, "stun:") || strings.HasPrefix(lower, "stuns:")
+}
+
+func hasControlChars(value string) bool {
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
 // federatedInviteEvent is the payload of a call_incoming event for a call
 // owned by another server. The owner field tells whose registry holds the
 // call; the local side only keeps a shadow for it.
@@ -147,6 +223,11 @@ func (s *Service) federatedInviteEvent(
 // notification instead of failing: the owner retries until it gets a 200.
 // A genuinely conflicting reservation stays a busy-callee rejection.
 func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chatID, callerID, calleeID, offer string, iceServers any) error {
+	sanitizedICE, err := sanitizeFederatedICE(iceServers)
+	if err != nil {
+		return err
+	}
+	iceServers = sanitizedICE
 	if offer == "" {
 		return ErrEmptyOffer
 	}
@@ -230,6 +311,11 @@ func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chat
 // so it can close the ringing window on its side. On the proxy side the same
 // handler delivers the owner's report to the local callee.
 func (s *Service) HandleFederatedAccept(ctx context.Context, callID, answer string, iceServers any) error {
+	sanitizedICE, err := sanitizeFederatedICE(iceServers)
+	if err != nil {
+		return err
+	}
+	iceServers = sanitizedICE
 	if call, ok := s.calls.Get(callID); ok {
 		// A retried accept must be a no-op: the federation client retries when
 		// the answer is lost, and a second click or tab is common. The call is

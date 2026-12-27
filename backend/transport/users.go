@@ -569,9 +569,13 @@ func searchFederated(
 		user.IsAdmin = false
 		user.AvatarURL = ""
 		user.Online = false
+		user.IsBot = false
+		user.Username = sanitizePeerText(user.Username)
+		user.Nick = sanitizePeerText(user.Nick)
+		user.DisplayName = sanitizePeerText(user.DisplayName)
 		if user.Nick == "" {
 			if before, _, has := strings.Cut(user.ID, ":"); has {
-				user.Nick = before
+				user.Nick = sanitizePeerText(before)
 			}
 		}
 		validated = append(validated, user)
@@ -581,6 +585,23 @@ func searchFederated(
 	return &searchUsersOutput{Body: struct {
 		Users []model.PublicUser `json:"users"`
 	}{Users: result.Users}}, nil
+}
+
+// sanitizePeerText bounds a peer-supplied display string and strips control
+// and bidi characters before it is rendered by local clients.
+func sanitizePeerText(value string) string {
+	const maxRunes = 64
+	runes := make([]rune, 0, min(len(value), maxRunes))
+	for _, r := range strings.TrimSpace(value) {
+		if r < 0x20 || r == 0x7f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			continue
+		}
+		if len(runes) >= maxRunes {
+			break
+		}
+		runes = append(runes, r)
+	}
+	return strings.TrimSpace(string(runes))
 }
 
 // registerUserAvatar lets a user set or clear their profile avatar. The file

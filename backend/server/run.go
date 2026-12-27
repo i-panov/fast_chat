@@ -379,6 +379,10 @@ func startWorkers(
 		svc.RunSecretExpiry(ctx, 30*time.Second)
 	})
 
+	workers.Go(func() {
+		svc.RunBotDataPrune(ctx, 10*time.Minute)
+	})
+
 	// Reconcile is cheap and no-ops when LiveKit is disabled; a lost webhook
 	// must not leave "call in progress" forever.
 	workers.Go(func() {

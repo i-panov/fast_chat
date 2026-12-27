@@ -448,8 +448,11 @@ func TestFederatedGroupCallKeyOwnerRoundTrip(t *testing.T) {
 	api, st, _ := newFederatedGroupCallsTestServer(t, "remote.test")
 	chatID := createFederatedGroupChat(t, st)
 	seedOwnerGroupCall(t, st, chatID, "call-1")
+	if err := st.SetGroupCallRekeyBy(context.Background(), "call-1", "bob:remote.test"); err != nil {
+		t.Fatal(err)
+	}
 
-	put := `{"userId":"bob:remote.test","version":2,"envelopes":[{"to":"bob:remote.test","box":"abc"}]}`
+	put := `{"userId":"bob:remote.test","version":1,"envelopes":[{"to":"bob:remote.test","box":"abc"}]}`
 	rec := doFedJSON(t, api, http.MethodPut, "/api/federated/group-calls/call-1/key", put)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put key = %d: %s", rec.Code, rec.Body.String())
@@ -468,7 +471,7 @@ func TestFederatedGroupCallKeyOwnerRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Version != 2 || string(out.Envelopes) != `[{"to":"bob:remote.test","box":"abc"}]` {
+	if out.Version != 1 || string(out.Envelopes) != `[{"to":"bob:remote.test","box":"abc"}]` {
 		t.Fatalf("key body = %s", rec.Body.String())
 	}
 }

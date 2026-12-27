@@ -313,13 +313,40 @@ func (s *Service) AdminSetUserBanned(ctx context.Context, actorID, targetID stri
 	if err := s.repos.Admin.AdminSetUserBanned(ctx, targetID, banned, entry); err != nil {
 		return mapAdminStoreError(err)
 	}
-	if banned && s.hub != nil {
-		// The REST session is gone, but an SSE stream already bound to it
-		// would keep delivering message events until it expired.
-		s.hub.CloseUserSessions(targetID)
+	if banned {
+		if s.hub != nil {
+			// The REST session is gone, but an SSE stream already bound to it
+			// would keep delivering message events until it expired.
+			s.hub.CloseUserSessions(targetID)
+		}
+		s.kickBannedFromGroupCalls(ctx, targetID)
 	}
 
 	return nil
+}
+
+// kickBannedFromGroupCalls removes a banned user from every local active room.
+// A ban does not remove chat membership, so the webhook prune would never
+// evict them; their LiveKit JWT stays valid for up to two hours otherwise.
+func (s *Service) kickBannedFromGroupCalls(ctx context.Context, userID string) {
+	if s.livekit == nil || s.cfg == nil || !s.cfg.LiveKit.Enabled {
+		return
+	}
+	activeCalls, err := s.repos.GroupCalls.ActiveGroupCalls(ctx)
+	if err != nil {
+		log().Warn("failed to list active group calls for a ban", "user", userID, "err", err)
+
+		return
+	}
+	for i := range activeCalls {
+		call := &activeCalls[i]
+		if s.groupCallIsReplica(call) {
+			continue
+		}
+		if err := s.livekit.RemoveParticipant(ctx, call.Room, userID); err != nil {
+			log().Warn("failed to remove a banned user from a group call", "room", call.Room, "user", userID, "err", err)
+		}
+	}
 }
 
 // AdminListChats pages through every chat, including federated replicas.

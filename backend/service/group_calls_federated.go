@@ -788,7 +788,31 @@ func (s *Service) ApplyFederatedGroupCallKeyEvent(ctx context.Context, peer, cha
 	if call.Status != model.GroupCallStatusActive {
 		return ErrGroupCallNotActive
 	}
-	event := groupCallKeyEvent{CallID: callID, Version: version, Envelopes: envelopes}
+	if err := validateGroupCallEnvelopes(string(envelopes)); err != nil {
+		return err
+	}
+	if version < 1 {
+		return ErrInvalidGroupCallEnvelopes
+	}
+	if version > 1_000_000 {
+		return ErrInvalidGroupCallEnvelopes
+	}
+	if latest, ok := s.repos.GroupCalls.LatestGroupCallKey(ctx, callID); ok {
+		if version <= latest.Version || version > latest.Version+maxGroupCallKeyVersionStep {
+			return ErrGroupCallKeyStale
+		}
+	}
+	creator := call.RekeyBy
+	if creator == "" {
+		creator = call.StartedBy
+	}
+	if err := s.repos.GroupCalls.PutGroupCallKey(ctx, &model.GroupCallKey{
+		CallID: callID, Version: version, Envelopes: string(envelopes),
+		CreatedBy: creator, CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		return err
+	}
+	event := groupCallKeyEvent{CallID: callID, Version: version, Envelopes: envelopes, CreatedBy: creator}
 	for _, memberID := range chat.Members {
 		s.sendEvent(memberID, sse.Event{Event: eventGroupCallKey, Data: event})
 	}

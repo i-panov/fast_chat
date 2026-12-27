@@ -312,6 +312,22 @@ func (s *Service) GetBotChatForUser(ctx context.Context, botID, userID string) (
 	return s.repos.Bots.GetBotChat(ctx, botID, userID)
 }
 
+// RunBotDataPrune periodically prunes expired bot callback/update rows even
+// when no bot is polling; before this a quiet instance kept them forever.
+func (s *Service) RunBotDataPrune(ctx context.Context, interval time.Duration) {
+	s.pruneBotDataOnce(ctx)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.pruneBotDataOnce(ctx)
+		}
+	}
+}
+
 func (s *Service) pruneBotDataOnce(ctx context.Context) {
 	s.botPruneMu.Lock()
 	defer s.botPruneMu.Unlock()

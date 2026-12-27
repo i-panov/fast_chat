@@ -78,21 +78,24 @@ func (s *Store) Ping(ctx context.Context) error {
 // legacy connection that only tracks the user presence.
 func (s *Store) AddConnectionForSession(userID, sessionID string) bool {
 	s.connMu.Lock()
+	defer s.connMu.Unlock()
+
 	s.conns[userID]++
 	prev := s.conns[userID] - 1
 	if sessionID != "" {
 		s.sessionConns[sessionID]++
 	}
-	s.connMu.Unlock()
-
-	if prev == 0 {
-		s.onlineMu.Lock()
-		s.online[userID] = struct{}{}
-		delete(s.offlineSince, userID)
-		s.onlineMu.Unlock()
-		return true
+	if prev != 0 {
+		return false
 	}
-	return false
+	// The online transition is committed under the same lock as the counter,
+	// so a concurrent disconnect cannot reorder the two critical sections and
+	// leave the user marked online with zero connections.
+	s.onlineMu.Lock()
+	s.online[userID] = struct{}{}
+	delete(s.offlineSince, userID)
+	s.onlineMu.Unlock()
+	return true
 }
 
 // RemoveConnectionForSession drops a connection of a session. It reports
@@ -100,6 +103,8 @@ func (s *Store) AddConnectionForSession(userID, sessionID string) bool {
 // legacy connection that only tracks the user presence.
 func (s *Store) RemoveConnectionForSession(userID, sessionID string) bool {
 	s.connMu.Lock()
+	defer s.connMu.Unlock()
+
 	connCount, ok := s.conns[userID]
 	if !ok || connCount <= 0 {
 		// A disconnect for a stranger (or a duplicate disconnect) is not
@@ -118,7 +123,6 @@ func (s *Store) RemoveConnectionForSession(userID, sessionID string) bool {
 				s.sessionConns[sessionID]--
 			}
 		}
-		s.connMu.Unlock()
 		return false
 	}
 
@@ -138,16 +142,16 @@ func (s *Store) RemoveConnectionForSession(userID, sessionID string) bool {
 		}
 	}
 
-	s.connMu.Unlock()
-
-	if remaining == 0 {
-		s.onlineMu.Lock()
-		delete(s.online, userID)
-		s.offlineSince[userID] = time.Now()
-		s.onlineMu.Unlock()
-		return true
+	if remaining != 0 {
+		return false
 	}
-	return false
+	// Same lock ordering as AddConnectionForSession: the counter and the
+	// heartbeat flag move together.
+	s.onlineMu.Lock()
+	delete(s.online, userID)
+	s.offlineSince[userID] = time.Now()
+	s.onlineMu.Unlock()
+	return true
 }
 
 // IsSessionOnline reports whether the session holds an open connection. An

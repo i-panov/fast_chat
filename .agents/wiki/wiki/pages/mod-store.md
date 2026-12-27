@@ -1,11 +1,11 @@
 ---
 title: Store (SQLite persistence)
 category: Modules
-summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, 24 goose-миграции, индексы под дельту и статистика планировщика, durable dead letters и in-memory presence.
+summary: Слой store — SQLite через GORM: DSN-прагмы, пул из 4 соединений, UTC-время, 27 goose-миграций, индексы под дельту и статистика планировщика, durable dead letters и in-memory presence.
 tags: [module, store, sqlite, gorm, migrations, presence]
 sources: [raw/backend-store-db-2026-11-30.go, raw/backend-store-migrations-2026-11-30.go, raw/backend-store-store-2026-11-30.go, raw/backend-store-group_calls-2026-12-02.go]
 created: 2026-11-30
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # Store (SQLite persistence)
@@ -272,3 +272,5 @@ SQLite-реализация — тонкий адаптер `Store.Repositories(
 [^20]: backend/store/federation.go §AddFederationDeadLetter/ListFederationDeadLetters L97-160 — ретенция "newest 1000"; backend/federation/outbox.go §DeadLetterStore; backend/transport/admin.go §admin-replay-federation-dead-letter.
 
 [^21]: backend/store/repository/repositories.go + domain-файлы — 19 доменных интерфейсов; backend/service/service.go §New/NewWithRepositories — сервис получает только `repository.Repositories`; backend/store/repositories.go §Store.Repositories — SQLite-адаптер и compile-time assertions; backend/store/repository/contract_test.go §runRepositoryContract — общий контрактный сценарий; backend/store/migrations/00023_contact_aliases.go — FK на users; backend/store/migrations/00024_message_mentions.go — колонка mentions.
+
+[^22]: backend/store/store.go §AddConnectionForSession/RemoveConnectionForSession — счётчик соединений и онлайн-флаг меняются под одной блокировкой (устранена гонка reconnect); backend/store/messages.go §ExpireSecretMessages — durable-редактирование истёкших одноразовых токенов; backend/store/sessions.go §DeleteOldSessions — батчевая чистка старых сессий; backend/store/migrations/migrations.go §LatestVersion = 27.

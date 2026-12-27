@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -800,8 +801,13 @@ func checkSSEHeartbeat(ctx context.Context, conn *sse.Connection, st *store.Stor
 			// The session is the source of truth: logout and per-device
 			// revocation invalidate the stream even when its recorded expiry
 			// is still in the future.
-			session, ok := st.GetSessionByID(ctx, sessionID)
-			if !ok || !session.Active(time.Now().UTC()) {
+			session, err := st.GetSessionByIDE(ctx, sessionID)
+			if err != nil {
+				// A transient storage error is not a revoked session: keep the
+				// stream alive and re-check on the next heartbeat instead of
+				// disconnecting every client during a database hiccup.
+				slog.Warn("session check failed on SSE heartbeat", "sessionID", sessionID, "err", err)
+			} else if session == nil || !session.Active(time.Now().UTC()) {
 				conn.Lock()
 				conn.Authorized = false
 				conn.Unlock()

@@ -201,11 +201,25 @@ func (s *Store) CreateSession(
 // GetSessionByID returns a session regardless of its state: SSE heartbeat
 // needs to distinguish "revoked" from "not found".
 func (s *Store) GetSessionByID(ctx context.Context, sessionID string) (*model.Session, bool) {
+	session, err := s.GetSessionByIDE(ctx, sessionID)
+	return session, err == nil && session != nil
+}
+
+// GetSessionByIDE distinguishes a missing session (nil, nil) from a storage
+// failure, so a transient database error does not close every live SSE stream
+// as if its token expired.
+//
+//nolint:nilnil // a missing session is not a storage error
+func (s *Store) GetSessionByIDE(ctx context.Context, sessionID string) (*model.Session, error) {
 	var session model.Session
-	if err := s.db.WithContext(ctx).First(&session, "id = ?", sessionID).Error; err != nil {
-		return nil, false
+	err := s.db.WithContext(ctx).First(&session, "id = ?", sessionID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-	return &session, true
+	if err != nil {
+		return nil, err
+	}
+	return &session, nil
 }
 
 // GetSessionsByIDs returns the sessions with the given IDs. Missing IDs are
@@ -581,28 +595,36 @@ func (s *Store) DeleteOldSessions(ctx context.Context, before time.Time) (int64,
 	var deleted int64
 
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var ids []string
-		if err := tx.Model(&model.Session{}).
-			Where("(revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ?", before, before).
-			Pluck("id", &ids).Error; err != nil {
-			return err
-		}
-
-		for chunk := range chunked(ids, 500) {
-			if err := tx.Where("session_id IN ?", chunk).Delete(&model.PushSubscription{}).Error; err != nil {
+		// Page the cleanup in bounded batches instead of loading every old
+		// session id into memory at once.
+		for {
+			var ids []string
+			if err := tx.Model(&model.Session{}).
+				Where("(revoked_at IS NOT NULL AND revoked_at < ?) OR expires_at < ?", before, before).
+				Limit(5000).
+				Pluck("id", &ids).Error; err != nil {
 				return err
 			}
-			if err := tx.Where("id IN ?", chunk).Delete(&model.UserDevice{}).Error; err != nil {
-				return err
+			if len(ids) == 0 {
+				return nil
 			}
-			res := tx.Where("id IN ?", chunk).Delete(&model.Session{})
-			if res.Error != nil {
-				return res.Error
+			for chunk := range chunked(ids, 500) {
+				if err := tx.Where("session_id IN ?", chunk).Delete(&model.PushSubscription{}).Error; err != nil {
+					return err
+				}
+				if err := tx.Where("id IN ?", chunk).Delete(&model.UserDevice{}).Error; err != nil {
+					return err
+				}
+				res := tx.Where("id IN ?", chunk).Delete(&model.Session{})
+				if res.Error != nil {
+					return res.Error
+				}
+				deleted += res.RowsAffected
 			}
-			deleted += res.RowsAffected
+			if len(ids) < 5000 {
+				return nil
+			}
 		}
-
-		return nil
 	})
 	if err != nil {
 		return 0, err

@@ -5,7 +5,7 @@ summary: Групповые E2EE аудио/видеозвонки на LiveKit 
 tags: [module, calls, livekit, e2ee, sfu, group-calls, federation]
 sources: [raw/group-calls-spec-2026-12-02.md, raw/backend-model-group_calls-2026-12-02.go, raw/backend-store-group_calls-2026-12-02.go, raw/backend-service-group_calls-2026-12-03.go, raw/backend-service-group_calls_webhook-2026-12-03.go, raw/livekit-config-2026-12-03.yaml, raw/frontend-groupCallKeys-2026-12-03.ts, raw/frontend-groupCallManager-2026-12-03.ts, raw/frontend-useGroupCall-2026-12-03.ts, raw/frontend-callStage-2026-12-06b.tsx, raw/frontend-callOverlay-2026-12-06b.tsx, raw/frontend-callSurfaces-2026-12-06.tsx, raw/frontend-callParticipants-2026-12-06.ts, raw/frontend-groupCallAudio-2026-12-06.tsx, backend/service/group_calls_federated.go, backend/transport/federated_group_calls.go]
 created: 2026-12-02
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # Group calls (LiveKit)
@@ -351,3 +351,5 @@ embed `.appex` в Copy Files. `SampleHandler`/`SampleUploader`/`SocketConnection
 говорят по Unix-сокету `<AppGroup>/rtc_SSFD` с `LKRNScreenCapturer`. Сборка и
 проверка на iOS-устройстве — ручной macOS/Xcode-шаг (в Linux iOS-таргет не
 собирается).
+
+[^review26]: backend/service/group_calls.go §PutGroupCallKey, §groupCallKeyEvent — публикация ключа только назначенным `RekeyBy` (для первой версии — стартовавший звонок), шаг версии ограничен, событие несёт `createdBy`; backend/service/group_calls_federated.go §ApplyFederatedGroupCallKeyEvent — проверка конвертов/версии и сохранение на реплике; backend/service/calls_federated.go §sanitizeFederatedICE — валидация STUN/TURN от пира; backend/service/admin.go §kickBannedFromGroupCalls — бан выкидывает из локальных активных комнат.

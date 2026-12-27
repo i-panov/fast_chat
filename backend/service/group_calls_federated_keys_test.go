@@ -37,6 +37,9 @@ func TestPutGroupCallKeyFederatesOwnerVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.repos.GroupCalls.SetGroupCallRekeyBy(ctx, join.Call.ID, alice.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := s.PutGroupCallKey(ctx, alice.ID, join.Call.ID, 1, `[{"keyId":"alice:localhost:8080"}]`); err != nil {
 		t.Fatal(err)
@@ -70,6 +73,9 @@ func TestPutGroupCallKeyFederatesDurably(t *testing.T) {
 	}
 	join, err := s.JoinFederatedGroupCall(ctx, "remote.test", "bob:remote.test", chat.ID, "Bob")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repos.GroupCalls.SetGroupCallRekeyBy(ctx, join.Call.ID, alice.ID); err != nil {
 		t.Fatal(err)
 	}
 

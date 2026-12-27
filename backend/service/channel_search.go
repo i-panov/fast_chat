@@ -185,10 +185,18 @@ func federatedCardToSearchResult(card *FederatedChannelCard, domain string) (Cha
 		return ChannelSearchResult{}, false
 	}
 
+	name := sanitizeFederatedDisplayText(card.Name)
+	description := sanitizeFederatedDisplayText(card.Description)
+	if name == "" || utf8.RuneCountInString(name) > groupNameMaxLen ||
+		utf8.RuneCountInString(description) > channelDescriptionMaxLen {
+
+		return ChannelSearchResult{}, false
+	}
+
 	return ChannelSearchResult{
 		ChatID:         card.ChatID,
-		Name:           card.Name,
-		Description:    card.Description,
+		Name:           name,
+		Description:    description,
 		Username:       card.Username + "@" + domain,
 		Domain:         domain,
 		EncryptionMode: card.EncryptionMode,
