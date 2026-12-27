@@ -38,15 +38,8 @@ func (s *Service) AdminRotatePeerKey(ctx context.Context, actorID, domain, publi
 	if !federation.ValidPublicKeyPEM(publicKey) {
 		return fmt.Errorf("%w: peer public key is not a valid RSA PEM key", ErrFederationPolicyInvalid)
 	}
-	if err := s.repos.Federation.SetPeerKey(ctx, domain, publicKey); err != nil {
-		return err
-	}
-
-	if entry := auditEntry(ctx, actorID, "rotate_peer_key", "peer", domain, "rotated"); entry != nil {
-		_ = s.repos.Admin.AddAdminAudit(ctx, entry) //nolint:errcheck // audit write is best-effort
-	}
-
-	return nil
+	entry := auditEntry(ctx, actorID, "rotate_peer_key", "peer", domain, "rotated")
+	return s.repos.Federation.SetPeerKeyWithAudit(ctx, domain, publicKey, entry)
 }
 
 // AdminDeletePeerKey removes a pin (admin only, audited).
@@ -59,15 +52,8 @@ func (s *Service) AdminDeletePeerKey(ctx context.Context, actorID, domain string
 	if domain == "" {
 		return fmt.Errorf("%w: empty domain", ErrFederationPolicyInvalid)
 	}
-	if err := s.repos.Federation.DeletePeerKey(ctx, domain); err != nil {
-		return err
-	}
-
-	if entry := auditEntry(ctx, actorID, "delete_peer_key", "peer", domain, "deleted"); entry != nil {
-		_ = s.repos.Admin.AddAdminAudit(ctx, entry) //nolint:errcheck // audit write is best-effort
-	}
-
-	return nil
+	entry := auditEntry(ctx, actorID, "delete_peer_key", "peer", domain, "deleted")
+	return s.repos.Federation.DeletePeerKeyWithAudit(ctx, domain, entry)
 }
 
 // federationStore adapts the federation repository to federation.Store.

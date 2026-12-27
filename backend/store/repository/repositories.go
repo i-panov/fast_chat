@@ -42,6 +42,7 @@ type AdminRepository interface {
 	AdminGetUser(ctx context.Context, userID string) (*model.User, error)
 	AdminListAudit(ctx context.Context, limit int) ([]model.AdminAuditLog, error)
 	AdminPatchUser(ctx context.Context, userID string, isAdmin, banned *bool, adminAudit, banAudit *model.AdminAuditLog) error
+	AdminResetUserKeyVersion(ctx context.Context, userID string, version int, audit *model.AdminAuditLog) error
 	AdminListBots(ctx context.Context) ([]model.Bot, error)
 	AdminListChats(ctx context.Context, query string, limit, offset int) ([]model.Chat, int64, error)
 	AdminListUsers(ctx context.Context, query string, limit, offset int) ([]model.User, int64, error)
@@ -168,6 +169,7 @@ type FederationRepository interface {
 	AddFederationDeadLetter(ctx context.Context, letter *model.FederationDeadLetter) error
 	DeleteFederationDeadLetter(ctx context.Context, id string) error
 	DeletePeerKey(ctx context.Context, domain string) error
+	DeletePeerKeyWithAudit(ctx context.Context, domain string, audit *model.AdminAuditLog) error
 	GetFederatedServers(ctx context.Context) ([]string, error)
 	GetFederationCursor(ctx context.Context, remoteServer string) time.Time
 	GetFederationDeadLetter(ctx context.Context, id string) (*model.FederationDeadLetter, error)
@@ -180,6 +182,7 @@ type FederationRepository interface {
 	SetFederationCursor(ctx context.Context, remoteServer string, at time.Time) error
 	SetFederationPolicy(ctx context.Context, p model.FederationPolicy) error
 	SetPeerKey(ctx context.Context, domain, publicKey string) error
+	SetPeerKeyWithAudit(ctx context.Context, domain, publicKey string, audit *model.AdminAuditLog) error
 }
 
 //nolint:interfacebloat // Domain contract mirrors the SQLite store surface; split only when a second backend needs narrower interfaces.

@@ -342,6 +342,9 @@ func (s *Service) GetChannelByHandle(ctx context.Context, viewerID, handle strin
 	if s.fed == nil {
 		return ChatView{}, ErrChannelRemoteUnavailable
 	}
+	if viewerID != "" && !s.allowChannelSearch(viewerID) {
+		return ChatView{}, ErrChannelRemoteUnavailable
+	}
 	urlStr := s.fed.URL(domain, federation.Path("channels", "by-handle", name))
 	data, err := s.fed.Request(ctx, http.MethodGet, urlStr, nil)
 	if err != nil {

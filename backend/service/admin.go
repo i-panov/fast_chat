@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,7 +43,8 @@ var (
 	ErrAdminDeadLetterNotFound = errors.New("federation dead letter not found")
 	// ErrAdminReplayUnavailable reports a replay request on a server without
 	// the federation outbox.
-	ErrAdminReplayUnavailable = errors.New("federation replay is unavailable")
+	ErrAdminReplayUnavailable  = errors.New("federation replay is unavailable")
+	ErrMasterKeyVersionInvalid = errors.New("invalid master key version")
 )
 
 // AdminUserPage is one page of the user list.
@@ -287,6 +289,29 @@ func (s *Service) AdminSetUserAdmin(ctx context.Context, actorID, targetID strin
 		Data:  userRoleEvent{ID: targetID, IsAdmin: admin},
 	})
 
+	return nil
+}
+
+// AdminResetUserKeyVersion lets an administrator recover an account whose
+// published E2EE key version got stuck (for example at the upper bound).
+func (s *Service) AdminResetUserKeyVersion(ctx context.Context, actorID, targetID string, version int) error {
+	if err := s.requireAdmin(ctx, actorID); err != nil {
+		return err
+	}
+	if version < 1 || version > 1<<31-1 {
+		return ErrMasterKeyVersionInvalid
+	}
+	target, err := s.repos.Admin.AdminGetUser(ctx, targetID)
+	if err != nil {
+		return mapAdminStoreError(err)
+	}
+	if target.IsBot {
+		return ErrAdminTargetInvalid
+	}
+	entry := auditEntry(ctx, actorID, "user.key_reset", "user", targetID, strconv.Itoa(version))
+	if err := s.repos.Admin.AdminResetUserKeyVersion(ctx, targetID, version, entry); err != nil {
+		return mapAdminStoreError(err)
+	}
 	return nil
 }
 

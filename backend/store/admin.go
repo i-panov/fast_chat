@@ -58,6 +58,22 @@ func (s *Store) AdminListUsers(ctx context.Context, query string, limit, offset 
 	return users, total, nil
 }
 
+// AdminResetUserKeyVersion resets an account's published E2EE master-key
+// version under audit. It is the recovery hatch when a client rotated the
+// version to the upper bound; key material itself is untouched.
+func (s *Store) AdminResetUserKeyVersion(ctx context.Context, userID string, version int, audit *model.AdminAuditLog) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&model.User{}).Where("id = ?", userID).Update("key_version", version)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrUserNotFound
+		}
+		return insertAuditTx(tx, audit)
+	})
+}
+
 // AdminPatchUser applies the admin-role and ban changes of one moderation
 // request in a single transaction: two separate calls could commit one field
 // and fail on the other.

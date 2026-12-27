@@ -14,6 +14,10 @@ type ICEConfig struct {
 // TURNServer is one relay for the media stream. The credentials are handed
 // to every authorized client, so a static password makes the relay usable by
 // anyone who can open the site — the TURN REST API is the safer setup.
+//
+// Operators must also bound relay usage in coturn itself (total-quota,
+// user-quota, max-bw-*): the server mints credentials per user/call but does
+// not meter relayed media bytes.
 type TURNServer struct {
 	URLs []string `json:"urls" yaml:"urls"` //nolint:tagliatelle // the field name is fixed by the WebRTC API
 	// Secret is the shared key of the TURN REST API: coturn is started with

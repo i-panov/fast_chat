@@ -39,6 +39,13 @@ type adminUserPatchInput struct {
 	}
 }
 
+type adminResetKeyVersionInput struct {
+	UserID string `path:"userId"`
+	Body   struct {
+		MasterKeyVersion int `json:"masterKeyVersion"`
+	}
+}
+
 type adminChatPathInput struct {
 	ChatID string `path:"chatId"`
 }
@@ -166,6 +173,23 @@ func RegisterAdmin(api huma.API, svc *service.Service) {
 			return nil, mapAdminError(err)
 		}
 
+		return adminStatusOK(), nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-reset-user-key-version",
+		Method:      http.MethodPatch,
+		Path:        "/api/admin/users/{userId}/key-version",
+		Summary:     "Reset an account's published E2EE key version",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *adminResetKeyVersionInput) (*statusOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		if err := svc.AdminResetUserKeyVersion(ctx, user.ID, input.UserID, input.Body.MasterKeyVersion); err != nil {
+			return nil, mapAdminError(err)
+		}
 		return adminStatusOK(), nil
 	})
 
@@ -497,7 +521,7 @@ func mapAdminError(err error) huma.StatusError { //nolint:ireturn // huma.Status
 		return &statusError{ErrorMessage: err.Error(), code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrAdminLastAdmin):
 		return &statusError{ErrorMessage: err.Error(), code: http.StatusConflict}
-	case errors.Is(err, service.ErrAdminTargetInvalid):
+	case errors.Is(err, service.ErrAdminTargetInvalid), errors.Is(err, service.ErrMasterKeyVersionInvalid):
 		return &statusError{ErrorMessage: err.Error(), code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrUserNotFound):
 		return &statusError{ErrorMessage: msgUserNotFound, code: http.StatusNotFound}

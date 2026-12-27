@@ -171,5 +171,8 @@ func newEmailSender(cfg *config.Config) email.Sender {
 		)
 	}
 
+	if cfg != nil && !cfg.Email.DebugMode {
+		log().Warn("SMTP is not configured and debug email mode is off: verification codes will not reach users")
+	}
 	return email.NewDebugSender()
 }

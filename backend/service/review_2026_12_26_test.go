@@ -255,3 +255,33 @@ func TestPutGroupCallKeyOnlyRekeyOwner(t *testing.T) {
 		t.Fatalf("owner publish failed: %v", err)
 	}
 }
+
+func TestAdminResetUserKeyVersion(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	admin, err := s.repos.Users.CreateUser(ctx, "admin@test.local", "admin", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.repos.Admin.AdminSetUserAdmin(ctx, admin.ID, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	target, err := s.repos.Users.CreateUser(ctx, "target@test.local", "target", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.testDB().Model(&model.User{}).Where("id = ?", target.ID).
+		Updates(map[string]any{"key_version": 1 << 20, "public_key": channelTestKeyBytes(1, 32)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AdminResetUserKeyVersion(ctx, admin.ID, target.ID, 2); err != nil {
+		t.Fatal(err)
+	}
+	_, _, version, ok := s.repos.Users.GetUserMasterKey(ctx, target.ID)
+	if !ok || version != 2 {
+		t.Fatalf("key version = %d ok=%v, want 2", version, ok)
+	}
+	if err := s.AdminResetUserKeyVersion(ctx, admin.ID, target.ID, 0); !errors.Is(err, ErrMasterKeyVersionInvalid) {
+		t.Fatalf("zero version error = %v", err)
+	}
+}
