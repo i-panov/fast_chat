@@ -70,7 +70,11 @@ func registerFederatedUsers(api huma.API, st *store.Store, svc *service.Service,
 		}
 
 		out := publicKeyResponseBody(key, identityKey, identitySig, version)
-		if bot, ok := st.GetBot(ctx, input.UserID); ok {
+		bot, err := st.GetBotE(ctx, input.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if bot != nil {
 			out.Body.EncryptionMode = bot.EncryptionMode
 		}
 		return out, nil
@@ -426,7 +430,11 @@ func registerFederatedChatMutations(api huma.API, st *store.Store, svc *service.
 		if !slices.Contains(chat.Members, body.UserID) {
 			return nil, &statusError{ErrorMessage: "user is not a chat member", code: http.StatusForbidden}
 		}
-		if original, ok := st.GetChat(ctx, input.ID); ok &&
+		original, err := st.GetChatE(ctx, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		if original != nil &&
 			original.RemoteServer == "" &&
 			!service.UserIDBelongsToServer(body.UserID, peer) {
 
@@ -444,7 +452,7 @@ func registerFederatedChatMutations(api huma.API, st *store.Store, svc *service.
 
 		// On the owner server the change must reach the other member
 		// servers too. A replica does not relay: its owner already does.
-		if original, ok := st.GetChat(ctx, input.ID); ok {
+		if original != nil {
 			svc.RelayReaction(ctx, original, input.MessageID, body.UserID, body.Emoji, body.Add, at, peer)
 		}
 
@@ -468,7 +476,11 @@ func registerFederatedChatMutations(api huma.API, st *store.Store, svc *service.
 		if input.Body.UserID == "" || !slices.Contains(chat.Members, input.Body.UserID) {
 			return nil, &statusError{ErrorMessage: "user is not a chat member", code: http.StatusForbidden}
 		}
-		if original, ok := st.GetChat(ctx, input.ID); ok &&
+		original, err := st.GetChatE(ctx, input.ID)
+		if err != nil {
+			return nil, err
+		}
+		if original != nil &&
 			original.RemoteServer == "" &&
 			!service.UserIDBelongsToServer(input.Body.UserID, federatedServerFromContext(ctx)) {
 
@@ -522,8 +534,11 @@ func registerFederatedSync(api huma.API, svc *service.Service) {
 // Group renames/deletes/member removals must never be accepted from a mere
 // member server.
 func federatedChatForMutation(ctx context.Context, st *store.Store, chatID string) (*model.Chat, error) {
-	chat, ok := st.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := st.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, &statusError{ErrorMessage: msgChatNotFound, code: http.StatusNotFound}
 	}
 	remoteServer := federatedServerFromContext(ctx)
@@ -539,8 +554,11 @@ func federatedChatForMutation(ctx context.Context, st *store.Store, chatID strin
 // peer. Without the second rule a member server could remove third-party
 // users from the group.
 func federatedGroupForMemberChange(ctx context.Context, st *store.Store, chatID, targetUserID string) error {
-	chat, ok := st.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := st.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return &statusError{ErrorMessage: msgChatNotFound, code: http.StatusNotFound}
 	}
 	peer := federatedServerFromContext(ctx)
@@ -568,8 +586,11 @@ func federatedGroupForMemberChange(ctx context.Context, st *store.Store, chatID,
 // federatedChatForSource loads the chat and verifies the request originates
 // from the server that owns it (pre-migration authorizeFederatedSource).
 func federatedChatForSource(ctx context.Context, st *store.Store, chatID string) (*model.Chat, error) {
-	chat, ok := st.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := st.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, &statusError{ErrorMessage: msgChatNotFound, code: http.StatusNotFound}
 	}
 

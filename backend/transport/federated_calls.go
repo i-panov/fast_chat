@@ -7,6 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"fast_chat/calls"
 	"fast_chat/service"
 	"fast_chat/store"
 )
@@ -19,6 +20,8 @@ const msgRemoteServerMismatch = "remote server mismatch"
 // operations. Like the other federated operations they are guarded by the
 // federation signature scheme: the sender is the verified remote server,
 // never a local user.
+//
+//nolint:funlen // one registration table lists all federated call endpoints
 func registerFederatedCalls(api huma.API, st *store.Store, svc *service.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "federated-call-invite",
@@ -36,8 +39,11 @@ func registerFederatedCalls(api huma.API, st *store.Store, svc *service.Service)
 		// invite names nobody, or a peer this server never federated with. A
 		// missing chat is a 403, not a 404, so a signed peer cannot probe
 		// which chats exist.
-		chat, ok := st.GetChat(ctx, input.Body.ChatID)
-		if !ok {
+		chat, err := st.GetChatE(ctx, input.Body.ChatID)
+		if err != nil {
+			return nil, err
+		}
+		if chat == nil {
 			return nil, &statusError{ErrorMessage: msgChatNotFound, code: http.StatusForbidden}
 		}
 
@@ -46,7 +52,8 @@ func registerFederatedCalls(api huma.API, st *store.Store, svc *service.Service)
 		}
 
 		inviteErr := svc.HandleFederatedInvite(ctx, server, input.Body.CallID, input.Body.ChatID,
-			input.Body.CallerID, input.Body.CalleeID, input.Body.Offer, input.Body.IceServers)
+			input.Body.CallerID, input.Body.CalleeID, input.Body.Offer, input.Body.IceServers,
+			calls.CallProof{IdentityKey: input.Body.FromIdentityKey, Signature: input.Body.OfferSignature})
 		if inviteErr != nil {
 			return nil, federatedOrInternalError(mapFederatedCallError(inviteErr))
 		}
@@ -65,7 +72,8 @@ func registerFederatedCalls(api huma.API, st *store.Store, svc *service.Service)
 			return nil, err
 		}
 
-		if err := svc.HandleFederatedAccept(ctx, input.ID, input.Body.Answer, input.Body.IceServers); err != nil {
+		if err := svc.HandleFederatedAccept(ctx, input.ID, input.Body.Answer, input.Body.IceServers,
+			calls.CallProof{IdentityKey: input.Body.FromIdentityKey, Signature: input.Body.AnswerSignature}); err != nil {
 			return nil, federatedOrInternalError(mapFederatedCallError(err))
 		}
 
@@ -181,21 +189,25 @@ func federatedCallSender(svc *service.Service, callID, server string) (string, e
 
 type federatedCallInviteInput struct {
 	Body struct {
-		RemoteServer string `json:"remoteServer"`
-		CallID       string `json:"callId"`
-		ChatID       string `json:"chatId"`
-		CallerID     string `json:"callerId"`
-		CalleeID     string `json:"calleeId"`
-		Offer        string `json:"offer"`
-		IceServers   any    `json:"iceServers,omitempty"`
+		RemoteServer    string `json:"remoteServer"`
+		CallID          string `json:"callId"`
+		ChatID          string `json:"chatId"`
+		CallerID        string `json:"callerId"`
+		CalleeID        string `json:"calleeId"`
+		Offer           string `json:"offer"`
+		FromIdentityKey string `json:"fromIdentityKey,omitempty"`
+		OfferSignature  string `json:"offerSignature,omitempty"`
+		IceServers      any    `json:"iceServers,omitempty"`
 	}
 }
 
 type federatedCallAcceptInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Answer     string `json:"answer"`
-		IceServers any    `json:"iceServers,omitempty"`
+		Answer          string `json:"answer"`
+		FromIdentityKey string `json:"fromIdentityKey,omitempty"`
+		AnswerSignature string `json:"answerSignature,omitempty"`
+		IceServers      any    `json:"iceServers,omitempty"`
 	}
 }
 

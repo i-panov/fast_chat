@@ -63,21 +63,47 @@ func aliveBots(db *gorm.DB) *gorm.DB {
 }
 
 func (s *Store) GetBot(ctx context.Context, userID string) (*model.Bot, bool) {
+	bot, err := s.GetBotE(ctx, userID)
+	return bot, err == nil && bot != nil
+}
+
+// GetBotE distinguishes a missing/deleted bot (nil, nil) from a storage
+// failure.
+//
+//nolint:nilnil // a missing bot is not a storage error
+func (s *Store) GetBotE(ctx context.Context, userID string) (*model.Bot, error) {
 	var bot model.Bot
-	if err := aliveBots(s.db.WithContext(ctx)).First(&bot, "user_id = ?", userID).Error; err != nil {
-		return nil, false
+	err := aliveBots(s.db.WithContext(ctx)).First(&bot, "user_id = ?", userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-	return &bot, true
+	if err != nil {
+		return nil, err
+	}
+	return &bot, nil
 }
 
 func (s *Store) GetBotByTokenHash(ctx context.Context, tokenHash string) (*model.Bot, bool) {
+	bot, err := s.GetBotByTokenHashE(ctx, tokenHash)
+	return bot, err == nil && bot != nil
+}
+
+// GetBotByTokenHashE distinguishes an invalid/inactive token (nil, nil) from
+// a storage failure during bot authentication.
+//
+//nolint:nilnil // a missing bot is not a storage error
+func (s *Store) GetBotByTokenHashE(ctx context.Context, tokenHash string) (*model.Bot, error) {
 	var bot model.Bot
-	if err := aliveBots(s.db.WithContext(ctx)).
+	err := aliveBots(s.db.WithContext(ctx)).
 		Where("token_hash = ? AND is_active = ?", tokenHash, true).
-		First(&bot).Error; err != nil {
-		return nil, false
+		First(&bot).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-	return &bot, true
+	if err != nil {
+		return nil, err
+	}
+	return &bot, nil
 }
 
 // CountBotsByOwner reports how many bot identities an account has ever owned.
@@ -201,21 +227,47 @@ func (s *Store) DeleteBot(ctx context.Context, userID string) error {
 }
 
 func (s *Store) GetBotChat(ctx context.Context, botID, userID string) (*model.BotChat, bool) {
+	chat, err := s.GetBotChatE(ctx, botID, userID)
+	return chat, err == nil && chat != nil
+}
+
+// GetBotChatE distinguishes a missing bot chat (nil, nil) from a storage
+// failure.
+//
+//nolint:nilnil // a missing bot chat is not a storage error
+func (s *Store) GetBotChatE(ctx context.Context, botID, userID string) (*model.BotChat, error) {
 	var chat model.BotChat
-	if err := s.db.WithContext(ctx).
+	err := s.db.WithContext(ctx).
 		Where("bot_id = ? AND user_id = ?", botID, userID).
-		First(&chat).Error; err != nil {
-		return nil, false
+		First(&chat).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-	return &chat, true
+	if err != nil {
+		return nil, err
+	}
+	return &chat, nil
 }
 
 func (s *Store) GetBotChatByChatID(ctx context.Context, chatID string) (*model.BotChat, bool) {
+	chat, err := s.GetBotChatByChatIDE(ctx, chatID)
+	return chat, err == nil && chat != nil
+}
+
+// GetBotChatByChatIDE distinguishes a missing bot chat (nil, nil) from a
+// storage failure.
+//
+//nolint:nilnil // a missing bot chat is not a storage error
+func (s *Store) GetBotChatByChatIDE(ctx context.Context, chatID string) (*model.BotChat, error) {
 	var chat model.BotChat
-	if err := s.db.WithContext(ctx).First(&chat, "chat_id = ?", chatID).Error; err != nil {
-		return nil, false
+	err := s.db.WithContext(ctx).First(&chat, "chat_id = ?", chatID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-	return &chat, true
+	if err != nil {
+		return nil, err
+	}
+	return &chat, nil
 }
 
 func (s *Store) CreateBotChat(ctx context.Context, botID, userID, chatID string) error {
@@ -262,11 +314,24 @@ func (s *Store) CreateBotCallbackQuery(ctx context.Context, q *model.BotCallback
 }
 
 func (s *Store) GetBotCallbackQuery(ctx context.Context, id, botID string) (*model.BotCallbackQuery, bool) {
-	var q model.BotCallbackQuery
-	if err := s.db.WithContext(ctx).Where("id = ? AND bot_id = ?", id, botID).First(&q).Error; err != nil {
-		return nil, false
+	q, err := s.GetBotCallbackQueryE(ctx, id, botID)
+	return q, err == nil && q != nil
+}
+
+// GetBotCallbackQueryE distinguishes a missing callback (nil, nil) from a
+// storage failure.
+//
+//nolint:nilnil // a missing callback is not a storage error
+func (s *Store) GetBotCallbackQueryE(ctx context.Context, id, botID string) (*model.BotCallbackQuery, error) {
+	var query model.BotCallbackQuery
+	err := s.db.WithContext(ctx).Where("id = ? AND bot_id = ?", id, botID).First(&query).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-	return &q, true
+	if err != nil {
+		return nil, err
+	}
+	return &query, nil
 }
 
 func (s *Store) AnswerBotCallbackQuery(ctx context.Context, id, botID, text string, showAlert bool) error {
@@ -297,17 +362,30 @@ func BotUsernameValid(username string) bool {
 }
 
 func (s *Store) GetBotFatherState(ctx context.Context, userID string) (*model.BotFatherState, bool) {
+	state, err := s.GetBotFatherStateE(ctx, userID)
+	return state, err == nil && state != nil
+}
+
+// GetBotFatherStateE distinguishes an absent/expired state (nil, nil) from a
+// storage failure.
+//
+//nolint:nilnil // a missing state is not a storage error
+func (s *Store) GetBotFatherStateE(ctx context.Context, userID string) (*model.BotFatherState, error) {
 	var state model.BotFatherState
-	if err := s.db.WithContext(ctx).First(&state, "user_id = ?", userID).Error; err != nil {
-		return nil, false
+	err := s.db.WithContext(ctx).First(&state, "user_id = ?", userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	if time.Now().After(state.ExpiresAt) {
 		if err := s.DeleteBotFatherState(ctx, userID); err != nil {
 			slog.Warn("failed to clear expired bot father state", "err", err)
 		}
-		return nil, false
+		return nil, nil
 	}
-	return &state, true
+	return &state, nil
 }
 
 func (s *Store) SetBotFatherState(ctx context.Context, state *model.BotFatherState) error {

@@ -80,13 +80,19 @@ func (s *Service) ListInvites(ctx context.Context, actorID, chatID string) ([]mo
 
 // RevokeInvite disables an invite. Only managers may revoke.
 func (s *Service) RevokeInvite(ctx context.Context, actorID, token string) error {
-	invite, ok := s.repos.Invites.GetInvite(ctx, token)
-	if !ok {
+	invite, err := s.repos.Invites.GetInviteE(ctx, token)
+	if err != nil {
+		return err
+	}
+	if invite == nil {
 		return store.ErrInviteNotFound
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, invite.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, invite.ChatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 	if !CanManage(chat, actorID) {
@@ -98,13 +104,19 @@ func (s *Service) RevokeInvite(ctx context.Context, actorID, token string) error
 
 // PreviewInvite returns the public card for a token without joining.
 func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePreview, error) {
-	invite, ok := s.repos.Invites.GetInvite(ctx, token)
-	if !ok {
+	invite, err := s.repos.Invites.GetInviteE(ctx, token)
+	if err != nil {
+		return InvitePreview{}, err
+	}
+	if invite == nil {
 		return InvitePreview{}, store.ErrInviteNotFound
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, invite.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, invite.ChatID)
+	if err != nil {
+		return InvitePreview{}, err
+	}
+	if chat == nil {
 		return InvitePreview{}, ErrChatNotFound
 	}
 
@@ -136,13 +148,19 @@ func (s *Service) PreviewInvite(ctx context.Context, token string) (InvitePrevie
 
 // JoinInvite adds the user as a subscriber and returns the chat view.
 func (s *Service) JoinInvite(ctx context.Context, userID, token string) (ChatView, error) {
-	invite, ok := s.repos.Invites.GetInvite(ctx, token)
-	if !ok {
+	invite, err := s.repos.Invites.GetInviteE(ctx, token)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if invite == nil {
 		return ChatView{}, store.ErrInviteNotFound
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, invite.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, invite.ChatID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if chat == nil {
 		return ChatView{}, ErrChatNotFound
 	}
 	if chat.Type != chatTypeChannel {
@@ -180,8 +198,11 @@ func (s *Service) JoinInvite(ctx context.Context, userID, token string) (ChatVie
 		}
 	}
 
-	updated, ok := s.repos.Chats.GetChat(ctx, invite.ChatID)
-	if !ok {
+	updated, err := s.repos.Chats.GetChatE(ctx, invite.ChatID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if updated == nil {
 		return ChatView{}, ErrChatNotFound
 	}
 

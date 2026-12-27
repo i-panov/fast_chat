@@ -26,6 +26,7 @@ import type {
 import { compareChats } from "@fastchat/shared/utils/chatOrder";
 import { compareByCreatedAt } from "@fastchat/shared/utils/ordering";
 import type { SecureValueStore } from "./authStorage.ts";
+import type { MetaCipher } from "./metaCipher.ts";
 import { writeBytesToCacheFile } from "./mobileFile.ts";
 
 export type SqliteValue = string | number | null | Uint8Array;
@@ -60,6 +61,9 @@ export interface SqliteStorageOptions {
 	// Background outbox needs the session token while the UI process is dead.
 	// Production passes SecureStore so the token never lands in plaintext SQLite.
 	backgroundTokenStore?: SecureValueStore;
+	// metaCipher encrypts meta values (E2EE private keys, histories, aliases)
+	// at rest with a key kept in SecureStore.
+	metaCipher?: MetaCipher;
 }
 
 const SCHEMA_SQL = `
@@ -389,6 +393,7 @@ export function createSqliteStorage(
 	const dropDecrypted = options.dropDecryptedFiles ?? (async () => {});
 	const backgroundTokens: SecureValueStore =
 		options.backgroundTokenStore ?? memorySecureStore();
+	const metaCipher = options.metaCipher;
 
 	let activeKey: string | null = null;
 	const databases = new Map<string, Promise<SqliteExecutor>>();
@@ -568,7 +573,7 @@ export function createSqliteStorage(
 			`SELECT data FROM ${table} WHERE ${idColumn} = ?`,
 			[id],
 		);
-		return row === null ? undefined : parseJson<T>(row.data);
+		return row === null ? undefined : decodeData<T>(row.data);
 	}
 
 	async function readMessageRow<T extends { chatId: string; id: string }>(
@@ -581,7 +586,7 @@ export function createSqliteStorage(
 			`SELECT data FROM ${table} WHERE chat_id = ? AND id = ?`,
 			[chatId, id],
 		);
-		return row === null ? undefined : parseJson<T>(row.data);
+		return row === null ? undefined : decodeData<T>(row.data);
 	}
 
 	async function readMessagesById<T>(
@@ -593,7 +598,7 @@ export function createSqliteStorage(
 			`SELECT data FROM ${table} WHERE id = ?`,
 			[id],
 		);
-		return rows.map((row) => parseJson<T>(row.data));
+		return Promise.all(rows.map((row) => decodeData<T>(row.data)));
 	}
 
 	async function readThreadMessageRow<
@@ -603,7 +608,7 @@ export function createSqliteStorage(
 			"SELECT data FROM thread_messages WHERE thread_id = ? AND id = ?",
 			[threadId, id],
 		);
-		return row === null ? undefined : parseJson<T>(row.data);
+		return row === null ? undefined : decodeData<T>(row.data);
 	}
 
 	async function writeChat(
@@ -612,7 +617,7 @@ export function createSqliteStorage(
 	): Promise<void> {
 		await db.runAsync(
 			"INSERT OR REPLACE INTO chats (id, updated_at, data) VALUES (?, ?, ?)",
-			[chat.id, chat._updatedAt, json(chat)],
+			[chat.id, chat._updatedAt, await encodeData(chat)],
 		);
 	}
 
@@ -622,7 +627,12 @@ export function createSqliteStorage(
 	): Promise<void> {
 		await db.runAsync(
 			"INSERT OR REPLACE INTO messages (id, chat_id, updated_at, data) VALUES (?, ?, ?, ?)",
-			[message.id, message.chatId, message._updatedAt, json(message)],
+			[
+				message.id,
+				message.chatId,
+				message._updatedAt,
+				await encodeData(message),
+			],
 		);
 	}
 
@@ -637,7 +647,7 @@ export function createSqliteStorage(
 				message.threadId,
 				message.chatId,
 				message._updatedAt,
-				json(message),
+				await encodeData(message),
 			],
 		);
 	}
@@ -648,14 +658,14 @@ export function createSqliteStorage(
 	): Promise<void> {
 		await db.runAsync(
 			"INSERT OR REPLACE INTO threads (id, chat_id, updated_at, data) VALUES (?, ?, ?, ?)",
-			[thread.id, thread.chatId, thread._updatedAt, json(thread)],
+			[thread.id, thread.chatId, thread._updatedAt, await encodeData(thread)],
 		);
 	}
 
 	async function writeOutbox(db: SqliteExecutor, op: OutboxOp): Promise<void> {
 		await db.runAsync(
 			"INSERT OR REPLACE INTO outbox (op_id, chat_id, created_at, data) VALUES (?, ?, ?, ?)",
-			[op.opId, op.chatId, op.createdAt, json(op)],
+			[op.opId, op.chatId, op.createdAt, await encodeData(op)],
 		);
 	}
 
@@ -672,9 +682,12 @@ export function createSqliteStorage(
 			plaintextHash: pending.plaintextHash,
 			encrypted: pending.encrypted,
 		};
+		const storedBytes = metaCipher
+			? await metaCipher.protectBytes(bytes)
+			: bytes;
 		await db.runAsync(
 			"INSERT OR REPLACE INTO pending_blobs (id, meta, bytes) VALUES (?, ?, ?)",
-			[pending.id, json(meta), bytes],
+			[pending.id, await encodeData(meta), storedBytes],
 		);
 	}
 
@@ -687,7 +700,7 @@ export function createSqliteStorage(
 			[id],
 		);
 		if (row === null) return undefined;
-		const meta = parseJson<{
+		const meta = await decodeData<{
 			id: string;
 			name: string;
 			mimeType: string;
@@ -695,7 +708,10 @@ export function createSqliteStorage(
 			plaintextHash?: string;
 			encrypted?: boolean;
 		}>(row.meta);
-		const bytes = toBytes(row.bytes);
+		const rawBytes = toBytes(row.bytes);
+		const bytes = metaCipher
+			? await metaCipher.unprotectBytes(rawBytes)
+			: rawBytes;
 		const blob = writeBytesToCacheFile(
 			bytes,
 			`fastchat-pending-${id}`,
@@ -839,6 +855,20 @@ export function createSqliteStorage(
 		};
 	}
 
+	async function encodeMetaValue(value: unknown): Promise<string> {
+		const raw = json(value);
+		return metaCipher === undefined ? raw : metaCipher.protect(raw);
+	}
+
+	async function decodeMetaValue<T>(stored: string): Promise<T> {
+		const raw =
+			metaCipher === undefined ? stored : await metaCipher.unprotect(stored);
+		return parseJson<T>(raw);
+	}
+
+	const encodeData = encodeMetaValue;
+	const decodeData = decodeMetaValue;
+
 	const meta: StoragePort["meta"] = {
 		async get(key) {
 			const db = await activeDatabase();
@@ -846,7 +876,7 @@ export function createSqliteStorage(
 				"SELECT value FROM meta WHERE key = ?",
 				[key],
 			);
-			return row === null ? undefined : parseJson<unknown>(row.value);
+			return row === null ? undefined : decodeMetaValue<unknown>(row.value);
 		},
 		async getFor(accountKey, key) {
 			const db = await databaseFor(accountKey);
@@ -854,13 +884,13 @@ export function createSqliteStorage(
 				"SELECT value FROM meta WHERE key = ?",
 				[key],
 			);
-			return row === null ? undefined : parseJson<unknown>(row.value);
+			return row === null ? undefined : decodeMetaValue<unknown>(row.value);
 		},
 		async set(key, value) {
 			const db = await activeDatabase();
 			await db.runAsync(
 				"INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-				[key, json(value)],
+				[key, await encodeMetaValue(value)],
 			);
 			notify();
 		},
@@ -868,14 +898,14 @@ export function createSqliteStorage(
 			const db = await activeDatabase();
 			await db.runAsync(
 				"INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-				[key, json(value)],
+				[key, await encodeMetaValue(value)],
 			);
 		},
 		async setNoNotifyFor(accountKey, key, value) {
 			const db = await databaseFor(accountKey);
 			await db.runAsync(
 				"INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-				[key, json(value)],
+				[key, await encodeMetaValue(value)],
 			);
 		},
 		async deleteManyFor(accountKey, keys) {
@@ -894,14 +924,14 @@ export function createSqliteStorage(
 				["lastSyncedAt"],
 			);
 			if (row === null) return null;
-			const value = parseJson<unknown>(row.value);
+			const value = await decodeMetaValue<unknown>(row.value);
 			return typeof value === "string" ? value : null;
 		},
 		async setLastSyncedAt(value) {
 			const db = await activeDatabase();
 			await db.runAsync(
 				"INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-				["lastSyncedAt", json(value)],
+				["lastSyncedAt", await encodeMetaValue(value)],
 			);
 			notify();
 		},
@@ -913,9 +943,10 @@ export function createSqliteStorage(
 			const rows = await db.getAllAsync<{ data: string }>(
 				"SELECT data FROM chats",
 			);
-			return rows
-				.map((row) => parseJson<StoredChat>(row.data))
-				.sort(compareChats);
+			const all = await Promise.all(
+				rows.map((row) => decodeData<StoredChat>(row.data)),
+			);
+			return all.sort(compareChats);
 		},
 		async getById(id) {
 			return readRow<StoredChat>(await activeDatabase(), "chats", "id", id);
@@ -1036,7 +1067,7 @@ export function createSqliteStorage(
 					ids,
 				);
 				for (const row of messageRows) {
-					const message = parseJson<StoredMessage>(row.data);
+					const message = await decodeData<StoredMessage>(row.data);
 					if (message.files !== undefined) droppedFiles.push(message.files);
 				}
 				await tx.runAsync(
@@ -1048,7 +1079,7 @@ export function createSqliteStorage(
 					ids,
 				);
 				for (const row of threadMessageRows) {
-					const message = parseJson<StoredThreadMessage>(row.data);
+					const message = await decodeData<StoredThreadMessage>(row.data);
 					if (message.files !== undefined) droppedFiles.push(message.files);
 				}
 				await tx.runAsync(
@@ -1065,7 +1096,7 @@ export function createSqliteStorage(
 				);
 				const pendingIds: string[] = [];
 				for (const row of outboxRows) {
-					const op = parseJson<OutboxOp>(row.data);
+					const op = await decodeData<OutboxOp>(row.data);
 					pendingIds.push(...pendingFileIds(op));
 				}
 				await tx.runAsync(
@@ -1092,7 +1123,7 @@ export function createSqliteStorage(
 					"SELECT data FROM chats",
 				);
 				for (const row of rows) {
-					const chat = parseJson<StoredChat>(row.data);
+					const chat = await decodeData<StoredChat>(row.data);
 					const memberIndex = chat.members.findIndex((m) => m.id === userId);
 					if (memberIndex === -1) continue;
 					const member = chat.members[memberIndex];
@@ -1121,7 +1152,7 @@ export function createSqliteStorage(
 					"SELECT data FROM chats",
 				);
 				for (const row of rows) {
-					const chat = parseJson<StoredChat>(row.data);
+					const chat = await decodeData<StoredChat>(row.data);
 					const memberIndex = chat.members.findIndex((m) => m.id === userId);
 					if (memberIndex === -1) continue;
 					const member = chat.members[memberIndex];
@@ -1152,28 +1183,30 @@ export function createSqliteStorage(
 				"SELECT data FROM messages WHERE chat_id = ?",
 				[chatId],
 			);
-			return rows
-				.map((row) => parseJson<StoredMessage>(row.data))
-				.sort((a, b) =>
-					compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
-				);
+			const all = await Promise.all(
+				rows.map((row) => decodeData<StoredMessage>(row.data)),
+			);
+			return all.sort((a, b) =>
+				compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
+			);
 		},
 		async getWindowByChat(chatId, limit) {
 			if (limit <= 0) return [];
 			const db = await activeDatabase();
-			// created_at lives inside the JSON blob, so the window must
-			// be selected in JS — but only parse the newest `limit`
-			// rows by rowid creation order is wrong for backfilled
-			// history. Parse newest-first by _updatedAt is also wrong.
-			// Compromise: fetch ids+created_at via JSON extract in SQL
-			// so SQLite does the ordering/limit without shipping the
-			// whole chat history to JS.
+			// data is encrypted at rest, so the window is selected in JS
+			// after decryption rather than via json_extract in SQL.
 			const rows = await db.getAllAsync<{ data: string }>(
-				"SELECT data FROM messages WHERE chat_id = ? ORDER BY julianday(json_extract(data, '$.createdAt')) DESC, id DESC LIMIT ?",
-				[chatId, limit],
+				"SELECT data FROM messages WHERE chat_id = ?",
+				[chatId],
 			);
-			return rows
-				.map((row) => parseJson<StoredMessage>(row.data))
+			const all = await Promise.all(
+				rows.map((row) => decodeData<StoredMessage>(row.data)),
+			);
+			all.sort((a, b) =>
+				compareByCreatedAt(b.createdAt, a.createdAt, b.id, a.id),
+			);
+			return all
+				.slice(0, limit)
 				.sort((a, b) =>
 					compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
 				);
@@ -1182,14 +1215,26 @@ export function createSqliteStorage(
 			if (limit <= 0) return [];
 			const db = await activeDatabase();
 			const rows = await db.getAllAsync<{ data: string }>(
-				`SELECT data FROM messages WHERE chat_id = ?
-				 AND (julianday(json_extract(data, '$.createdAt')) < julianday(?)
-				      OR (julianday(json_extract(data, '$.createdAt')) = julianday(?) AND id < ?))
-				 ORDER BY julianday(json_extract(data, '$.createdAt')) DESC, id DESC LIMIT ?`,
-				[chatId, beforeCreatedAt, beforeCreatedAt, beforeId, limit],
+				"SELECT data FROM messages WHERE chat_id = ?",
+				[chatId],
 			);
-			return rows
-				.map((row) => parseJson<StoredMessage>(row.data))
+			const all = await Promise.all(
+				rows.map((row) => decodeData<StoredMessage>(row.data)),
+			);
+			const older = all.filter(
+				(message) =>
+					compareByCreatedAt(
+						message.createdAt,
+						beforeCreatedAt,
+						message.id,
+						beforeId,
+					) < 0,
+			);
+			older.sort((a, b) =>
+				compareByCreatedAt(b.createdAt, a.createdAt, b.id, a.id),
+			);
+			return older
+				.slice(0, limit)
 				.sort((a, b) =>
 					compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
 				);
@@ -1199,7 +1244,9 @@ export function createSqliteStorage(
 			const rows = await db.getAllAsync<{ data: string }>(
 				"SELECT data FROM messages",
 			);
-			return rows.map((row) => parseJson<StoredMessage>(row.data));
+			return Promise.all(
+				rows.map((row) => decodeData<StoredMessage>(row.data)),
+			);
 		},
 		async getById(chatId, messageId) {
 			return readMessageRow<StoredMessage>(
@@ -1329,7 +1376,7 @@ export function createSqliteStorage(
 					[chatId],
 				);
 				for (const row of rows) {
-					const message = parseJson<StoredMessage>(row.data);
+					const message = await decodeData<StoredMessage>(row.data);
 					if (message.files !== undefined) dropped.push(message.files);
 				}
 				await tx.runAsync("DELETE FROM messages WHERE chat_id = ?", [chatId]);
@@ -1343,9 +1390,12 @@ export function createSqliteStorage(
 		async getPending() {
 			const db = await activeDatabase();
 			const rows = await db.getAllAsync<{ data: string }>(
-				"SELECT data FROM messages WHERE json_extract(data, '$.status') = 'queued'",
+				"SELECT data FROM messages",
 			);
-			return rows.map((row) => parseJson<StoredMessage>(row.data));
+			const all = await Promise.all(
+				rows.map((row) => decodeData<StoredMessage>(row.data)),
+			);
+			return all.filter((message) => message.status === "queued");
 		},
 		async updateDeliveryStatus(messageId, deliveryStatus, readBy) {
 			const db = await activeDatabase();
@@ -1411,8 +1461,10 @@ export function createSqliteStorage(
 			const rows = await db.getAllAsync<{ data: string }>(
 				"SELECT data FROM messages",
 			);
-			return rows
-				.map((row) => parseJson<StoredMessage>(row.data))
+			const all = await Promise.all(
+				rows.map((row) => decodeData<StoredMessage>(row.data)),
+			);
+			return all
 				.filter((message) => message.deliveryStatus === "read")
 				.map((message) => message.id);
 		},
@@ -1428,7 +1480,7 @@ export function createSqliteStorage(
 					[chatId],
 				);
 				for (const row of rows) {
-					const message = parseJson<StoredThreadMessage>(row.data);
+					const message = await decodeData<StoredThreadMessage>(row.data);
 					if (message.files !== undefined) dropped.push(message.files);
 				}
 				await tx.runAsync("DELETE FROM thread_messages WHERE chat_id = ?", [
@@ -1447,11 +1499,12 @@ export function createSqliteStorage(
 				"SELECT data FROM thread_messages WHERE thread_id = ?",
 				[threadId],
 			);
-			return rows
-				.map((row) => parseJson<StoredThreadMessage>(row.data))
-				.sort((a, b) =>
-					compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
-				);
+			const all = await Promise.all(
+				rows.map((row) => decodeData<StoredThreadMessage>(row.data)),
+			);
+			return all.sort((a, b) =>
+				compareByCreatedAt(a.createdAt, b.createdAt, a.id, b.id),
+			);
 		},
 		async getById(threadId, messageId) {
 			return readThreadMessageRow<StoredThreadMessage>(
@@ -1640,7 +1693,7 @@ export function createSqliteStorage(
 			const rows = await db.getAllAsync<{ data: string }>(
 				"SELECT data FROM threads",
 			);
-			return rows.map((row) => parseJson<StoredThread>(row.data));
+			return Promise.all(rows.map((row) => decodeData<StoredThread>(row.data)));
 		},
 		async getByChat(chatId) {
 			const db = await activeDatabase();
@@ -1648,7 +1701,7 @@ export function createSqliteStorage(
 				"SELECT data FROM threads WHERE chat_id = ?",
 				[chatId],
 			);
-			return rows.map((row) => parseJson<StoredThread>(row.data));
+			return Promise.all(rows.map((row) => decodeData<StoredThread>(row.data)));
 		},
 		async getById(id) {
 			return readRow<StoredThread>(await activeDatabase(), "threads", "id", id);
@@ -1690,7 +1743,7 @@ export function createSqliteStorage(
 			if (rows.length === 0) return;
 			await db.withTransaction(async (tx) => {
 				for (const row of rows) {
-					const thread = parseJson<StoredThread>(row.data);
+					const thread = await decodeData<StoredThread>(row.data);
 					await tx.runAsync("DELETE FROM threads WHERE id = ?", [thread.id]);
 				}
 			});
@@ -1704,9 +1757,10 @@ export function createSqliteStorage(
 			const rows = await db.getAllAsync<{ data: string }>(
 				"SELECT data FROM outbox",
 			);
-			return rows
-				.map((row) => parseJson<OutboxOp>(row.data))
-				.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+			const all = await Promise.all(
+				rows.map((row) => decodeData<OutboxOp>(row.data)),
+			);
+			return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 		},
 		async enqueue(op) {
 			const db = await activeDatabase();
@@ -1729,7 +1783,9 @@ export function createSqliteStorage(
 				"SELECT data FROM outbox WHERE chat_id = ?",
 				[chatId],
 			);
-			const ops = rows.map((row) => parseJson<OutboxOp>(row.data));
+			const ops = await Promise.all(
+				rows.map((row) => decodeData<OutboxOp>(row.data)),
+			);
 			if (ops.length === 0) return;
 			await db.withTransaction(async (tx) => {
 				await tx.runAsync("DELETE FROM outbox WHERE chat_id = ?", [chatId]);

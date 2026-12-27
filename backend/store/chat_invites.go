@@ -76,12 +76,24 @@ func (s *Store) ListInvites(ctx context.Context, chatID string) ([]model.ChatInv
 
 // GetInvite loads an invite by token.
 func (s *Store) GetInvite(ctx context.Context, token string) (*model.ChatInvite, bool) {
-	var invite model.ChatInvite
-	if err := s.db.WithContext(ctx).First(&invite, "token = ?", token).Error; err != nil {
-		return nil, false
-	}
+	invite, err := s.GetInviteE(ctx, token)
+	return invite, err == nil && invite != nil
+}
 
-	return &invite, true
+// GetInviteE distinguishes a missing invite (nil, nil) from a storage
+// failure.
+//
+//nolint:nilnil // a missing invite is not a storage error
+func (s *Store) GetInviteE(ctx context.Context, token string) (*model.ChatInvite, error) {
+	var invite model.ChatInvite
+	err := s.db.WithContext(ctx).First(&invite, "token = ?", token).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &invite, nil
 }
 
 // RevokeInvite marks an invite revoked. It stays in the table so old links

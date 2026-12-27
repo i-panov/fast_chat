@@ -244,13 +244,19 @@ func (s *Service) DedupFileByHash(ctx context.Context, upload *FileUpload) (File
 	s.fileMu.Lock()
 	defer s.fileMu.Unlock()
 
-	if exact, ok := s.repos.Files.FindFileByHashAndName(ctx, upload.Hash, upload.OriginalName, upload.Uploader); ok &&
-		s.storedBlobExists(exact.StoragePath) {
-
+	exact, err := s.repos.Files.FindFileByHashAndNameE(ctx, upload.Hash, upload.OriginalName, upload.Uploader)
+	if err != nil {
+		return FileUploadCheck{}, false, err
+	}
+	if exact != nil && s.storedBlobExists(exact.StoragePath) {
 		return FileUploadCheck{File: exact, ExactMatch: true}, true, nil
 	}
 
-	if existing, ok := s.repos.Files.FindFileByHashForUploader(ctx, upload.Hash, upload.Uploader); ok && s.storedBlobExists(existing.StoragePath) {
+	existing, err := s.repos.Files.FindFileByHashForUploaderE(ctx, upload.Hash, upload.Uploader)
+	if err != nil {
+		return FileUploadCheck{}, false, err
+	}
+	if existing != nil && s.storedBlobExists(existing.StoragePath) {
 		// The new record counts toward the caller's unattached quota just
 		// like a fresh upload, so recheck under the same fileMu before
 		// inserting — otherwise a dedup-hit bypasses the quota entirely.

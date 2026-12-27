@@ -358,8 +358,11 @@ func registerKeyBackup(api huma.API, st *store.Store) {
 			return nil, errUnauthorized
 		}
 
-		blob, exists := st.GetKeyBackup(ctx, user.ID)
-		if !exists {
+		blob, err := st.GetKeyBackupE(ctx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		if blob == "" {
 			return nil, &statusError{ErrorMessage: "no key backup", code: http.StatusNotFound}
 		}
 

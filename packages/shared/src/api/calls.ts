@@ -1,30 +1,58 @@
 import type {
 	CallInfo,
+	CallProof,
 	GroupCall,
 	GroupCallEnvelopes,
 	ICEConfig,
 } from "../types/api.ts";
 import { request } from "./client.ts";
 
-export function startCall(token: string, chatId: string, offer: string) {
+export function startCall(
+	token: string,
+	chatId: string,
+	offer: string,
+	proof?: CallProof,
+) {
 	return request<{
 		callId: string;
 		state: string;
 		iceServers?: ICEConfig;
 	}>("/api/calls", token, {
 		method: "POST",
-		body: JSON.stringify({ chatId, offer }),
+		body: JSON.stringify({
+			chatId,
+			offer,
+			...(proof
+				? {
+						fromIdentityKey: proof.identityKey,
+						offerSignature: proof.signature,
+					}
+				: {}),
+		}),
 	});
 }
 
-export function acceptCall(token: string, callId: string, answer: string) {
+export function acceptCall(
+	token: string,
+	callId: string,
+	answer: string,
+	proof?: CallProof,
+) {
 	return request<{
 		callId: string;
 		state: string;
 		iceServers?: ICEConfig;
 	}>(`/api/calls/${encodeURIComponent(callId)}/accept`, token, {
 		method: "POST",
-		body: JSON.stringify({ answer }),
+		body: JSON.stringify({
+			answer,
+			...(proof
+				? {
+						fromIdentityKey: proof.identityKey,
+						answerSignature: proof.signature,
+					}
+				: {}),
+		}),
 	});
 }
 

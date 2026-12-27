@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => {
 			storedPubKey: null as string | null,
 			storedAuth: null as string | null,
 		},
+		ensureUnifiedPushPayloadSecret: vi.fn(async () => "payload-secret"),
 		subscribePush: vi.fn(async () => ({ subscription: {} })),
 		unsubscribePush: vi.fn(async () => ({ status: "ok" })),
 		sendTestPush: vi.fn(async () => ({
@@ -69,6 +70,7 @@ vi.mock("../../platform/push.ts", () => ({
 		subscribe: mocks.portSubscribe,
 		unsubscribe: mocks.portUnsubscribe,
 	}),
+	ensureUnifiedPushPayloadSecret: mocks.ensureUnifiedPushPayloadSecret,
 	getUnifiedPushDiagnostics: async () => mocks.diagnostics,
 	refreshPushPermission: mocks.refreshPermission,
 	openUnifiedPushDistributor: mocks.openDistributor,
@@ -216,6 +218,7 @@ describe("NotificationsCard", () => {
 				NTFY_NEW_ENDPOINT,
 				"",
 				"",
+				"payload-secret",
 			);
 			expect(
 				findAllByText(rendered.container, "Push notifications connected")

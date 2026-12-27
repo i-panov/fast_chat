@@ -3,7 +3,9 @@ package push
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -26,6 +28,44 @@ import (
 type VAPIDKeys struct {
 	PublicKey  string `json:"publicKey"`
 	PrivateKey string `json:"privateKey"`
+}
+
+var errInvalidPayloadSecret = errors.New("push payload secret must be 32 bytes base64")
+
+// DecodePayloadSecret validates and decodes a client-supplied per-subscription
+// HMAC secret (base64url or standard base64, exactly 32 bytes).
+func DecodePayloadSecret(secret string) ([]byte, error) {
+	for _, enc := range []*base64.Encoding{
+		base64.RawURLEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.StdEncoding,
+	} {
+		if raw, err := enc.DecodeString(secret); err == nil && len(raw) == 32 {
+			return raw, nil
+		}
+	}
+	return nil, errInvalidPayloadSecret
+}
+
+// SignPayload wraps payload in a signed envelope when secret is configured:
+// {"payload":"<base64url raw JSON>","signature":"<base64url HMAC-SHA256>"}.
+// Legacy subscriptions without a secret keep the unsigned payload.
+func SignPayload(payload []byte, secret string) ([]byte, error) {
+	if secret == "" {
+		return payload, nil
+	}
+	key, err := DecodePayloadSecret(secret)
+	if err != nil {
+		return nil, err
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write(payload)
+	envelope := struct {
+		Payload   string `json:"payload"`
+		Signature string `json:"signature"`
+	}{
+		Payload:   base64.RawURLEncoding.EncodeToString(payload),
+		Signature: base64.RawURLEncoding.EncodeToString(mac.Sum(nil)),
+	}
+	return json.Marshal(envelope)
 }
 
 // maxPushConcurrency bounds simultaneous push-service requests, and
@@ -120,7 +160,8 @@ func (s *Service) SendToUser(ctx context.Context, payload []byte, subscriptions 
 	if s.sem == nil {
 		// Zero-value Service (not built via NewService): no pool to
 		// bound with, deliver sequentially.
-		for i, sub := range subscriptions {
+		for i := range subscriptions {
+			sub := &subscriptions[i]
 			if ctx.Err() != nil {
 				// Same accounting as the pooled path: subscriptions
 				// never attempted count as dropped.
@@ -129,7 +170,7 @@ func (s *Service) SendToUser(ctx context.Context, payload []byte, subscriptions 
 				return
 			}
 
-			if err := s.sendOne(ctx, payload, sub.Endpoint, sub.P256DH, sub.Auth); err != nil {
+			if err := s.sendOne(ctx, payload, sub.Endpoint, sub.P256DH, sub.Auth, sub.PayloadSecret); err != nil {
 				slog.Warn("push send failed", "endpoint", hashEndpoint(sub.Endpoint), "err", err)
 			}
 		}
@@ -142,7 +183,8 @@ func (s *Service) SendToUser(ctx context.Context, payload []byte, subscriptions 
 
 	var wg sync.WaitGroup
 
-	for _, sub := range subscriptions {
+	for i := range subscriptions {
+		sub := &subscriptions[i]
 		select {
 		case s.sem <- struct{}{}:
 		case <-ctx.Done():
@@ -154,11 +196,11 @@ func (s *Service) SendToUser(ctx context.Context, payload []byte, subscriptions 
 
 		wg.Add(1)
 
-		go func(sub model.PushSubscription) {
+		go func(sub *model.PushSubscription) {
 			defer wg.Done()
 			defer func() { <-s.sem }()
 
-			err := s.sendOne(ctx, payload, sub.Endpoint, sub.P256DH, sub.Auth)
+			err := s.sendOne(ctx, payload, sub.Endpoint, sub.P256DH, sub.Auth, sub.PayloadSecret)
 			if err != nil {
 				if errors.Is(err, errSubscriptionExpired) {
 					slog.Info("push subscription expired, removing", "endpoint", hashEndpoint(sub.Endpoint))
@@ -190,7 +232,8 @@ type DeliveryError struct {
 func (s *Service) SendToUserSync(ctx context.Context, payload []byte, subscriptions []model.PushSubscription) []DeliveryError {
 	out := make([]DeliveryError, 0, len(subscriptions))
 
-	for _, sub := range subscriptions {
+	for i := range subscriptions {
+		sub := &subscriptions[i]
 		ntfy := s.isNtfyEndpoint(sub.Endpoint)
 		if err := ctx.Err(); err != nil {
 			out = append(out, DeliveryError{Ntfy: ntfy, Err: err})
@@ -198,7 +241,7 @@ func (s *Service) SendToUserSync(ctx context.Context, payload []byte, subscripti
 			continue
 		}
 
-		if err := s.sendOne(ctx, payload, sub.Endpoint, sub.P256DH, sub.Auth); err != nil {
+		if err := s.sendOne(ctx, payload, sub.Endpoint, sub.P256DH, sub.Auth, sub.PayloadSecret); err != nil {
 			out = append(out, DeliveryError{Ntfy: ntfy, Err: err})
 		}
 	}
@@ -231,7 +274,12 @@ var (
 	errPushService         = errors.New("push service returned an error")
 )
 
-func (s *Service) sendOne(ctx context.Context, payload []byte, endpoint, p256dh, auth string) error {
+func (s *Service) sendOne(ctx context.Context, payload []byte, endpoint, p256dh, auth, payloadSecret string) error {
+	signed, err := SignPayload(payload, payloadSecret)
+	if err != nil {
+		return err
+	}
+	payload = signed
 	if s.isNtfyEndpoint(endpoint) {
 		return s.sendNtfy(ctx, payload, endpoint)
 	}

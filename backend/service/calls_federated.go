@@ -22,12 +22,17 @@ import (
 // shadow (see calls.TryReserveFederated) and fans the invite out to its
 // callee. A failed invite ends the locally created call right away, so the
 // caller does not stay busy in a call the peer never heard about.
-func (s *Service) startFederatedCall(ctx context.Context, callerID, chatID, offer, calleeID, remote string) (*calls.Call, error) {
+func (s *Service) startFederatedCall(
+	ctx context.Context,
+	callerID, chatID, offer, calleeID, remote string,
+	proof calls.CallProof,
+) (*calls.Call, error) {
+
 	if s.fed == nil {
 		return nil, ErrRemoteCallee
 	}
 
-	call, err := s.calls.CreateCall(callerID, calleeID, chatID, offer)
+	call, err := s.calls.CreateCall(callerID, calleeID, chatID, offer, proof)
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +49,12 @@ func (s *Service) startFederatedCall(ctx context.Context, callerID, chatID, offe
 		// StartCall has already dereferenced the config to pick the federated
 		// path, so the domain is always known here.
 		"remoteServer": s.cfg.Server.Domain,
+	}
+	if proof.IdentityKey != "" {
+		body[keyIdentity] = proof.IdentityKey
+	}
+	if proof.Signature != "" {
+		body[keyOfferSig] = proof.Signature
 	}
 
 	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, federation.Path("calls", "invite")), body); err != nil {
@@ -198,6 +209,7 @@ func (s *Service) federatedInviteEvent(
 	owner, callID, chatID, callerID, offer string,
 	iceServers any,
 	expiresAt time.Time,
+	proof calls.CallProof,
 ) sse.Event {
 
 	data := map[string]any{
@@ -209,6 +221,7 @@ func (s *Service) federatedInviteEvent(
 		"federated": true,
 		"owner":     owner,
 	}
+	addCallProof(data, proof, keyOfferSig)
 
 	// A missing ICE config stays missing on the wire: an explicit null
 	// would fail the strict client guard and drop the incoming call.
@@ -248,7 +261,57 @@ func (s *Service) allowFederatedCallInvite(owner, calleeID string) bool {
 	return true
 }
 
-func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chatID, callerID, calleeID, offer string, iceServers any) error {
+func federatedCallProof(stored, provided calls.CallProof) calls.CallProof {
+	if provided.IdentityKey != "" {
+		return provided
+	}
+	return stored
+}
+
+func (s *Service) validateFederatedInvite(
+	ctx context.Context,
+	owner, chatID, callerID, calleeID string,
+) error {
+
+	// The invite must come from the server it claims to: the caller lives
+	// on the owner side, and the callee must be local (a legacy identifier
+	// without a domain counts as local). Otherwise a signed peer could
+	// ring a user on a third server or spoof the caller.
+	if s.cfg != nil {
+		if domainOfUserID(callerID) != owner {
+			return ErrNotParticipant
+		}
+		if d := domainOfUserID(calleeID); d != "" && d != s.cfg.Server.Domain {
+			return ErrNotParticipant
+		}
+	}
+	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
+	if !ok {
+		return ErrCallNotFound
+	}
+	if chat.Type != callChatTypePrivate {
+		return ErrNotPrivateChat
+	}
+	if !containsMember(chat.Members, callerID) || !containsMember(chat.Members, calleeID) {
+		return ErrNotParticipant
+	}
+	if s.IsBlockedBetween(ctx, calleeID, callerID) {
+		return ErrUserBlocked
+	}
+	return nil
+}
+
+func (s *Service) HandleFederatedInvite(
+	ctx context.Context,
+	owner, callID, chatID, callerID, calleeID, offer string,
+	iceServers any,
+	proofArgs ...calls.CallProof,
+) error {
+
+	proof := firstCallProofArg(proofArgs)
+	if err := calls.ValidateProof(proof); err != nil {
+		return err
+	}
 	if !ids.ValidOpaqueID(callID) {
 		return ErrCallNotFound
 	}
@@ -263,57 +326,27 @@ func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chat
 	if offer == "" {
 		return ErrEmptyOffer
 	}
-
 	if err := calls.ValidateOffer(offer); err != nil {
 		return err
 	}
-
-	// The invite must come from the server it claims to: the caller lives
-	// on the owner side, and the callee must be local (a legacy identifier
-	// without a domain counts as local). Otherwise a signed peer could
-	// ring a user on a third server or spoof the caller.
-	if s.cfg != nil {
-		if domainOfUserID(callerID) != owner {
-			return ErrNotParticipant
-		}
-
-		if d := domainOfUserID(calleeID); d != "" && d != s.cfg.Server.Domain {
-			return ErrNotParticipant
-		}
-	}
-
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
-		return ErrCallNotFound
-	}
-
-	if chat.Type != callChatTypePrivate {
-		return ErrNotPrivateChat
-	}
-
-	if !containsMember(chat.Members, callerID) || !containsMember(chat.Members, calleeID) {
-		return ErrNotParticipant
-	}
-
-	if s.IsBlockedBetween(ctx, calleeID, callerID) {
-		return ErrUserBlocked
+	if err := s.validateFederatedInvite(ctx, owner, chatID, callerID, calleeID); err != nil {
+		return err
 	}
 
 	if existing, ok := s.calls.GetFederated(callID); ok {
 		sameCall := existing.Owner == owner && existing.ChatID == chatID &&
 			existing.CallerID == callerID && existing.CalleeID == calleeID
-
-		if sameCall {
-			// An accepted call is no longer ringing: a retried invite must
-			// not ring the callee a second time.
-			if existing.State != calls.StateActive {
-				s.sendEvent(calleeID, s.federatedInviteEvent(ctx, owner, callID, chatID, callerID, offer, iceServers, existing.ExpiresAt))
-			}
-
-			return nil
+		if !sameCall {
+			return calls.ErrBusyCallee
 		}
-
-		return calls.ErrBusyCallee
+		// An accepted call is no longer ringing: a retried invite must
+		// not ring the callee a second time.
+		if existing.State != calls.StateActive {
+			stored := calls.CallProof{IdentityKey: existing.OfferIdentityKey, Signature: existing.OfferSignature}
+			s.sendEvent(calleeID, s.federatedInviteEvent(ctx, owner, callID, chatID, callerID, offer, iceServers,
+				existing.ExpiresAt, federatedCallProof(stored, proof)))
+		}
+		return nil
 	}
 
 	// A federated call is a media session too. The callee may already sit
@@ -322,17 +355,16 @@ func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chat
 	if s.mediaBusy(ctx, calleeID, "") {
 		return calls.ErrBusyCallee
 	}
-
-	if err := s.calls.TryReserveFederated(callID, owner, chatID, callerID, calleeID, offer); err != nil {
+	if err := s.calls.TryReserveFederated(callID, owner, chatID, callerID, calleeID, offer, proof); err != nil {
 		return err
 	}
-
 	shadow, ok := s.calls.GetFederated(callID)
 	if !ok {
 		return ErrCallNotFound
 	}
-
-	s.sendEvent(calleeID, s.federatedInviteEvent(ctx, owner, callID, chatID, callerID, offer, iceServers, shadow.ExpiresAt))
+	stored := calls.CallProof{IdentityKey: shadow.OfferIdentityKey, Signature: shadow.OfferSignature}
+	s.sendEvent(calleeID, s.federatedInviteEvent(ctx, owner, callID, chatID, callerID, offer, iceServers,
+		shadow.ExpiresAt, federatedCallProof(stored, proof)))
 	s.sendCallPush(ctx, &calls.Call{ID: callID, CallerID: callerID, CalleeID: calleeID, ChatID: chatID})
 
 	return nil
@@ -342,74 +374,100 @@ func (s *Service) HandleFederatedInvite(ctx context.Context, owner, callID, chat
 // sent, tells the local caller, and reports the acceptance back to the proxy
 // so it can close the ringing window on its side. On the proxy side the same
 // handler delivers the owner's report to the local callee.
-func (s *Service) HandleFederatedAccept(ctx context.Context, callID, answer string, iceServers any) error {
+func (s *Service) HandleFederatedAccept(ctx context.Context, callID, answer string, iceServers any, proofArgs ...calls.CallProof) error {
+	proof := firstCallProofArg(proofArgs)
+	if err := calls.ValidateProof(proof); err != nil {
+		return err
+	}
 	sanitizedICE, err := sanitizeFederatedICE(iceServers)
 	if err != nil {
 		return err
 	}
 	iceServers = sanitizedICE
 	if call, ok := s.calls.Get(callID); ok {
-		// A retried accept must be a no-op: the federation client retries when
-		// the answer is lost, and a second click or tab is common. The call is
-		// already up, both events were delivered, and answering 409 would send
-		// the peer into a permanent-error path for a call that succeeded.
-		if call.State == calls.StateActive {
-			return nil
-		}
-
-		accepted, err := s.calls.AcceptCall(callID, answer)
-		if err != nil {
-			return err
-		}
-
-		acceptedData := map[string]any{
-			callIDKey: accepted.ID,
-			keyAnswer: answer,
-		}
-
-		if iceServers != nil {
-			acceptedData[keyIceServers] = iceServers
-		}
-
-		s.sendEvent(accepted.CallerID, sse.Event{Event: eventCallAccepted, Data: acceptedData})
-
-		// No event for the callee: the callee is remote on this side (that is
-		// why the accept arrived over federation), and the shadow branch on
-		// its own server already delivered the event there.
-
-		if remote := domainOfUserID(call.CalleeID); remote != "" && s.fed != nil {
-			body := map[string]any{keyAnswer: answer, keyIceServers: s.localICE(call.CalleeID)}
-
-			if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, federation.Path("calls", callID, "accept")), body); err != nil {
-				log().Warn("federated accepted report failed", "callID", callID, "err", err)
-			}
-		}
-
-		return nil
+		return s.acceptOwnedFederatedCall(ctx, call, answer, iceServers, proof)
 	}
-
 	if shadow, ok := s.calls.GetFederated(callID); ok {
-		// The call is active now: keep the shadow for the whole active
-		// window, or the owner report about its end would find nothing.
-		// The shadow also stops looking like an incoming call: the offer is
-		// dropped, so a client that reconciles after a reload does not ring
-		// the callee again.
-		if !s.calls.MarkFederatedActive(callID, calls.ActiveTTL) {
-			return ErrCallNotFound
-		}
+		return s.acceptShadowedFederatedCall(ctx, shadow, callID, iceServers, proof)
+	}
+	return ErrCallNotFound
+}
 
-		acceptedData := map[string]any{callIDKey: callID}
+func (s *Service) acceptOwnedFederatedCall(
+	ctx context.Context,
+	call *calls.Call,
+	answer string,
+	iceServers any,
+	proof calls.CallProof,
+) error {
 
-		if iceServers != nil {
-			acceptedData[keyIceServers] = iceServers
-		}
-
-		s.sendEvent(shadow.CalleeID, sse.Event{Event: eventCallAccepted, Data: acceptedData})
-
+	// A retried accept must be a no-op: the federation client retries when
+	// the answer is lost, and a second click or tab is common. The call is
+	// already up, both events were delivered, and answering 409 would send
+	// the peer into a permanent-error path for a call that succeeded.
+	if call.State == calls.StateActive {
 		return nil
 	}
+	accepted, err := s.calls.AcceptCall(call.ID, answer, proof)
+	if err != nil {
+		return err
+	}
+	acceptedData := map[string]any{
+		callIDKey: accepted.ID,
+		keyAnswer: answer,
+		keyFromID: accepted.CalleeID,
+	}
+	addCallProof(acceptedData, proof, keyAnswerSig)
+	if iceServers != nil {
+		acceptedData[keyIceServers] = iceServers
+	}
+	s.sendEvent(accepted.CallerID, sse.Event{Event: eventCallAccepted, Data: acceptedData})
 
-	return ErrCallNotFound
+	// No event for the callee: the callee is remote on this side (that is
+	// why the accept arrived over federation), and the shadow branch on
+	// its own server already delivered the event there.
+	remote := domainOfUserID(call.CalleeID)
+	if remote == "" || s.fed == nil {
+		return nil
+	}
+	body := map[string]any{keyAnswer: answer, keyIceServers: s.localICE(call.CalleeID)}
+	if proof.IdentityKey != "" {
+		body[keyIdentity] = proof.IdentityKey
+	}
+	if proof.Signature != "" {
+		body[keyAnswerSig] = proof.Signature
+	}
+	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(remote, federation.Path("calls", call.ID, "accept")), body); err != nil {
+		log().Warn("federated accepted report failed", "callID", call.ID, "err", err)
+	}
+	return nil
+}
+
+func (s *Service) acceptShadowedFederatedCall(
+	_ context.Context,
+	shadow *calls.FederatedInbound,
+	callID string,
+	iceServers any,
+	proof calls.CallProof,
+) error {
+
+	// The call is active now: keep the shadow for the whole active window,
+	// or the owner report about its end would find nothing. The shadow also
+	// stops looking like an incoming call: the offer is dropped, so a client
+	// that reconciles after a reload does not ring the callee again.
+	if !s.calls.MarkFederatedActive(callID, calls.ActiveTTL) {
+		return ErrCallNotFound
+	}
+	acceptedData := map[string]any{
+		callIDKey: callID,
+		keyFromID: shadow.CalleeID,
+	}
+	addCallProof(acceptedData, proof, keyAnswerSig)
+	if iceServers != nil {
+		acceptedData[keyIceServers] = iceServers
+	}
+	s.sendEvent(shadow.CalleeID, sse.Event{Event: eventCallAccepted, Data: acceptedData})
+	return nil
 }
 
 // HandleFederatedHangup ends the owned call; the registry forwards the end
@@ -620,7 +678,7 @@ func (s *Service) proxyOwner(shadow *calls.FederatedInbound) (string, bool) {
 // acceptFederatedCall accepts a call owned by another server. The answer goes
 // to the owner; the local side changes nothing and waits for the owner's
 // accepted report (see HandleFederatedAccept), which notifies the callee.
-func (s *Service) acceptFederatedCall(ctx context.Context, callID, userID, answer string) (*calls.Call, error) {
+func (s *Service) acceptFederatedCall(ctx context.Context, callID, userID, answer string, proof calls.CallProof) (*calls.Call, error) {
 	shadow, err := s.proxyShadow(callID, userID)
 	if err != nil {
 		return nil, err
@@ -648,6 +706,12 @@ func (s *Service) acceptFederatedCall(ctx context.Context, callID, userID, answe
 	}
 
 	body := map[string]any{keyAnswer: answer, keyIceServers: s.localICE(userID)}
+	if proof.IdentityKey != "" {
+		body[keyIdentity] = proof.IdentityKey
+	}
+	if proof.Signature != "" {
+		body[keyAnswerSig] = proof.Signature
+	}
 
 	if _, err := s.fed.Request(ctx, http.MethodPost, s.fed.URL(owner, federation.Path("calls", callID, "accept")), body); err != nil {
 		if federatedNotFound(err) {
@@ -662,12 +726,14 @@ func (s *Service) acceptFederatedCall(ctx context.Context, callID, userID, answe
 	}
 
 	return &calls.Call{
-		ID:       shadow.CallID,
-		CallerID: shadow.CallerID,
-		CalleeID: shadow.CalleeID,
-		ChatID:   shadow.ChatID,
-		State:    calls.StateActive,
-		Answer:   answer,
+		ID:                shadow.CallID,
+		CallerID:          shadow.CallerID,
+		CalleeID:          shadow.CalleeID,
+		ChatID:            shadow.ChatID,
+		State:             calls.StateActive,
+		Answer:            answer,
+		AnswerIdentityKey: proof.IdentityKey,
+		AnswerSignature:   proof.Signature,
 	}, nil
 }
 

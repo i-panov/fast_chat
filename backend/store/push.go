@@ -24,14 +24,26 @@ func (s *Store) AddPushSubscriptionForSession(
 	userID, sessionID, endpoint, p256dh, auth string,
 ) (*model.PushSubscription, error) {
 
+	return s.AddPushSubscriptionWithSecretForSession(ctx, userID, sessionID, endpoint, p256dh, auth, "")
+}
+
+// AddPushSubscriptionWithSecretForSession stores the subscription and its
+// per-device payload HMAC secret. An empty secret on a refresh keeps the
+// previously registered secret.
+func (s *Store) AddPushSubscriptionWithSecretForSession(
+	ctx context.Context,
+	userID, sessionID, endpoint, p256dh, auth, payloadSecret string,
+) (*model.PushSubscription, error) {
+
 	sub := &model.PushSubscription{
-		ID:        GenerateID(),
-		UserID:    userID,
-		SessionID: sessionID,
-		Endpoint:  endpoint,
-		P256DH:    p256dh,
-		Auth:      auth,
-		CreatedAt: time.Now().UTC(),
+		ID:            GenerateID(),
+		UserID:        userID,
+		SessionID:     sessionID,
+		Endpoint:      endpoint,
+		P256DH:        p256dh,
+		Auth:          auth,
+		PayloadSecret: payloadSecret,
+		CreatedAt:     time.Now().UTC(),
 	}
 
 	var stored model.PushSubscription
@@ -51,6 +63,10 @@ func (s *Store) AddPushSubscriptionForSession(
 				"session_id": sessionID,
 				"p256_dh":    p256dh,
 				"auth":       auth,
+				"payload_secret": gorm.Expr(
+					"CASE WHEN ? <> '' THEN ? ELSE payload_secret END",
+					payloadSecret, payloadSecret,
+				),
 			}),
 		}).Create(sub).Error; err != nil {
 			return err

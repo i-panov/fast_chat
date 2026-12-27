@@ -34,7 +34,8 @@ func registerStartCall(api huma.API, svc *service.Service) {
 			return nil, errUnauthorized
 		}
 
-		call, err := svc.StartCall(ctx, user.ID, input.Body.ChatID, input.Body.Offer)
+		call, err := svc.StartCall(ctx, user.ID, input.Body.ChatID, input.Body.Offer,
+			calls.CallProof{IdentityKey: input.Body.FromIdentityKey, Signature: input.Body.OfferSignature})
 		if err != nil {
 			return nil, mapServerError(err)
 		}
@@ -62,7 +63,8 @@ func registerAcceptCall(api huma.API, svc *service.Service) {
 			return nil, errUnauthorized
 		}
 
-		call, err := svc.AcceptCall(ctx, user.ID, input.ID, input.Body.Answer)
+		call, err := svc.AcceptCall(ctx, user.ID, input.ID, input.Body.Answer,
+			calls.CallProof{IdentityKey: input.Body.FromIdentityKey, Signature: input.Body.AnswerSignature})
 		if err != nil {
 			return nil, mapServerError(err)
 		}
@@ -156,6 +158,12 @@ func registerCurrentCall(api huma.API, svc *service.Service) {
 		out.Body.Reason = call.Reason
 		out.Body.Offer = call.Offer
 		out.Body.Answer = call.Answer
+		out.Body.FromIdentityKey = call.OfferIdentityKey
+		if out.Body.FromIdentityKey == "" {
+			out.Body.FromIdentityKey = call.AnswerIdentityKey
+		}
+		out.Body.OfferSignature = call.OfferSignature
+		out.Body.AnswerSignature = call.AnswerSignature
 		out.Body.Role = callRole(call, user.ID)
 
 		if !call.EndedAt.IsZero() {
@@ -171,15 +179,19 @@ var errCallNotFound = &statusError{ErrorMessage: "call not found", code: http.St
 
 type startCallInput struct {
 	Body struct {
-		ChatID string `json:"chatId"`
-		Offer  string `json:"offer"`
+		ChatID          string `json:"chatId"`
+		Offer           string `json:"offer"`
+		FromIdentityKey string `json:"fromIdentityKey,omitempty"`
+		OfferSignature  string `json:"offerSignature,omitempty"`
 	}
 }
 
 type acceptCallInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Answer string `json:"answer"`
+		Answer          string `json:"answer"`
+		FromIdentityKey string `json:"fromIdentityKey,omitempty"`
+		AnswerSignature string `json:"answerSignature,omitempty"`
 	}
 }
 
@@ -213,14 +225,17 @@ type callOutput struct {
 
 type currentCallOutput struct {
 	Body struct {
-		CallID  string `json:"callId"`
-		ChatID  string `json:"chatId,omitempty"`
-		Peer    string `json:"peer"`
-		State   string `json:"state"`
-		Reason  string `json:"reason,omitempty"`
-		EndedAt string `json:"endedAt,omitempty"`
-		Offer   string `json:"offer,omitempty"`
-		Answer  string `json:"answer,omitempty"`
+		CallID          string `json:"callId"`
+		ChatID          string `json:"chatId,omitempty"`
+		Peer            string `json:"peer"`
+		State           string `json:"state"`
+		Reason          string `json:"reason,omitempty"`
+		EndedAt         string `json:"endedAt,omitempty"`
+		Offer           string `json:"offer,omitempty"`
+		Answer          string `json:"answer,omitempty"`
+		FromIdentityKey string `json:"fromIdentityKey,omitempty"`
+		OfferSignature  string `json:"offerSignature,omitempty"`
+		AnswerSignature string `json:"answerSignature,omitempty"`
 		// Role tells the client which side of the call the user is on. The
 		// two sides report the end of a call differently.
 		Role string `json:"role"`

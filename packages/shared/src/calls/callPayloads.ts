@@ -63,7 +63,20 @@ export function isIncomingCallPayload(
 	if (!isRecord(data.from)) return false;
 	if (!isNonEmptyString(data.from.id)) return false;
 	if (typeof data.from.nick !== "string") return false;
-	return data.iceServers == null || isICEConfig(data.iceServers);
+	if (data.iceServers != null && !isICEConfig(data.iceServers)) return false;
+	if (
+		data.fromIdentityKey !== undefined &&
+		!isNonEmptyString(data.fromIdentityKey)
+	) {
+		return false;
+	}
+	if (
+		data.offerSignature !== undefined &&
+		!isNonEmptyString(data.offerSignature)
+	) {
+		return false;
+	}
+	return true;
 }
 
 export function isAcceptedCallPayload(
@@ -72,6 +85,19 @@ export function isAcceptedCallPayload(
 	if (!isRecord(data)) return false;
 	if (!isNonEmptyString(data.callId)) return false;
 	if (data.answer !== undefined && !isNonEmptyString(data.answer)) return false;
+	if (data.fromId !== undefined && !isNonEmptyString(data.fromId)) return false;
+	if (
+		data.fromIdentityKey !== undefined &&
+		!isNonEmptyString(data.fromIdentityKey)
+	) {
+		return false;
+	}
+	if (
+		data.answerSignature !== undefined &&
+		!isNonEmptyString(data.answerSignature)
+	) {
+		return false;
+	}
 	return data.iceServers == null || isICEConfig(data.iceServers);
 }
 

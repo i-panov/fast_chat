@@ -43,6 +43,12 @@ vi.mock("@fastchat/shared/api", async (importOriginal) => {
 	};
 });
 
+// The hook wires the production SDP signer; these tests cover transport and
+// UI plumbing without an account identity, so the manager runs without it.
+vi.mock("@fastchat/shared/calls/callIdentity", () => ({
+	createCallIdentitySigner: () => undefined,
+}));
+
 // collectNotifications gathers the notifications of the window until stop().
 function collectNotifications() {
 	const list: { message: string; type: string }[] = [];

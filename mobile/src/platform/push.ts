@@ -1,5 +1,6 @@
 import type { PushPermission, PushPort } from "@fastchat/shared/ports/platform";
 import { encodeBase64Url } from "@fastchat/shared/utils/base64";
+import { getRandomBytesAsync } from "expo-crypto";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 import type { NativePushEndpoint } from "../../modules/fastchat-unified-push/index.ts";
@@ -45,6 +46,28 @@ let cachedEndpoint: {
 	p256dh: string;
 	auth: string;
 } | null = null;
+
+let cachedPayloadSecret: string | null = null;
+
+// ensureUnifiedPushPayloadSecret returns the per-device HMAC key used by the
+// server to sign push payloads. It is cached in the native preferences (which
+// are excluded from OS backups) so the PushService process can verify an
+// incoming notification while the app is killed.
+export async function ensureUnifiedPushPayloadSecret(): Promise<string> {
+	const native = FastChatUnifiedPushNative;
+	const fromNative = native?.getPayloadSecret?.() ?? null;
+	if (fromNative !== null && fromNative !== "") {
+		cachedPayloadSecret = fromNative;
+		return fromNative;
+	}
+	if (cachedPayloadSecret !== null && cachedPayloadSecret !== "") {
+		return cachedPayloadSecret;
+	}
+	const secret = encodeBase64Url(await getRandomBytesAsync(32));
+	cachedPayloadSecret = secret;
+	native?.setPayloadSecret?.(secret);
+	return secret;
+}
 
 let cachedPermission: PushPermission = "default";
 let endpointSubscriptionStarted = false;
@@ -185,9 +208,16 @@ export function createUnifiedPushPort(
 	bridge?: UnifiedPushBridge,
 	onEndpoint?: (endpoint: NativePushEndpoint) => void,
 ): PushPort {
-	if (bridge !== undefined) return { ...bridge, mode: "unifiedpush" };
+	if (bridge !== undefined) {
+		return {
+			...bridge,
+			mode: "unifiedpush",
+			getPayloadSecret: ensureUnifiedPushPayloadSecret,
+		};
+	}
 	return {
 		mode: "unifiedpush",
+		getPayloadSecret: ensureUnifiedPushPayloadSecret,
 		isAvailable() {
 			return isUnifiedPushNativeAvailable();
 		},

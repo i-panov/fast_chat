@@ -21,8 +21,8 @@ export async function completeBackupGate(page: Page): Promise<void> {
 
 	await expect(passwords.nth(1)).toBeVisible({ timeout: 20_000 });
 	await expect(async () => {
-		await passwords.nth(0).fill("backup-pass");
-		await passwords.nth(1).fill("backup-pass");
+		await passwords.nth(0).fill("backup-pass-123");
+		await passwords.nth(1).fill("backup-pass-123");
 		await expect(save).toBeEnabled({ timeout: 1000 });
 	}).toPass({ timeout: 15_000 });
 

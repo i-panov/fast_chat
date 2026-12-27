@@ -76,22 +76,52 @@ var (
 	ErrAnswerTooLarge       = errors.New("call answer is too large")
 	ErrICECandidateTooLarge = errors.New("ICE candidate is too large")
 	ErrEmptyAnswer          = errors.New("call answer is empty")
+	ErrInvalidProof         = errors.New("invalid call signature proof")
 )
+
+// CallProof carries the Ed25519 signature over an SDP offer or answer made
+// with the sender's account identity key. The server only stores and relays
+// it; the receiving client verifies it against the pinned identity.
+type CallProof struct {
+	IdentityKey string
+	Signature   string
+}
+
+const maxCallProofFieldLen = 512
+
+// ValidateProof accepts either an absent proof (legacy clients/tests) or a
+// complete, bounded identity key and signature pair.
+func ValidateProof(proof CallProof) error {
+	if proof.IdentityKey == "" && proof.Signature == "" {
+		return nil
+	}
+	if proof.IdentityKey == "" || proof.Signature == "" ||
+		len(proof.IdentityKey) > maxCallProofFieldLen ||
+		len(proof.Signature) > maxCallProofFieldLen {
+
+		return ErrInvalidProof
+	}
+	return nil
+}
 
 // Call is one conversation. The SDP is kept only while it can still be used:
 // the offer until the call is accepted, the answer until it ends.
 type Call struct {
-	ID        string
-	CallerID  string
-	CalleeID  string
-	ChatID    string
-	State     State
-	Offer     string
-	Answer    string
-	CreatedAt time.Time
-	ExpiresAt time.Time
-	EndedAt   time.Time
-	Reason    string
+	ID                string
+	CallerID          string
+	CalleeID          string
+	ChatID            string
+	State             State
+	Offer             string
+	Answer            string
+	OfferIdentityKey  string
+	OfferSignature    string
+	AnswerIdentityKey string
+	AnswerSignature   string
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
+	EndedAt           time.Time
+	Reason            string
 }
 
 // Participant reports whether the user takes part in the call.
@@ -204,11 +234,15 @@ func ValidateICECandidate(candidate []byte) error {
 
 // CreateCall registers a new call. It fails when either side is already in
 // a call, and the error names the side that is busy.
-func (m *Manager) CreateCall(callerID, calleeID, chatID, offer string) (*Call, error) {
+func (m *Manager) CreateCall(callerID, calleeID, chatID, offer string, proofs ...CallProof) (*Call, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if err := ValidateOffer(offer); err != nil {
+		return nil, err
+	}
+	proof := firstCallProof(proofs)
+	if err := ValidateProof(proof); err != nil {
 		return nil, err
 	}
 
@@ -234,14 +268,16 @@ func (m *Manager) CreateCall(callerID, calleeID, chatID, offer string) (*Call, e
 
 	now := m.now()
 	call := &Call{
-		ID:        ids.Generate(),
-		CallerID:  callerID,
-		CalleeID:  calleeID,
-		ChatID:    chatID,
-		State:     StateRinging,
-		Offer:     offer,
-		CreatedAt: now,
-		ExpiresAt: now.Add(m.ringingTimeout),
+		ID:               ids.Generate(),
+		CallerID:         callerID,
+		CalleeID:         calleeID,
+		ChatID:           chatID,
+		State:            StateRinging,
+		Offer:            offer,
+		OfferIdentityKey: proof.IdentityKey,
+		OfferSignature:   proof.Signature,
+		CreatedAt:        now,
+		ExpiresAt:        now.Add(m.ringingTimeout),
 	}
 
 	m.calls[call.ID] = call
@@ -262,7 +298,7 @@ func (m *Manager) CreateCall(callerID, calleeID, chatID, offer string) (*Call, e
 
 // AcceptCall moves a ringing call to active. Only the first accept wins, and
 // only while the ringing window is open.
-func (m *Manager) AcceptCall(callID, answer string) (*Call, error) {
+func (m *Manager) AcceptCall(callID, answer string, proofs ...CallProof) (*Call, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -272,6 +308,10 @@ func (m *Manager) AcceptCall(callID, answer string) (*Call, error) {
 	}
 
 	if err := ValidateAnswer(answer); err != nil {
+		return nil, err
+	}
+	proof := firstCallProof(proofs)
+	if err := ValidateProof(proof); err != nil {
 		return nil, err
 	}
 
@@ -291,7 +331,11 @@ func (m *Manager) AcceptCall(callID, answer string) (*Call, error) {
 
 	call.State = StateActive
 	call.Answer = answer
+	call.AnswerIdentityKey = proof.IdentityKey
+	call.AnswerSignature = proof.Signature
 	call.Offer = ""
+	call.OfferIdentityKey = ""
+	call.OfferSignature = ""
 	call.ExpiresAt = m.now().Add(ActiveTTL)
 	m.stopTimer(callID)
 
@@ -489,6 +533,13 @@ func (m *Manager) goneForGood(userID string, now time.Time) bool {
 	return now.Sub(since) >= OfflineGrace
 }
 
+func firstCallProof(proofs []CallProof) CallProof {
+	if len(proofs) == 0 {
+		return CallProof{}
+	}
+	return proofs[0]
+}
+
 // copyOf returns a copy of a call. The registry hands out copies, so the
 // callers read the fields without the lock.
 func copyOf(call *Call) *Call {
@@ -547,6 +598,10 @@ func (m *Manager) end(callID, reason string, ringingOnly bool) (bool, error) {
 	call.EndedAt = m.now()
 	call.Offer = ""
 	call.Answer = ""
+	call.OfferIdentityKey = ""
+	call.OfferSignature = ""
+	call.AnswerIdentityKey = ""
+	call.AnswerSignature = ""
 	call.ExpiresAt = time.Time{}
 
 	delete(m.active, call.CallerID)

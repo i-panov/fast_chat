@@ -138,12 +138,27 @@ func endChatGroupCallsTx(tx *gorm.DB, chatID string, now time.Time) error {
 	return tx.Where("chat_id = ?", chatID).Delete(&model.ChannelKey{}).Error
 }
 
+// deleteChatTx hides the chat in a short first transaction and then removes
+// its rows in bounded batches, each in its own transaction. Deleting a channel
+// with hundreds of thousands of messages in one write transaction held the
+// SQLite write lock for seconds/minutes and made every other writer fail with
+// SQLITE_BUSY. Phase one writes the per-member tombstones and removes the chat
+// row so no new request can observe it; phase two drains messages in batches
+// with a fresh lock per batch.
 func (s *Store) deleteChatTx(ctx context.Context, chat *model.Chat, audit *model.AdminAuditLog) error {
+	now := time.Now().UTC()
+	if err := s.beginDeleteChat(ctx, chat, now); err != nil {
+		return err
+	}
+	if err := s.deleteChatMessageBatches(ctx, chat.ID, now); err != nil {
+		return err
+	}
+	return s.finishDeleteChat(ctx, chat.ID, now, audit)
+}
+
+func (s *Store) beginDeleteChat(ctx context.Context, chat *model.Chat, now time.Time) error {
 	chatID := chat.ID
-
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		now := time.Now().UTC()
-
 		// Re-read the members inside the transaction: the caller's snapshot
 		// may predate a join, and a member who is not tombstoned would keep
 		// the chat forever while the rows behind it are gone.
@@ -154,31 +169,46 @@ func (s *Store) deleteChatTx(ctx context.Context, chat *model.Chat, audit *model
 		if len(members) == 0 {
 			members = chat.Members
 		}
-
 		if err := writeChatDeleteTombs(tx, chatID, members, now); err != nil {
 			return err
 		}
+		return tx.Where("id = ?", chatID).Delete(&model.Chat{}).Error
+	})
+}
 
-		if err := writeMessageDeleteTombs(tx, chatID, now); err != nil {
+func (s *Store) deleteChatMessageBatches(ctx context.Context, chatID string, now time.Time) error {
+	for {
+		deleted, err := s.deleteChatMessageBatch(ctx, chatID, now)
+		if err != nil {
 			return err
 		}
+		if deleted < deleteBatchRows {
+			return nil
+		}
+	}
+}
 
+func (s *Store) finishDeleteChat(
+	ctx context.Context,
+	chatID string,
+	now time.Time,
+	audit *model.AdminAuditLog,
+) error {
+
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Pins have no cascade of their own: an orphan row would make the
 		// recreated chat (the favorites one has a deterministic id) serve
 		// pinnedMessageIds pointing at messages that no longer exist.
 		if err := tx.Where("chat_id = ?", chatID).Delete(&model.ChatPin{}).Error; err != nil {
 			return err
 		}
-
-		// Chat pins are per user and have no cascade either.
 		if tx.Migrator().HasTable(&model.PinnedChat{}) {
 			if err := tx.Where("chat_id = ?", chatID).Delete(&model.PinnedChat{}).Error; err != nil {
 				return err
 			}
 		}
-
-		// Reactions have no chat id of their own: resolve them through the
-		// messages before the message rows disappear.
+		// Clean any reaction rows left for messages that raced with the
+		// message batches (the subquery is empty once all messages are gone).
 		if err := tx.Where("message_id IN (SELECT id FROM messages WHERE chat_id = ?)", chatID).
 			Delete(&model.MessageReaction{}).Error; err != nil {
 			return err
@@ -189,19 +219,15 @@ func (s *Store) deleteChatTx(ctx context.Context, chat *model.Chat, audit *model
 				return err
 			}
 		}
-
 		if err := tx.Where("chat_id = ?", chatID).Delete(&model.Thread{}).Error; err != nil {
 			return err
 		}
-
 		if err := endChatGroupCallsTx(tx, chatID, now); err != nil {
 			return err
 		}
-
 		if err := tx.Where("chat_id = ?", chatID).Delete(&ChatMember{}).Error; err != nil {
 			return err
 		}
-
 		// A deleted bot chat must not leave bot_chats pointing at a missing
 		// row: OpenBotChat would create a new chat but bot_chats would keep
 		// the old id, and the bot could never answer again.
@@ -210,19 +236,74 @@ func (s *Store) deleteChatTx(ctx context.Context, chat *model.Chat, audit *model
 				return err
 			}
 		}
-
 		if tx.Migrator().HasTable(&model.BotCallbackQuery{}) {
 			if err := tx.Where("chat_id = ?", chatID).Delete(&model.BotCallbackQuery{}).Error; err != nil {
 				return err
 			}
 		}
+		return insertAuditTx(tx, audit)
+	})
+}
 
-		if err := tx.Where("id = ?", chatID).Delete(&model.Chat{}).Error; err != nil {
+// deleteChatMessageBatch removes up to deleteBatchRows messages of a chat in
+// one short transaction and returns how many rows it deleted. DeletedMessage
+// tombstones are written first so clients learn about every removed id even
+// if the next batch fails.
+func (s *Store) deleteChatMessageBatch(ctx context.Context, chatID string, at time.Time) (int, error) {
+	deleted := 0
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var msgIDs []string
+		if err := tx.Model(&model.Message{}).
+			Where("chat_id = ?", chatID).
+			Order("id ASC").
+			Limit(deleteBatchRows).
+			Pluck("id", &msgIDs).Error; err != nil {
+			return err
+		}
+		if len(msgIDs) == 0 {
+			return nil
+		}
+
+		tombs := make([]model.DeletedMessage, 0, len(msgIDs))
+		for _, mid := range msgIDs {
+			tombs = append(tombs, model.DeletedMessage{
+				ChatID:    chatID,
+				MessageID: mid,
+				DeletedAt: at,
+			})
+		}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&tombs).Error; err != nil {
 			return err
 		}
 
-		return insertAuditTx(tx, audit)
+		if err := tx.Where("message_id IN ?", msgIDs).Delete(&model.MessageFile{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("message_id IN ?", msgIDs).Delete(&model.MessageReaction{}).Error; err != nil {
+			return err
+		}
+		if tx.Migrator().HasTable(&model.ReactionDeletion{}) {
+			if err := tx.Where("message_id IN ?", msgIDs).Delete(&model.ReactionDeletion{}).Error; err != nil {
+				return err
+			}
+		}
+		// Read receipts of deleted messages must go with them: otherwise
+		// they linger forever and are still served for removed messages.
+		// The table may not exist in older test schemas, so probe first.
+		if tx.Migrator().HasTable(&model.MessageReadStatus{}) {
+			if err := tx.Where("message_id IN ?", msgIDs).Delete(&model.MessageReadStatus{}).Error; err != nil {
+				return err
+			}
+		}
+
+		result := tx.Where("chat_id = ? AND id IN ?", chatID, msgIDs).Delete(&model.Message{})
+		if result.Error != nil {
+			return result.Error
+		}
+		deleted = int(result.RowsAffected)
+		return nil
 	})
+	return deleted, err
 }
 
 // writeChatDeleteTombs records that the given members no longer have the
@@ -245,49 +326,6 @@ func writeChatDeleteTombs(tx *gorm.DB, chatID string, members []string, at time.
 	}
 
 	return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&tombs).Error
-}
-
-func writeMessageDeleteTombs(tx *gorm.DB, chatID string, at time.Time) error {
-	var msgIDs []string
-	if err := tx.Model(&model.Message{}).Where("chat_id = ?", chatID).Pluck("id", &msgIDs).Error; err != nil {
-		return err
-	}
-
-	if len(msgIDs) == 0 {
-		return nil
-	}
-
-	for part := range chunked(msgIDs, deleteBatchRows) {
-		tombs := make([]model.DeletedMessage, 0, len(part))
-		for _, mid := range part {
-			tombs = append(tombs, model.DeletedMessage{
-				ChatID:    chatID,
-				MessageID: mid,
-				DeletedAt: at,
-			})
-		}
-
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&tombs).Error; err != nil {
-			return err
-		}
-	}
-
-	for part := range chunked(msgIDs, deleteBatchIDs) {
-		if err := tx.Where("message_id IN ?", part).Delete(&model.MessageFile{}).Error; err != nil {
-			return err
-		}
-
-		// Read receipts of deleted messages must go with them: otherwise
-		// they linger forever and are still served for removed messages.
-		// The table may not exist in older test schemas, so probe first.
-		if tx.Migrator().HasTable(&model.MessageReadStatus{}) {
-			if err := tx.Where("message_id IN ?", part).Delete(&model.MessageReadStatus{}).Error; err != nil {
-				return err
-			}
-		}
-	}
-
-	return tx.Where("chat_id = ?", chatID).Delete(&model.Message{}).Error
 }
 
 // PruneDeletedMessages removes tombstones older than cutoff. A client offline

@@ -12,6 +12,7 @@ import { AppState, Linking } from "react-native";
 import { useI18n } from "../../i18n/store.ts";
 import {
 	createUnifiedPushPort,
+	ensureUnifiedPushPayloadSecret,
 	getUnifiedPushDiagnostics,
 	openUnifiedPushDistributor,
 	refreshPushPermission,
@@ -339,11 +340,13 @@ export function usePushNotificationsCard(token?: string) {
 			setServerStatus("checking");
 			setServerError(null);
 			try {
+				const secret = await ensureUnifiedPushPayloadSecret();
 				await subscribePush(
 					token,
 					endpoint.endpoint,
 					endpoint.p256dh,
 					endpoint.auth,
+					secret,
 				);
 				if (seq !== syncSeqRef.current) return { ok: true };
 				setServerStatus("synced");

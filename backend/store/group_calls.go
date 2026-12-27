@@ -397,12 +397,24 @@ func (s *Store) PutGroupCallKey(ctx context.Context, key *model.GroupCallKey) er
 
 // LatestGroupCallKey returns the newest key version published for a call.
 func (s *Store) LatestGroupCallKey(ctx context.Context, callID string) (*model.GroupCallKey, bool) {
-	var key model.GroupCallKey
-	if err := s.db.WithContext(ctx).Where("call_id = ?", callID).Order("version DESC").First(&key).Error; err != nil {
-		return nil, false
-	}
+	key, err := s.LatestGroupCallKeyE(ctx, callID)
+	return key, err == nil && key != nil
+}
 
-	return &key, true
+// LatestGroupCallKeyE distinguishes "no key published yet" (nil, nil) from a
+// storage failure.
+//
+//nolint:nilnil // a missing key is not a storage error
+func (s *Store) LatestGroupCallKeyE(ctx context.Context, callID string) (*model.GroupCallKey, error) {
+	var key model.GroupCallKey
+	err := s.db.WithContext(ctx).Where("call_id = ?", callID).Order("version DESC").First(&key).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &key, nil
 }
 
 // ActiveGroupCallsByChats loads the running call of every requested chat in

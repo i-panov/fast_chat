@@ -1,5 +1,9 @@
 import type { CallContextLike } from "@fastchat/shared/calls/callContext";
-import type { CallRole, ICEConfig } from "@fastchat/shared/types/api";
+import type {
+	CallProof,
+	CallRole,
+	ICEConfig,
+} from "@fastchat/shared/types/api";
 import type {
 	MediaStream,
 	RTCPeerConnection,
@@ -30,11 +34,13 @@ export interface CallApi {
 		token: string,
 		chatId: string,
 		offer: string,
+		proof?: CallProof,
 	) => Promise<{ callId: string; state: string; iceServers?: ICEConfig }>;
 	acceptCall: (
 		token: string,
 		callId: string,
 		answer: string,
+		proof?: CallProof,
 	) => Promise<{ callId: string; state: string; iceServers?: ICEConfig }>;
 	rejectCall: (token: string, callId: string) => Promise<{ status: string }>;
 	hangupCall: (

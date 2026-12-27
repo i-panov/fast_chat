@@ -39,8 +39,11 @@ func botFromContext(ctx context.Context, svc *service.Service) (*model.Bot, *mod
 	if token == header || token == "" {
 		return nil, nil, &statusError{ErrorMessage: "bot token required", code: http.StatusUnauthorized}
 	}
-	bot, user, ok := svc.GetBotByToken(ctx, token)
-	if !ok {
+	bot, user, err := svc.GetBotByTokenE(ctx, token)
+	if err != nil {
+		return nil, nil, err
+	}
+	if bot == nil {
 		return nil, nil, &statusError{ErrorMessage: "invalid bot token", code: http.StatusUnauthorized}
 	}
 	// Every Bot API call proves the bot process is alive. getUpdates touches

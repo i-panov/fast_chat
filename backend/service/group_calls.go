@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/livekit/protocol/auth"
@@ -47,6 +49,13 @@ const groupCallTokenTTL = 2 * time.Hour
 // groupCallAdminTimeout bounds one SFU admin round trip. Without it a slow
 // SFU holds the join and the busy check for the whole request deadline.
 const groupCallAdminTimeout = 5 * time.Second
+
+// groupCallBusyCheckConcurrency bounds simultaneous SFU participant reads
+// during the busy check. A user can share many groups with active calls; the
+// old loop paid one sequential (two-request) SFU round trip per call, so a
+// join waited for the sum of every room. Running checks in a bounded pipeline
+// keeps the wait close to one SFU round trip while limiting fan-out.
+const groupCallBusyCheckConcurrency = 8
 
 // GroupCallView is the card and join payload. The type lives in model because
 // a message card embeds it; the service fills the live fields.
@@ -339,6 +348,13 @@ func (s *Service) userInGroupCall(ctx context.Context, userID string) bool {
 
 // userInGroupCallExcept is userInGroupCall with one chat already resolved by
 // the caller. Skipping it avoids repeating an SFU round trip for that room.
+type groupCallBusyCheck struct {
+	chat *model.Chat
+	room string
+}
+
+// userInGroupCallExcept is userInGroupCall with one chat already resolved by
+// the caller. Skipping it avoids repeating an SFU round trip for that room.
 func (s *Service) userInGroupCallExcept(ctx context.Context, userID, exceptChatID string) bool {
 	callsList, err := s.repos.GroupCalls.ActiveGroupCalls(ctx)
 	if err != nil {
@@ -346,56 +362,143 @@ func (s *Service) userInGroupCallExcept(ctx context.Context, userID, exceptChatI
 
 		return false
 	}
+	chatsByID, err := s.groupCallBusyChats(ctx, callsList, exceptChatID)
+	if err != nil {
+		log().Warn("failed to load chats for the busy check", "err", err)
 
+		return false
+	}
 	sfuReady := s.livekit != nil && s.cfg != nil && s.cfg.LiveKit.Enabled
+	replicaBusy, local := s.planGroupCallBusyChecks(callsList, chatsByID, userID, exceptChatID, sfuReady)
+	if replicaBusy {
+		return true
+	}
+	if len(local) == 0 {
+		return false
+	}
+	return s.runGroupCallBusyChecks(ctx, userID, local)
+}
+
+func (s *Service) groupCallBusyChats(
+	ctx context.Context,
+	callsList []model.GroupCall,
+	exceptChatID string,
+) (map[string]*model.Chat, error) {
+
+	chatIDs := make([]string, 0, len(callsList))
+	seenChats := make(map[string]struct{}, len(callsList))
+	for i := range callsList {
+		chatID := callsList[i].ChatID
+		if chatID == exceptChatID {
+			continue
+		}
+		if _, ok := seenChats[chatID]; ok {
+			continue
+		}
+		seenChats[chatID] = struct{}{}
+		chatIDs = append(chatIDs, chatID)
+	}
+	if len(chatIDs) == 0 {
+		return map[string]*model.Chat{}, nil
+	}
+	chatList, err := s.repos.Chats.GetChatsByIDs(ctx, chatIDs)
+	if err != nil {
+		return nil, err
+	}
+	chatByID := make(map[string]*model.Chat, len(chatList))
+	for i := range chatList {
+		chatByID[chatList[i].ID] = &chatList[i]
+	}
+	return chatByID, nil
+}
+
+func (s *Service) planGroupCallBusyChecks(
+	callsList []model.GroupCall,
+	chatsByID map[string]*model.Chat,
+	userID, exceptChatID string,
+	sfuReady bool,
+) (bool, []groupCallBusyCheck) {
+
+	local := make([]groupCallBusyCheck, 0, len(callsList))
+	for i := range callsList {
+		call := &callsList[i]
+		if call.ChatID == exceptChatID {
+			continue
+		}
+		// A replica's snapshot may be stale or outlive its chat, so membership
+		// is checked here too: the owner filtered its own members, and this
+		// server may have removed one since.
+		chat := chatsByID[call.ChatID]
+		if chat == nil || !IsMember(chat, userID) {
+			continue
+		}
+		if s.groupCallIsReplica(call) {
+			if slices.Contains(call.ParticipantIDs, userID) {
+				return true, nil
+			}
+			continue
+		}
+		if sfuReady {
+			local = append(local, groupCallBusyCheck{chat: chat, room: call.Room})
+		}
+	}
+	return false, local
+}
+
+func (s *Service) runGroupCallBusyChecks(
+	ctx context.Context,
+	userID string,
+	local []groupCallBusyCheck,
+) bool {
 
 	adminCtx, cancel := context.WithTimeout(ctx, groupCallAdminTimeout)
 	defer cancel()
 
-	for callIndex := range callsList {
-		groupCall := &callsList[callIndex]
-		if groupCall.ChatID == exceptChatID {
-			continue
-		}
-
-		// A replica's snapshot may be stale or outlive its chat, so membership
-		// is checked here too: the owner filtered its own members, and this
-		// server may have removed one since.
-		if s.groupCallIsReplica(groupCall) {
-			chat, ok := s.repos.Chats.GetChat(ctx, groupCall.ChatID)
-			if !ok || !IsMember(chat, userID) {
-				continue
-			}
-			if slices.Contains(groupCall.ParticipantIDs, userID) {
-				return true
-			}
-			continue
-		}
-		if !sfuReady {
-			continue
-		}
-
-		chat, ok := s.repos.Chats.GetChat(ctx, groupCall.ChatID)
-		if !ok || !IsMember(chat, userID) {
-			continue
-		}
-
-		participants, err := s.groupCallLiveParticipants(adminCtx, chat, groupCall.Room)
-		if err != nil {
-			log().Warn("failed to read group call participants for the busy check", "room", groupCall.Room, "err", err)
-
-			continue
-		}
-
-		connected := slices.ContainsFunc(participants, func(p calls.LiveKitParticipant) bool {
-			return p.Identity == userID
-		})
-		if connected {
-			return true
-		}
+	jobs := make(chan groupCallBusyCheck, len(local))
+	for _, check := range local {
+		jobs <- check
 	}
+	close(jobs)
 
-	return false
+	workers := min(groupCallBusyCheckConcurrency, len(local))
+	var wg sync.WaitGroup
+	var found atomic.Bool
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for check := range jobs {
+				if !found.Load() && adminCtx.Err() == nil &&
+					s.groupCallRoomContainsUser(adminCtx, check, userID) {
+
+					if found.CompareAndSwap(false, true) {
+						cancel()
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	return found.Load()
+}
+
+func (s *Service) groupCallRoomContainsUser(
+	ctx context.Context,
+	check groupCallBusyCheck,
+	userID string,
+) bool {
+
+	participants, err := s.groupCallLiveParticipants(ctx, check.chat, check.room)
+	if err != nil {
+		if ctx.Err() == nil {
+			log().Warn("failed to read group call participants for the busy check", "room", check.room, "err", err)
+		}
+		return false
+	}
+	return slices.ContainsFunc(participants, func(p calls.LiveKitParticipant) bool {
+		return p.Identity == userID
+	})
 }
 
 // ensureGroupCallable rejects bots; federated members are allowed because the
@@ -576,7 +679,11 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 	if owner != "" && userID != owner {
 		return ErrGroupCallKeyForbidden
 	}
-	if latest, ok := s.repos.GroupCalls.LatestGroupCallKey(ctx, callID); ok {
+	latest, err := s.repos.GroupCalls.LatestGroupCallKeyE(ctx, callID)
+	if err != nil {
+		return err
+	}
+	if latest != nil {
 		if version <= latest.Version || version > latest.Version+maxGroupCallKeyVersionStep {
 			return ErrGroupCallKeyStale
 		}
@@ -628,8 +735,11 @@ func (s *Service) LatestGroupCallKey(ctx context.Context, userID, callID string)
 		return s.getFederatedGroupCallKey(ctx, userID, call)
 	}
 
-	key, ok := s.repos.GroupCalls.LatestGroupCallKey(ctx, callID)
-	if !ok {
+	key, err := s.repos.GroupCalls.LatestGroupCallKeyE(ctx, callID)
+	if err != nil {
+		return nil, err
+	}
+	if key == nil {
 		return nil, ErrGroupCallKeyNotFound
 	}
 

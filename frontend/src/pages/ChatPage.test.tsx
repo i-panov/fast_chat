@@ -342,6 +342,11 @@ beforeEach(() => {
 	});
 });
 
+// Call-SDP signing needs an account identity; these page tests cover UI wiring.
+vi.mock("@fastchat/shared/calls/callIdentity", () => ({
+	createCallIdentitySigner: () => undefined,
+}));
+
 describe("chat page", () => {
 	it("renders nothing without an account", () => {
 		const { container } = renderPage();

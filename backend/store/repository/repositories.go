@@ -66,6 +66,7 @@ type AuthRepository interface {
 	CreateSetupTokenE(email string, ttl time.Duration) (string, error)
 	DeleteOldSessions(ctx context.Context, before time.Time) (int64, error)
 	GetSessionByID(ctx context.Context, sessionID string) (*model.Session, bool)
+	GetSessionByIDE(ctx context.Context, sessionID string) (*model.Session, error)
 	GetSessionByToken(ctx context.Context, token string) (*model.Session, *model.User, bool)
 	GetSessionsByIDs(ctx context.Context, sessionIDs []string) (map[string]model.Session, error)
 	ListSessions(ctx context.Context, userID string) ([]model.Session, error)
@@ -104,11 +105,17 @@ type BotRepository interface {
 	DeleteBotFatherState(ctx context.Context, userID string) error
 	DeleteBotUpdatesBefore(ctx context.Context, botID string, offset uint64) error
 	GetBot(ctx context.Context, userID string) (*model.Bot, bool)
+	GetBotE(ctx context.Context, userID string) (*model.Bot, error)
 	GetBotByTokenHash(ctx context.Context, tokenHash string) (*model.Bot, bool)
+	GetBotByTokenHashE(ctx context.Context, tokenHash string) (*model.Bot, error)
 	GetBotCallbackQuery(ctx context.Context, id, botID string) (*model.BotCallbackQuery, bool)
+	GetBotCallbackQueryE(ctx context.Context, id, botID string) (*model.BotCallbackQuery, error)
 	GetBotChat(ctx context.Context, botID, userID string) (*model.BotChat, bool)
+	GetBotChatE(ctx context.Context, botID, userID string) (*model.BotChat, error)
 	GetBotChatByChatID(ctx context.Context, chatID string) (*model.BotChat, bool)
+	GetBotChatByChatIDE(ctx context.Context, chatID string) (*model.BotChat, error)
 	GetBotFatherState(ctx context.Context, userID string) (*model.BotFatherState, bool)
+	GetBotFatherStateE(ctx context.Context, userID string) (*model.BotFatherState, error)
 	GetBotUpdates(ctx context.Context, botID string, offset uint64, limit int) ([]model.BotUpdate, error)
 	GetBotsByUserIDs(ctx context.Context, userIDs []string) map[string]*model.Bot
 	ListBotsByOwner(ctx context.Context, ownerID string) ([]model.Bot, error)
@@ -129,6 +136,7 @@ type BotRepository interface {
 type ChannelKeyRepository interface {
 	ChannelKeys(ctx context.Context, chatID string) ([]model.ChannelKey, error)
 	LatestChannelKey(ctx context.Context, chatID string) (*model.ChannelKey, bool)
+	LatestChannelKeyE(ctx context.Context, chatID string) (*model.ChannelKey, error)
 	PutChannelKey(ctx context.Context, key *model.ChannelKey) error
 }
 
@@ -150,6 +158,7 @@ type ChatRepository interface {
 	GetChannelByUsername(ctx context.Context, username string) (*model.Chat, error)
 	SetChannelKeyRotationRequired(ctx context.Context, chatID string, required bool) error
 	GetChat(ctx context.Context, chatID string) (*model.Chat, bool)
+	GetChatE(ctx context.Context, chatID string) (*model.Chat, error)
 	GetChatsByAvatarFileID(ctx context.Context, fileID string) ([]string, error)
 	GetChatsByIDs(ctx context.Context, ids []string) ([]model.Chat, error)
 	GetFederatedChatIDs(ctx context.Context, remoteServer string) ([]string, error)
@@ -196,9 +205,14 @@ type FileRepository interface {
 	CreateRemoteFile(ctx context.Context, file *model.File) error
 	DeleteOrphanFilesBefore(ctx context.Context, before time.Time, limit int) (int, []string, error)
 	FindFileByHash(ctx context.Context, hash string) (*model.File, bool)
+	FindFileByHashE(ctx context.Context, hash string) (*model.File, error)
 	FindFileByHashAndName(ctx context.Context, hash, name, uploadedBy string) (*model.File, bool)
+	FindFileByHashAndNameE(ctx context.Context, hash, name, uploadedBy string) (*model.File, error)
 	FindFileByHashForUploader(ctx context.Context, hash, uploadedBy string) (*model.File, bool)
+	FindFileByHashForUploaderE(ctx context.Context, hash, uploadedBy string) (*model.File, error)
 	FindLegacyFileByHash(ctx context.Context, hash string) (*model.File, bool)
+	FindLegacyFileByHashE(ctx context.Context, hash string) (*model.File, error)
+	FileExistsByHashE(ctx context.Context, hash, uploadedBy string) (bool, error)
 	GetFile(ctx context.Context, fileID string) (*model.File, error)
 	GetFileChats(ctx context.Context, fileID string) ([]string, error)
 	GetFilesByIDs(ctx context.Context, ids []string) map[string]*model.File
@@ -225,6 +239,7 @@ type GroupCallRepository interface {
 	GetGroupCallByRoom(ctx context.Context, room string) (*model.GroupCall, bool)
 	GroupCallsByIDs(ctx context.Context, callIDs []string) (map[string]*model.GroupCall, error)
 	LatestGroupCallKey(ctx context.Context, callID string) (*model.GroupCallKey, bool)
+	LatestGroupCallKeyE(ctx context.Context, callID string) (*model.GroupCallKey, error)
 	MarkGroupCallStartAnnounced(ctx context.Context, callID string) (bool, error)
 	MergeGroupCallParticipants(ctx context.Context, callID string, ids []string, peak int) error
 	PruneGroupCallKeysBefore(ctx context.Context, before time.Time) (int64, error)
@@ -236,6 +251,7 @@ type GroupCallRepository interface {
 	UpsertGroupCallCard(ctx context.Context, card *model.Message) (bool, error)
 }
 
+//nolint:interfacebloat // Domain contract mirrors the SQLite store surface; split only when a second backend needs narrower interfaces.
 type InviteRepository interface {
 	AcceptInvite(ctx context.Context, token, userID string, maxMembers int) (string, error)
 	CreateInvite(ctx context.Context, chatID, createdBy string, expiresAt *time.Time, maxUses *int) (*model.ChatInvite, error)
@@ -243,6 +259,7 @@ type InviteRepository interface {
 	GetChannelHandleReservation(ctx context.Context, handle string) (*model.ChannelHandleReservation, bool)
 	GetChannelHandleReservationE(ctx context.Context, handle string) (*model.ChannelHandleReservation, error)
 	GetInvite(ctx context.Context, token string) (*model.ChatInvite, bool)
+	GetInviteE(ctx context.Context, token string) (*model.ChatInvite, error)
 	ListInvites(ctx context.Context, chatID string) ([]model.ChatInvite, error)
 	ReserveChannelHandle(ctx context.Context, handle, chatID string, at time.Time) error
 	RevokeInvite(ctx context.Context, token string) error
@@ -298,6 +315,10 @@ type PresenceRepository interface {
 
 type PushRepository interface {
 	AddPushSubscriptionForSession(ctx context.Context, userID, sessionID, endpoint, p256dh, auth string) (*model.PushSubscription, error)
+	AddPushSubscriptionWithSecretForSession(
+		ctx context.Context,
+		userID, sessionID, endpoint, p256dh, auth, payloadSecret string,
+	) (*model.PushSubscription, error)
 	GetPushSubscriptionsByUser(ctx context.Context, userID string) ([]model.PushSubscription, error)
 	GetPushSubscriptionsByUsers(ctx context.Context, userIDs []string) (map[string][]model.PushSubscription, error)
 }
@@ -332,6 +353,7 @@ type ThreadRepository interface {
 	CreateThread(ctx context.Context, chatID, parentMessageID, parentText, parentFrom string) (*model.Thread, error)
 	GetThread(ctx context.Context, threadID string) (model.Thread, bool)
 	GetThreadByParentMessage(ctx context.Context, chatID, parentMessageID string) (model.Thread, bool)
+	GetThreadByParentMessageE(ctx context.Context, chatID, parentMessageID string) (model.Thread, error)
 	GetThreadE(ctx context.Context, threadID string) (model.Thread, error)
 	GetThreadMessagesPaginatedE(ctx context.Context, threadID string, limit int, before string) ([]model.Message, string, bool, error)
 	GetThreadsForChat(ctx context.Context, chatID string) []model.Thread
@@ -346,7 +368,10 @@ type UserRepository interface {
 	GetUserByEmail(ctx context.Context, email string) (*model.User, bool)
 	GetUserByEmailE(ctx context.Context, email string) (*model.User, error)
 	GetUserByID(ctx context.Context, id string) (*model.User, bool)
+	GetUserByIDE(ctx context.Context, id string) (*model.User, error)
 	GetUserByUsername(ctx context.Context, username string) (*model.User, bool)
+	GetUserByUsernameE(ctx context.Context, username string) (*model.User, error)
+	GetKeyBackupE(ctx context.Context, userID string) (string, error)
 	GetUserChats(ctx context.Context, userID string) []*model.Chat
 	GetUserChatsE(ctx context.Context, userID string) ([]*model.Chat, error)
 	GetUserMasterKey(ctx context.Context, userID string) (string, string, int, bool)

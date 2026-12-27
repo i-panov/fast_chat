@@ -194,8 +194,15 @@ func (s *Service) HandleRootBotCommand(ctx context.Context, chat *model.Chat, ms
 
 		return
 	}
-	state, ok := s.repos.Bots.GetBotFatherState(ctx, msg.FromID)
-	if !ok {
+	state, err := s.repos.Bots.GetBotFatherStateE(ctx, msg.FromID)
+	if err != nil {
+		log().Warn("failed to load bot father state", "userID", msg.FromID, "err", err)
+		s.rootReply(ctx, bot.UserID, chat.ID,
+			"Unknown command. Use the buttons below.", rootMenu())
+
+		return
+	}
+	if state == nil {
 		s.rootReply(ctx, bot.UserID, chat.ID,
 			"Unknown command. Use the buttons below.", rootMenu())
 

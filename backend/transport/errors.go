@@ -550,6 +550,10 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: "the offer of a call is empty", code: http.StatusBadRequest},
 	},
 	{
+		sentinel: calls.ErrInvalidProof,
+		target:   &statusError{ErrorMessage: "invalid call signature proof", code: http.StatusBadRequest},
+	},
+	{
 		sentinel: calls.ErrEmptyAnswer,
 		target:   &statusError{ErrorMessage: "the answer of a call is empty", code: http.StatusBadRequest},
 	},

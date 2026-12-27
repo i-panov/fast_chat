@@ -17,6 +17,8 @@ export const FastChatUnifiedPushNative = requireOptionalNativeModule<{
 	getSavedDistributor(): string | null;
 	getAckDistributor(): string | null;
 	getStoredEndpoint(): NativePushEndpoint | null;
+	getPayloadSecret?(): string | null;
+	setPayloadSecret?(secret: string): void;
 	getDeviceProfile?(): { cores?: number; totalMemMb?: number } | null;
 	consumeCallAction?(callId: string, action: string, nonce: string): boolean;
 	register(distributor?: string | null, vapid?: string | null): Promise<void>;

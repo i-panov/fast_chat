@@ -249,8 +249,11 @@ func (s *Service) AnswerBotCallback(
 	payload string,
 ) error {
 
-	query, ok := s.repos.Bots.GetBotCallbackQuery(ctx, callbackID, botID)
-	if !ok {
+	query, err := s.repos.Bots.GetBotCallbackQueryE(ctx, callbackID, botID)
+	if err != nil {
+		return err
+	}
+	if query == nil {
 		return ErrMessageNotFound
 	}
 	// The user may have blocked the bot after pressing the button: the answer

@@ -128,12 +128,19 @@ func (s *Store) SetChatBotID(ctx context.Context, chatID, botID string) error {
 }
 
 func (s *Store) GetChatBotID(ctx context.Context, chatID string) (string, bool) {
+	botID, err := s.GetChatBotIDE(ctx, chatID)
+	return botID, err == nil && botID != ""
+}
+
+// GetChatBotIDE returns the bot id of a chat ("" when none) and surfaces a
+// storage failure instead of treating it as a normal chat.
+func (s *Store) GetChatBotIDE(ctx context.Context, chatID string) (string, error) {
 	var botID string
 	if err := s.db.WithContext(ctx).Model(&model.Chat{}).
-		Select("bot_id").Where("id = ?", chatID).Scan(&botID).Error; err != nil || botID == "" {
-		return "", false
+		Select("bot_id").Where("id = ?", chatID).Scan(&botID).Error; err != nil {
+		return "", err
 	}
-	return botID, true
+	return botID, nil
 }
 
 func (s *Store) SetChatBot(ctx context.Context, chatID, botID, encryptionMode string) error {

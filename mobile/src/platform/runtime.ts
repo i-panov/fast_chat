@@ -33,6 +33,7 @@ import {
 	presentLocalNotification,
 } from "./localNotifications.ts";
 import { createMobileLocks } from "./locks.ts";
+import { createMetaCipher } from "./metaCipher.ts";
 import { netInfoSource } from "./netInfoSource.ts";
 import { createMobileNetwork, type MobileNetworkPort } from "./network.ts";
 import {
@@ -134,6 +135,7 @@ export async function createMobilePlatform(
 			dropDecryptedFiles: (filesList) =>
 				fileLifecycle.dropDecryptedFiles(filesList),
 			backgroundTokenStore: options.secureStore ?? expoSecureValueStore,
+			metaCipher: createMetaCipher(options.secureStore ?? expoSecureValueStore),
 		},
 	);
 	const network = options.network ?? createMobileNetwork(netInfoSource);

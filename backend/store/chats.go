@@ -684,10 +684,23 @@ func (s *Store) GetUserChatsE(ctx context.Context, userID string) ([]*model.Chat
 }
 
 func (s *Store) GetChat(ctx context.Context, chatID string) (*model.Chat, bool) {
+	chat, err := s.GetChatE(ctx, chatID)
+	return chat, err == nil && chat != nil
+}
+
+// GetChatE distinguishes a missing chat (nil, nil) from a storage failure,
+// including a failure while loading its members.
+//
+//nolint:nilnil // a missing chat is not a storage error
+func (s *Store) GetChatE(ctx context.Context, chatID string) (*model.Chat, error) {
 	var chat model.Chat
 
-	if err := s.db.WithContext(ctx).First(&chat, "id = ?", chatID).Error; err != nil {
-		return nil, false
+	err := s.db.WithContext(ctx).First(&chat, "id = ?", chatID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	var rows []struct {
@@ -699,8 +712,7 @@ func (s *Store) GetChat(ctx context.Context, chatID string) (*model.Chat, bool) 
 		Select("user_id", "role").
 		Where("chat_id = ?", chatID).
 		Scan(&rows).Error; err != nil {
-		slog.Warn("GetChat: failed to load members", "chatID", chatID, "err", err)
-		return nil, false
+		return nil, err
 	}
 
 	members := make([]string, 0, len(rows))
@@ -712,7 +724,7 @@ func (s *Store) GetChat(ctx context.Context, chatID string) (*model.Chat, bool) 
 	chat.Members = members
 	chat.Roles = roles
 
-	return &chat, true
+	return &chat, nil
 }
 
 // GetFederatedChatIDs lists the chats this server shares with remoteServer.

@@ -353,3 +353,10 @@ embed `.appex` в Copy Files. `SampleHandler`/`SampleUploader`/`SocketConnection
 собирается).
 
 [^review26]: backend/service/group_calls.go §PutGroupCallKey, §groupCallKeyEvent — публикация ключа только назначенным `RekeyBy` (для первой версии — стартовавший звонок), шаг версии ограничен, событие несёт `createdBy`; backend/service/group_calls_federated.go §ApplyFederatedGroupCallKeyEvent — проверка конвертов/версии и сохранение на реплике; backend/service/calls_federated.go §sanitizeFederatedICE — валидация STUN/TURN от пира; backend/service/admin.go §kickBannedFromGroupCalls — бан выкидывает из локальных активных комнат.
+
+
+## Ревью-2026-12-26 (11b.4): busy-проверка батчем и pipeline
+
+- `userInGroupCallExcept` загружает чаты всех активных звонков одним `GetChatsByIDs`, реплики проверяет по снимку, локальные owned-звонки — ограниченным пулом до 8 параллельных SFU-проверок с общим дедлайном `groupCallAdminTimeout` и ранним cancel при найденном участнике; 12 активных групп укладываются в ~один SFU round-trip (тест `TestUserInGroupCallChecksRoomsInParallel`).
+
+Источник: `backend/service/group_calls.go §userInGroupCallExcept`, `backend/service/call_busy_test.go`.

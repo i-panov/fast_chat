@@ -17,20 +17,38 @@ import (
 
 // GetBotByToken resolves a Bot API bearer token.
 func (s *Service) GetBotByToken(ctx context.Context, token string) (*model.Bot, *model.User, bool) {
-	bot, ok := s.repos.Bots.GetBotByTokenHash(ctx, hashBotToken(token))
-	if !ok {
-		return nil, nil, false
+	bot, user, err := s.GetBotByTokenE(ctx, token)
+	return bot, user, err == nil && bot != nil
+}
+
+// GetBotByTokenE resolves a Bot API token and distinguishes an unknown or
+// disabled bot (nil, nil, nil) from a storage failure. A database outage must
+// surface as 5xx instead of telling a healthy bot its token is invalid.
+func (s *Service) GetBotByTokenE(ctx context.Context, token string) (*model.Bot, *model.User, error) {
+	bot, err := s.repos.Bots.GetBotByTokenHashE(ctx, hashBotToken(token))
+	if err != nil {
+		return nil, nil, err
 	}
-	user, ok := s.repos.Users.GetUserByID(ctx, bot.UserID)
-	if !ok || !user.IsBot || !bot.IsActive {
-		return nil, nil, false
+	if bot == nil {
+		return nil, nil, nil
+	}
+	user, err := s.repos.Users.GetUserByIDE(ctx, bot.UserID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if user == nil || !user.IsBot || !bot.IsActive {
+		return nil, nil, nil
 	}
 	// A banned owner must not regain Bot API access just because an admin
 	// later re-enables the bot.
-	if owner, ok := s.repos.Users.GetUserByID(ctx, bot.OwnerID); !ok || owner.Banned {
-		return nil, nil, false
+	owner, err := s.repos.Users.GetUserByIDE(ctx, bot.OwnerID)
+	if err != nil {
+		return nil, nil, err
 	}
-	return bot, user, true
+	if owner == nil || owner.Banned {
+		return nil, nil, nil
+	}
+	return bot, user, nil
 }
 
 // PollBotUpdates implements long polling. A small DB poll is enough for the

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -133,8 +134,8 @@ func RegisterPush(api huma.API, st *store.Store, svc *service.Service, pushPubli
 		}
 		known := false
 
-		for _, sub := range subs {
-			if sub.Endpoint == input.Body.Endpoint {
+		for i := range subs {
+			if subs[i].Endpoint == input.Body.Endpoint {
 				known = true
 				break
 			}
@@ -143,9 +144,15 @@ func RegisterPush(api huma.API, st *store.Store, svc *service.Service, pushPubli
 		if !known && len(subs) >= maxPushSubscriptionsPerUser {
 			return nil, &statusError{ErrorMessage: "too many push subscriptions", code: http.StatusBadRequest}
 		}
+		payloadSecret := strings.TrimSpace(input.Body.PayloadSecret)
+		if payloadSecret != "" {
+			if _, err := push.DecodePayloadSecret(payloadSecret); err != nil {
+				return nil, &statusError{ErrorMessage: "invalid push payload secret", code: http.StatusBadRequest}
+			}
+		}
 
-		sub, err := st.AddPushSubscriptionForSession(
-			ctx, user.ID, user.SessionID, input.Body.Endpoint, input.Body.P256DH, input.Body.Auth,
+		sub, err := st.AddPushSubscriptionWithSecretForSession(
+			ctx, user.ID, user.SessionID, input.Body.Endpoint, input.Body.P256DH, input.Body.Auth, payloadSecret,
 		)
 		if err != nil {
 			if errors.Is(err, store.ErrPushEndpointInUse) {
@@ -244,9 +251,10 @@ type vapidKeyOutput struct {
 
 type subscribePushInput struct {
 	Body struct {
-		Endpoint string `json:"endpoint,omitempty"`
-		P256DH   string `json:"p256dh,omitempty"` //nolint:tagliatelle // field names fixed by the Web Push protocol
-		Auth     string `json:"auth,omitempty"`
+		Endpoint      string `json:"endpoint,omitempty"`
+		P256DH        string `json:"p256dh,omitempty"` //nolint:tagliatelle // field names fixed by the Web Push protocol
+		Auth          string `json:"auth,omitempty"`
+		PayloadSecret string `json:"payloadSecret,omitempty"`
 	}
 }
 

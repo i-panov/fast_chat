@@ -1,5 +1,6 @@
 import type { Chat, Message, Thread } from "@fastchat/shared/types/api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createMetaCipher } from "./metaCipher.ts";
 import { createSqliteStorage, type MobileStorage } from "./sqliteStorage.ts";
 import { createNodeSqliteProvider } from "./sqliteTestBackend.ts";
 
@@ -282,6 +283,151 @@ describe("SQLite StoragePort", () => {
 		expect(await legacyStorage.messages.getById("c2", "m1")).toMatchObject({
 			text: "new chat same id",
 		});
+	});
+
+	it("encrypts meta, cached entities and pending blobs at rest", async () => {
+		const secure = new Map<string, string>();
+		const cipher = createMetaCipher({
+			getItem: async (key) => secure.get(key) ?? null,
+			setItem: async (key, value) => {
+				secure.set(key, value);
+			},
+			deleteItem: async (key) => {
+				secure.delete(key);
+			},
+		});
+		const encrypted = createSqliteStorage(provider, {
+			onChange: vi.fn(),
+			metaCipher: cipher,
+		});
+		encrypted.setActiveAccountKey("alice:test");
+		await encrypted.meta.set("e2ee.identity", {
+			privateKey: "secret-identity",
+		});
+		await encrypted.chats.upsert(chat("c1", { name: "secret-chat" }));
+		await encrypted.messages.upsert(
+			message("m1", { text: "secret-message" }),
+			"queued",
+		);
+		await encrypted.threadMessages.upsert(
+			message("m1", { text: "secret-thread-message" }),
+			"th1",
+		);
+		await encrypted.threads.upsert({
+			id: "th1",
+			chatId: "c1",
+			parentMessageId: "m1",
+			parentMessageText: "secret-parent",
+			parentMessageFrom: "alice",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			messageCount: 1,
+		} satisfies Thread);
+		await encrypted.outbox.enqueue({
+			kind: "send",
+			opId: "op1",
+			chatId: "c1",
+			msgId: "m1",
+			text: "secret-outbox",
+			pendingFileClientIds: [],
+			createdAt: "2026-01-01T00:00:00.000Z",
+			attempts: 0,
+		});
+		await encrypted.pendingBlobs.put({
+			id: "b1",
+			blob: new Blob(["secret-bytes"]),
+			name: "secret.txt",
+			mimeType: "text/plain",
+			size: 12,
+		});
+
+		const db = await provider.open(
+			`fastchat_${encodeURIComponent("alice:test")}`,
+		);
+		const metaRow = await db.getFirstAsync<{ value: string }>(
+			"SELECT value FROM meta WHERE key = 'e2ee.identity'",
+		);
+		expect(metaRow?.value.startsWith("enc:v1:")).toBe(true);
+		for (const table of [
+			"chats",
+			"messages",
+			"thread_messages",
+			"threads",
+			"outbox",
+		]) {
+			const row = await db.getFirstAsync<{ data: string }>(
+				`SELECT data FROM ${table} LIMIT 1`,
+			);
+			expect(row?.data.startsWith("enc:v1:")).toBe(true);
+			expect(row?.data).not.toContain("secret");
+		}
+		const blobRow = await db.getFirstAsync<{
+			meta: string;
+			bytes: Uint8Array;
+		}>("SELECT meta, bytes FROM pending_blobs WHERE id = 'b1'");
+		expect(blobRow?.meta.startsWith("enc:v1:")).toBe(true);
+		expect(
+			new TextDecoder().decode(blobRow?.bytes ?? new Uint8Array()),
+		).not.toContain("secret-bytes");
+
+		expect(await encrypted.meta.get("e2ee.identity")).toEqual({
+			privateKey: "secret-identity",
+		});
+		expect((await encrypted.chats.getById("c1"))?.name).toBe("secret-chat");
+		expect((await encrypted.messages.getById("c1", "m1"))?.text).toBe(
+			"secret-message",
+		);
+		expect((await encrypted.messages.getPending()).map((m) => m.id)).toEqual([
+			"m1",
+		]);
+		expect((await encrypted.threadMessages.getById("th1", "m1"))?.text).toBe(
+			"secret-thread-message",
+		);
+		expect((await encrypted.threads.getById("th1"))?.parentMessageText).toBe(
+			"secret-parent",
+		);
+		const outboxOps = await encrypted.outbox.list();
+		expect(outboxOps[0]?.kind).toBe("send");
+		if (outboxOps[0]?.kind === "send") {
+			expect(outboxOps[0].text).toBe("secret-outbox");
+		}
+		expect(await (await encrypted.pendingBlobs.get("b1"))?.blob.text()).toBe(
+			"secret-bytes",
+		);
+	});
+
+	it("reads legacy plaintext rows with encryption enabled and encrypts rewrites", async () => {
+		const secure = new Map<string, string>();
+		const cipher = createMetaCipher({
+			getItem: async (key) => secure.get(key) ?? null,
+			setItem: async (key, value) => {
+				secure.set(key, value);
+			},
+			deleteItem: async (key) => {
+				secure.delete(key);
+			},
+		});
+		const legacyProvider = createNodeSqliteProvider();
+		const db = await legacyProvider.open(
+			`fastchat_${encodeURIComponent("alice:test")}`,
+		);
+		await db.execAsync(
+			"CREATE TABLE meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);",
+		);
+		await db.runAsync("INSERT INTO meta (key, value) VALUES ('legacy', ?)", [
+			JSON.stringify("plain"),
+		]);
+		const legacyStorage = createSqliteStorage(legacyProvider, {
+			onChange: vi.fn(),
+			metaCipher: cipher,
+		});
+		legacyStorage.setActiveAccountKey("alice:test");
+		expect(await legacyStorage.meta.get("legacy")).toBe("plain");
+		await legacyStorage.meta.set("legacy", "updated");
+		const row = await db.getFirstAsync<{ value: string }>(
+			"SELECT value FROM meta WHERE key = 'legacy'",
+		);
+		expect(row?.value.startsWith("enc:v1:")).toBe(true);
+		expect(await legacyStorage.meta.get("legacy")).toBe("updated");
 	});
 
 	it("persists the background session token outside SQLite", async () => {

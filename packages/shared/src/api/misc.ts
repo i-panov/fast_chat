@@ -182,13 +182,19 @@ export function subscribePush(
 	endpoint: string,
 	p256dh: string,
 	auth: string,
+	payloadSecret?: string,
 ) {
 	return request<{ subscription: Record<string, unknown> }>(
 		"/api/push/subscribe",
 		token,
 		{
 			method: "POST",
-			body: JSON.stringify({ endpoint, p256dh, auth }),
+			body: JSON.stringify({
+				endpoint,
+				p256dh,
+				auth,
+				...(payloadSecret ? { payloadSecret } : {}),
+			}),
 		},
 	);
 }

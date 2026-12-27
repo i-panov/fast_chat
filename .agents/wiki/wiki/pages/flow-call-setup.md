@@ -166,3 +166,13 @@ catch-up.[^28]
 [^26]: backend/service/federation.go §FederatedChatDTO и §federatedChats L820-875; backend/service/group_calls_federated.go §applyFederatedChatGroupCall L24-94.
 [^27]: backend/service/group_calls.go §userInGroupCallExcept L299-357 — реплика по `ParticipantIDs`, owned-звонок по SFU; §checkGroupCallCallerBusy — прямой звонок и текущий чат.
 [^28]: backend/service/group_calls_federated.go §joinFederatedGroupCall L172-197 — недоступный владелец; backend/service/group_calls.go §chatHasRemoteMembers L262-271 — пустой аватар; backend/main.go §federationCatchupInterval L42 — 30-секундный catch-up.
+
+
+## Ревью-2026-12-26 (WEB-3a.5): подпись SDP identity-ключом
+
+- Web/mobile `callManager` перед `POST /api/calls` подписывает offer identity-ключом аккаунта (`call-offer:<chatId>|<SDP>`), а перед accept — answer (`call-answer:<chatId>|<SDP>`); без signer (legacy/тесты) поведение прежнее.
+- Сервер и федерация только переносят `fromIdentityKey`/`offerSignature`/`answerSignature` и `fromId` в SSE/`/api/calls/current`/federated invite/accept; активный звонок их не теряет.
+- Получатель проверяет подпись по закреплённой identity (`pinSenderIdentity`, TOFU/ротация fail-closed) и требует DTLS fingerprint `a=fingerprint:` в SDP; неподписанный/битый offer отклоняется до accept, битый answer — до `setRemoteDescription`.
+- Тесты: `packages/shared/src/calls/callIdentity.ts`, `frontend/src/calls/callIdentity.test.ts`, `callManager.signing.test.ts`, `backend/service/calls_test.go`.
+
+Источник: `packages/shared/src/calls/{callIdentity,callSignaling,callPayloads}.ts`, `backend/{calls,service,transport}` calls, `frontend/src/calls/callManager.ts`, `mobile/src/calls/callManager.ts`.

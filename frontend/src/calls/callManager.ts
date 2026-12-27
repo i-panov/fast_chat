@@ -5,6 +5,7 @@ import {
 	settleEnded,
 	stopStream,
 } from "@fastchat/shared/calls/callEndings";
+import type { CallSigner } from "@fastchat/shared/calls/callIdentity";
 import {
 	isICEConfig,
 	unionIceServers,
@@ -74,6 +75,7 @@ export interface CallManager {
 export function createCallManager(
 	api: CallApi,
 	initialIceServers: RTCIceServer[] = [],
+	signer?: CallSigner,
 ): CallManager {
 	const ctx: CallContext = {
 		phase: "idle",
@@ -107,9 +109,9 @@ export function createCallManager(
 	};
 
 	return {
-		start: (chatId: string) => startCall(ctx, api, chatId, notify),
+		start: (chatId: string) => startCall(ctx, api, chatId, notify, signer),
 
-		accept: () => acceptIncomingCall(ctx, api, notify),
+		accept: () => acceptIncomingCall(ctx, api, notify, signer),
 
 		async reject() {
 			// Only a call that waits for the answer can be rejected. A call
@@ -186,8 +188,48 @@ export function createCallManager(
 		},
 
 		handleIncoming(payload: unknown) {
+			if (signer) {
+				const candidate = payload as {
+					fromIdentityKey?: unknown;
+					offerSignature?: unknown;
+				};
+				if (
+					typeof candidate?.fromIdentityKey !== "string" ||
+					candidate.fromIdentityKey === "" ||
+					typeof candidate.offerSignature !== "string" ||
+					candidate.offerSignature === ""
+				) {
+					return;
+				}
+			}
 			if (applyIncomingCallSignal(ctx, payload) === null) return;
+			const generation = ctx.generation;
+			const callId = ctx.callId;
 			notify();
+			if (signer) {
+				void signer
+					.verifyOffer({
+						chatId: ctx.chatId ?? "",
+						from: { id: ctx.peerId ?? "", nick: ctx.peerNick ?? "" },
+						offer: ctx.pendingOffer ?? "",
+						fromIdentityKey: ctx.offerIdentityKey,
+						offerSignature: ctx.offerSignature,
+					})
+					.then((valid) => {
+						if (
+							!valid &&
+							ctx.generation === generation &&
+							ctx.callId === callId &&
+							ctx.phase === "incoming"
+						) {
+							endCall();
+							if (callId !== undefined) {
+								void api.rejectCall(api.token, callId).catch(() => undefined);
+							}
+						}
+					})
+					.catch(() => undefined);
+			}
 		},
 
 		handleAccepted(payload: unknown) {
@@ -197,7 +239,7 @@ export function createCallManager(
 				endCall();
 				return;
 			}
-			applyPendingAnswer(ctx, api, notify);
+			applyPendingAnswer(ctx, api, notify, signer);
 		},
 
 		handleEnded(payload: unknown) {
@@ -280,6 +322,7 @@ async function startCall(
 	api: CallApi,
 	chatId: string,
 	notify: () => void,
+	signer?: CallSigner,
 ): Promise<void> {
 	if (ctx.phase !== "idle" && ctx.phase !== "ended") {
 		return;
@@ -321,8 +364,13 @@ async function startCall(
 
 		const offer = await peer.createOffer();
 		await peer.setLocalDescription(offer);
+		const offerSdp = offer.sdp ?? "";
+		const proof = signer ? await signer.signOffer(chatId, offerSdp) : undefined;
+		if (ctx.generation !== generation) return;
 
-		const result = await api.startCall(api.token, chatId, offer.sdp ?? "");
+		const result = proof
+			? await api.startCall(api.token, chatId, offerSdp, proof)
+			: await api.startCall(api.token, chatId, offerSdp);
 
 		if (isICEConfig(result.iceServers)) {
 			ctx.remoteIce = result.iceServers;
@@ -346,7 +394,7 @@ async function startCall(
 		ctx.chatId = chatId;
 		// The answer is applied before the candidates are sent: the call
 		// becomes active without waiting for a slow /ice request.
-		applyPendingAnswer(ctx, api, notify);
+		applyPendingAnswer(ctx, api, notify, signer);
 		await flushOutgoingCandidates(ctx, api);
 		notify();
 	} catch (err) {
@@ -370,10 +418,37 @@ async function startCall(
 // acceptIncomingCall takes the call the user agreed to: it answers the offer
 // and tells the server about it. The media is only asked for here, and it is
 // released when the server refuses the call.
+async function verifyIncomingOffer(
+	ctx: CallContext,
+	api: CallApi,
+	callId: string,
+	offer: string,
+	generation: number,
+	notify: () => void,
+	signer?: CallSigner,
+): Promise<boolean> {
+	if (!signer) return true;
+	const valid = await signer.verifyOffer({
+		chatId: ctx.chatId ?? "",
+		from: { id: ctx.peerId ?? "", nick: ctx.peerNick ?? "" },
+		offer,
+		fromIdentityKey: ctx.offerIdentityKey,
+		offerSignature: ctx.offerSignature,
+	});
+	if (ctx.generation !== generation) return false;
+	if (valid) return true;
+	ctx.accepting = false;
+	resetCallContext(ctx);
+	notify();
+	void api.rejectCall(api.token, callId).catch(() => undefined);
+	throw new Error("invalid call offer signature");
+}
+
 async function acceptIncomingCall(
 	ctx: CallContext,
 	api: CallApi,
 	notify: () => void,
+	signer?: CallSigner,
 ): Promise<void> {
 	// Only a call that waits for the user can be taken. A second call of
 	// accept() must not ask for the media again.
@@ -394,6 +469,20 @@ async function acceptIncomingCall(
 	let peer: RTCPeerConnection | undefined;
 
 	try {
+		if (
+			!(await verifyIncomingOffer(
+				ctx,
+				api,
+				callId,
+				offer,
+				generation,
+				notify,
+				signer,
+			))
+		) {
+			return;
+		}
+
 		const localIce = await loadIceServers(api);
 
 		if (ctx.generation !== generation) return;
@@ -423,8 +512,20 @@ async function acceptIncomingCall(
 
 		const answer = await peer.createAnswer();
 		await peer.setLocalDescription(answer);
+		const answerSdp = answer.sdp ?? "";
+		const proof = signer
+			? await signer.signAnswer(ctx.chatId ?? "", answerSdp)
+			: undefined;
+		if (ctx.generation !== generation) {
+			stopStream(stream);
+			peer?.close();
 
-		const result = await api.acceptCall(api.token, callId, answer.sdp ?? "");
+			return;
+		}
+
+		const result = proof
+			? await api.acceptCall(api.token, callId, answerSdp, proof)
+			: await api.acceptCall(api.token, callId, answerSdp);
 
 		if (isICEConfig(result.iceServers)) {
 			ctx.remoteIce = result.iceServers;
@@ -641,6 +742,7 @@ function applyPendingAnswer(
 	ctx: CallContext,
 	api: CallApi,
 	notify: () => void,
+	signer?: CallSigner,
 ) {
 	const pending = ctx.pendingAnswer;
 	if (pending === undefined) return;
@@ -653,6 +755,27 @@ function applyPendingAnswer(
 	ctx.pendingAnswer = undefined;
 
 	void (async () => {
+		if (signer) {
+			const valid = await signer.verifyAnswer(ctx.chatId ?? "", {
+				answer: pending.sdp,
+				fromId: pending.fromId,
+				fromIdentityKey: pending.identityKey,
+				answerSignature: pending.signature,
+			});
+			if (ctx.generation !== generation || ctx.peer !== peer) return;
+			if (!valid) {
+				endRemoteCall(ctx, api);
+				settleEnded(ctx, notify, {
+					reason: "peer-left",
+					callId: ctx.callId,
+					role: ctx.role,
+					peerId: ctx.peerId,
+					peerNick: ctx.peerNick,
+				});
+
+				return;
+			}
+		}
 		try {
 			await peer.setRemoteDescription({ type: "answer", sdp: pending.sdp });
 		} catch {

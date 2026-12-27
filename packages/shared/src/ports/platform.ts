@@ -70,6 +70,8 @@ export interface PushPort {
 	getSubscriptionJSON(): Promise<unknown>;
 	subscribe(applicationServerKey: Uint8Array): Promise<unknown>;
 	unsubscribe(): Promise<void>;
+	/** Per-subscription HMAC secret used by the server to sign push payloads. */
+	getPayloadSecret?(): Promise<string | undefined>;
 }
 
 export interface BackgroundSyncPort {

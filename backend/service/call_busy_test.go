@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,4 +164,92 @@ func TestMediaBusy(t *testing.T) {
 			t.Fatal("user without any session is busy")
 		}
 	})
+}
+
+type slowLiveKitAdmin struct {
+	aliceID     string
+	delay       time.Duration
+	targetRoom  string
+	inFlight    atomic.Int32
+	maxInFlight atomic.Int32
+}
+
+func (a *slowLiveKitAdmin) Participants(ctx context.Context, room string) ([]calls.LiveKitParticipant, error) {
+	a.noteStart()
+	defer a.inFlight.Add(-1)
+	select {
+	case <-time.After(a.delay):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if room == a.targetRoom {
+		return []calls.LiveKitParticipant{{Identity: a.aliceID}}, nil
+	}
+	return nil, nil
+}
+
+func (a *slowLiveKitAdmin) RemoveParticipant(context.Context, string, string) error { return nil }
+
+func (a *slowLiveKitAdmin) RoomExists(ctx context.Context, _ string) (bool, error) {
+	a.noteStart()
+	defer a.inFlight.Add(-1)
+	select {
+	case <-time.After(a.delay):
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+	return true, nil
+}
+
+func (a *slowLiveKitAdmin) CloseRoom(context.Context, string) error { return nil }
+
+func (a *slowLiveKitAdmin) noteStart() {
+	cur := a.inFlight.Add(1)
+	for {
+		prev := a.maxInFlight.Load()
+		if cur <= prev || a.maxInFlight.CompareAndSwap(prev, cur) {
+			return
+		}
+	}
+}
+
+// Many active calls must be checked through a bounded pipeline, not one
+// sequential SFU round trip per room.
+func TestUserInGroupCallChecksRoomsInParallel(t *testing.T) {
+	s := newTestService(t)
+	s.cfg.LiveKit.Enabled = true
+	ctx := context.Background()
+
+	alice, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const roomCount = 12
+	admin := &slowLiveKitAdmin{delay: 50 * time.Millisecond, aliceID: alice.ID}
+	for i := range roomCount {
+		chat, err := s.repos.Chats.CreateGroupChat(ctx, fmt.Sprintf("team-%d", i), alice.ID, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.repos.GroupCalls.CreateGroupCall(ctx, chat.ID, alice.ID, fmt.Sprintf("call-%d", i), fmt.Sprintf("msg-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+		if i == roomCount-1 {
+			admin.targetRoom = liveKitRoom(chat.ID)
+		}
+	}
+	s.SetLiveKitAdmin(admin)
+
+	started := time.Now()
+	if !s.userInGroupCallExcept(ctx, alice.ID, "") {
+		t.Fatal("user in the last active call was reported not busy")
+	}
+	elapsed := time.Since(started)
+	if admin.maxInFlight.Load() < 2 {
+		t.Fatalf("SFU checks ran sequentially (max in flight = %d)", admin.maxInFlight.Load())
+	}
+	if elapsed >= time.Duration(roomCount)*admin.delay {
+		t.Fatalf("busy check took %v, want less than sequential %v", elapsed, time.Duration(roomCount)*admin.delay)
+	}
 }

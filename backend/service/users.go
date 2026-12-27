@@ -66,8 +66,11 @@ func (s *Service) UpdateDisplayName(ctx context.Context, userID, name string) (m
 		return model.PublicUser{}, err
 	}
 
-	user, ok := s.repos.Users.GetUserByID(ctx, userID)
-	if !ok {
+	user, err := s.repos.Users.GetUserByIDE(ctx, userID)
+	if err != nil {
+		return model.PublicUser{}, err
+	}
+	if user == nil {
 		return model.PublicUser{}, ErrUserNotFound
 	}
 	// A rename to the value already stored would still fan an SSE event out
@@ -88,8 +91,11 @@ func (s *Service) UpdateDisplayName(ctx context.Context, userID, name string) (m
 		return model.PublicUser{}, err
 	}
 
-	user, ok = s.repos.Users.GetUserByID(ctx, userID)
-	if !ok {
+	user, err = s.repos.Users.GetUserByIDE(ctx, userID)
+	if err != nil {
+		return model.PublicUser{}, err
+	}
+	if user == nil {
 		return model.PublicUser{}, ErrUserNotFound
 	}
 

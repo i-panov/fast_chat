@@ -283,8 +283,11 @@ func (s *Service) validateChannelMessagePayload(ctx context.Context, chat *model
 	if chat.KeyRotationRequired {
 		return ErrChannelKeyStale
 	}
-	latest, ok := s.repos.ChannelKeys.LatestChannelKey(ctx, chat.ID)
-	if !ok {
+	latest, err := s.repos.ChannelKeys.LatestChannelKeyE(ctx, chat.ID)
+	if err != nil {
+		return err
+	}
+	if latest == nil {
 		return ErrChannelKeyNotFound
 	}
 	if data.ChannelKeyVersion != latest.Version {

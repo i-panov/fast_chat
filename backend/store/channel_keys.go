@@ -69,12 +69,24 @@ func (s *Store) ChannelKeys(ctx context.Context, chatID string) ([]model.Channel
 
 // LatestChannelKey returns the newest key version published for a channel.
 func (s *Store) LatestChannelKey(ctx context.Context, chatID string) (*model.ChannelKey, bool) {
-	var key model.ChannelKey
-	if err := s.db.WithContext(ctx).Where("chat_id = ?", chatID).Order("version DESC").First(&key).Error; err != nil {
-		return nil, false
-	}
+	key, err := s.LatestChannelKeyE(ctx, chatID)
+	return key, err == nil && key != nil
+}
 
-	return &key, true
+// LatestChannelKeyE distinguishes "no key published yet" (nil, nil) from a
+// storage failure.
+//
+//nolint:nilnil // a missing key is not a storage error
+func (s *Store) LatestChannelKeyE(ctx context.Context, chatID string) (*model.ChannelKey, error) {
+	var key model.ChannelKey
+	err := s.db.WithContext(ctx).Where("chat_id = ?", chatID).Order("version DESC").First(&key).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &key, nil
 }
 
 // DeleteChannelKeys drops every key version of a deleted channel. The wrapped

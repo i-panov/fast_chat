@@ -204,12 +204,24 @@ func (s *Store) GetUserByToken(ctx context.Context, token string) (*model.User, 
 }
 
 func (s *Store) GetUserByID(ctx context.Context, id string) (*model.User, bool) {
-	var user model.User
-	if err := s.db.WithContext(ctx).First(&user, "id = ?", id).Error; err != nil {
-		return nil, false
-	}
+	user, err := s.GetUserByIDE(ctx, id)
+	return user, err == nil && user != nil
+}
 
-	return &user, true
+// GetUserByIDE distinguishes a missing user (nil, nil) from a storage
+// failure, so an outage is not reported as a deleted account.
+//
+//nolint:nilnil // a missing user is not a storage error
+func (s *Store) GetUserByIDE(ctx context.Context, id string) (*model.User, error) {
+	var user model.User
+	err := s.db.WithContext(ctx).First(&user, "id = ?", id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
 }
 
 // GetUserByEmail resolves a user by their verified email address.
@@ -217,12 +229,24 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (*model.User, bool) 
 // GetUserByUsername resolves a user by their nickname. Used to check handle
 // collisions in the shared user/channel namespace.
 func (s *Store) GetUserByUsername(ctx context.Context, username string) (*model.User, bool) {
-	var user model.User
-	if err := s.db.WithContext(ctx).Where("username = ?", username).First(&user).Error; err != nil {
-		return nil, false
-	}
+	user, err := s.GetUserByUsernameE(ctx, username)
+	return user, err == nil && user != nil
+}
 
-	return &user, true
+// GetUserByUsernameE distinguishes a free/missing handle (nil, nil) from a
+// storage failure during a collision check.
+//
+//nolint:nilnil // a missing user is not a storage error
+func (s *Store) GetUserByUsernameE(ctx context.Context, username string) (*model.User, error) {
+	var user model.User
+	err := s.db.WithContext(ctx).Where("username = ?", username).First(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
 }
 
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (*model.User, bool) {
@@ -364,13 +388,22 @@ func (s *Store) SetKeyBackup(ctx context.Context, userID, blob string, version i
 
 // GetKeyBackup returns the stored backup blob; ok=false when none exists.
 func (s *Store) GetKeyBackup(ctx context.Context, userID string) (string, bool) {
-	var blob string
-	if err := s.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID).
-		Select(fieldKeyBackup).Scan(&blob).Error; err != nil || blob == "" {
-		return "", false
-	}
+	blob, err := s.GetKeyBackupE(ctx, userID)
+	return blob, err == nil && blob != ""
+}
 
-	return blob, true
+// GetKeyBackupE returns the stored backup blob ("" when none exists) and
+// reports storage failures instead of presenting an outage as "no backup".
+func (s *Store) GetKeyBackupE(ctx context.Context, userID string) (string, error) {
+	var user model.User
+	err := s.db.WithContext(ctx).Select(fieldKeyBackup).First(&user, "id = ?", userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return user.KeyBackup, nil
 }
 
 // DeleteKeyBackup removes a user's backup blob (key revocation).

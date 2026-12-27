@@ -1,3 +1,4 @@
+import { createCallIdentitySigner } from "@fastchat/shared/calls/callIdentity";
 import {
 	useCallback,
 	useEffect,
@@ -166,6 +167,8 @@ async function reconcileCall(
 			chatId,
 			offer: current.offer,
 			from: { id: current.peer, nick },
+			fromIdentityKey: current.fromIdentityKey,
+			offerSignature: current.offerSignature,
 		});
 
 		return;
@@ -264,7 +267,7 @@ export function useCall(
 			sendCallIce,
 		};
 
-		return createCallManager(api);
+		return createCallManager(api, [], createCallIdentitySigner());
 	}, [userId]);
 
 	const store = useMemo(

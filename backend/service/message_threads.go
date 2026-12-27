@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"fast_chat/federation"
@@ -60,8 +61,10 @@ func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, me
 		return nil, ErrThreadOnThread
 	}
 
-	if _, exists := s.repos.Threads.GetThreadByParentMessage(ctx, chatID, messageID); exists {
+	if _, err := s.repos.Threads.GetThreadByParentMessageE(ctx, chatID, messageID); err == nil {
 		return nil, ErrThreadAlreadyExists
+	} else if !errors.Is(err, store.ErrThreadNotFound) {
+		return nil, err
 	}
 
 	thread, err := s.repos.Threads.CreateThread(ctx, chatID, messageID, msg.Text, msg.FromNick)

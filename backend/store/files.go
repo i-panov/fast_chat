@@ -57,68 +57,121 @@ func (s *Store) SaveFileEncrypted(
 // It answers "does this content exist on disk", which is what the physical
 // file dedup needs.
 func (s *Store) FindFileByHash(ctx context.Context, hash string) (*model.File, bool) {
-	var f model.File
-	if err := s.db.WithContext(ctx).Where("hash = ? AND encrypted = ? AND remote_server = ?", hash, false, "").First(&f).Error; err != nil {
-		return nil, false
-	}
+	f, err := s.FindFileByHashE(ctx, hash)
+	return f, err == nil && f != nil
+}
 
-	return &f, true
+// FindFileByHashE distinguishes a missing file (nil, nil) from a storage
+// failure.
+//
+//nolint:nilnil // a missing file is not a storage error
+func (s *Store) FindFileByHashE(ctx context.Context, hash string) (*model.File, error) {
+	var file model.File
+	err := s.db.WithContext(ctx).Where("hash = ? AND encrypted = ? AND remote_server = ?", hash, false, "").First(&file).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &file, nil
 }
 
 // FindFileByHashForUploader returns the record the given user owns for the
 // hash. A user may only attach files they uploaded themselves, so resolving
 // a client-supplied hash has to be scoped to the caller.
 func (s *Store) FindFileByHashForUploader(ctx context.Context, hash, uploadedBy string) (*model.File, bool) {
+	file, err := s.FindFileByHashForUploaderE(ctx, hash, uploadedBy)
+	return file, err == nil && file != nil
+}
+
+// FindFileByHashForUploaderE distinguishes a missing file (nil, nil) from a
+// storage failure.
+//
+//nolint:nilnil // a missing file is not a storage error
+func (s *Store) FindFileByHashForUploaderE(ctx context.Context, hash, uploadedBy string) (*model.File, error) {
 	var file model.File
 	err := s.db.WithContext(ctx).
 		Where("hash = ? AND uploaded_by = ? AND encrypted = ? AND remote_server = ?", hash, uploadedBy, false, "").
 		First(&file).Error
-	if err != nil {
-		return nil, false
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-
-	return &file, true
+	if err != nil {
+		return nil, err
+	}
+	return &file, nil
 }
 
 // FindLegacyFileByHash returns a record stored before the ownership column
 // existed. Such records have no owner and stay reachable only through the
 // chats that reference them.
 func (s *Store) FindLegacyFileByHash(ctx context.Context, hash string) (*model.File, bool) {
-	var f model.File
-	if err := s.db.WithContext(ctx).Where("hash = ? AND uploaded_by = ''", hash).First(&f).Error; err != nil {
-		return nil, false
-	}
+	f, err := s.FindLegacyFileByHashE(ctx, hash)
+	return f, err == nil && f != nil
+}
 
-	return &f, true
+// FindLegacyFileByHashE distinguishes a missing legacy file (nil, nil) from a
+// storage failure.
+//
+//nolint:nilnil // a missing file is not a storage error
+func (s *Store) FindLegacyFileByHashE(ctx context.Context, hash string) (*model.File, error) {
+	var file model.File
+	err := s.db.WithContext(ctx).Where("hash = ? AND uploaded_by = ''", hash).First(&file).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &file, nil
 }
 
 // FileExistsByHash reports whether the given user already has a file with the
 // hash. The check is scoped to the caller: it is a deduplication hint for
 // their own uploads, not a global oracle over the content of other users.
 func (s *Store) FileExistsByHash(ctx context.Context, hash, uploadedBy string) bool {
+	exists, err := s.FileExistsByHashE(ctx, hash, uploadedBy)
+	return err == nil && exists
+}
+
+// FileExistsByHashE reports whether the dedup record exists and surfaces a
+// storage failure instead of answering "does not exist".
+func (s *Store) FileExistsByHashE(ctx context.Context, hash, uploadedBy string) (bool, error) {
 	var count int64
 	if err := s.db.WithContext(ctx).Model(&model.File{}).
 		Where("hash = ? AND uploaded_by = ? AND encrypted = ? AND remote_server = ?", hash, uploadedBy, false, "").
 		Count(&count).Error; err != nil {
-		return false
+		return false, err
 	}
 
-	return count > 0
+	return count > 0, nil
 }
 
 // FindFileByHashAndName returns the record the given user owns for the exact
 // (hash, original name) pair. It is used to reuse the user's own record when
 // the same content is uploaded again under the same name.
 func (s *Store) FindFileByHashAndName(ctx context.Context, hash, name, uploadedBy string) (*model.File, bool) {
+	file, err := s.FindFileByHashAndNameE(ctx, hash, name, uploadedBy)
+	return file, err == nil && file != nil
+}
+
+// FindFileByHashAndNameE distinguishes a missing file (nil, nil) from a
+// storage failure.
+//
+//nolint:nilnil // a missing file is not a storage error
+func (s *Store) FindFileByHashAndNameE(ctx context.Context, hash, name, uploadedBy string) (*model.File, error) {
 	var file model.File
 	err := s.db.WithContext(ctx).
 		Where("hash = ? AND original_name = ? AND uploaded_by = ? AND encrypted = ? AND remote_server = ?", hash, name, uploadedBy, false, "").
 		First(&file).Error
-	if err != nil {
-		return nil, false
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-
-	return &file, true
+	if err != nil {
+		return nil, err
+	}
+	return &file, nil
 }
 
 func (s *Store) GetFile(ctx context.Context, fileID string) (*model.File, error) {

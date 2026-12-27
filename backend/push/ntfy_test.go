@@ -113,7 +113,7 @@ func TestNtfyDeliveryKeepsUnifiedPushQuery(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 	svc.httpClient = server.Client()
-	if err := svc.sendOne(context.Background(), []byte(`{}`), server.URL+"/upTop?up=1", "", ""); err != nil {
+	if err := svc.sendOne(context.Background(), []byte(`{}`), server.URL+"/upTop?up=1", "", "", ""); err != nil {
 		t.Fatalf("sendOne: %v", err)
 	}
 	select {
@@ -137,7 +137,7 @@ func TestNtfyExpiredSubscription(t *testing.T) {
 		t.Fatalf("NewService: %v", err)
 	}
 	svc.httpClient = server.Client()
-	err = svc.sendOne(context.Background(), []byte(`{}`), server.URL+"/topic1", "", "")
+	err = svc.sendOne(context.Background(), []byte(`{}`), server.URL+"/topic1", "", "", "")
 	if !errors.Is(err, errSubscriptionExpired) {
 		t.Fatalf("sendOne error = %v, want errSubscriptionExpired", err)
 	}

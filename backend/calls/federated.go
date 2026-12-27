@@ -8,14 +8,16 @@ import "time"
 // active, drops the offer and stretches it for the whole active call: the
 // owner's ended report removes it.
 type FederatedInbound struct {
-	CallID    string
-	Owner     string
-	ChatID    string
-	CallerID  string
-	CalleeID  string
-	State     State
-	Offer     string
-	ExpiresAt time.Time
+	CallID           string
+	Owner            string
+	ChatID           string
+	CallerID         string
+	CalleeID         string
+	State            State
+	Offer            string
+	OfferIdentityKey string
+	OfferSignature   string
+	ExpiresAt        time.Time
 }
 
 // TryReserveFederated reserves the local callee for an inbound federated
@@ -24,10 +26,14 @@ type FederatedInbound struct {
 // a local call. The shadow keeps the offer, so a client that reloads can
 // reconcile the ringing call, and lives for the ringing window: the proxy
 // extends it on accept for the whole active call (see MarkFederatedActive).
-func (m *Manager) TryReserveFederated(callID, owner, chatID, callerID, calleeID, offer string) error {
+func (m *Manager) TryReserveFederated(callID, owner, chatID, callerID, calleeID, offer string, proofs ...CallProof) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	proof := firstCallProof(proofs)
+	if err := ValidateProof(proof); err != nil {
+		return err
+	}
 	now := m.now()
 	m.purgeExpiredFederatedLocked(now)
 
@@ -54,14 +60,16 @@ func (m *Manager) TryReserveFederated(callID, owner, chatID, callerID, calleeID,
 	}
 
 	m.federated[callID] = &FederatedInbound{
-		CallID:    callID,
-		Owner:     owner,
-		ChatID:    chatID,
-		CallerID:  callerID,
-		CalleeID:  calleeID,
-		State:     StateRinging,
-		Offer:     offer,
-		ExpiresAt: now.Add(m.ringingTimeout),
+		CallID:           callID,
+		Owner:            owner,
+		ChatID:           chatID,
+		CallerID:         callerID,
+		CalleeID:         calleeID,
+		State:            StateRinging,
+		Offer:            offer,
+		OfferIdentityKey: proof.IdentityKey,
+		OfferSignature:   proof.Signature,
+		ExpiresAt:        now.Add(m.ringingTimeout),
 	}
 
 	return nil
@@ -111,6 +119,8 @@ func (m *Manager) MarkFederatedActive(callID string, ttl time.Duration) bool {
 
 	shadow.State = StateActive
 	shadow.Offer = ""
+	shadow.OfferIdentityKey = ""
+	shadow.OfferSignature = ""
 	shadow.ExpiresAt = m.now().Add(ttl)
 
 	return true

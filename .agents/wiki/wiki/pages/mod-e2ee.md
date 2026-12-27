@@ -170,3 +170,12 @@ v3-клиент их не использует.[^22]
 - callback data E2EE ботов — аутентифицированный `fcbenc:v2` с привязкой `chatId|messageId`.
 
 Источник: `packages/shared/src/e2ee/{message,keyLocks,channelKeys,keyRotationEncryption}.ts`, `backend/service/keys.go`, `backend/store/migrations/00029_account_key_signature.go`.
+
+
+## Ревью-2026-12-26 (MOB-1.1, MOB-3a.2, WEB-3a.5)
+
+- Mobile SQLite: `meta`, `chats/messages/thread_messages/threads/outbox.data` и `pending_blobs.{meta,bytes}` шифруются XChaCha20-Poly1305 ключом из SecureStore (`enc:v1:` / `FCENC1`), legacy plaintext читается лениво и перешифровывается при записи; `sqliteStorage.ts` больше не полагается на SQLCipher.
+- Push: сервер подписывает payload HMAC-SHA256 секретом подписки (`payloadSecret` в `/api/push/subscribe`, миграция `00030`), web SW и Android `FastChatUnifiedPushModule.onMessage` отвергают неподписанный payload; клиент без ntfy больше не выбирает молча случайного дистрибьютора.
+- Direct-call SDP подписывается identity и проверяется по пину (см. `flow-call-setup`), включая федеративные invite/accept и восстановление ringing-звонка через `/api/calls/current`.
+
+Источник: `mobile/src/platform/{metaCipher,sqliteStorage,runtime}.ts`, `backend/push/push.go`, `backend/store/migrations/00030_push_payload_secret.go`, `frontend/src/sw.ts`, `mobile/modules/fastchat-unified-push/.../FastChatUnifiedPushModule.kt`, `packages/shared/src/calls/callIdentity.ts`.

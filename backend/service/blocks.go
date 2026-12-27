@@ -29,7 +29,11 @@ func (s *Service) BlockUser(ctx context.Context, blockerID, blockedID string) er
 	// A local target must exist; a federated target only needs a valid
 	// user-id form with a peer domain suffix, so arbitrary garbage strings
 	// cannot grow the table.
-	if _, ok := s.repos.Users.GetUserByID(ctx, blockedID); !ok {
+	user, err := s.repos.Users.GetUserByIDE(ctx, blockedID)
+	if err != nil {
+		return err
+	}
+	if user == nil {
 		if !ids.ValidUserID(blockedID) || RemoteServerFromID(blockedID) == "" {
 			return ErrBlockTargetNotAllowed
 		}

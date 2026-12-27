@@ -138,13 +138,24 @@ func (s *Store) GetThreadE(ctx context.Context, threadID string) (model.Thread, 
 }
 
 func (s *Store) GetThreadByParentMessage(ctx context.Context, chatID, parentMessageID string) (model.Thread, bool) {
+	thread, err := s.GetThreadByParentMessageE(ctx, chatID, parentMessageID)
+	return thread, err == nil
+}
+
+// GetThreadByParentMessageE distinguishes "no thread for this parent"
+// (ErrThreadNotFound) from a storage failure.
+func (s *Store) GetThreadByParentMessageE(ctx context.Context, chatID, parentMessageID string) (model.Thread, error) {
 	var thread model.Thread
 
-	if err := s.db.WithContext(ctx).Where("chat_id = ? AND parent_message_id = ?", chatID, parentMessageID).First(&thread).Error; err != nil {
-		return model.Thread{}, false
+	err := s.db.WithContext(ctx).Where("chat_id = ? AND parent_message_id = ?", chatID, parentMessageID).First(&thread).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.Thread{}, ErrThreadNotFound
+	}
+	if err != nil {
+		return model.Thread{}, err
 	}
 
-	return thread, true
+	return thread, nil
 }
 
 func (s *Store) GetThreadsForChat(ctx context.Context, chatID string) []model.Thread {

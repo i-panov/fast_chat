@@ -27,6 +27,10 @@ const (
 	keyCandidate  = "candidate"
 	keyReason     = "reason"
 	keyIceServers = "iceServers"
+	keyFromID     = "fromId"
+	keyIdentity   = "fromIdentityKey"
+	keyOfferSig   = "offerSignature"
+	keyAnswerSig  = "answerSignature"
 
 	// The names of the call events.
 	eventCallIncoming = "call_incoming"
@@ -95,14 +99,34 @@ func (s *Service) CallParticipants(callID string) (string, string, bool) {
 	return call.CallerID, call.CalleeID, true
 }
 
+func firstCallProofArg(proofs []calls.CallProof) calls.CallProof {
+	if len(proofs) == 0 {
+		return calls.CallProof{}
+	}
+	return proofs[0]
+}
+
+func addCallProof(data map[string]any, proof calls.CallProof, signatureKey string) {
+	if proof.IdentityKey != "" {
+		data[keyIdentity] = proof.IdentityKey
+	}
+	if proof.Signature != "" {
+		data[signatureKey] = proof.Signature
+	}
+}
+
 // StartCall registers a call in a private chat and notifies the callee.
-func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string) (*calls.Call, error) {
+func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string, proofArgs ...calls.CallProof) (*calls.Call, error) {
 	if s.calls == nil {
 		return nil, ErrCallNotFound
 	}
 
 	if offer == "" {
 		return nil, ErrEmptyOffer
+	}
+	proof := firstCallProofArg(proofArgs)
+	if err := calls.ValidateProof(proof); err != nil {
+		return nil, err
 	}
 
 	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
@@ -154,25 +178,27 @@ func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string)
 	// not know, and an unknown domain is a remote one, not a local one. A
 	// legacy identifier without a domain is local, like in CreatePrivateChat.
 	if domain := domainOfUserID(calleeID); domain != "" && domain != s.cfg.Server.Domain {
-		return s.startFederatedCall(ctx, callerID, chatID, offer, calleeID, domain)
+		return s.startFederatedCall(ctx, callerID, chatID, offer, calleeID, domain, proof)
 	}
 
 	if s.mediaBusy(ctx, calleeID, "") {
 		return nil, calls.ErrBusyCallee
 	}
 
-	call, err := s.calls.CreateCall(callerID, calleeID, chatID, offer)
+	call, err := s.calls.CreateCall(callerID, calleeID, chatID, offer, proof)
 	if err != nil {
 		return nil, err
 	}
 
-	s.sendEvent(calleeID, sse.Event{Event: eventCallIncoming, Data: map[string]any{
+	incomingData := map[string]any{
 		callIDKey:   call.ID,
 		keyFrom:     map[string]string{"id": callerID, keyNick: s.nickOf(ctx, callerID)},
 		keyChatID:   chatID,
 		keyOffer:    offer,
 		"expiresAt": call.ExpiresAt.Format(time.RFC3339),
-	}})
+	}
+	addCallProof(incomingData, proof, keyOfferSig)
+	s.sendEvent(calleeID, sse.Event{Event: eventCallIncoming, Data: incomingData})
 
 	s.sendCallPush(ctx, call)
 
@@ -183,14 +209,18 @@ func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string)
 // callee receives the identifier only, so the other tabs of the callee can
 // close their window. A call owned by another server is forwarded to its
 // owner instead: the local side only holds a shadow for it.
-func (s *Service) AcceptCall(ctx context.Context, userID, callID, answer string) (*calls.Call, error) {
+func (s *Service) AcceptCall(ctx context.Context, userID, callID, answer string, proofArgs ...calls.CallProof) (*calls.Call, error) {
+	proof := firstCallProofArg(proofArgs)
+	if err := calls.ValidateProof(proof); err != nil {
+		return nil, err
+	}
 	call, err := s.participantCall(callID, userID)
 	if err != nil {
 		if !errors.Is(err, ErrCallNotFound) {
 			return nil, err
 		}
 
-		return s.acceptFederatedCall(ctx, callID, userID, answer)
+		return s.acceptFederatedCall(ctx, callID, userID, answer, proof)
 	}
 
 	if call.CalleeID != userID {
@@ -203,15 +233,18 @@ func (s *Service) AcceptCall(ctx context.Context, userID, callID, answer string)
 		return nil, calls.ErrBusyCaller
 	}
 
-	accepted, err := s.calls.AcceptCall(callID, answer)
+	accepted, err := s.calls.AcceptCall(callID, answer, proof)
 	if err != nil {
 		return nil, err
 	}
 
-	s.sendEvent(accepted.CallerID, sse.Event{Event: eventCallAccepted, Data: map[string]any{
+	acceptedData := map[string]any{
 		callIDKey: accepted.ID,
 		keyAnswer: answer,
-	}})
+		keyFromID: accepted.CalleeID,
+	}
+	addCallProof(acceptedData, proof, keyAnswerSig)
+	s.sendEvent(accepted.CallerID, sse.Event{Event: eventCallAccepted, Data: acceptedData})
 
 	s.sendEvent(accepted.CalleeID, sse.Event{Event: eventCallAccepted, Data: map[string]any{
 		callIDKey: accepted.ID,
@@ -335,13 +368,15 @@ func (s *Service) CurrentCall(_ context.Context, userID string) (*calls.Call, bo
 	shadow, ok := s.calls.CurrentFederated(userID)
 	if ok {
 		return &calls.Call{
-			ID:        shadow.CallID,
-			CallerID:  shadow.CallerID,
-			CalleeID:  shadow.CalleeID,
-			ChatID:    shadow.ChatID,
-			State:     shadow.State,
-			Offer:     shadow.Offer,
-			ExpiresAt: shadow.ExpiresAt,
+			ID:               shadow.CallID,
+			CallerID:         shadow.CallerID,
+			CalleeID:         shadow.CalleeID,
+			ChatID:           shadow.ChatID,
+			State:            shadow.State,
+			Offer:            shadow.Offer,
+			OfferIdentityKey: shadow.OfferIdentityKey,
+			OfferSignature:   shadow.OfferSignature,
+			ExpiresAt:        shadow.ExpiresAt,
 		}, true
 	}
 

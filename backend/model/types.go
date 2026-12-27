@@ -394,11 +394,14 @@ type PushSubscription struct {
 	// SessionID is the device session the subscription belongs to. An empty
 	// value marks a legacy subscription written before sessions existed; it
 	// is only delivered while the whole user is offline.
-	SessionID string    `gorm:"index;not null;default:''" json:"sessionId"`
-	Endpoint  string    `gorm:"uniqueIndex;not null"      json:"endpoint"`
-	P256DH    string    `gorm:"not null"                  json:"p256dh"` //nolint:tagliatelle // field names fixed by the Web Push protocol
-	Auth      string    `gorm:"not null"                  json:"auth"`
-	CreatedAt time.Time `gorm:"not null"                  json:"createdAt"`
+	SessionID string `gorm:"index;not null;default:''" json:"sessionId"`
+	Endpoint  string `gorm:"uniqueIndex;not null"      json:"endpoint"`
+	P256DH    string `gorm:"not null"                  json:"p256dh"` //nolint:tagliatelle // field names fixed by the Web Push protocol
+	Auth      string `gorm:"not null"                  json:"auth"`
+	// PayloadSecret is the per-subscription HMAC key used to sign push
+	// payloads so the device can reject forged notifications.
+	PayloadSecret string    `gorm:"not null;default:''" json:"-"`
+	CreatedAt     time.Time `gorm:"not null"            json:"createdAt"`
 }
 
 type Thread struct {

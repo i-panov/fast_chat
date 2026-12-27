@@ -124,8 +124,12 @@ func RegisterFiles(api huma.API, st *store.Store, svc *service.Service, fed *fed
 			return nil, &statusError{ErrorMessage: "invalid hash format", code: http.StatusBadRequest}
 		}
 
+		exists, err := st.FileExistsByHashE(ctx, hash, user.ID)
+		if err != nil {
+			return nil, err
+		}
 		var out fileExistsOutput
-		out.Body.Exists = st.FileExistsByHash(ctx, hash, user.ID)
+		out.Body.Exists = exists
 
 		return &out, nil
 	})

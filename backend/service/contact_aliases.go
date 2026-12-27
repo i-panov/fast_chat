@@ -26,7 +26,11 @@ func (s *Service) SetContactAlias(ctx context.Context, ownerID, contactID, ciphe
 
 		return model.ContactAlias{}, ErrContactAliasInvalid
 	}
-	if _, ok := s.repos.Users.GetUserByID(ctx, contactID); !ok {
+	user, err := s.repos.Users.GetUserByIDE(ctx, contactID)
+	if err != nil {
+		return model.ContactAlias{}, err
+	}
+	if user == nil {
 		return model.ContactAlias{}, ErrUserNotFound
 	}
 	alias := model.ContactAlias{

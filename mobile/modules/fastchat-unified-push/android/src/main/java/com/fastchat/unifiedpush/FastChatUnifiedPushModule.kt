@@ -1,6 +1,7 @@
 package com.fastchat.unifiedpush
 
 import android.content.Context
+import android.util.Base64
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
@@ -11,6 +12,9 @@ import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
+import java.security.MessageDigest
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 object FastChatUnifiedPushBus {
   @Volatile
@@ -71,6 +75,29 @@ class FastChatUnifiedPushModule : Module() {
     Function("consumeCallAction") { callId: String, action: String, nonce: String ->
       val context = appContext.reactContext?.applicationContext ?: return@Function false
       FastChatNotificationActions.consume(context, nonce, callId, action)
+    }
+
+    Function("getPayloadSecret") {
+      val context = appContext.reactContext?.applicationContext ?: return@Function null as String?
+      context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        .getString(KEY_PAYLOAD_SECRET, null)
+        ?.takeIf { it.isNotBlank() }
+    }
+
+    AsyncFunction("setPayloadSecret") { secret: String?, promise: Promise ->
+      val context = appContext.reactContext?.applicationContext
+      if (context == null) {
+        promise.reject(CodedException("RN_CONTEXT_MISSING", "React context is not available", null))
+        return@AsyncFunction
+      }
+      val value = secret?.trim().orEmpty()
+      if (value.isNotEmpty()) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+          .edit()
+          .putString(KEY_PAYLOAD_SECRET, value)
+          .apply()
+      }
+      promise.resolve(null)
     }
 
     Function("getStoredEndpoint") {
@@ -228,6 +255,7 @@ class FastChatUnifiedPushModule : Module() {
     internal const val KEY_PUBKEY = "endpoint_pubkey"
     internal const val KEY_AUTH = "endpoint_auth"
     internal const val KEY_DISTRIBUTOR = "endpoint_distributor"
+    internal const val KEY_PAYLOAD_SECRET = "endpoint_payload_secret"
     private const val NTFY_PACKAGE = "io.heckel.ntfy"
   }
 }
@@ -251,7 +279,10 @@ class FastChatUnifiedPushService : PushService() {
 
   override fun onMessage(message: PushMessage, instance: String) {
     val text = String(message.content, Charsets.UTF_8)
-    val payload = parsePayload(text)
+    val secret = applicationContext
+      .getSharedPreferences(FastChatUnifiedPushModule.PREFS, Context.MODE_PRIVATE)
+      .getString(FastChatUnifiedPushModule.KEY_PAYLOAD_SECRET, null)
+    val payload = FastChatUnifiedPushModule.parsePayload(text, secret)
     if (payload != null) {
       FastChatNotice.show(applicationContext, payload)
     }
@@ -281,9 +312,22 @@ class FastChatUnifiedPushService : PushService() {
       "distributor" to distributor,
     )
 
-    private fun parsePayload(text: String): Map<String, String>? {
+    private val B64_FLAGS = Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP
+
+    internal fun parsePayload(text: String, secret: String?): Map<String, String>? {
       return try {
-        val obj = org.json.JSONObject(text)
+        if (secret.isNullOrEmpty()) return null
+        val envelope = org.json.JSONObject(text)
+        val payloadB64 = envelope.optString("payload")
+        val signatureB64 = envelope.optString("signature")
+        if (payloadB64.isEmpty() || signatureB64.isEmpty()) return null
+        val payloadBytes = Base64.decode(payloadB64, B64_FLAGS)
+        val signatureBytes = Base64.decode(signatureB64, B64_FLAGS)
+        val keyBytes = Base64.decode(secret, B64_FLAGS)
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(keyBytes, "HmacSHA256"))
+        if (!MessageDigest.isEqual(mac.doFinal(payloadBytes), signatureBytes)) return null
+        val obj = org.json.JSONObject(String(payloadBytes, Charsets.UTF_8))
         val data = obj.optJSONObject("data")
         val chatId = data?.optString("chatId").orEmpty()
         val messageId = data?.optString("messageId").orEmpty()

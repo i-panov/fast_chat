@@ -22,6 +22,8 @@ export function prepareOutgoingCallSignal(
 	ctx.chatId = undefined;
 	ctx.peerId = undefined;
 	ctx.peerNick = undefined;
+	ctx.offerIdentityKey = undefined;
+	ctx.offerSignature = undefined;
 	ctx.remoteIce = undefined;
 	ctx.muted = false;
 	ctx.cameraOn = true;
@@ -48,6 +50,8 @@ export function applyIncomingCallSignal(
 	ctx.peerId = payload.from.id;
 	ctx.peerNick = payload.from.nick;
 	ctx.pendingOffer = payload.offer;
+	ctx.offerIdentityKey = payload.fromIdentityKey;
+	ctx.offerSignature = payload.offerSignature;
 	ctx.remoteIce = payload.iceServers;
 	ctx.phase = "incoming";
 	ctx.role = "callee";
@@ -60,7 +64,16 @@ export function applyIncomingCallSignal(
 
 export type AcceptedSignalResult =
 	| { kind: "ignored" }
-	| { kind: "apply-answer"; pending: { callId: string; sdp: string } }
+	| {
+			kind: "apply-answer";
+			pending: {
+				callId: string;
+				sdp: string;
+				identityKey?: string;
+				signature?: string;
+				fromId?: string;
+			};
+	  }
 	| { kind: "taken-elsewhere" };
 
 export function applyAcceptedCallSignal(
@@ -79,7 +92,13 @@ export function applyAcceptedCallSignal(
 		}
 		return { kind: "ignored" };
 	}
-	const pending = { callId: data.callId, sdp: data.answer };
+	const pending = {
+		callId: data.callId,
+		sdp: data.answer,
+		identityKey: data.fromIdentityKey,
+		signature: data.answerSignature,
+		fromId: data.fromId,
+	};
 	ctx.pendingAnswer = pending;
 	return { kind: "apply-answer", pending };
 }
@@ -158,6 +177,8 @@ export function resetCallContext(ctx: CallContextLike): void {
 	ctx.chatId = undefined;
 	ctx.peerId = undefined;
 	ctx.peerNick = undefined;
+	ctx.offerIdentityKey = undefined;
+	ctx.offerSignature = undefined;
 	ctx.remoteIce = undefined;
 	ctx.accepting = false;
 	ctx.muted = false;

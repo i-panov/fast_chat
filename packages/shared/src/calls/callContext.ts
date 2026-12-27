@@ -21,6 +21,8 @@ export interface CallContextLike {
 	peerId?: string;
 	peerNick?: string;
 	pendingOffer?: string;
+	offerIdentityKey?: string;
+	offerSignature?: string;
 	accepting: boolean;
 	reason?: string;
 	lastEndedCallId?: string;
@@ -29,7 +31,13 @@ export interface CallContextLike {
 	peer?: CallMediaPeerLike;
 	remoteReady: boolean;
 	pendingCandidates: unknown[];
-	pendingAnswer?: { callId: string; sdp: string };
+	pendingAnswer?: {
+		callId: string;
+		sdp: string;
+		identityKey?: string;
+		signature?: string;
+		fromId?: string;
+	};
 	outgoingCandidates: unknown[];
 	muted: boolean;
 	cameraOn: boolean;

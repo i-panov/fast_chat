@@ -15,7 +15,7 @@ import { completeBackupGate } from "./backup-gate.ts";
 // local keys exist), imports the backup through the recovery dialog, and the
 // encrypted history becomes readable there.
 
-const BACKUP_PASSWORD = "backup-pass";
+const BACKUP_PASSWORD = "backup-pass-123";
 const CREATE_KEY_RE = /Create new key|Создать новый ключ/;
 const COMPOSER_RE = /Type a message|Напишите/;
 const SEND_RE = /^(Send|Отправить)$/;

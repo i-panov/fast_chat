@@ -8,6 +8,7 @@ import {
 	sendCallIce,
 	startCall,
 } from "@fastchat/shared/api";
+import { createCallIdentitySigner } from "@fastchat/shared/calls/callIdentity";
 import { createCallStore } from "@fastchat/shared/calls/callStore";
 import { callErrorKey } from "@fastchat/shared/calls/callUi";
 import {
@@ -91,6 +92,8 @@ async function reconcile(
 			chatId: current.chatId ?? "",
 			offer: current.offer,
 			from: { id: current.peer, nick: nickOf(current.peer) },
+			fromIdentityKey: current.fromIdentityKey,
+			offerSignature: current.offerSignature,
 		});
 		return;
 	}
@@ -159,7 +162,7 @@ export function useMobileCall(
 			sendCallIce,
 		};
 
-		return createCallManager(api);
+		return createCallManager(api, [], createCallIdentitySigner());
 	}, [userId]);
 
 	const store = useMemo(

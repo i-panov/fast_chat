@@ -177,8 +177,11 @@ func registerFederatedGroupCalls(api huma.API, st *store.Store, svc *service.Ser
 // tokens and answers call-state reads. A peer must not proxy a join to a chat
 // it does not own.
 func federatedOwnerGroupChat(ctx context.Context, st *store.Store, chatID string) error {
-	chat, ok := st.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := st.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return &statusError{
 			ErrorMessage: msgChatNotFound,
 			ErrorCode:    errorCodeChatNotFound,
@@ -203,8 +206,11 @@ func federatedOwnerGroupChat(ctx context.Context, st *store.Store, chatID string
 // peer. An owner never accepts its own events back, and a third server must not
 // rewrite another peer's replica.
 func federatedReplicaGroupChat(ctx context.Context, st *store.Store, chatID string) (*model.Chat, error) {
-	chat, ok := st.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := st.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, &statusError{
 			ErrorMessage: msgChatNotFound,
 			ErrorCode:    errorCodeChatNotFound,
@@ -238,8 +244,11 @@ func federatedOwnerCallKeyAccess(ctx context.Context, st *store.Store, callID, u
 		return errCallNotFound
 	}
 
-	chat, ok := st.GetChat(ctx, call.ChatID)
-	if !ok {
+	chat, err := st.GetChatE(ctx, call.ChatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return &statusError{
 			ErrorMessage: msgChatNotFound,
 			ErrorCode:    errorCodeChatNotFound,

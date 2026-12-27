@@ -105,7 +105,19 @@ export class PushNotificationController {
 				});
 				if (data === null) return;
 			}
-			await subscribePush(token, data.endpoint, data.p256dh, data.auth);
+			const payloadSecret = await push.getPayloadSecret?.();
+			if (!this.isCurrent(generation)) return;
+			if (payloadSecret) {
+				await subscribePush(
+					token,
+					data.endpoint,
+					data.p256dh,
+					data.auth,
+					payloadSecret,
+				);
+			} else {
+				await subscribePush(token, data.endpoint, data.p256dh, data.auth);
+			}
 		} catch (err) {
 			console.warn("push notification setup failed", err);
 		}

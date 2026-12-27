@@ -825,7 +825,11 @@ func (s *Service) ApplyFederatedGroupCallKeyEvent(ctx context.Context, peer, cha
 	if version > 1_000_000 {
 		return ErrInvalidGroupCallEnvelopes
 	}
-	if latest, ok := s.repos.GroupCalls.LatestGroupCallKey(ctx, callID); ok {
+	latest, err := s.repos.GroupCalls.LatestGroupCallKeyE(ctx, callID)
+	if err != nil {
+		return err
+	}
+	if latest != nil {
 		if version <= latest.Version || version > latest.Version+maxGroupCallKeyVersionStep {
 			return ErrGroupCallKeyStale
 		}

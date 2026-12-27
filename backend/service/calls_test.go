@@ -413,3 +413,46 @@ func TestStartCallPushCarriesTheCallData(t *testing.T) {
 		t.Fatal("no push for the offline callee")
 	}
 }
+
+func TestCallProofsAreRelayedToBothSidesAndValidated(t *testing.T) {
+	s, recorder := newCallService(t)
+	ctx := context.Background()
+	chatID := createPrivateChat(t, s, "alice:localhost:8080", "bob:localhost:8080")
+
+	offerProof := calls.CallProof{IdentityKey: "alice-key", Signature: "offer-sig"}
+	if _, err := s.StartCall(ctx, "alice:localhost:8080", chatID, "offer", calls.CallProof{IdentityKey: "only-key"}); !errors.Is(err, calls.ErrInvalidProof) {
+		t.Fatalf("partial proof err = %v, want ErrInvalidProof", err)
+	}
+
+	call, err := s.StartCall(ctx, "alice:localhost:8080", chatID, "offer", offerProof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var incoming map[string]any
+	for _, e := range recorder.all() {
+		if e.Event.Event == "call_incoming" {
+			incoming, _ = e.Event.Data.(map[string]any)
+		}
+	}
+	if incoming["fromIdentityKey"] != offerProof.IdentityKey || incoming["offerSignature"] != offerProof.Signature {
+		t.Fatalf("call_incoming proof = %#v", incoming)
+	}
+
+	answerProof := calls.CallProof{IdentityKey: "bob-key", Signature: "answer-sig"}
+	if _, err := s.AcceptCall(ctx, "bob:localhost:8080", call.ID, "answer", answerProof); err != nil {
+		t.Fatal(err)
+	}
+	var callerAccepted map[string]any
+	for _, e := range recorder.all() {
+		data, ok := e.Event.Data.(map[string]any)
+		if e.Event.Event == "call_accepted" && ok && data["answer"] != nil {
+			callerAccepted = data
+		}
+	}
+	if callerAccepted["fromIdentityKey"] != answerProof.IdentityKey ||
+		callerAccepted["answerSignature"] != answerProof.Signature ||
+		callerAccepted["fromId"] != "bob:localhost:8080" {
+
+		t.Fatalf("call_accepted proof = %#v", callerAccepted)
+	}
+}

@@ -317,8 +317,11 @@ func CanManageAdmins(chat *model.Chat, userID string) bool {
 
 // Chat loads a chat by ID.
 func (s *Service) Chat(ctx context.Context, chatID string) (*model.Chat, error) {
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, ErrChatNotFound
 	}
 

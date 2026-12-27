@@ -1,5 +1,5 @@
 import type { CallContextLike } from "@fastchat/shared/calls/callContext";
-import type { CallRole, ICEConfig } from "../types/api.ts";
+import type { CallProof, CallRole, ICEConfig } from "../types/api.ts";
 import type { CallPhase } from "../types/call.ts";
 
 export {
@@ -19,11 +19,13 @@ export interface CallApi {
 		token: string,
 		chatId: string,
 		offer: string,
+		proof?: CallProof,
 	) => Promise<{ callId: string; state: string; iceServers?: ICEConfig }>;
 	acceptCall: (
 		token: string,
 		callId: string,
 		answer: string,
+		proof?: CallProof,
 	) => Promise<{ callId: string; state: string; iceServers?: ICEConfig }>;
 	rejectCall: (token: string, callId: string) => Promise<{ status: string }>;
 	hangupCall: (

@@ -76,6 +76,7 @@ vi.mock("../../../platform/push.ts", () => ({
 		})),
 		unsubscribe: vi.fn(async () => undefined),
 	}),
+	ensureUnifiedPushPayloadSecret: async () => "payload-secret",
 	getUnifiedPushDiagnostics: async () => mocks.diagnostics,
 	refreshPushPermission: async () => "granted",
 	openUnifiedPushDistributor: async () => true,

@@ -442,6 +442,17 @@ export interface CallInfo {
 	endedAt?: string;
 	offer?: string;
 	answer?: string;
+	fromIdentityKey?: string;
+	offerSignature?: string;
+	answerSignature?: string;
+}
+
+// CallProof is the sender's identity public key and its Ed25519 signature
+// over the call SDP. The server only relays it; the peer verifies the
+// signature against the pinned account identity before applying the SDP.
+export interface CallProof {
+	identityKey: string;
+	signature: string;
 }
 
 // ICEConfig lists the servers a browser may use to reach its peer. The TURN
@@ -463,6 +474,8 @@ export interface CallIncomingPayload {
 	iceServers?: ICEConfig;
 	federated?: boolean;
 	owner?: string;
+	fromIdentityKey?: string;
+	offerSignature?: string;
 }
 
 // CallAcceptedPayload is the payload of a call_accepted event. In a
@@ -472,6 +485,9 @@ export interface CallAcceptedPayload {
 	callId: string;
 	answer?: string;
 	iceServers?: ICEConfig;
+	fromId?: string;
+	fromIdentityKey?: string;
+	answerSignature?: string;
 }
 
 export interface SyncResponse {

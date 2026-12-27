@@ -9,6 +9,7 @@ import {
 } from "../../../modules/fastchat-unified-push/index.ts";
 import { ensureMessageChannel } from "../../platform/localNotifications.ts";
 import {
+	ensureUnifiedPushPayloadSecret,
 	getStoredUnifiedPushEndpoint,
 	refreshUnifiedPushRegistration,
 } from "../../platform/push.ts";
@@ -37,12 +38,17 @@ export function useMobilePushNotifications(token: string | undefined): void {
 		const unsubscribeEndpoint = subscribeUnifiedPushEndpoint((endpoint) => {
 			const activeToken = tokenRef.current;
 			if (activeToken === undefined || activeToken === "") return;
-			void subscribePush(
-				activeToken,
-				endpoint.url,
-				endpoint.pubKey ?? "",
-				endpoint.auth ?? "",
-			).catch(() => undefined);
+			void ensureUnifiedPushPayloadSecret()
+				.then((secret) =>
+					subscribePush(
+						activeToken,
+						endpoint.url,
+						endpoint.pubKey ?? "",
+						endpoint.auth ?? "",
+						secret,
+					),
+				)
+				.catch(() => undefined);
 		});
 		const unsubscribeMessages = subscribeUnifiedPushMessages(() => {
 			scheduleSync();

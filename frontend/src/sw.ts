@@ -65,6 +65,68 @@ async function readPushLanguage(): Promise<string | undefined> {
 	}
 }
 
+const PUSH_SECRET_CACHE = "fastchat-prefs";
+const PUSH_SECRET_KEY = "/__push_secret";
+
+function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> {
+	const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+	const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+	const binary = atob(padded);
+	const out = new Uint8Array(new ArrayBuffer(binary.length));
+	for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+	return out;
+}
+
+async function readPushSecret(): Promise<string | undefined> {
+	try {
+		const cache = await caches.open(PUSH_SECRET_CACHE);
+		const response = await cache.match(PUSH_SECRET_KEY);
+		const value = (await response?.text())?.trim();
+		return value === undefined || value === "" ? undefined : value;
+	} catch {
+		return undefined;
+	}
+}
+
+// verifySignedPush accepts only the HMAC-signed envelope produced by the
+// server for this device's subscription. Unsigned or forged notifications are
+// dropped instead of being rendered.
+async function verifySignedPush(raw: string): Promise<PushPayload | null> {
+	try {
+		const envelope = JSON.parse(raw) as {
+			payload?: unknown;
+			signature?: unknown;
+		};
+		if (
+			typeof envelope.payload !== "string" ||
+			typeof envelope.signature !== "string"
+		) {
+			return null;
+		}
+		const secret = await readPushSecret();
+		if (secret === undefined) return null;
+		const key = await crypto.subtle.importKey(
+			"raw",
+			decodeBase64Url(secret),
+			{ name: "HMAC", hash: "SHA-256" },
+			false,
+			["verify"],
+		);
+		const payloadBytes = decodeBase64Url(envelope.payload);
+		const signature = decodeBase64Url(envelope.signature);
+		const valid = await crypto.subtle.verify(
+			"HMAC",
+			key,
+			signature,
+			payloadBytes,
+		);
+		if (!valid) return null;
+		return JSON.parse(new TextDecoder().decode(payloadBytes)) as PushPayload;
+	} catch {
+		return null;
+	}
+}
+
 const manifest = self.__WB_MANIFEST;
 
 const cacheEntries: RequestInfo[] = [];
@@ -168,16 +230,12 @@ self.addEventListener("push", (event: PushEvent) => {
 	if (!event.data) {
 		return;
 	}
-
-	let payload: PushPayload;
-	try {
-		payload = event.data.json() as PushPayload;
-	} catch {
-		return;
-	}
+	const raw = event.data.text();
 
 	event.waitUntil(
 		(async () => {
+			const payload = await verifySignedPush(raw);
+			if (payload === null) return;
 			const stored = await readPushLanguage();
 			const language = pushLanguage(stored, self.navigator.language);
 			const body =
