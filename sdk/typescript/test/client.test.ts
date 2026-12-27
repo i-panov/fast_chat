@@ -5,7 +5,11 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BotApiError, BotClient } from "../src/index.js";
+import {
+	BotApiError,
+	BotClient,
+	type PeerIdentityChangedEvent,
+} from "../src/index.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
 	return new Response(JSON.stringify(body), {
@@ -990,6 +994,476 @@ test("downloadFileTo cancels the response reader and rejects missing bodies", as
 	}
 });
 
+
+test("e2ee plaintext downgrade is marked and plaintext callbacks are rejected", async () => {
+	const { generateEncryptionKeyPair, generateSigningKeyPair } = await import(
+		"../src/crypto.js"
+	);
+	const botKey = await generateEncryptionKeyPair();
+	const botIdentity = await generateSigningKeyPair();
+	const client = new BotClient({
+		mode: "e2ee",
+		token: "t",
+		encryptionKey: botKey,
+		identityKey: botIdentity,
+		fetch: async () =>
+			jsonResponse({
+				ok: true,
+				result: [
+					{
+						update_id: 1,
+						message: {
+							message_id: "m1",
+							chat_id: "c1",
+							from: { ...me, is_bot: false },
+							text: "downgraded",
+							date: "2026-01-01T00:00:00Z",
+						},
+					},
+					{
+						update_id: 2,
+						callback_query: {
+							id: "q1",
+							from: { ...me, is_bot: false },
+							message_id: "m1",
+							chat_id: "c1",
+							data: "approve",
+						},
+					},
+				],
+			}),
+	});
+	(client as unknown as { botID: string }).botID = "bot:test";
+	const updates = await client.getUpdates();
+	assert.equal(updates[0]?.message?.unencrypted, true);
+	assert.equal(updates[1]?.callbackQuery?.undecryptable, true);
+	assert.equal(
+		updates[1]?.callbackQuery?.undecryptableReason,
+		"plaintext-callback",
+	);
+});
+
+test("authenticated callback data round-trips through send and update", async () => {
+	const { decryptBotMessage, generateEncryptionKeyPair, generateSigningKeyPair } =
+		await import("../src/crypto.js");
+	const botKey = await generateEncryptionKeyPair();
+	const botIdentity = await generateSigningKeyPair();
+	const userKey = await generateEncryptionKeyPair();
+	let sent: Record<string, unknown> | undefined;
+	const client = new BotClient({
+		mode: "e2ee",
+		token: "t",
+		encryptionKey: botKey,
+		identityKey: botIdentity,
+		fetch: async (url, init) => {
+			const path = new URL(String(url)).pathname;
+			if (path === "/api/bot-api/getMe") {
+				return jsonResponse({
+					ok: true,
+					result: {
+						id: "bot:test",
+						username: "b",
+						display_name: "B",
+						is_bot: true,
+						encryption_mode: "e2ee",
+					},
+				});
+			}
+			if (path === "/api/bot-api/getUserDeviceKeys") {
+				return jsonResponse({
+					ok: true,
+					result: [
+						{ id: "user:test", publicKey: userKey.publicKey, keyVersion: 1 },
+					],
+				});
+			}
+			if (path === "/api/bot-api/sendMessage") {
+				sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+				return jsonResponse({
+					ok: true,
+					result: {
+						message_id: sent.id,
+						chat_id: "c1",
+						from: {
+							id: "bot:test",
+							username: "b",
+							display_name: "B",
+							is_bot: true,
+						},
+						text: sent.text,
+						date: "2026-01-01T00:00:00Z",
+					},
+				});
+			}
+			if (path === "/api/bot-api/getUpdates") {
+				return jsonResponse({ ok: true, result: [] });
+			}
+			throw new Error(path);
+		},
+	});
+	(client as unknown as { chatUsers: Map<string, string> }).chatUsers.set(
+		"c1",
+		"user:test",
+	);
+	await client.sendMessage("c1", "choose", {
+		replyMarkup: { inlineKeyboard: [[{ text: "Approve", callbackData: "approve" }]] },
+	});
+	assert.ok(sent);
+	const messageId = String(sent.id);
+	const encrypted = await decryptBotMessage(
+		String(sent.text),
+		String(sent.encrypted_payload),
+		"user:test",
+		userKey,
+		{ chatId: "c1", messageId, fromId: "bot:test" },
+	);
+	assert.ok(encrypted.text === "choose");
+	const parsed = encrypted.replyMarkup as {
+		inline_keyboard: Array<Array<{ callback_data: string }>>;
+	};
+	const data = parsed.inline_keyboard[0]?.[0]?.callback_data;
+	assert.ok(data?.startsWith("fcbenc:v2:"));
+
+	const updateClient = new BotClient({
+		mode: "e2ee",
+		token: "t",
+		encryptionKey: botKey,
+		identityKey: botIdentity,
+		fetch: async () =>
+			jsonResponse({
+				ok: true,
+				result: [
+					{
+						update_id: 3,
+						callback_query: {
+							id: "q1",
+							from: {
+								id: "user:test",
+								username: "user",
+								display_name: "User",
+								is_bot: false,
+							},
+							message_id: messageId,
+							chat_id: "c1",
+							data,
+						},
+					},
+				],
+			}),
+	});
+	(updateClient as unknown as { botID: string }).botID = "bot:test";
+	const updates = await updateClient.getUpdates();
+	assert.equal(updates[0]?.callbackQuery?.undecryptable, false);
+	assert.equal(updates[0]?.callbackQuery?.data, "approve");
+});
+
+async function incomingUpdateFor(
+	userId: string,
+	messageId: string,
+	text: string,
+	botPublicKey: string,
+	encryptionKey: { publicKey: string; privateKey: string },
+	identityKey: { publicKey: string; privateKey: string },
+) {
+	const { encryptBotReply } = await import("../src/crypto.js");
+	const encrypted = await encryptBotReply(
+		text,
+		[{ id: "bot:test", publicKey: botPublicKey, keyVersion: 1 }],
+		undefined,
+		undefined,
+		{
+			binding: { chatId: "c1", messageId, fromId: userId },
+			encryptionKey,
+			identityKey,
+		},
+	);
+	return {
+		update_id: 1,
+		message: {
+			message_id: messageId,
+			chat_id: "c1",
+			from: {
+				id: userId,
+				username: "user",
+				display_name: "User",
+				is_bot: false,
+			},
+			text: encrypted.text,
+			encrypted: true,
+			encrypted_payload: encrypted.payload,
+			date: "2026-01-01T00:00:00Z",
+		},
+	};
+}
+
+test("peer identity is pinned persistently and changes fail closed", async () => {
+	const { generateEncryptionKeyPair, generateSigningKeyPair } = await import(
+		"../src/crypto.js"
+	);
+	const botKey = await generateEncryptionKeyPair();
+	const botIdentity = await generateSigningKeyPair();
+	const userKey = await generateEncryptionKeyPair();
+	const userIdentity = await generateSigningKeyPair();
+	const attackerIdentity = await generateSigningKeyPair();
+	let currentPayload = "";
+	const pinSnapshots: Array<Record<string, unknown>> = [];
+	const changedEvents: PeerIdentityChangedEvent[] = [];
+	const client = new BotClient({
+		mode: "e2ee",
+		token: "t",
+		encryptionKey: botKey,
+		identityKey: botIdentity,
+		onPeerIdentityPins: (pins) => {
+			pinSnapshots.push(pins);
+		},
+		onPeerIdentityChanged: (event) => {
+			changedEvents.push(event);
+		},
+		fetch: async () =>
+			jsonResponse({
+				ok: true,
+				result: [
+					{
+						update_id: 1,
+						message: JSON.parse(currentPayload) as unknown,
+					},
+				],
+			}),
+	});
+	(client as unknown as { botID: string }).botID = "bot:test";
+
+	const first = await incomingUpdateFor(
+		"user:test",
+		"m1",
+		"hello",
+		botKey.publicKey,
+		userKey,
+		userIdentity,
+	);
+	currentPayload = JSON.stringify(first.message);
+	const firstUpdates = await client.getUpdates();
+	assert.equal(firstUpdates[0]?.message?.text, "hello");
+	assert.deepEqual(pinSnapshots.at(-1)?.["user:test"], {
+		identityKey: userIdentity.publicKey,
+		senderKey: userKey.publicKey,
+	});
+
+	const forged = await incomingUpdateFor(
+		"user:test",
+		"m2",
+		"evil",
+		botKey.publicKey,
+		userKey,
+		attackerIdentity,
+	);
+	currentPayload = JSON.stringify(forged.message);
+	const secondUpdates = await client.getUpdates();
+	assert.equal(secondUpdates[0]?.message?.undecryptable, true);
+	assert.equal(
+		secondUpdates[0]?.message?.undecryptableReason,
+		"identity-key-changed",
+	);
+	assert.equal(changedEvents.at(-1)?.reason, "identity-key-changed");
+	assert.equal(changedEvents.at(-1)?.newKey, attackerIdentity.publicKey);
+
+	// A server-substituted recipient device key is rejected after pinning.
+	const attackerDeviceKey = await generateEncryptionKeyPair();
+	const sendClient = new BotClient({
+		mode: "e2ee",
+		token: "t",
+		encryptionKey: botKey,
+		identityKey: botIdentity,
+		peerIdentityPins: {
+			"user:test": {
+				identityKey: userIdentity.publicKey,
+				senderKey: userKey.publicKey,
+			},
+		},
+		onPeerIdentityChanged: (event) => {
+			changedEvents.push(event);
+		},
+		fetch: async (url, _init) => {
+			const path = new URL(String(url)).pathname;
+			if (path === "/api/bot-api/getUserDeviceKeys") {
+				return jsonResponse({
+					ok: true,
+					result: [
+						{
+							id: "user:test",
+							publicKey: attackerDeviceKey.publicKey,
+							keyVersion: 1,
+						},
+					],
+				});
+			}
+			if (path === "/api/bot-api/sendMessage") {
+				return jsonResponse({ ok: true, result: {} });
+			}
+			throw new Error(path);
+		},
+	});
+	(sendClient as unknown as { botID: string }).botID = "bot:test";
+	(sendClient as unknown as { chatUsers: Map<string, string> }).chatUsers.set(
+		"c1",
+		"user:test",
+	);
+	await assert.rejects(
+		sendClient.sendMessage("c1", "hi"),
+		/recipient device key changed/,
+	);
+	assert.equal(changedEvents.at(-1)?.reason, "device-key-changed");
+});
+
+test("decrypted BotContent fields are type-checked", async () => {
+	const { generateEncryptionKeyPair, generateSigningKeyPair } = await import(
+		"../src/crypto.js"
+	);
+	const botKey = await generateEncryptionKeyPair();
+	const botIdentity = await generateSigningKeyPair();
+	const userKey = await generateEncryptionKeyPair();
+	const userIdentity = await generateSigningKeyPair();
+	const { encryptBotReply } = await import("../src/crypto.js");
+	const encrypted = await encryptBotReply(
+		"valid text",
+		[{ id: "bot:test", publicKey: botKey.publicKey, keyVersion: 1 }],
+		undefined,
+		{
+			location: "not a location",
+			fileKeys: [],
+			fileMeta: {
+				h1: { mimeType: 5, name: "bad", size: 1 },
+				h2: { mimeType: "text/plain", name: "ok.txt", size: 3 },
+			},
+		} as unknown as Parameters<typeof encryptBotReply>[3],
+		{
+			binding: { chatId: "c1", messageId: "m1", fromId: "user:test" },
+			encryptionKey: userKey,
+			identityKey: userIdentity,
+		},
+	);
+	const client = new BotClient({
+		mode: "e2ee",
+		token: "t",
+		encryptionKey: botKey,
+		identityKey: botIdentity,
+		fetch: async () =>
+			jsonResponse({
+				ok: true,
+				result: [
+					{
+						update_id: 1,
+						message: {
+							message_id: "m1",
+							chat_id: "c1",
+							from: {
+								id: "user:test",
+								username: "user",
+								display_name: "User",
+								is_bot: false,
+							},
+							text: encrypted.text,
+							encrypted: true,
+							encrypted_payload: encrypted.payload,
+							date: "2026-01-01T00:00:00Z",
+						},
+					},
+				],
+			}),
+	});
+	(client as unknown as { botID: string }).botID = "bot:test";
+	const updates = await client.getUpdates();
+	const message = updates[0]?.message;
+	assert.equal(message?.text, "valid text");
+	assert.equal(message?.location, undefined);
+	assert.equal(message?.fileKeys, undefined);
+	assert.equal(message?.fileMeta?.h1, undefined);
+	assert.deepEqual(message?.fileMeta?.h2, {
+		mimeType: "text/plain",
+		name: "ok.txt",
+		size: 3,
+	});
+});
+
+test("enableE2EE accepts pre-generated keys and retries the same pair", async () => {
+	const { generateEncryptionKeyPair, generateSigningKeyPair } = await import(
+		"../src/crypto.js"
+	);
+	const encryptionKey = await generateEncryptionKeyPair();
+	const identityKey = await generateSigningKeyPair();
+	const bodies: Array<Record<string, unknown>> = [];
+	let fail = true;
+	const client = new BotClient({
+		mode: "server",
+		token: "t",
+		fetch: async (_url, init) => {
+			bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+			if (fail) {
+				fail = false;
+				return jsonResponse({ ok: false, error: "temporary" }, 500);
+			}
+			return jsonResponse({ ok: true, result: {} });
+		},
+	});
+	await assert.rejects(
+		client.enableE2EE({ encryptionKey, identityKey }),
+		BotApiError,
+	);
+	assert.equal(
+		(client as unknown as { encryptionKey?: unknown }).encryptionKey,
+		undefined,
+	);
+	const keys = await client.enableE2EE();
+	assert.equal(keys.encryptionKey.publicKey, encryptionKey.publicKey);
+	assert.equal(keys.identityKey.publicKey, identityKey.publicKey);
+	assert.deepEqual(bodies, [
+		{
+			publicKey: encryptionKey.publicKey,
+			identityPublicKey: identityKey.publicKey,
+		},
+		{
+			publicKey: encryptionKey.publicKey,
+			identityPublicKey: identityKey.publicKey,
+		},
+	]);
+});
+
+test("requests time out when the server hangs", async () => {
+	const client = new BotClient({
+		mode: "server",
+		token: "t",
+		timeoutMs: 20,
+		fetch: async (_url, init) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () =>
+					reject(init.signal?.reason ?? new Error("aborted")),
+				);
+			}),
+	});
+	await assert.rejects(client.getMe(), /timed out/);
+});
+
+test("downloadFile caps a streamed body without Content-Length", async () => {
+	let cancelled = false;
+	const client = new BotClient({
+		mode: "server",
+		token: "t",
+		baseUrl: "https://chat.test",
+		fetch: async () =>
+			new Response(
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(new Uint8Array(4));
+						controller.enqueue(new Uint8Array(4));
+					},
+					cancel() {
+						cancelled = true;
+					},
+				}),
+			),
+	});
+	await assert.rejects(client.downloadFile("f1", 5), /file is too large/);
+	assert.equal(cancelled, true);
+});
 
 test("plaintext hashes are normalized and invalid values are rejected", async () => {
 	const { generateFileKey } = await import("../src/crypto.js");

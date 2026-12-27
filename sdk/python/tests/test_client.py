@@ -47,7 +47,7 @@ class ClientTests(unittest.TestCase):
             },
         }
         with patch(
-            "fastchat_bot.client.urllib.request.urlopen",
+            "fastchat_bot.client._open_url",
             return_value=_Response(json.dumps(payload).encode()),
         ):
             me = self.client.get_me()
@@ -57,7 +57,7 @@ class ClientTests(unittest.TestCase):
 
     def test_set_display_name(self) -> None:
         with patch(
-            "fastchat_bot.client.urllib.request.urlopen",
+            "fastchat_bot.client._open_url",
             return_value=_Response(json.dumps({"ok": True}).encode()),
         ) as urlopen:
             self.client.set_display_name("Weather Bot")
@@ -77,7 +77,7 @@ class ClientTests(unittest.TestCase):
             io.BytesIO(b'{"error":"display name must be 1-64 characters"}'),
         )
         with patch(
-            "fastchat_bot.client.urllib.request.urlopen", side_effect=error
+            "fastchat_bot.client._open_url", side_effect=error
         ), self.assertRaises(BotAPIError) as raised:
             self.client.set_display_name("")
         self.assertEqual(raised.exception.status, 400)
@@ -119,7 +119,7 @@ class ClientTests(unittest.TestCase):
             ],
         }
         with patch(
-            "fastchat_bot.client.urllib.request.urlopen",
+            "fastchat_bot.client._open_url",
             return_value=_Response(json.dumps(payload).encode()),
         ):
             updates = self.client.get_updates(offset=0, timeout=1)
@@ -140,7 +140,7 @@ class ClientTests(unittest.TestCase):
             },
         }
         with patch(
-            "fastchat_bot.client.urllib.request.urlopen",
+            "fastchat_bot.client._open_url",
             return_value=_Response(json.dumps(payload).encode()),
         ):
             message = self.client.send_message("c1", "pong")
@@ -158,7 +158,7 @@ class ClientTests(unittest.TestCase):
             },
         }
         with patch(
-            "fastchat_bot.client.urllib.request.urlopen",
+            "fastchat_bot.client._open_url",
             return_value=_Response(json.dumps(payload).encode()),
         ) as urlopen:
             file = self.client.upload_file(b"hello", "hello.txt", "text/plain")
@@ -223,6 +223,40 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(ciphertext), chunked_ciphertext_size(len(plaintext)))
         self.assertEqual(decrypt_file_bytes(ciphertext, key), plaintext)
 
+    def test_redirects_are_refused_without_forwarding_authorization(self) -> None:
+        import urllib.request
+
+        from fastchat_bot.client import _RefuseRedirects
+
+        req = urllib.request.Request(
+            "https://chat.example/api/bot-api/getMe",
+            headers={"Authorization": "Bearer secret"},
+        )
+        with self.assertRaises(urllib.error.HTTPError):
+            _RefuseRedirects().redirect_request(
+                req,
+                io.BytesIO(b""),
+                302,
+                "Found",
+                {"Location": "https://evil.example/steal"},
+                "https://evil.example/steal",
+            )
+
+    def test_run_logs_transport_errors_and_honors_stop(self) -> None:
+        poll_error = BotAPIError("revoked token", 401)
+        calls = {"stop": 0}
+
+        def stop() -> bool:
+            calls["stop"] += 1
+            return calls["stop"] >= 2
+
+        with (
+            patch.object(self.client, "get_updates", side_effect=poll_error),
+            self.assertLogs("fastchat_bot.client", level="WARNING") as logs,
+        ):
+            self.client.run(stop=stop)
+        self.assertTrue(any("revoked token" in line for line in logs.output))
+
     def test_http_error_becomes_bot_api_error(self) -> None:
         error = urllib.error.HTTPError(
             "http://fastchat.test/api/bot-api/getMe",
@@ -232,7 +266,7 @@ class ClientTests(unittest.TestCase):
             io.BytesIO(b'{"error":"bad token"}'),
         )
         with patch(
-            "fastchat_bot.client.urllib.request.urlopen", side_effect=error
+            "fastchat_bot.client._open_url", side_effect=error
         ), self.assertRaises(BotAPIError) as raised:
             self.client.get_me()
         self.assertEqual(raised.exception.status, 401)
@@ -395,7 +429,7 @@ class UploadDownloadTests(unittest.TestCase):
                 [b"new-", b"data"], {"Content-Length": "8"}
             )
             with patch(
-                "fastchat_bot.client.urllib.request.urlopen",
+                "fastchat_bot.client._open_url",
                 return_value=response,
             ):
                 written = self.client.download_file_to("f1", dest, max_bytes=8)
@@ -408,7 +442,7 @@ class UploadDownloadTests(unittest.TestCase):
             response = _ChunkedResponse([b"1234", b"5678"])
             with (
                 patch(
-                    "fastchat_bot.client.urllib.request.urlopen",
+                    "fastchat_bot.client._open_url",
                     return_value=response,
                 ),
                 self.assertRaises(BotAPIError),
@@ -427,7 +461,7 @@ class UploadDownloadTests(unittest.TestCase):
             response = _ChunkedResponse([], {"Content-Length": "999"})
             with (
                 patch(
-                    "fastchat_bot.client.urllib.request.urlopen",
+                    "fastchat_bot.client._open_url",
                     return_value=response,
                 ),
                 self.assertRaises(BotAPIError),

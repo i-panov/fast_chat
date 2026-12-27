@@ -7,6 +7,7 @@ import {
 	encryptCallbackData,
 	generateEncryptionKeyPair,
 	generateSigningKeyPair,
+	SenderIdentityChangedError,
 } from "../src/crypto.js";
 
 const BINDING = { chatId: "chat-1", messageId: "m-1", fromId: "bot:test" };
@@ -148,6 +149,164 @@ test("channel post is anonymous for subscribers and verifiable", async () => {
 		{ chatId: "chan-1", messageId: "m1", fromId: "bot:test" },
 	);
 	assert.equal(opened.text, text);
+});
+
+test("authenticated callback data is bound and rejects legacy format", async () => {
+	const bot = await generateEncryptionKeyPair();
+	const identity = await generateSigningKeyPair();
+	const binding = { chatId: "chat-1", messageId: "m-9" };
+	const encrypted = await encryptCallbackData("approve:42", bot.publicKey, {
+		identityKey: identity,
+		binding,
+	});
+	assert.ok(encrypted.startsWith("fcbenc:v2:"));
+	assert.equal(
+		await decryptCallbackData(encrypted, bot, {
+			identityKey: identity,
+			binding,
+			allowLegacy: false,
+		}),
+		"approve:42",
+	);
+	await assert.rejects(
+		decryptCallbackData(encrypted, bot, {
+			identityKey: identity,
+			binding: { chatId: "chat-2", messageId: "m-9" },
+			allowLegacy: false,
+		}),
+	);
+	const otherIdentity = await generateSigningKeyPair();
+	await assert.rejects(
+		decryptCallbackData(encrypted, bot, {
+			identityKey: otherIdentity,
+			binding,
+			allowLegacy: false,
+		}),
+	);
+	const legacy = await encryptCallbackData("plain", bot.publicKey);
+	await assert.rejects(
+		decryptCallbackData(legacy, bot, {
+			identityKey: identity,
+			binding,
+			allowLegacy: false,
+		}),
+	);
+});
+
+test("pinned identity and channel key mismatches fail closed", async () => {
+	const { encrypted, user } = await encryptedReply("secret");
+	const identity = await generateSigningKeyPair();
+	await assert.rejects(
+		decryptBotMessage(
+			encrypted.text,
+			encrypted.payload,
+			"user:test",
+			user,
+			BINDING,
+			{ pinnedIdentityKey: identity.publicKey },
+		),
+		(error: unknown) => error instanceof SenderIdentityChangedError,
+	);
+
+	const {
+		channelKeyBinding,
+		channelKeyBindingSignature,
+		decryptChannelContent,
+		encryptChannelContent,
+		generateChannelKey,
+		openChannelKey,
+		sealChannelKey,
+	} = await import("../src/crypto.js");
+	const channelKey = await generateChannelKey();
+	const otherChannelKey = await generateChannelKey();
+	const bot = await generateEncryptionKeyPair();
+	const botIdentity = await generateSigningKeyPair();
+	const admin = await generateEncryptionKeyPair();
+	const subscriber = await generateEncryptionKeyPair();
+	const envelopes = await sealChannelKey(channelKey, [
+		{ id: "admin:test", publicKey: admin.publicKey, keyVersion: 1 },
+	]);
+	const binding = channelKeyBinding(
+		"chan-1",
+		1,
+		channelKey.signPublicKey,
+		channelKey.boxPublicKey,
+	);
+	const record = {
+		chatId: "chan-1",
+		version: 1,
+		signPublicKey: channelKey.signPublicKey,
+		boxPublicKey: channelKey.boxPublicKey,
+		envelopes,
+		publisherKey: bot.publicKey,
+		publisherIdentityKey: botIdentity.publicKey,
+		publisherIdentitySig: await channelKeyBindingSignature(
+			botIdentity,
+			binding,
+			bot.publicKey,
+		),
+	};
+	await assert.rejects(
+		openChannelKey(record, "admin:test", admin, {
+			pinnedPublisherIdentityKey: otherChannelKey.signPublicKey,
+		}),
+	);
+	const encryptedPost = await encryptChannelContent(
+		{ text: "channel secret" },
+		[{ id: "sub:test", publicKey: subscriber.publicKey, keyVersion: 1 }],
+		{
+			channelKey,
+			channelKeyVersion: 1,
+			authorId: "bot:test",
+			identityKey: botIdentity,
+			authorDevices: [
+				{ id: "admin:test", publicKey: admin.publicKey, keyVersion: 1 },
+			],
+			binding: { chatId: "chan-1", messageId: "m1", fromId: "bot:test" },
+		},
+	);
+	await assert.rejects(
+		decryptChannelContent(
+			encryptedPost.text,
+			encryptedPost.payload,
+			"sub:test",
+			subscriber,
+			{ chatId: "chan-1", messageId: "m1", fromId: "bot:test" },
+			{ pinnedSignPublicKey: otherChannelKey.signPublicKey },
+		),
+	);
+});
+
+test("streamed legacy file decryption enforces maxLegacyBytes", async () => {
+	const {
+		decryptFileChunks,
+		generateFileKey,
+	} = await import("../src/crypto.js");
+	const sodium = (await import("libsodium-wrappers")).default;
+	await sodium.ready;
+	const key = await generateFileKey();
+	const decode = (value: string) => {
+		const normalized = value.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+		const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+		return Uint8Array.from(atob(padded), (ch) => ch.charCodeAt(0));
+	};
+	const legacy = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(
+		new TextEncoder().encode("legacy file"),
+		null,
+		null,
+		decode(key.nonce),
+		decode(key.key),
+	);
+	const source = (async function* () {
+		yield legacy;
+	})();
+	await assert.rejects(async () => {
+		for await (const _chunk of decryptFileChunks(source, key, {
+			maxLegacyBytes: 4,
+		})) {
+			// unreachable
+		}
+	}, /too large/);
 });
 
 test("file bytes round-trip in chunked format and legacy format", async () => {

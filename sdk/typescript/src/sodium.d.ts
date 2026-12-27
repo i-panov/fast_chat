@@ -5,6 +5,7 @@ declare module "libsodium-wrappers" {
 		to_base64(data: Uint8Array): string;
 		from_base64(data: string): Uint8Array;
 		randombytes_buf(length: number): Uint8Array;
+		crypto_generichash(length: number, message: Uint8Array): Uint8Array;
 		crypto_box_NONCEBYTES: number;
 		crypto_box_easy(
 			message: Uint8Array,

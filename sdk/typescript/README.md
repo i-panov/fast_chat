@@ -36,8 +36,8 @@ await bot.start();
 - `downloadFileTo(fileId, destinationPath, maxBytes?)` — Node-only streaming download to disk; writes a temporary file in the destination directory and renames atomically after a complete, within-limit download
 - `sendLocation(chatId, latitude, longitude)`
 - `answerCallbackQuery(id, text?, showAlert?)`
-- `enableE2EE()` — returns `{ encryptionKey, identityKey }`
-- `getUserDeviceKeys(userId)`
+- `enableE2EE({ encryptionKey?, identityKey? }?)` — returns `{ encryptionKey, identityKey }`; pass pre-generated keys saved by the caller first so a lost `PUT` response is retryable
+- `getUserDeviceKeys(userId)` — also checks the returned device key against the pinned recipient key
 - `getMyChannels()` — channels where the bot is an admin
 - `getChannelKeys(chatId)` — published E2EE channel key versions
 - `getChannelDeviceKeys(chatId)` — subscriber/admin device keys of a channel
@@ -52,7 +52,41 @@ The SDK only supports long polling. Bot chats are plaintext by default. Call
 `enableE2EE()` once and persist both returned keys (`encryptionKey` and
 `identityKey`) to switch existing and new bot chats to encrypted text,
 encrypted inline keyboards, encrypted callback data, files and locations
-(file keys and metadata travel inside the encrypted content).
+(file keys and metadata travel inside the encrypted content). To save the
+private halves before registering them, generate a pair with
+`generateEncryptionKeyPair()` / `generateSigningKeyPair()`, persist it, then
+call `enableE2EE({ encryptionKey, identityKey })`; retrying the same pair after
+a lost response is safe.
+
+### Client options and E2EE trust model
+
+- `timeoutMs` — per-request fetch timeout (default 30000; long polling adds the
+  server timeout).
+- `onError` — receives polling/handler transport errors (defaults to
+  `console.error`).
+- `peerIdentityPins` / `onPeerIdentityPins` / `onPeerIdentityChanged` —
+  persistent TOFU pinning. The first authenticated v3 message from a peer pins
+  its `identityKey` and `senderKey`; later changes fail closed (`undecryptable`
+  with a reason and an identity-change callback). Recipient device keys
+  returned by `getUserDeviceKeys` are pinned on first send and a mismatch
+  rejects the send with `BotApiError` plus an identity-change callback.
+  Persist the value passed to `onPeerIdentityPins` yourself (same pattern as
+  `onOffset`), keyed by peer user id:
+  `{ "user:id": { "identityKey": "...", "senderKey": "..." } }`.
+  First contact is still trust-on-first-use: a malicious server can substitute
+  a key before the first authenticated contact, and the SDK has no signed
+  rotation chain for bot chats, so clearing a changed pin is a manual
+  operator action. Channel key helpers accept optional pinned keys
+  (`openChannelKey(..., { pinnedPublisherIdentityKey })`,
+  `decryptChannelContent(..., { pinnedSignPublicKey, pinnedBoxPublicKey })`),
+  but `BotClient` does not persist channel-key pins itself.
+- Authenticated callback data uses `fcbenc:v2:` (XChaCha20-Poly1305 with a key
+  derived from the bot identity key, AAD bound to `chatId|messageId`). An E2EE
+  bot rejects plaintext callbacks and legacy unauthenticated `fcbenc:` callbacks
+  from the server (`undecryptable`), and marks plaintext messages in E2EE mode
+  with `unencrypted: true`. Standalone `encryptCallbackData` without
+  `identityKey`/`binding` still emits the deprecated legacy seal format for
+  existing callers; do not use it for privileged callback actions.
 
 Messages use payload v3: one envelope per participant's master key,
 `crypto_box_easy`, Ed25519 identity signature and AAD
@@ -76,7 +110,7 @@ plaintext.
 
 ## Encrypted files
 
-Files use the chunked `FCFILE01` AEAD format (4 MiB plaintext chunks) shared with the Python SDK and web client; legacy whole-file ciphertext is still accepted by `decryptFileBytes`.
+Files use the chunked `FCFILE01` AEAD format (4 MiB plaintext chunks) shared with the Python SDK and web client; legacy whole-file ciphertext is still accepted by `decryptFileBytes`. Streaming decryption of legacy whole-file ciphertext is bounded by `maxLegacyBytes` (64 MiB by default) because the legacy format must be verified in one piece.
 
 `sendEncryptedFile` uploads ciphertext with the plaintext hash and sends hash-keyed `fileKeys`/`fileMeta`. `downloadFile` returns ciphertext and buffers the whole response in memory (no default size limit); pass `maxBytes` to cap it, decrypt with `decryptFileBytes` and the matching key, or use Node-only `downloadFileTo` for large files. Locations travel in encrypted `sendMessage` content.
 

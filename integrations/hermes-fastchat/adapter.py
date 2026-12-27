@@ -65,23 +65,23 @@ except ImportError:  # pragma: no cover - top-level loading (py-modules = ["adap
 
 try:
     from .support import (
-        _NO_REDIRECT_OPENER,
         DEFAULT_BASE_URL,
         _bool_env_or_extra,
         _env_enablement,
         _env_or_extra,
-        _is_safe_public_url,
+        _is_allowed_base_url,
+        _open_public_url,
         check_requirements,
         validate_config,
     )
 except ImportError:  # pragma: no cover - top-level loading (py-modules = ["adapter"])
     from support import (
-        _NO_REDIRECT_OPENER,
         DEFAULT_BASE_URL,
         _bool_env_or_extra,
         _env_enablement,
         _env_or_extra,
-        _is_safe_public_url,
+        _is_allowed_base_url,
+        _open_public_url,
         check_requirements,
         validate_config,
     )
@@ -132,6 +132,7 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
         self._poll_task: Optional[asyncio.Task] = None
         self._stop = asyncio.Event()
         self._temp_files: list[str] = []
+        self._temp_file_meta: dict[str, tuple[float, int]] = {}
         self._offset = 0
         self._dispatch_failures = 0
         self._bot_id = ""
@@ -153,6 +154,13 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
             self._set_fatal_error(
                 "config_missing",
                 "FASTCHAT_BOT_TOKEN is not configured",
+                retryable=False,
+            )
+            return False
+        if not _is_allowed_base_url(self._base_url):
+            self._set_fatal_error(
+                "config_invalid",
+                "FASTCHAT_BOT_BASE_URL must use https outside loopback hosts",
                 retryable=False,
             )
             return False
@@ -304,6 +312,7 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
             with contextlib.suppress(OSError):
                 os.unlink(path)
         self._temp_files.clear()
+        self._temp_file_meta.clear()
         self._mark_disconnected()
 
     @staticmethod
@@ -421,20 +430,23 @@ class FastChatAdapter(DispatchMixin, BasePlatformAdapter):
             return SendResult(success=False, error="Fast Chat is not connected")
         tmp_path: str | None = None
         try:
-            if not await asyncio.to_thread(_is_safe_public_url, image_url):
-                return SendResult(success=False, error="image URL is not publicly routable")
             name = Path(parsed.path).name or "image"
             suffix = Path(name).suffix or ".img"
+            max_bytes = 50 * 1024 * 1024
 
             def _fetch_to_temp() -> str:
                 fd, path = tempfile.mkstemp(prefix="fastchat-image-", suffix=suffix)
                 try:
-                    with _NO_REDIRECT_OPENER.open(image_url, timeout=60) as response, \
+                    with _open_public_url(image_url, timeout=60) as response, \
                             os.fdopen(fd, "wb") as target:
+                        written = 0
                         while True:
                             chunk = response.read(1024 * 1024)
                             if not chunk:
                                 break
+                            written += len(chunk)
+                            if written > max_bytes:
+                                raise ValueError("image is too large")
                             target.write(chunk)
                 except BaseException:
                     with contextlib.suppress(OSError):

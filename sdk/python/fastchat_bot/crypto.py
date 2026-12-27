@@ -11,6 +11,7 @@ The wire format is the same as the browser client:
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -32,6 +33,10 @@ from nacl.bindings import (
     crypto_box_seal_open,
 )
 from nacl.signing import SigningKey, VerifyKey
+
+
+class SenderIdentityChangedError(ValueError):
+    """A peer identity key does not match the locally pinned TOFU value."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,7 +168,11 @@ def channel_key_binding_signature(
     return _b64(signature)
 
 
-def verify_channel_key_record(record: dict[str, Any]) -> None:
+def verify_channel_key_record(
+    record: dict[str, Any],
+    *,
+    pinned_publisher_identity_key: str | None = None,
+) -> None:
     binding = channel_key_binding(
         str(record.get("chatId", "")),
         int(record.get("version", 0)),
@@ -173,6 +182,12 @@ def verify_channel_key_record(record: dict[str, Any]) -> None:
     publisher_key = str(record.get("publisherKey", ""))
     identity_key = str(record.get("publisherIdentityKey", ""))
     signature = str(record.get("publisherIdentitySig", ""))
+    if pinned_publisher_identity_key is not None and not same_public_key(
+        identity_key, pinned_publisher_identity_key
+    ):
+        raise SenderIdentityChangedError(
+            "channel key publisher identity key changed"
+        )
     try:
         VerifyKey(_unb64(identity_key)).verify(
             f"{binding}|{publisher_key}".encode(), _unb64(signature)
@@ -182,9 +197,16 @@ def verify_channel_key_record(record: dict[str, Any]) -> None:
 
 
 def open_channel_key(
-    record: dict[str, Any], key_id: str, encryption_key: EncryptionKeyPair
+    record: dict[str, Any],
+    key_id: str,
+    encryption_key: EncryptionKeyPair,
+    *,
+    pinned_publisher_identity_key: str | None = None,
 ) -> ChannelKey:
-    verify_channel_key_record(record)
+    verify_channel_key_record(
+        record,
+        pinned_publisher_identity_key=pinned_publisher_identity_key,
+    )
     for envelope in record.get("envelopes") or []:
         if str(envelope.get("keyId", "")) != key_id:
             continue
@@ -313,11 +335,22 @@ def decrypt_channel_content(
     key_id: str,
     key: EncryptionKeyPair,
     binding: dict[str, str],
+    *,
+    pinned_sign_public_key: str | None = None,
+    pinned_box_public_key: str | None = None,
 ) -> dict[str, Any]:
     """Open a v4 channel post; the channel signature is verified first."""
     payload = json.loads(encrypted_payload)
     if payload.get("v") != 4:
         raise ValueError("unsupported encrypted payload version")
+    if pinned_sign_public_key is not None and not same_public_key(
+        str(payload.get("channelSignKey", "")), pinned_sign_public_key
+    ):
+        raise ValueError("channel post sign key does not match the pinned key")
+    if pinned_box_public_key is not None and not same_public_key(
+        str(payload.get("channelBoxKey", "")), pinned_box_public_key
+    ):
+        raise ValueError("channel post box key does not match the pinned key")
     aad = channel_aad(
         binding["chatId"], binding["messageId"], binding.get("threadId")
     )
@@ -415,6 +448,9 @@ def decrypt_content(
     key_id: str,
     key: EncryptionKeyPair,
     binding: dict[str, str],
+    *,
+    pinned_identity_key: str | None = None,
+    pinned_sender_key: str | None = None,
 ) -> dict[str, Any]:
     """Open the envelope addressed to key_id and decrypt v3 content."""
     payload = json.loads(encrypted_payload)
@@ -427,6 +463,14 @@ def decrypt_content(
         sender_key, identity_key, identity_sig
     )):
         raise ValueError("v3 message is missing its sender binding")
+    if pinned_identity_key is not None and not same_public_key(
+        identity_key, pinned_identity_key
+    ):
+        raise SenderIdentityChangedError()
+    if pinned_sender_key is not None and not same_public_key(
+        sender_key, pinned_sender_key
+    ):
+        raise SenderIdentityChangedError("sender encryption key changed")
 
     aad = message_aad(
         binding["chatId"],
@@ -462,18 +506,84 @@ def decrypt_content(
             continue
     raise ValueError("no matching bot envelope")
 
-def encrypt_callback_data(data: str, bot_public_key: str) -> str:
-    encrypted = "fcbenc:" + _b64(
-        crypto_box_seal(data.encode(), _unb64(bot_public_key))
-    )
-    if len(encrypted) > 256:
+_CALLBACK_V2_PREFIX = "fcbenc:v2:"
+_CALLBACK_V2_DOMAIN = "fastchat-callback-v2"
+_CALLBACK_MAX_LENGTH = 256
+
+
+def _callback_key_from_identity(seed_private_key: str) -> bytes:
+    raw = _unb64(seed_private_key)
+    seed = raw[:32] if len(raw) >= 32 else raw
+    return hashlib.blake2b(
+        f"{_CALLBACK_V2_DOMAIN}|".encode() + seed, digest_size=32
+    ).digest()
+
+
+def _callback_aad(binding: dict[str, str]) -> bytes:
+    return "|".join(
+        [_CALLBACK_V2_DOMAIN, binding["chatId"], binding["messageId"]]
+    ).encode()
+
+
+def encrypt_callback_data(
+    data: str,
+    bot_public_key: str,
+    *,
+    identity_key: EncryptionKeyPair | None = None,
+    binding: dict[str, str] | None = None,
+) -> str:
+    if identity_key is not None or binding is not None:
+        if identity_key is None or binding is None:
+            raise ValueError(
+                "authenticated callback data requires both identity_key and binding"
+            )
+        nonce = os.urandom(crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)
+        ciphertext = crypto_aead_xchacha20poly1305_ietf_encrypt(
+            data.encode(),
+            _callback_aad(binding),
+            nonce,
+            _callback_key_from_identity(identity_key.private_key),
+        )
+        encrypted = _CALLBACK_V2_PREFIX + _b64(nonce + ciphertext)
+    else:
+        # Legacy unauthenticated format: kept for callers that only have the
+        # bot public key. BotClient never uses it in E2EE mode.
+        encrypted = "fcbenc:" + _b64(
+            crypto_box_seal(data.encode(), _unb64(bot_public_key))
+        )
+    if len(encrypted) > _CALLBACK_MAX_LENGTH:
         raise ValueError("encrypted callback data is too long (max 256 chars)")
     return encrypted
 
 
-def decrypt_callback_data(data: str, key: EncryptionKeyPair) -> str:
+def decrypt_callback_data(
+    data: str,
+    key: EncryptionKeyPair,
+    *,
+    identity_key: EncryptionKeyPair | None = None,
+    binding: dict[str, str] | None = None,
+    allow_legacy: bool = True,
+) -> str:
+    if data.startswith(_CALLBACK_V2_PREFIX):
+        if identity_key is None or binding is None:
+            raise ValueError(
+                "decrypting authenticated callback data requires identity_key and binding"
+            )
+        combined = _unb64(data[len(_CALLBACK_V2_PREFIX) :])
+        nonce_size = crypto_aead_xchacha20poly1305_ietf_NPUBBYTES
+        if len(combined) <= nonce_size:
+            raise ValueError("invalid authenticated callback data")
+        plaintext = crypto_aead_xchacha20poly1305_ietf_decrypt(
+            combined[nonce_size:],
+            _callback_aad(binding),
+            combined[:nonce_size],
+            _callback_key_from_identity(identity_key.private_key),
+        )
+        return plaintext.decode()
     if not data.startswith("fcbenc:"):
         return data
+    if not allow_legacy:
+        raise ValueError("legacy unauthenticated callback data is not accepted")
     plaintext = crypto_box_seal_open(
         _unb64(data[len("fcbenc:") :]),
         _unb64(key.public_key),
@@ -485,6 +595,9 @@ def decrypt_callback_data(data: str, key: EncryptionKeyPair) -> str:
 def encrypt_reply_markup(
     markup: dict[str, Any] | None,
     bot_public_key: str,
+    *,
+    identity_key: EncryptionKeyPair | None = None,
+    binding: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
     if markup is None:
         return None
@@ -495,7 +608,10 @@ def encrypt_reply_markup(
             item: dict[str, Any] = {"text": str(button.get("text", ""))}
             if "callback_data" in button:
                 item["callback_data"] = encrypt_callback_data(
-                    str(button["callback_data"]), bot_public_key
+                    str(button["callback_data"]),
+                    bot_public_key,
+                    identity_key=identity_key,
+                    binding=binding,
                 )
             if "url" in button:
                 url = str(button["url"])
@@ -505,6 +621,17 @@ def encrypt_reply_markup(
             buttons.append(item)
         rows.append(buttons)
     return {"inline_keyboard": rows}
+
+
+def same_public_key(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    try:
+        left_bytes = _unb64(left)
+        right_bytes = _unb64(right)
+    except Exception:  # noqa: BLE001 - malformed bases fall back to text equality
+        return False
+    return len(left_bytes) == len(right_bytes) and left_bytes == right_bytes
 
 
 def _b64(value: bytes) -> str:
@@ -533,6 +660,7 @@ def generate_file_key() -> FileKey:
 # Absence of FILE_MAGIC means the legacy whole-file AEAD format.
 FILE_MAGIC = b"FCFILE01"
 FILE_CHUNK_SIZE = 4 * 1024 * 1024
+MAX_LEGACY_FILE_BYTES = 64 * 1024 * 1024
 _FILE_TAG_BYTES = crypto_aead_xchacha20poly1305_ietf_ABYTES
 _MAX_CHUNK_CIPHERTEXT = FILE_CHUNK_SIZE + _FILE_TAG_BYTES
 
@@ -604,16 +732,28 @@ def iter_encrypt_file(reader: BinaryIO, file_key: FileKey) -> Iterator[bytes]:
         index += 1
 
 
-def iter_decrypt_file(reader: BinaryIO, file_key: FileKey) -> Iterator[bytes]:
+def iter_decrypt_file(
+    reader: BinaryIO,
+    file_key: FileKey,
+    *,
+    max_legacy_bytes: int = MAX_LEGACY_FILE_BYTES,
+) -> Iterator[bytes]:
     """Decrypt a chunked E2EE file stream; accepts the legacy AEAD format.
 
     Yields plaintext pieces (one per chunk); the last piece may be empty.
+    Legacy whole-file ciphertext must be buffered for AEAD verification, so it
+    is capped at ``max_legacy_bytes`` (64 MiB by default).
     """
+    if max_legacy_bytes < 0:
+        raise ValueError("max_legacy_bytes must be non-negative")
     key = _unb64(file_key.key)
     base_nonce = _unb64(file_key.nonce)
     magic = _read_up_to(reader, len(FILE_MAGIC))
     if magic != FILE_MAGIC:
-        rest = reader.read()
+        remaining = max(0, max_legacy_bytes - len(magic))
+        rest = _read_up_to(reader, remaining + 1)
+        if len(magic) + len(rest) > max_legacy_bytes:
+            raise ValueError("legacy encrypted file is too large")
         yield crypto_aead_xchacha20poly1305_ietf_decrypt(
             magic + rest, None, base_nonce, key
         )

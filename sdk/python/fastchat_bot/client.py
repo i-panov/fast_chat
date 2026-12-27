@@ -22,6 +22,7 @@ from .crypto import (
     DeviceKey,
     EncryptionKeyPair,
     FileKey,
+    SenderIdentityChangedError,
     channel_key_binding,
     channel_key_binding_signature,
     chunked_ciphertext_size,
@@ -37,6 +38,7 @@ from .crypto import (
     generate_signing_key_pair,
     iter_encrypt_file,
     open_channel_key,
+    same_public_key,
     seal_channel_key,
 )
 from .types import (
@@ -51,6 +53,57 @@ from .types import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects: urllib would forward Authorization cross-host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_RefuseRedirects)
+
+
+def _open_url(req: urllib.request.Request, timeout: float | None):
+    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
+
+
+def _normalize_peer_pin(value: Mapping[str, Any]) -> dict[str, str]:
+    identity = str(value.get("identityKey", value.get("identity_key", "")) or "")
+    sender = str(value.get("senderKey", value.get("sender_key", "")) or "")
+    pin: dict[str, str] = {}
+    if identity:
+        pin["identityKey"] = identity
+    if sender:
+        pin["senderKey"] = sender
+    return pin
+
+
+def _payload_identity(encrypted_payload: str) -> tuple[str, str] | None:
+    try:
+        payload = json.loads(encrypted_payload)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    identity_key = payload.get("identityKey")
+    sender_key = payload.get("senderKey")
+    if isinstance(identity_key, str) and isinstance(sender_key, str):
+        return identity_key, sender_key
+    return None
+
+
+def _sleep_with_stop(seconds: float, stop: Callable[[], bool] | None) -> bool:
+    """Sleep up to ``seconds``; return False if stop() asked to exit."""
+    deadline = time.monotonic() + seconds
+    while True:
+        if stop is not None and stop():
+            return False
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        time.sleep(min(remaining, 0.25))
 
 
 def _normalize_plaintext_hash(value: str | None) -> str | None:
@@ -117,6 +170,11 @@ class BotClient:
         timeout: float = 30.0,
         encryption_key: EncryptionKeyPair | None = None,
         identity_key: EncryptionKeyPair | None = None,
+        peer_identity_pins: Mapping[str, Mapping[str, Any]] | None = None,
+        on_peer_identity_pins: (
+            Callable[[dict[str, dict[str, str]]], None] | None
+        ) = None,
+        on_peer_identity_changed: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         if not token:
             raise ValueError("bot token is required")
@@ -133,6 +191,77 @@ class BotClient:
         self._bot_id: str | None = None
         self._chat_users: dict[str, str] = {}
         self._callback_contexts: dict[str, tuple[str, str, str]] = {}
+        self._peer_pins: dict[str, dict[str, str]] = {
+            str(user_id): _normalize_peer_pin(pin)
+            for user_id, pin in (peer_identity_pins or {}).items()
+            if isinstance(pin, Mapping)
+        }
+        self.on_peer_identity_pins = on_peer_identity_pins
+        self.on_peer_identity_changed = on_peer_identity_changed
+
+    def _is_e2ee_active(self) -> bool:
+        return self._mode == "e2ee" or (
+            self._mode is None and self.encryption_key is not None
+        )
+
+    def _export_peer_pins(self) -> dict[str, dict[str, str]]:
+        return {user_id: dict(pin) for user_id, pin in self._peer_pins.items()}
+
+    def _persist_peer_pins(self) -> None:
+        if self.on_peer_identity_pins is None:
+            return
+        try:
+            self.on_peer_identity_pins(self._export_peer_pins())
+        except Exception:
+            logger.exception("Fast Chat peer pin persistence callback failed")
+
+    def _notify_identity_changed(self, event: dict[str, Any]) -> None:
+        if self.on_peer_identity_changed is None:
+            return
+        try:
+            self.on_peer_identity_changed(event)
+        except Exception:
+            logger.exception("Fast Chat identity-change callback failed")
+
+    def _set_peer_pin(self, user_id: str, **patch: str) -> None:
+        current = dict(self._peer_pins.get(user_id, {}))
+        next_pin = dict(current)
+        for key, value in patch.items():
+            if value:
+                next_pin[key] = value
+        if next_pin == current:
+            return
+        self._peer_pins[user_id] = next_pin
+        self._persist_peer_pins()
+
+    def _validate_recipient_devices(
+        self,
+        user_id: str,
+        devices: list[DeviceKey],
+        chat_id: str | None = None,
+        message_id: str | None = None,
+    ) -> None:
+        if not devices:
+            return
+        pin = self._peer_pins.get(user_id)
+        if pin and pin.get("senderKey"):
+            for device in devices:
+                if not same_public_key(device.public_key, pin["senderKey"]):
+                    self._notify_identity_changed(
+                        {
+                            "userId": user_id,
+                            "chatId": chat_id,
+                            "messageId": message_id,
+                            "reason": "device-key-changed",
+                            "previousKey": pin["senderKey"],
+                            "newKey": device.public_key,
+                        }
+                    )
+                    raise BotAPIError(
+                        "recipient device key changed from the pinned key"
+                    )
+            return
+        self._set_peer_pin(user_id, senderKey=devices[0].public_key)
 
     def get_me(self) -> BotUser:
         me = BotUser.from_api(self._request("GET", "/api/bot-api/getMe"))
@@ -186,7 +315,13 @@ class BotClient:
         # would lose the private keys that the server has already accepted.
         return keys
 
-    def get_user_device_keys(self, user_id: str) -> list[DeviceKey]:
+    def get_user_device_keys(
+        self,
+        user_id: str,
+        *,
+        chat_id: str | None = None,
+        message_id: str | None = None,
+    ) -> list[DeviceKey]:
         raw = self._request(
             "POST",
             "/api/bot-api/getUserDeviceKeys",
@@ -194,15 +329,17 @@ class BotClient:
         )
         if not isinstance(raw, list):
             return []
-        return [
+        devices = [
             DeviceKey(
                 id=str(item.get("id", "")),
                 public_key=str(item.get("publicKey", "")),
                 key_version=int(item.get("keyVersion", 1) or 1),
             )
             for item in raw
-            if item.get("id") and item.get("publicKey")
+            if isinstance(item, dict) and item.get("id") and item.get("publicKey")
         ]
+        self._validate_recipient_devices(user_id, devices, chat_id, message_id)
+        return devices
 
     def get_updates(
         self,
@@ -554,7 +691,12 @@ class BotClient:
             chat_id, admin_ids, admin_devices
         )
         content: dict[str, Any] = {"text": text}
-        markup = encrypt_reply_markup(reply_markup, self.encryption_key.public_key)
+        markup = encrypt_reply_markup(
+            reply_markup,
+            self.encryption_key.public_key,
+            identity_key=self.identity_key,
+            binding={"chatId": chat_id, "messageId": message_id},
+        )
         if markup is not None:
             content["replyMarkup"] = markup
         if file_keys:
@@ -693,12 +835,22 @@ class BotClient:
         if e2ee:
             if self.encryption_key is None:
                 raise BotAPIError("bot is in e2ee mode; an encryption key is required")
+            if self.identity_key is None:
+                raise BotAPIError(
+                    "bot is in e2ee mode; encryption and identity keys are required"
+                )
             user_id = self._chat_users.get(chat_id)
             if user_id is None:
                 raise BotAPIError("unknown chat user for e2ee reply")
-            devices = self.get_user_device_keys(user_id)
+            message_id = uuid.uuid4().hex
+            devices = self.get_user_device_keys(
+                user_id, chat_id=chat_id, message_id=message_id
+            )
             markup = encrypt_reply_markup(
-                reply_markup, self.encryption_key.public_key
+                reply_markup,
+                self.encryption_key.public_key,
+                identity_key=self.identity_key,
+                binding={"chatId": chat_id, "messageId": message_id},
             )
             content: dict[str, Any] = {"text": text}
             if markup is not None:
@@ -712,7 +864,6 @@ class BotClient:
                 }
             if file_meta is not None:
                 content["fileMeta"] = file_meta
-            message_id = uuid.uuid4().hex
             ciphertext, payload = encrypt_content(
                 content,
                 devices,
@@ -789,9 +940,18 @@ class BotClient:
                     if str(exc) != "channel not found":
                         raise
                     raise BotAPIError("unknown chat user for e2ee edit") from exc
-            devices = self.get_user_device_keys(user_id)
+            if self.identity_key is None:
+                raise BotAPIError(
+                    "bot is in e2ee mode; encryption and identity keys are required"
+                )
+            devices = self.get_user_device_keys(
+                user_id, chat_id=chat_id, message_id=message_id
+            )
             markup = encrypt_reply_markup(
-                reply_markup, self.encryption_key.public_key
+                reply_markup,
+                self.encryption_key.public_key,
+                identity_key=self.identity_key,
+                binding={"chatId": chat_id, "messageId": message_id},
             )
             content: dict[str, Any] = {"text": text}
             if markup is not None:
@@ -871,7 +1031,9 @@ class BotClient:
             if context is None:
                 raise BotAPIError("unknown callback user for e2ee answer")
             chat_id, message_id, user_id = context
-            devices = self.get_user_device_keys(user_id)
+            devices = self.get_user_device_keys(
+                user_id, chat_id=chat_id, message_id=message_id
+            )
             ciphertext, payload = encrypt_content(
                 {"text": text},
                 devices,
@@ -1191,7 +1353,7 @@ class BotClient:
         target: Any = None
         temp_path: Path | None = None
         try:
-            with urllib.request.urlopen(  # noqa: S310
+            with _open_url(
                 request, timeout=self.timeout
             ) as response:
                 length_header = response.headers.get("Content-Length")
@@ -1264,10 +1426,12 @@ class BotClient:
             try:
                 updates = self.get_updates(offset=offset, timeout=25)
                 backoff = 1.0
-            except Exception:  # noqa: BLE001 - any transport error must keep the poller alive
+            except Exception as exc:  # noqa: BLE001 - any transport error must keep the poller alive
+                logger.warning("Fast Chat polling failed: %s", exc)
                 if stop is not None and stop():
                     return
-                time.sleep(backoff)
+                if not _sleep_with_stop(backoff, stop):
+                    return
                 backoff = min(backoff * 2, 30.0)
                 continue
             for update in updates:
@@ -1280,7 +1444,8 @@ class BotClient:
                     logger.exception("Fast Chat update handler failed")
                     handler_failures += 1
                     if handler_failures < 3:
-                        time.sleep(backoff)
+                        if not _sleep_with_stop(backoff, stop):
+                            return
                         backoff = min(backoff * 2, 30.0)
                         break
                     handler_failures = 0
@@ -1299,9 +1464,31 @@ class BotClient:
                 message.reply_markup = None
                 if self.encryption_key is None or not message.encrypted_payload:
                     message.undecryptable = True
+                    message.undecryptable_reason = "missing-keys"
                     message.text = "[encrypted message]"
                 else:
+                    payload_identity = _payload_identity(message.encrypted_payload)
+                    pin = self._peer_pins.get(message.from_user.id)
                     try:
+                        if (
+                            payload_identity is not None
+                            and pin is not None
+                            and pin.get("identityKey")
+                            and not same_public_key(
+                                payload_identity[0], pin["identityKey"]
+                            )
+                        ):
+                            self._notify_identity_changed(
+                                {
+                                    "userId": message.from_user.id,
+                                    "chatId": message.chat_id,
+                                    "messageId": message.message_id,
+                                    "reason": "identity-key-changed",
+                                    "previousKey": pin["identityKey"],
+                                    "newKey": payload_identity[0],
+                                }
+                            )
+                            raise SenderIdentityChangedError()
                         content = decrypt_content(
                             message.text,
                             message.encrypted_payload,
@@ -1312,18 +1499,42 @@ class BotClient:
                                 "messageId": message.message_id,
                                 "fromId": message.from_user.id,
                             },
+                            pinned_identity_key=(
+                                pin.get("identityKey") if pin else None
+                            ),
                         )
-                        message.text = str(content.get("text", ""))
+                        bot_id = self._bot_id
+                        if (
+                            payload_identity is not None
+                            and message.from_user.id != bot_id
+                            and not message.from_user.is_bot
+                        ):
+                            self._set_peer_pin(
+                                message.from_user.id,
+                                identityKey=payload_identity[0],
+                                senderKey=payload_identity[1],
+                            )
+                        text_value = content.get("text", "")
+                        message.text = (
+                            text_value if isinstance(text_value, str) else ""
+                        )
                         markup = content.get("replyMarkup")
                         message.reply_markup = (
                             markup if isinstance(markup, dict) else None
                         )
                         location = content.get("location")
                         if isinstance(location, dict):
-                            with contextlib.suppress(KeyError, TypeError, ValueError):
-                                message.location = BotLocation(
+                            with contextlib.suppress(
+                                KeyError, TypeError, ValueError
+                            ):
+                                location_obj = BotLocation(
                                     float(location["lat"]), float(location["lng"])
                                 )
+                                if (
+                                    -90 <= location_obj.lat <= 90
+                                    and -180 <= location_obj.lng <= 180
+                                ):
+                                    message.location = location_obj
                         if isinstance(content.get("fileKeys"), dict):
                             message.file_keys = {
                                 str(key): FileKey(
@@ -1332,11 +1543,20 @@ class BotClient:
                                 )
                                 for key, value in content["fileKeys"].items()
                                 if isinstance(value, dict)
-                                and "nonce" in value
-                                and "key" in value
+                                and isinstance(value.get("nonce"), str)
+                                and isinstance(value.get("key"), str)
                             }
                         if isinstance(content.get("fileMeta"), dict):
-                            message.file_meta = content["fileMeta"]
+                            message.file_meta = {
+                                str(key): value
+                                for key, value in content["fileMeta"].items()
+                                if isinstance(value, dict)
+                                and isinstance(value.get("mimeType"), str)
+                                and isinstance(value.get("name"), str)
+                                and isinstance(value.get("size"), (int, float))
+                                and not isinstance(value.get("size"), bool)
+                                and value["size"] >= 0
+                            }
                             message.files = [
                                 file
                                 for file in message.files
@@ -1348,9 +1568,16 @@ class BotClient:
                                     file.mime_type = str(meta.get("mimeType", file.mime_type))
                                     file.original_name = str(meta.get("name", file.original_name))
                                     file.size = int(meta.get("size", file.size))
-                    except Exception:  # noqa: BLE001 - a bad envelope must not kill the update batch
+                    except Exception as exc:  # noqa: BLE001 - a bad envelope must not kill the update batch
                         message.undecryptable = True
+                        message.undecryptable_reason = (
+                            "identity-key-changed"
+                            if isinstance(exc, SenderIdentityChangedError)
+                            else "decrypt-failed"
+                        )
                         message.text = "[encrypted message]"
+            elif self._is_e2ee_active():
+                message.unencrypted = True
 
         callback = None
         callback_raw = raw.get("callback_query")
@@ -1368,15 +1595,34 @@ class BotClient:
                 callback.from_user.id,
             )
             self._chat_users[callback.chat_id] = callback.from_user.id
-            if self.encryption_key is not None:
-                try:
-                    callback.data = decrypt_callback_data(
-                        callback.data, self.encryption_key
-                    )
-                except Exception:  # noqa: BLE001 - an undecryptable callback is reported to the caller
+            if self._is_e2ee_active():
+                if not callback.data.startswith("fcbenc:"):
                     callback.undecryptable = True
+                    callback.undecryptable_reason = "plaintext-callback"
+                elif (
+                    self.encryption_key is None
+                    or self.identity_key is None
+                ):
+                    callback.undecryptable = True
+                    callback.undecryptable_reason = "missing-keys"
+                else:
+                    try:
+                        callback.data = decrypt_callback_data(
+                            callback.data,
+                            self.encryption_key,
+                            identity_key=self.identity_key,
+                            binding={
+                                "chatId": callback.chat_id,
+                                "messageId": callback.message_id,
+                            },
+                            allow_legacy=False,
+                        )
+                    except Exception:  # noqa: BLE001 - an undecryptable callback is reported to the caller
+                        callback.undecryptable = True
+                        callback.undecryptable_reason = "decrypt-failed"
             elif callback.data.startswith("fcbenc:"):
                 callback.undecryptable = True
+                callback.undecryptable_reason = "missing-keys"
         return BotUpdate(
             update_id=int(raw.get("update_id", 0)),
             message=message,
@@ -1415,7 +1661,7 @@ class BotClient:
             method=method,
         )
         try:
-            with urllib.request.urlopen(  # noqa: S310
+            with _open_url(
                 req, timeout=timeout or self.timeout
             ) as response:
                 payload = (

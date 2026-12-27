@@ -8,6 +8,7 @@ import datetime
 import logging
 import os
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -45,6 +46,11 @@ except ImportError:  # pragma: no cover - top-level loading (py-modules = ["adap
 
 logger = logging.getLogger(__name__)
 
+_MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
+_MAX_TOTAL_TEMP_BYTES = 200 * 1024 * 1024
+_TEMP_FILE_TTL_SECONDS = 60 * 60
+_MAX_MESSAGE_AGE_SECONDS = 5 * 60
+
 
 def _decrypt_file_to(source_path: str, target_path: str, file_key) -> None:
     with open(source_path, "rb") as source, open(target_path, "wb") as target:
@@ -62,6 +68,95 @@ class DispatchMixin:
     def _next_approval_id(self) -> str:
         self._approval_seq += 1
         return str(self._approval_seq)
+
+    def _is_authorized_sender(self, user_id: str, chat_id: str) -> bool:
+        """Fail closed when the Hermes authorization hook is unavailable."""
+        authorized = getattr(self, "_is_sender_authorized", None)
+        if not callable(authorized):
+            logger.error(
+                "Fast Chat sender authorization hook is missing; rejecting %s in %s",
+                user_id,
+                chat_id,
+            )
+            return False
+        try:
+            return bool(authorized(user_id, "dm", chat_id))
+        except Exception:
+            logger.exception("Fast Chat sender authorization check failed")
+            return False
+
+    def _prune_temp_files(self) -> None:
+        meta = getattr(self, "_temp_file_meta", None)
+        if meta is None:
+            meta = {}
+            self._temp_file_meta = meta
+        now = time.monotonic()
+        for path in list(self._temp_files):
+            entry = meta.get(path)
+            expired = entry is not None and now - entry[0] > _TEMP_FILE_TTL_SECONDS
+            missing = not os.path.exists(path)
+            if not expired and not missing:
+                continue
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            meta.pop(path, None)
+            with contextlib.suppress(ValueError):
+                self._temp_files.remove(path)
+        total = sum(entry[1] for entry in meta.values())
+        if total <= _MAX_TOTAL_TEMP_BYTES:
+            return
+        oldest = sorted(meta.items(), key=lambda item: item[1][0])
+        for path, (_created, size) in oldest:
+            if total <= _MAX_TOTAL_TEMP_BYTES:
+                break
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            meta.pop(path, None)
+            with contextlib.suppress(ValueError):
+                self._temp_files.remove(path)
+            total -= size
+
+    def _register_temp_file(self, path: str) -> None:
+        self._prune_temp_files()
+        meta = self._temp_file_meta
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0
+        meta[path] = (time.monotonic(), size)
+        self._temp_files.append(path)
+        self._prune_temp_files()
+
+    def _drop_temp_files(self, paths: list[str]) -> None:
+        meta = getattr(self, "_temp_file_meta", {})
+        for path in paths:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            meta.pop(path, None)
+            with contextlib.suppress(ValueError):
+                self._temp_files.remove(path)
+
+    def _fresh_message_timestamp(self, value: str) -> bool:
+        text = (value or "").strip()
+        if not text:
+            logger.warning("Fast Chat message has no timestamp; dropping it")
+            return False
+        try:
+            parsed = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+        except ValueError:
+            logger.warning("Fast Chat message has an invalid timestamp; dropping it")
+            return False
+        age = (
+            datetime.datetime.now(datetime.timezone.utc) - parsed
+        ).total_seconds()
+        if age > _MAX_MESSAGE_AGE_SECONDS:
+            logger.warning(
+                "Fast Chat message is stale (%.0f s old); dropping it", age
+            )
+            return False
+        return True
 
     async def _send_exec_approval_prompt(
         self, prompt: ExecApprovalPrompt
@@ -171,9 +266,18 @@ class DispatchMixin:
             await self._answer_callback(query, _approval_text("invalid"))
             return
         authorized = getattr(self, "_is_sender_authorized", None)
-        if authorized is not None and authorized(
-            query.from_user.id, "dm", query.chat_id
-        ) is False:
+        if not callable(authorized):
+            logger.error(
+                "Fast Chat approval rejected: _is_sender_authorized hook is missing"
+            )
+            await self._answer_callback(query, _approval_text("failed"))
+            return
+        try:
+            allowed = bool(authorized(query.from_user.id, "dm", query.chat_id))
+        except Exception:
+            logger.exception("Fast Chat approval authorization check failed")
+            allowed = False
+        if not allowed:
             await self._answer_callback(query, _approval_text("forbidden"))
             return
 
@@ -229,7 +333,7 @@ class DispatchMixin:
                         self._dispatch_failures += 1
                         if self._dispatch_failures < 3:
                             await asyncio.sleep(1)
-                            continue
+                            break
                         logger.error("dropping poison Fast Chat update")
                         self._dispatch_failures = 0
                     else:
@@ -238,6 +342,11 @@ class DispatchMixin:
                 await asyncio.to_thread(self._save_offset)
 
     async def _dispatch_message(self, message: BotMessage) -> None:
+        if not self._is_authorized_sender(message.from_user.id, message.chat_id):
+            logger.debug("Fast Chat ignored unauthorized sender %s", message.from_user.id)
+            return
+        if not self._fresh_message_timestamp(message.date):
+            return
         _remember_chat_credentials(
             message.chat_id,
             self._token,
@@ -251,95 +360,117 @@ class DispatchMixin:
         if message.undecryptable:
             logger.warning("Fast Chat encrypted message could not be decrypted; dropping it")
             return
+        self._prune_temp_files()
         parts = [message.text]
         media_urls: list[str] = []
         media_types: list[str] = []
-        for file in message.files:
-            parts.append(f"[file: {file.original_name or file.id}]")
-            path: str | None = None
-            encrypted_path: str | None = None
-            try:
-                suffix = Path(file.original_name or "").suffix or ".bin"
-                fd, path = tempfile.mkstemp(prefix="fastchat-", suffix=suffix)
-                os.close(fd)
-                if message.encrypted:
-                    file_key = message.file_keys.get(file.hash) or message.file_keys.get(
-                        file.id
-                    )
-                    if file_key is None:
+        created_paths: list[str] = []
+        try:
+            for file in message.files:
+                parts.append(f"[file: {file.original_name or file.id}]")
+                path: str | None = None
+                encrypted_path: str | None = None
+                try:
+                    if file.size > _MAX_ATTACHMENT_BYTES:
                         logger.warning(
-                            "Fast Chat encrypted file %s has no matching key", file.id
+                            "Fast Chat attachment %s is too large (%s bytes); skipping",
+                            file.id,
+                            file.size,
                         )
                         continue
-                    enc_fd, encrypted_path = tempfile.mkstemp(
-                        prefix="fastchat-", suffix=".enc"
-                    )
-                    os.close(enc_fd)
-                    await asyncio.to_thread(
-                        self._client.download_file_to, file.id, encrypted_path
-                    )
-                    await asyncio.to_thread(
-                        _decrypt_file_to, encrypted_path, path, file_key
-                    )
-                else:
-                    await asyncio.to_thread(
-                        self._client.download_file_to, file.id, path
-                    )
-                self._temp_files.append(path)
-                media_urls.append(path)
-                media_types.append(file.mime_type or "application/octet-stream")
-                path = None  # owned by media_urls/_temp_files now
-            except Exception as exc:  # noqa: BLE001 - attachment is best-effort
-                logger.warning("Fast Chat attachment download failed: %s", exc)
-            finally:
-                if path is not None:
-                    with contextlib.suppress(OSError):
-                        os.unlink(path)
-                if encrypted_path is not None:
-                    with contextlib.suppress(OSError):
-                        os.unlink(encrypted_path)
-        if message.location is not None:
-            parts.append(
-                f"[location: {message.location.lat},{message.location.lng}]"
-            )
-        text = "\n".join(part for part in parts if part)
-        source = self.build_source(
-            chat_id=message.chat_id,
-            chat_name=message.chat_id,
-            chat_type="dm",
-            user_id=message.from_user.id,
-            user_name=message.from_user.display_name
-            or message.from_user.username
-            or message.from_user.id,
-        )
-        if media_types:
-            first = media_types[0]
-            if first.startswith("image/"):
-                message_type = MessageType.PHOTO
-            elif first.startswith("video/"):
-                message_type = MessageType.VIDEO
-            elif first.startswith("audio/"):
-                message_type = MessageType.AUDIO
-            else:
-                message_type = MessageType.DOCUMENT
-        elif message.location is not None:
-            message_type = MessageType.LOCATION
-        else:
-            message_type = MessageType.TEXT
-        await self.handle_message(
-            MessageEvent(
-                text=text,
-                message_type=message_type,
+                    suffix = Path(file.original_name or "").suffix or ".bin"
+                    fd, path = tempfile.mkstemp(prefix="fastchat-", suffix=suffix)
+                    os.close(fd)
+                    if message.encrypted:
+                        file_key = message.file_keys.get(file.hash) or message.file_keys.get(
+                            file.id
+                        )
+                        if file_key is None:
+                            logger.warning(
+                                "Fast Chat encrypted file %s has no matching key", file.id
+                            )
+                            continue
+                        enc_fd, encrypted_path = tempfile.mkstemp(
+                            prefix="fastchat-", suffix=".enc"
+                        )
+                        os.close(enc_fd)
+                        await asyncio.to_thread(
+                            self._client.download_file_to,
+                            file.id,
+                            encrypted_path,
+                            max_bytes=_MAX_ATTACHMENT_BYTES + 1024 * 1024,
+                        )
+                        await asyncio.to_thread(
+                            _decrypt_file_to, encrypted_path, path, file_key
+                        )
+                        if os.path.getsize(path) > _MAX_ATTACHMENT_BYTES:
+                            raise ValueError("decrypted attachment is too large")
+                    else:
+                        await asyncio.to_thread(
+                            self._client.download_file_to,
+                            file.id,
+                            path,
+                            max_bytes=_MAX_ATTACHMENT_BYTES,
+                        )
+                    self._register_temp_file(path)
+                    created_paths.append(path)
+                    media_urls.append(path)
+                    media_types.append(file.mime_type or "application/octet-stream")
+                    path = None  # owned by media_urls/_temp_files now
+                except Exception as exc:  # noqa: BLE001 - attachment is best-effort
+                    logger.warning("Fast Chat attachment download failed: %s", exc)
+                finally:
+                    if path is not None:
+                        with contextlib.suppress(OSError):
+                            os.unlink(path)
+                    if encrypted_path is not None:
+                        with contextlib.suppress(OSError):
+                            os.unlink(encrypted_path)
+            if message.location is not None:
+                parts.append(
+                    f"[location: {message.location.lat},{message.location.lng}]"
+                )
+            text = "\n".join(part for part in parts if part)
+            source = self.build_source(
+                chat_id=message.chat_id,
+                chat_name=message.chat_id,
+                chat_type="dm",
                 user_id=message.from_user.id,
                 user_name=message.from_user.display_name
                 or message.from_user.username
                 or message.from_user.id,
-                source=source,
-                raw_message=message,
-                message_id=message.message_id or uuid.uuid4().hex,
-                media_urls=media_urls,
-                media_types=media_types,
-                media_text_inlined=[False] * len(media_urls),
-                timestamp=datetime.datetime.now(datetime.timezone.utc),
             )
-        )
+            if media_types:
+                first = media_types[0]
+                if first.startswith("image/"):
+                    message_type = MessageType.PHOTO
+                elif first.startswith("video/"):
+                    message_type = MessageType.VIDEO
+                elif first.startswith("audio/"):
+                    message_type = MessageType.AUDIO
+                else:
+                    message_type = MessageType.DOCUMENT
+            elif message.location is not None:
+                message_type = MessageType.LOCATION
+            else:
+                message_type = MessageType.TEXT
+            await self.handle_message(
+                MessageEvent(
+                    text=text,
+                    message_type=message_type,
+                    user_id=message.from_user.id,
+                    user_name=message.from_user.display_name
+                    or message.from_user.username
+                    or message.from_user.id,
+                    source=source,
+                    raw_message=message,
+                    message_id=message.message_id or uuid.uuid4().hex,
+                    media_urls=media_urls,
+                    media_types=media_types,
+                    media_text_inlined=[False] * len(media_urls),
+                    timestamp=datetime.datetime.now(datetime.timezone.utc),
+                )
+            )
+        except BaseException:
+            self._drop_temp_files(created_paths)
+            raise

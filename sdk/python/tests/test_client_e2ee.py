@@ -140,6 +140,230 @@ class EncryptedClientTests(unittest.TestCase):
             },
         )
 
+    def test_e2ee_plaintext_downgrade_is_marked_and_callback_rejected(self) -> None:
+        bot_key = generate_key_pair()
+        client = BotClient("token", encryption_key=bot_key)
+        client.identity_key = generate_signing_key_pair()
+        client._mode = "e2ee"
+        client._bot_id = "bot:test"
+
+        def fake_request(method, path, body=None, **kwargs):
+            if path == "/api/bot-api/getUpdates":
+                return [
+                    {
+                        "update_id": 1,
+                        "message": {
+                            "message_id": "m1",
+                            "chat_id": "c1",
+                            "from": {
+                                "id": "user:test",
+                                "username": "user",
+                                "display_name": "User",
+                                "is_bot": False,
+                            },
+                            "text": "downgraded",
+                            "date": "2026-01-01T00:00:00Z",
+                        },
+                    },
+                    {
+                        "update_id": 2,
+                        "callback_query": {
+                            "id": "q1",
+                            "from": {
+                                "id": "user:test",
+                                "username": "user",
+                                "display_name": "User",
+                                "is_bot": False,
+                            },
+                            "message_id": "m1",
+                            "chat_id": "c1",
+                            "data": "approve",
+                        },
+                    },
+                ]
+            raise AssertionError(path)
+
+        with patch.object(client, "_request", side_effect=fake_request):
+            updates = client.get_updates()
+        self.assertTrue(updates[0].message.unencrypted)
+        self.assertTrue(updates[1].callback_query.undecryptable)
+        self.assertEqual(
+            updates[1].callback_query.undecryptable_reason, "plaintext-callback"
+        )
+
+    def test_authenticated_callback_round_trip(self) -> None:
+        from fastchat_bot.crypto import encrypt_reply_markup
+
+        bot_key = generate_key_pair()
+        bot_identity = generate_signing_key_pair()
+        markup = encrypt_reply_markup(
+            {"inline_keyboard": [[{"text": "Yes", "callback_data": "approve"}]]},
+            bot_key.public_key,
+            identity_key=bot_identity,
+            binding={"chatId": "c1", "messageId": "m1"},
+        )
+        self.assertIsNotNone(markup)
+        data = markup["inline_keyboard"][0][0]["callback_data"]
+        self.assertTrue(data.startswith("fcbenc:v2:"))
+        client = BotClient(
+            "token",
+            encryption_key=bot_key,
+            identity_key=bot_identity,
+        )
+        client._mode = "e2ee"
+        client._bot_id = "bot:test"
+
+        def fake_request(method, path, body=None, **kwargs):
+            if path == "/api/bot-api/getUpdates":
+                return [
+                    {
+                        "update_id": 1,
+                        "callback_query": {
+                            "id": "q1",
+                            "from": {
+                                "id": "user:test",
+                                "username": "user",
+                                "display_name": "User",
+                                "is_bot": False,
+                            },
+                            "message_id": "m1",
+                            "chat_id": "c1",
+                            "data": data,
+                        },
+                    }
+                ]
+            raise AssertionError(path)
+
+        with patch.object(client, "_request", side_effect=fake_request):
+            updates = client.get_updates()
+        self.assertFalse(updates[0].callback_query.undecryptable)
+        self.assertEqual(updates[0].callback_query.data, "approve")
+
+    def test_peer_pins_persist_and_changes_fail_closed(self) -> None:
+        bot_key = generate_key_pair()
+        bot_identity = generate_signing_key_pair()
+        user_key = generate_key_pair()
+        user_identity = generate_signing_key_pair()
+        attacker_identity = generate_signing_key_pair()
+        pin_snapshots: list[dict] = []
+        changed_events: list[dict] = []
+        current_message: dict = {}
+
+        client = BotClient(
+            "token",
+            encryption_key=bot_key,
+            identity_key=bot_identity,
+            on_peer_identity_pins=pin_snapshots.append,
+            on_peer_identity_changed=changed_events.append,
+        )
+        client._mode = "e2ee"
+        client._bot_id = "bot:test"
+
+        def fake_request(method, path, body=None, **kwargs):
+            if path == "/api/bot-api/getUpdates":
+                return [{"update_id": 1, "message": current_message}]
+            raise AssertionError(path)
+
+        def make_message(message_id: str, identity_key) -> dict:
+            ciphertext, payload = encrypt_content(
+                {"text": "hello"},
+                [DeviceKey("bot:test", bot_key.public_key, 1)],
+                sender_key=user_key,
+                identity_key=identity_key,
+                binding={
+                    "chatId": "c1",
+                    "messageId": message_id,
+                    "fromId": "user:test",
+                },
+            )
+            return {
+                "message_id": message_id,
+                "chat_id": "c1",
+                "from": {
+                    "id": "user:test",
+                    "username": "user",
+                    "display_name": "User",
+                    "is_bot": False,
+                },
+                "text": ciphertext,
+                "encrypted": True,
+                "encrypted_payload": payload,
+                "date": "2026-01-01T00:00:00Z",
+            }
+
+        current_message = make_message("m1", user_identity)
+        with patch.object(client, "_request", side_effect=fake_request):
+            updates = client.get_updates()
+        self.assertEqual(updates[0].message.text, "hello")
+        self.assertEqual(
+            pin_snapshots[-1]["user:test"],
+            {
+                "identityKey": user_identity.public_key,
+                "senderKey": user_key.public_key,
+            },
+        )
+
+        current_message = make_message("m2", attacker_identity)
+        with patch.object(client, "_request", side_effect=fake_request):
+            updates = client.get_updates()
+        self.assertTrue(updates[0].message.undecryptable)
+        self.assertEqual(
+            updates[0].message.undecryptable_reason, "identity-key-changed"
+        )
+        self.assertEqual(changed_events[-1]["reason"], "identity-key-changed")
+        self.assertEqual(
+            changed_events[-1]["newKey"], attacker_identity.public_key
+        )
+
+        attacker_device = generate_key_pair()
+        send_changed: list[dict] = []
+        sender = BotClient(
+            "token",
+            encryption_key=bot_key,
+            identity_key=bot_identity,
+            peer_identity_pins={
+                "user:test": {
+                    "identityKey": user_identity.public_key,
+                    "senderKey": user_key.public_key,
+                }
+            },
+            on_peer_identity_changed=send_changed.append,
+        )
+        sender._mode = "e2ee"
+        sender._bot_id = "bot:test"
+        sender._chat_users["c1"] = "user:test"
+
+        def fake_send(method, path, body=None, **kwargs):
+            if path == "/api/bot-api/getUserDeviceKeys":
+                return [
+                    {
+                        "id": "user:test",
+                        "publicKey": attacker_device.public_key,
+                        "keyVersion": 1,
+                    }
+                ]
+            if path == "/api/bot-api/sendMessage":
+                return {
+                    "message_id": "m3",
+                    "chat_id": "c1",
+                    "from": {
+                        "id": "bot:test",
+                        "username": "bot",
+                        "display_name": "Bot",
+                        "is_bot": True,
+                    },
+                    "text": "x",
+                    "date": "2026-01-01T00:00:00Z",
+                }
+            raise AssertionError(path)
+
+        with (
+            patch.object(sender, "_request", side_effect=fake_send),
+            self.assertRaises(BotAPIError),
+        ):
+            sender.send_message("c1", "hi")
+        self.assertEqual(send_changed[-1]["reason"], "device-key-changed")
+
     def test_malformed_callback_does_not_kill_polling(self) -> None:
         bot_key = generate_key_pair()
         client = BotClient("token", encryption_key=bot_key)

@@ -82,7 +82,15 @@ def _chat_credentials(chat_id: str) -> Optional[tuple[str, str, str, str]]:
 
 
 def _only_known_chat() -> str:
+    now = time.monotonic()
     with _CHAT_CREDENTIALS_LOCK:
+        expired = [
+            chat_id
+            for chat_id, entry in _CHAT_CREDENTIALS.items()
+            if now - entry[4] > _CHAT_CREDENTIALS_TTL_SECONDS
+        ]
+        for chat_id in expired:
+            _CHAT_CREDENTIALS.pop(chat_id, None)
         if len(_CHAT_CREDENTIALS) == 1:
             return next(iter(_CHAT_CREDENTIALS))
     return ""

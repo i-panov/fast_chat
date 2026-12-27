@@ -51,6 +51,8 @@ class BotMessage:
     reply_markup: dict[str, Any] | None = None
     encrypted_payload: str = ""
     undecryptable: bool = False
+    undecryptable_reason: str = ""
+    unencrypted: bool = False
     file_keys: dict[str, Any] = field(default_factory=dict)
     file_meta: dict[str, Any] = field(default_factory=dict)
 
@@ -63,6 +65,7 @@ class BotCallbackQuery:
     chat_id: str
     data: str
     undecryptable: bool = False
+    undecryptable_reason: str = ""
 
 
 @dataclass(slots=True)

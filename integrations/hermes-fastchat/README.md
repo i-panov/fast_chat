@@ -79,6 +79,9 @@ gateway:
         e2ee: true
 ```
 
+`FASTCHAT_BOT_BASE_URL` must use `https://` for any non-loopback host; plain
+`http://` is accepted only for loopback (`localhost`, `127.0.0.1`, `::1`).
+
 Optional access control:
 
 ```bash
@@ -87,6 +90,14 @@ export FASTCHAT_ALLOWED_USERS="alice:example.com,bob:example.com"
 ```
 
 The user ID is the Fast Chat ID, e.g. `alice:chat.example.com`.
+
+Authorization is fail-closed: if Hermes does not expose
+`_is_sender_authorized`, messages and approval buttons are rejected. Unauthorized
+senders are dropped before credentials are recorded or attachments downloaded.
+Incoming attachments are capped (50 MiB per file, 200 MiB total temp quota,
+1 hour TTL) and temporary files created by a failed dispatch are removed before
+retry. Messages dated more than 5 minutes in the past are treated as stale
+backlog and dropped.
 
 ## E2EE and key backup
 
@@ -146,8 +157,9 @@ hermes gateway
 - `fastchat_send_location` tool lets the agent send latitude/longitude; it
   uses the adapter's env credentials and never accepts token/base URL from the model.
   The tool only targets the chat whose message is currently being processed
-  (or the only known chat); a `chat_id` from another conversation is rejected.
-  The credential registry is process-wide, bounded and entries expire after 24 h;
+  (or an unexpired single known chat); a `chat_id` from another conversation is
+  rejected. The credential registry is populated only for authorized senders,
+  is process-wide, bounded and entries expire after 24 h;
 - `/help` and slash commands work through the normal Hermes gateway flow.
 
 The adapter uses `asyncio.to_thread` around the Python Bot SDK, so it does not
@@ -165,8 +177,9 @@ block the gateway event loop during long polling or file upload.
   first fail.
 - Outgoing locations are available through the `fastchat_send_location` tool
   rather than the generic `send_message` tool.
-- Incoming files are kept in temporary files for the adapter lifetime; they are
-  removed on disconnect.
+- Incoming files are stored in temporary files with a size/TTL quota and are
+  removed on disconnect; outgoing image URLs are resolved once and the
+  connection is pinned to that public IP with a 50 MiB download cap.
 - Hermes renders Markdown; Fast Chat bot chats are plain text, so platform_hint
   tells the model to keep formatting simple.
 - Approval buttons stay valid for the Hermes approval window

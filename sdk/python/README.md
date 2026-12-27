@@ -33,8 +33,8 @@ for update in bot.get_updates():
 - `send_location(chat_id, latitude, longitude)`
 - `download_file(file_id, max_bytes=None)` — bytes; buffers in memory (set `max_bytes` to cap), intended for small files
 - `download_file_to(file_id, path_or_stream, max_bytes=None)` — stream a download to disk/stream; path writes are atomic (temp file + replace)
-- `enable_e2ee(*, encryption_key=None, identity_key=None)`
-- `get_user_device_keys(user_id)`
+- `enable_e2ee(*, encryption_key=None, identity_key=None)` — pass keys persisted by the caller first so a lost response is retryable
+- `get_user_device_keys(user_id)` — also checks the returned device key against the pinned recipient key
 - `get_my_channels()` — channels where the bot is an admin
 - `get_channel_keys(chat_id)` — published E2EE channel key versions
 - `get_channel_device_keys(chat_id)` — subscriber/admin device keys of a channel
@@ -81,6 +81,32 @@ encryption key instead.
 The wire format matches the TypeScript SDK and browser client. Sending an
 E2EE message requires the bot to have already received a message in that chat,
 because the user device keys are discovered from updates.
+
+### Trust model and options
+
+- `BotClient(..., peer_identity_pins=..., on_peer_identity_pins=...,
+  on_peer_identity_changed=...)` implements persistent TOFU pinning. The first
+  authenticated v3 message from a peer pins `identityKey` and `senderKey`;
+  later identity changes fail closed (`undecryptable_reason =
+  "identity-key-changed"` plus the callback). Device keys returned by
+  `get_user_device_keys` are pinned on first send and a changed key raises
+  `BotAPIError` and fires the callback. Persist the dict passed to
+  `on_peer_identity_pins` (identical JSON shape to the TypeScript SDK:
+  `{ "user:id": { "identityKey": "...", "senderKey": "..." } }`).
+  First contact is TOFU; there is no signed rotation chain, and resetting a
+  changed pin is a manual operator action. Channel helpers accept optional
+  pinned keys, but `BotClient` does not persist channel-key pins itself.
+- Authenticated callbacks (`fcbenc:v2:`) use XChaCha20-Poly1305 with a key
+  derived from the bot identity private key and AAD bound to `chatId|messageId`.
+  An E2EE bot rejects plaintext callbacks and legacy unauthenticated `fcbenc:`
+  callbacks (`undecryptable`), and marks plaintext messages in E2EE mode with
+  `unencrypted=True`. Calling `encrypt_callback_data` / `encrypt_reply_markup`
+  without `identity_key`/`binding` still emits the deprecated legacy format for
+  old callers.
+- HTTP redirects are refused so `Authorization` is never forwarded.
+- `run()` logs transport failures and checks `stop()` while backing off.
+- Legacy whole-file decryption is bounded (`iter_decrypt_file(...,
+  max_legacy_bytes=...)`, 64 MiB default).
 
 ## Install
 

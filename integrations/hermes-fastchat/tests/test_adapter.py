@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import hashlib
 import mimetypes
 import os
@@ -247,6 +248,7 @@ class AdapterHelpersTest(unittest.TestCase):
                 return len(ciphertext)
 
         adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._is_sender_authorized = lambda *_args, **_kwargs: True
         adapter._client = FakeClient()
         adapter._bot_id = "test_bot:test.example"
         adapter._message_handler = object()
@@ -263,7 +265,7 @@ class AdapterHelpersTest(unittest.TestCase):
                 "user:test", "user", "User", False, "e2ee"
             ),
             text="hello",
-            date="2026-01-01",
+            date=datetime.datetime.now(datetime.timezone.utc).isoformat(),
             encrypted=True,
             files=[
                 BotFile(
@@ -332,11 +334,19 @@ class AdapterHelpersTest(unittest.TestCase):
 
     def test_encrypted_dispatch_cleans_temp_file_on_decryption_error(self) -> None:
         class FakeClient:
-            def download_file_to(self, file_id: str, destination: str) -> int:
+            def download_file_to(
+                self,
+                file_id: str,
+                destination: str,
+                *,
+                max_bytes: int | None = None,
+            ) -> int:
+                del max_bytes
                 Path(destination).write_bytes(b"not-ciphertext")
                 return 14
 
         adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._is_sender_authorized = lambda *_args, **_kwargs: True
         adapter._client = FakeClient()
         adapter._bot_id = "test_bot:test.example"
         adapter._message_handler = object()
@@ -351,7 +361,7 @@ class AdapterHelpersTest(unittest.TestCase):
             chat_id="c1",
             from_user=BotUser("user:test", "user", "User", False, "e2ee"),
             text="hello",
-            date="2026-01-01",
+            date=datetime.datetime.now(datetime.timezone.utc).isoformat(),
             encrypted=True,
             files=[BotFile("f1", "bad.bin", "application/octet-stream", 14, "hash")],
             file_keys={"hash": generate_file_key()},
@@ -478,6 +488,7 @@ class AdapterHelpersTest(unittest.TestCase):
 
     def _approval_setup(self) -> tuple[object, ApprovalClient, str]:
         adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._is_sender_authorized = lambda *_args, **_kwargs: True
         client = ApprovalClient()
         adapter._client = client
         asyncio.run(adapter._send_exec_approval_prompt(self._approval_prompt()))
@@ -766,6 +777,7 @@ class AdapterHelpersTest(unittest.TestCase):
                 return SimpleNamespace(message_id=message_id)
 
         adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._is_sender_authorized = lambda *_args, **_kwargs: True
         client = FakeClient()
         adapter._client = client
         asyncio.run(adapter._send_exec_approval_prompt(self._approval_prompt()))
@@ -863,6 +875,188 @@ class AdapterHelpersTest(unittest.TestCase):
 
         self.assertEqual(calls, [])
         self.assertEqual(client.answered, [("cb-3", "Approval expired")])
+
+    def test_approval_callback_without_auth_hook_fails_closed(self) -> None:
+        adapter, client, approval_id = self._approval_setup()
+        del adapter._is_sender_authorized
+        calls = self._install_approval_stub()
+        callback = BotCallbackQuery(
+            id="cb-no-hook",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            message_id="m-approval",
+            chat_id="c1",
+            data=f"ea:once:{approval_id}",
+        )
+
+        asyncio.run(adapter._dispatch_callback(callback))
+
+        self.assertEqual(calls, [])
+        self.assertEqual(client.answered, [("cb-no-hook", "Approval failed")])
+        self.assertIn(approval_id, adapter._approval_prompts)
+
+    def test_unauthorized_sender_is_dropped_before_attachment_download(self) -> None:
+        class FakeClient:
+            def download_file_to(self, *args: object, **kwargs: object) -> int:
+                raise AssertionError("unauthorized sender must not download files")
+
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._is_sender_authorized = lambda *_args, **_kwargs: False
+        adapter._client = FakeClient()
+        adapter._message_handler = object()
+        events: list[object] = []
+
+        async def handle_message(event: object) -> None:
+            events.append(event)
+
+        adapter.handle_message = handle_message
+        message = BotMessage(
+            message_id="m1",
+            chat_id="c1",
+            from_user=BotUser("user:test", "user", "User", False, "e2ee"),
+            text="hello",
+            date=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            files=[BotFile("f1", "a.txt", "text/plain", 1, "")],
+        )
+
+        asyncio.run(adapter._dispatch_message(message))
+
+        self.assertEqual(events, [])
+        self.assertEqual(self.adapter._CHAT_CREDENTIALS, {})
+
+    def test_message_without_auth_hook_is_dropped(self) -> None:
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._client = object()
+        adapter._message_handler = object()
+        events: list[object] = []
+
+        async def handle_message(event: object) -> None:
+            events.append(event)
+
+        adapter.handle_message = handle_message
+        message = BotMessage(
+            message_id="m1",
+            chat_id="c1",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            text="hello",
+            date=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        )
+
+        asyncio.run(adapter._dispatch_message(message))
+        self.assertEqual(events, [])
+        self.assertEqual(self.adapter._CHAT_CREDENTIALS, {})
+
+    def test_stale_message_is_dropped(self) -> None:
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._is_sender_authorized = lambda *_args, **_kwargs: True
+        adapter._client = object()
+        adapter._message_handler = object()
+        events: list[object] = []
+
+        async def handle_message(event: object) -> None:
+            events.append(event)
+
+        adapter.handle_message = handle_message
+        message = BotMessage(
+            message_id="m1",
+            chat_id="c1",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            text="old backlog",
+            date="2020-01-01T00:00:00+00:00",
+        )
+
+        asyncio.run(adapter._dispatch_message(message))
+        self.assertEqual(events, [])
+
+    def test_attachments_pass_max_bytes_and_failed_dispatch_cleans_up(self) -> None:
+        class FakeClient:
+            def __init__(self) -> None:
+                self.max_bytes: list[int | None] = []
+
+            def download_file_to(
+                self,
+                file_id: str,
+                destination: str,
+                *,
+                max_bytes: int | None = None,
+            ) -> int:
+                self.max_bytes.append(max_bytes)
+                Path(destination).write_bytes(b"abc")
+                return 3
+
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._is_sender_authorized = lambda *_args, **_kwargs: True
+        client = FakeClient()
+        adapter._client = client
+        adapter._message_handler = object()
+
+        async def handle_message(event: object) -> None:
+            raise RuntimeError("handler failed")
+
+        adapter.handle_message = handle_message
+        message = BotMessage(
+            message_id="m1",
+            chat_id="c1",
+            from_user=BotUser("user:test", "user", "User", False, "server"),
+            text="hello",
+            date=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            files=[BotFile("f1", "a.txt", "text/plain", 3, "")],
+        )
+        dispatch = sys.modules["fastchat_plugin.dispatch"]
+        with (
+            patch.object(tempfile, "tempdir", str(self.home)),
+            self.assertRaises(RuntimeError),
+        ):
+            asyncio.run(adapter._dispatch_message(message))
+        self.assertEqual(client.max_bytes, [dispatch._MAX_ATTACHMENT_BYTES])
+        self.assertEqual(adapter._temp_files, [])
+        self.assertEqual(list(self.home.glob("fastchat-*")), [])
+
+    def test_only_known_chat_fallback_expires(self) -> None:
+        storage = sys.modules["fastchat_plugin.storage"]
+        storage._remember_chat_credentials(
+            "c1", "token", "https://chat.example", "bot", "user"
+        )
+        self.assertEqual(storage._only_known_chat(), "c1")
+        storage._CHAT_CREDENTIALS["c1"] = (
+            "token",
+            "https://chat.example",
+            "bot",
+            "user",
+            0.0,
+        )
+        self.assertEqual(storage._only_known_chat(), "")
+
+    def test_validate_config_requires_https_outside_loopback(self) -> None:
+        self.assertFalse(
+            self.adapter.validate_config(
+                SimpleNamespace(
+                    extra={"token": "t", "base_url": "http://chat.example"}
+                )
+            )
+        )
+        self.assertTrue(
+            self.adapter.validate_config(
+                SimpleNamespace(
+                    extra={"token": "t", "base_url": "https://chat.example"}
+                )
+            )
+        )
+        self.assertTrue(
+            self.adapter.validate_config(
+                SimpleNamespace(
+                    extra={"token": "t", "base_url": "http://localhost:8080"}
+                )
+            )
+        )
+
+    def test_send_image_rejects_private_addresses_before_connecting(self) -> None:
+        adapter = self.adapter.FastChatAdapter(SimpleNamespace(extra={}))
+        adapter._client = object()
+        result = asyncio.run(
+            adapter.send_image("c1", "http://127.0.0.1/secret.png")
+        )
+        self.assertFalse(result.success)
+        self.assertIn("not publicly routable", str(result.error))
 
 
 if __name__ == "__main__":

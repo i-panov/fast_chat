@@ -7,8 +7,15 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import {
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { stat } from "node:fs/promises";
 import z from "@deepseek-ai/schemastery";
@@ -37,8 +44,29 @@ export const Config = z.object({
   ),
 });
 
+const MAX_QUEUE_PER_CHAT = 16;
+const MAX_INCOMING_FILES = 20;
+const MAX_INCOMING_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_INCOMING_TOTAL_BYTES = 100 * 1024 * 1024;
+
 function log(message, ...args) {
   console.log(`[fastchat] ${message}`, ...args);
+}
+
+function sleepAbortable(ms, signal) {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let timer;
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 function botIdentity(bot) {
@@ -88,19 +116,38 @@ function resultFromSession(session, firstSeq) {
 
 async function saveIncomingFiles(bot, message) {
   if (!message.files || message.files.length === 0) return [];
-  const dir = resolve(bot.cwd, ".fastchat", "incoming");
-  await mkdir(dir, { recursive: true });
+  const digest = createHash("sha256")
+    .update(botIdentity(bot))
+    .digest("hex")
+    .slice(0, 16);
+  // Keep untrusted attachments outside the agent workspace.
+  const dir = join(tmpdir(), "fastchat-incoming", digest);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
   const saved = [];
-  for (const file of message.files) {
+  let total = 0;
+  for (const file of message.files.slice(0, MAX_INCOMING_FILES)) {
     try {
-      const bytes = await bot.client.downloadFile(file.id);
+      if (Number(file.size) > MAX_INCOMING_FILE_BYTES) {
+        log(`skipping oversized incoming file ${file.id}: ${file.size} bytes`);
+        continue;
+      }
+      const bytes = await bot.client.downloadFile(
+        file.id,
+        MAX_INCOMING_FILE_BYTES,
+      );
+      const remaining = MAX_INCOMING_TOTAL_BYTES - total;
+      if (remaining <= 0 || bytes.byteLength > remaining) {
+        log(`skipping incoming file ${file.id}: message attachment quota exceeded`);
+        continue;
+      }
+      total += bytes.byteLength;
       const safeName = String(file.originalName || file.id).replace(
         /[^a-zA-Z0-9._-]/g,
         "_",
       );
       const safeId = String(file.id).replace(/[^a-zA-Z0-9._-]/g, "_");
       const path = join(dir, `${safeId}-${safeName}`);
-      await writeFile(path, Buffer.from(bytes), { flag: "wx" });
+      await writeFile(path, Buffer.from(bytes), { flag: "wx", mode: 0o600 });
       saved.push(path);
     } catch (error) {
       log(`could not download ${file.id}:`, error);
@@ -184,15 +231,12 @@ async function runBot(ctx, botConfig, signal, handles, sessionBots) {
           })
           .catch(() => {});
       },
+      onError: (error) => log(`bot ${bot.name || "unnamed"} poll error:`, error),
     }),
   };
-  const me = await bot.client.getMe();
-  if (me.encryptionMode === "e2ee") {
-    log(`bot ${bot.name || "unnamed"} is E2EE; this plugin has no key, skipping`);
-    return;
-  }
   const agentByChat = new Map();
   const queues = new Map();
+  const queueDepth = new Map();
 
   bot.client.onMessage((message) => {
     // Default deny: an empty allowlist no longer means "everyone". Use an
@@ -206,7 +250,14 @@ async function runBot(ctx, botConfig, signal, handles, sessionBots) {
       log(`ignored message from ${message.from.id} in ${message.chatId}: not allowed`);
       return;
     }
+    const depth = queueDepth.get(message.chatId) ?? 0;
+    if (depth >= MAX_QUEUE_PER_CHAT) {
+      log(`queue full for ${message.chatId}; dropping message from ${message.from.id}`);
+      return;
+    }
+    queueDepth.set(message.chatId, depth + 1);
     const previous = queues.get(message.chatId) ?? Promise.resolve();
+    let savedFiles = [];
     const queue = previous
       .then(async () => {
         if (message.encrypted === true || message.undecryptable === true) {
@@ -217,9 +268,9 @@ async function runBot(ctx, botConfig, signal, handles, sessionBots) {
           return;
         }
         const text = String(message.text || "").trim();
-        const files = await saveIncomingFiles(bot, message);
+        savedFiles = await saveIncomingFiles(bot, message);
         const parts = [text];
-        for (const path of files) parts.push(`[file: ${path}]`);
+        for (const path of savedFiles) parts.push(`[file: ${path}]`);
         if (message.location) {
           parts.push(
             `[location: ${message.location.lat},${message.location.lng}]`,
@@ -264,9 +315,8 @@ async function runBot(ctx, botConfig, signal, handles, sessionBots) {
             if (rel.startsWith("..") || isAbsolute(rel)) {
               throw new Error("presented file is outside the workspace");
             }
-            const bytes = await readFile(path);
-            const uploaded = await bot.client.uploadFile(
-              new Uint8Array(bytes),
+            const uploaded = await bot.client.uploadFilePath(
+              path,
               basename(path),
             );
             await bot.client.sendFile(
@@ -283,12 +333,42 @@ async function runBot(ctx, botConfig, signal, handles, sessionBots) {
         }
         if (answer !== "") await bot.client.sendMessage(message.chatId, answer);
       })
-      .catch((error) => log(`turn failed:`, error));
+      .catch((error) => log(`turn failed:`, error))
+      .finally(async () => {
+        await Promise.all(
+          savedFiles.map((path) => unlink(path).catch(() => {})),
+        );
+        const remaining = (queueDepth.get(message.chatId) ?? 1) - 1;
+        if (remaining <= 0) {
+          queueDepth.delete(message.chatId);
+          queues.delete(message.chatId);
+        } else {
+          queueDepth.set(message.chatId, remaining);
+        }
+      });
     queues.set(message.chatId, queue);
   });
 
   log(`bot ${bot.name || "unnamed"} -> ${bot.cwd}`);
-  await bot.client.start(signal);
+  let backoff = 1000;
+  while (!signal.aborted) {
+    try {
+      const me = await bot.client.getMe();
+      if (me.encryptionMode === "e2ee") {
+        log(`bot ${bot.name || "unnamed"} is E2EE; this plugin has no key, skipping`);
+        return;
+      }
+      backoff = 1000;
+      await bot.client.start(signal);
+      if (signal.aborted) return;
+      log(`bot ${bot.name || "unnamed"} poller stopped; restarting`);
+    } catch (error) {
+      if (signal.aborted) return;
+      log(`bot ${bot.name || "unnamed"} failed:`, error);
+    }
+    if (!(await sleepAbortable(backoff, signal))) return;
+    backoff = Math.min(backoff * 2, 30000);
+  }
 }
 
 async function apply(ctx, config) {

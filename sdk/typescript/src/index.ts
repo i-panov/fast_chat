@@ -1,7 +1,11 @@
 import {
+	type BotContent,
 	type ByteSource,
+	type CallbackBinding,
 	type ChannelKey,
 	type ChannelKeyRecord,
+	type FileKey,
+	type FileMeta,
 	channelKeyBinding,
 	channelKeyBindingSignature,
 	chunkedCiphertextSize,
@@ -19,6 +23,7 @@ import {
 	generateSigningKeyPair,
 	hashBytes,
 	openChannelKey,
+	SenderIdentityChangedError,
 	sealChannelKey,
 } from "./crypto.js";
 
@@ -85,6 +90,9 @@ export interface BotMessage {
 	files?: BotFile[];
 	location?: BotLocation;
 	undecryptable?: boolean;
+	undecryptableReason?: string;
+	/** Set when a plaintext message arrives in an E2EE chat (downgrade attempt). */
+	unencrypted?: boolean;
 }
 
 export interface BotCallbackQuery {
@@ -94,6 +102,7 @@ export interface BotCallbackQuery {
 	chatId: string;
 	data: string;
 	undecryptable?: boolean;
+	undecryptableReason?: string;
 }
 
 export interface BotUpdate {
@@ -151,6 +160,22 @@ export interface EncryptedUploadResult {
 	plaintextHash: string;
 }
 
+export interface PeerIdentityPin {
+	/** Ed25519 identity key observed in an authenticated v3 payload. */
+	identityKey?: string;
+	/** X25519 master/device key pinned on first contact. */
+	senderKey?: string;
+}
+
+export interface PeerIdentityChangedEvent {
+	userId: string;
+	chatId?: string;
+	messageId?: string;
+	reason: "identity-key-changed" | "device-key-changed";
+	previousKey: string;
+	newKey: string;
+}
+
 export interface BotClientOptions {
 	token: string;
 	baseUrl?: string;
@@ -160,6 +185,20 @@ export interface BotClientOptions {
 	initialOffset?: number;
 	onOffset?: (offset: number) => void;
 	mode?: "server" | "e2ee";
+	/** Per-request timeout in milliseconds (default 30000). */
+	timeoutMs?: number;
+	/** Receives polling/handler transport errors; defaults to console.error. */
+	onError?: (error: unknown) => void;
+	/** Initial TOFU peer pins, keyed by peer user id. */
+	peerIdentityPins?: Record<string, PeerIdentityPin>;
+	/** Called whenever a peer pin is added or updated; persist the value here. */
+	onPeerIdentityPins?: (
+		pins: Record<string, PeerIdentityPin>,
+	) => void | Promise<void>;
+	/** Called when a peer identity or recipient device key changes. */
+	onPeerIdentityChanged?: (
+		event: PeerIdentityChangedEvent,
+	) => void | Promise<void>;
 }
 
 export interface UserDeviceKey {
@@ -257,6 +296,15 @@ export class BotClient {
 	private mode?: "server" | "e2ee";
 	private modeCheckedAt = 0;
 	private readonly onOffset?: (offset: number) => void;
+	private readonly timeoutMs: number;
+	private readonly onError?: (error: unknown) => void;
+	private readonly peerPins = new Map<string, PeerIdentityPin>();
+	private readonly onPeerIdentityPins?: (
+		pins: Record<string, PeerIdentityPin>,
+	) => void | Promise<void>;
+	private readonly onPeerIdentityChanged?: (
+		event: PeerIdentityChangedEvent,
+	) => void | Promise<void>;
 	private chatUsers = new Map<string, string>();
 
 	private callbackContexts = new Map<
@@ -274,6 +322,126 @@ export class BotClient {
 		this.onOffset = options.onOffset;
 		this.mode = options.mode;
 		if (options.mode !== undefined) this.modeCheckedAt = Date.now();
+		const timeoutMs = options.timeoutMs ?? 30_000;
+		if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+			throw new RangeError("timeoutMs must be a positive finite number");
+		}
+		this.timeoutMs = timeoutMs;
+		this.onError = options.onError;
+		this.onPeerIdentityPins = options.onPeerIdentityPins;
+		this.onPeerIdentityChanged = options.onPeerIdentityChanged;
+		for (const [userId, pin] of Object.entries(
+			options.peerIdentityPins ?? {},
+		)) {
+			this.peerPins.set(userId, {
+				identityKey: pin.identityKey,
+				senderKey: pin.senderKey,
+			});
+		}
+	}
+
+	private reportError(error: unknown): void {
+		if (this.onError !== undefined) {
+			try {
+				this.onError(error);
+			} catch {
+				// Error reporting must not break polling.
+			}
+			return;
+		}
+		console.error("[fastchat] error:", error);
+	}
+
+	private exportPins(): Record<string, PeerIdentityPin> {
+		const out: Record<string, PeerIdentityPin> = {};
+		for (const [userId, pin] of this.peerPins) {
+			out[userId] = {
+				...(pin.identityKey !== undefined
+					? { identityKey: pin.identityKey }
+					: {}),
+				...(pin.senderKey !== undefined ? { senderKey: pin.senderKey } : {}),
+			};
+		}
+		return out;
+	}
+
+	private async persistPins(): Promise<void> {
+		if (this.onPeerIdentityPins === undefined) return;
+		try {
+			await this.onPeerIdentityPins(this.exportPins());
+		} catch (error) {
+			this.reportError(error);
+		}
+	}
+
+	private async notifyIdentityChanged(
+		event: PeerIdentityChangedEvent,
+	): Promise<void> {
+		if (this.onPeerIdentityChanged === undefined) return;
+		try {
+			await this.onPeerIdentityChanged(event);
+		} catch (error) {
+			this.reportError(error);
+		}
+	}
+
+	private isE2EEActive(): boolean {
+		return (
+			this.mode === "e2ee" ||
+			(this.mode === undefined && this.encryptionKey !== undefined)
+		);
+	}
+
+	private async setPeerPin(
+		userId: string,
+		patch: Partial<PeerIdentityPin>,
+	): Promise<void> {
+		const current = this.peerPins.get(userId) ?? {};
+		const next: PeerIdentityPin = {
+			...current,
+			...patch,
+		};
+		if (
+			next.identityKey === current.identityKey &&
+			next.senderKey === current.senderKey
+		) {
+			return;
+		}
+		this.peerPins.set(userId, next);
+		await this.persistPins();
+	}
+
+	private async validateRecipientDevices(
+		userId: string,
+		devices: UserDeviceKey[],
+		context: { chatId?: string; messageId?: string } = {},
+	): Promise<void> {
+		if (devices.length === 0) return;
+		const pin = this.peerPins.get(userId);
+		if (pin?.senderKey !== undefined) {
+			for (const device of devices) {
+				if (!keysEqualStrings(device.publicKey, pin.senderKey)) {
+					await this.notifyIdentityChanged({
+						userId,
+						chatId: context.chatId,
+						messageId: context.messageId,
+						reason: "device-key-changed",
+						previousKey: pin.senderKey,
+						newKey: device.publicKey,
+					});
+					throw new BotApiError(
+						"recipient device key changed from the pinned key",
+						0,
+						0,
+					);
+				}
+			}
+			return;
+		}
+		const first = devices[0];
+		if (first !== undefined) {
+			await this.setPeerPin(userId, { senderKey: first.publicKey });
+		}
 	}
 
 	onMessage(handler: Handler<BotMessage>): this {
@@ -312,6 +480,7 @@ export class BotClient {
 				timeout: options?.timeout ?? 25,
 			},
 			options?.signal,
+			this.timeoutMs + (options?.timeout ?? 25) * 1000,
 		);
 		return Promise.all(raw.map((update) => this.toUpdate(update)));
 	}
@@ -419,12 +588,18 @@ export class BotClient {
 					0,
 				);
 			}
-			const devices = await this.getUserDeviceKeys(userID);
 			const messageId = randomMessageID();
+			const devices = await this.getUserDeviceKeys(userID, {
+				chatId,
+				messageId,
+			});
 			const encrypted = await encryptBotReply(
 				text,
 				devices,
-				await this.encryptedMarkup(options?.replyMarkup),
+				await this.encryptedMarkup(options?.replyMarkup, {
+					chatId,
+					messageId,
+				}),
 				{
 					location: options?.location,
 					fileKeys: options?.fileKeys,
@@ -513,11 +688,17 @@ export class BotClient {
 					throw err;
 				}
 			}
-			const devices = await this.getUserDeviceKeys(userID);
+			const devices = await this.getUserDeviceKeys(userID, {
+				chatId,
+				messageId,
+			});
 			const encrypted = await encryptBotReply(
 				text,
 				devices,
-				await this.encryptedMarkup(options?.replyMarkup),
+				await this.encryptedMarkup(options?.replyMarkup, {
+					chatId,
+					messageId,
+				}),
 				{
 					location: options?.location,
 					fileKeys: options?.fileKeys,
@@ -613,14 +794,20 @@ export class BotClient {
 		form.append("file", blob, filename);
 		if (options?.encrypted === true) form.append("encrypted", "true");
 		if (hash !== undefined) form.append("hash", hash);
-		const response = await this.fetchImpl(`${this.baseUrl}/api/bot-api/uploadFile`, {
-			method: "POST",
-			headers: { Authorization: `Bearer ${this.token}` },
-			body: form,
-		});
-		if (!response.ok) throw new BotApiError(await response.text(), response.status, response.status);
-		const result = (await response.json()) as { file: BotFile };
-		return result.file;
+		const timed = withRequestTimeout(this.timeoutMs);
+		try {
+			const response = await this.fetchImpl(`${this.baseUrl}/api/bot-api/uploadFile`, {
+				method: "POST",
+				headers: { Authorization: `Bearer ${this.token}` },
+				body: form,
+				signal: timed.signal,
+			});
+			if (!response.ok) throw new BotApiError(await response.text(), response.status, response.status);
+			const result = (await response.json()) as { file: BotFile };
+			return result.file;
+		} finally {
+			timed.cleanup();
+		}
 	}
 
 	/**
@@ -698,29 +885,35 @@ export class BotClient {
 			yield suffixBytes;
 		})();
 		const stream = readableStreamFrom(iterable);
-		const init = {
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${this.token}`,
-				"Content-Type": `multipart/form-data; boundary=${boundary}`,
-				"Content-Length": String(contentLength),
-			},
-			body: stream,
-			duplex: "half",
-		} as RequestInit & { duplex: "half" };
-		const response = await this.fetchImpl(
-			`${this.baseUrl}/api/bot-api/uploadFile`,
-			init,
-		);
-		if (!response.ok) {
-			throw new BotApiError(
-				await response.text(),
-				response.status,
-				response.status,
+		const timed = withRequestTimeout(this.timeoutMs);
+		try {
+			const init = {
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${this.token}`,
+					"Content-Type": `multipart/form-data; boundary=${boundary}`,
+					"Content-Length": String(contentLength),
+				},
+				body: stream,
+				duplex: "half",
+				signal: timed.signal,
+			} as RequestInit & { duplex: "half" };
+			const response = await this.fetchImpl(
+				`${this.baseUrl}/api/bot-api/uploadFile`,
+				init,
 			);
+			if (!response.ok) {
+				throw new BotApiError(
+					await response.text(),
+					response.status,
+					response.status,
+				);
+			}
+			const result = (await response.json()) as { file: BotFile };
+			return result.file;
+		} finally {
+			timed.cleanup();
 		}
-		const result = (await response.json()) as { file: BotFile };
-		return result.file;
 	}
 
 	/**
@@ -843,25 +1036,67 @@ export class BotClient {
 		if (maxBytes !== undefined && (!Number.isFinite(maxBytes) || maxBytes < 0)) {
 			throw new RangeError("maxBytes must be a non-negative finite number");
 		}
-		const response = await this.fetchImpl(
-			`${this.baseUrl}/api/bot-api/files/${encodeURIComponent(fileId)}`,
-			{ headers: { Authorization: `Bearer ${this.token}` } },
-		);
-		if (!response.ok) throw new BotApiError(await response.text(), response.status, response.status);
-		const contentLength = Number(response.headers.get("content-length"));
-		if (
-			maxBytes !== undefined &&
-			Number.isFinite(contentLength) &&
-			contentLength > maxBytes
-		) {
-			await response.body?.cancel().catch(() => {});
-			throw new BotApiError("file is too large", 0, 0);
+		const timed = withRequestTimeout(this.timeoutMs);
+		try {
+			const response = await this.fetchImpl(
+				`${this.baseUrl}/api/bot-api/files/${encodeURIComponent(fileId)}`,
+				{
+					headers: { Authorization: `Bearer ${this.token}` },
+					signal: timed.signal,
+				},
+			);
+			if (!response.ok) throw new BotApiError(await response.text(), response.status, response.status);
+			const contentLength = Number(response.headers.get("content-length"));
+			if (
+				maxBytes !== undefined &&
+				Number.isFinite(contentLength) &&
+				contentLength > maxBytes
+			) {
+				await response.body?.cancel().catch(() => {});
+				throw new BotApiError("file is too large", 0, 0);
+			}
+			if (maxBytes === undefined) {
+				return await response.arrayBuffer();
+			}
+			const reader = response.body?.getReader();
+			if (reader === undefined) {
+				const body = await response.arrayBuffer();
+				if (body.byteLength > maxBytes) {
+					throw new BotApiError("file is too large", 0, 0);
+				}
+				return body;
+			}
+			const chunks: Uint8Array[] = [];
+			let total = 0;
+			let done = false;
+			try {
+				while (true) {
+					const result = await reader.read();
+					if (result.done) {
+						done = true;
+						break;
+					}
+					const value = result.value;
+					if (value === undefined || value.length === 0) continue;
+					total += value.length;
+					if (total > maxBytes) {
+						throw new BotApiError("file is too large", 0, 0);
+					}
+					chunks.push(value);
+				}
+			} finally {
+				if (!done) await reader.cancel().catch(() => {});
+			}
+			const out = new Uint8Array(total);
+			let offset = 0;
+			for (const chunk of chunks) {
+				out.set(chunk, offset);
+				offset += chunk.length;
+			}
+			return out.buffer;
+		} finally {
+			timed.cleanup();
 		}
-		const body = await response.arrayBuffer();
-		if (maxBytes !== undefined && body.byteLength > maxBytes) {
-			throw new BotApiError("file is too large", 0, 0);
-		}
-		return body;
 	}
 
 	/**
@@ -885,80 +1120,88 @@ export class BotClient {
 		}
 		const pathModule = await import("node:path");
 		const { open, rename, unlink } = await import("node:fs/promises");
-		const response = await this.fetchImpl(
-			`${this.baseUrl}/api/bot-api/files/${encodeURIComponent(fileId)}`,
-			{ headers: { Authorization: `Bearer ${this.token}` } },
-		);
-		if (!response.ok) {
-			throw new BotApiError(
-				await response.text(),
-				response.status,
-				response.status,
-			);
-		}
-		const contentLength = Number(response.headers.get("content-length"));
-		if (
-			maxBytes !== undefined &&
-			Number.isFinite(contentLength) &&
-			contentLength > maxBytes
-		) {
-			await response.body?.cancel().catch(() => {});
-			throw new BotApiError("file is too large", 0, 0);
-		}
-		const reader = response.body?.getReader();
-		if (reader === undefined) {
-			throw new BotApiError("download response has no body", 0, 0);
-		}
-		const directory = pathModule.dirname(destination);
-		const tempPath = pathModule.join(
-			directory,
-			`.${pathModule.basename(destination)}.${globalThis.crypto.randomUUID()}.part`,
-		);
-		let handle: Awaited<ReturnType<typeof open>> | undefined;
-		let written = 0;
-		let renamed = false;
-		let readerDone = false;
+		const timed = withRequestTimeout(this.timeoutMs);
 		try {
-			handle = await open(tempPath, "wx");
-			while (true) {
-				const { done, value } = await reader.read();
-				if (done) {
-					readerDone = true;
-					break;
-				}
-				if (value === undefined || value.length === 0) continue;
-				written += value.length;
-				if (maxBytes !== undefined && written > maxBytes) {
-					throw new BotApiError("file is too large", 0, 0);
-				}
-				let offset = 0;
-				while (offset < value.length) {
-					const { bytesWritten } = await handle.write(
-						value,
-						offset,
-						value.length - offset,
-					);
-					if (bytesWritten <= 0) {
-						throw new Error("failed to write download");
+			const response = await this.fetchImpl(
+				`${this.baseUrl}/api/bot-api/files/${encodeURIComponent(fileId)}`,
+				{
+					headers: { Authorization: `Bearer ${this.token}` },
+					signal: timed.signal,
+				},
+			);
+			if (!response.ok) {
+				throw new BotApiError(
+					await response.text(),
+					response.status,
+					response.status,
+				);
+			}
+			const contentLength = Number(response.headers.get("content-length"));
+			if (
+				maxBytes !== undefined &&
+				Number.isFinite(contentLength) &&
+				contentLength > maxBytes
+			) {
+				await response.body?.cancel().catch(() => {});
+				throw new BotApiError("file is too large", 0, 0);
+			}
+			const reader = response.body?.getReader();
+			if (reader === undefined) {
+				throw new BotApiError("download response has no body", 0, 0);
+			}
+			const directory = pathModule.dirname(destination);
+			const tempPath = pathModule.join(
+				directory,
+				`.${pathModule.basename(destination)}.${globalThis.crypto.randomUUID()}.part`,
+			);
+			let handle: Awaited<ReturnType<typeof open>> | undefined;
+			let written = 0;
+			let renamed = false;
+			let readerDone = false;
+			try {
+				handle = await open(tempPath, "wx");
+				while (true) {
+					const { done, value } = await reader.read();
+					if (done) {
+						readerDone = true;
+						break;
 					}
-					offset += bytesWritten;
+					if (value === undefined || value.length === 0) continue;
+					written += value.length;
+					if (maxBytes !== undefined && written > maxBytes) {
+						throw new BotApiError("file is too large", 0, 0);
+					}
+					let offset = 0;
+					while (offset < value.length) {
+						const { bytesWritten } = await handle.write(
+							value,
+							offset,
+							value.length - offset,
+						);
+						if (bytesWritten <= 0) {
+							throw new Error("failed to write download");
+						}
+						offset += bytesWritten;
+					}
+				}
+				await handle.close();
+				handle = undefined;
+				await rename(tempPath, destination);
+				renamed = true;
+				return written;
+			} finally {
+				if (!readerDone) {
+					await reader.cancel().catch(() => {});
+				}
+				if (handle !== undefined) {
+					await handle.close().catch(() => {});
+				}
+				if (!renamed) {
+					await unlink(tempPath).catch(() => {});
 				}
 			}
-			await handle.close();
-			handle = undefined;
-			await rename(tempPath, destination);
-			renamed = true;
-			return written;
 		} finally {
-			if (!readerDone) {
-				await reader.cancel().catch(() => {});
-			}
-			if (handle !== undefined) {
-				await handle.close().catch(() => {});
-			}
-			if (!renamed) {
-				await unlink(tempPath).catch(() => {});
-			}
+			timed.cleanup();
 		}
 	}
 
@@ -1233,7 +1476,10 @@ export class BotClient {
 		if (fileKeys !== undefined) content.fileKeys = fileKeys;
 		if (fileMeta !== undefined) content.fileMeta = fileMeta;
 		if (replyMarkup !== undefined) {
-			const markup = await this.encryptedMarkup(replyMarkup);
+			const markup = await this.encryptedMarkup(replyMarkup, {
+				chatId,
+				messageId,
+			});
 			if (markup !== undefined) {
 				content.replyMarkup = {
 					inline_keyboard: markup.map((row) =>
@@ -1356,7 +1602,10 @@ export class BotClient {
 		if (mode === "e2ee" && text !== undefined && text !== "") {
 			const context = this.callbackContexts.get(callbackQueryId);
 			if (context === undefined) throw new BotApiError("unknown callback user", 0, 0);
-			const devices = await this.getUserDeviceKeys(context.fromId);
+			const devices = await this.getUserDeviceKeys(context.fromId, {
+				chatId: context.chatId,
+				messageId: context.messageId,
+			});
 			const encrypted = await encryptBotReply(
 				text,
 				devices,
@@ -1385,35 +1634,70 @@ export class BotClient {
 		});
 	}
 
-	async enableE2EE(): Promise<BotE2EEKeys> {
+	async enableE2EE(options?: {
+		encryptionKey?: EncryptionKeyPair;
+		identityKey?: EncryptionKeyPair;
+	}): Promise<BotE2EEKeys> {
+		if (
+			(options?.encryptionKey === undefined) !==
+			(options?.identityKey === undefined)
+		) {
+			throw new BotApiError(
+				"encryptionKey and identityKey must be provided together",
+				0,
+				0,
+			);
+		}
+		if (
+			options?.encryptionKey !== undefined &&
+			options.identityKey !== undefined
+		) {
+			this.pendingE2EEKeys = {
+				encryptionKey: options.encryptionKey,
+				identityKey: options.identityKey,
+				publicKey: options.encryptionKey.publicKey,
+				privateKey: options.encryptionKey.privateKey,
+			};
+		}
 		// Reuse keys from a previous attempt: if the PUT was applied but its
 		// response was lost, regenerating would hit "identity already set".
-		const encryptionKey =
-			this.pendingE2EEKeys?.encryptionKey ?? (await generateEncryptionKeyPair());
-		const identityKey =
-			this.pendingE2EEKeys?.identityKey ?? (await generateSigningKeyPair());
-		const keys: BotE2EEKeys = {
-			encryptionKey,
-			identityKey,
-			publicKey: encryptionKey.publicKey,
-			privateKey: encryptionKey.privateKey,
-		};
-		this.pendingE2EEKeys = keys;
-		this.encryptionKey = encryptionKey;
-		this.identityKey = identityKey;
+		if (this.pendingE2EEKeys === undefined) {
+			const encryptionKey = await generateEncryptionKeyPair();
+			const identityKey = await generateSigningKeyPair();
+			this.pendingE2EEKeys = {
+				encryptionKey,
+				identityKey,
+				publicKey: encryptionKey.publicKey,
+				privateKey: encryptionKey.privateKey,
+			};
+		}
+		const keys = this.pendingE2EEKeys;
 		await this.request("PUT", "/api/bot-api/encryption-key", {
-			publicKey: encryptionKey.publicKey,
-			identityPublicKey: identityKey.publicKey,
+			publicKey: keys.encryptionKey.publicKey,
+			identityPublicKey: keys.identityKey.publicKey,
 		});
+		// Apply the keys only after the server accepted the public halves; a
+		// failed PUT keeps pendingE2EEKeys so a retry sends the same pair.
+		this.encryptionKey = keys.encryptionKey;
+		this.identityKey = keys.identityKey;
 		this.pendingE2EEKeys = undefined;
 		this.mode = "e2ee";
 		return keys;
 	}
 
 	private async encryptedMarkup(
-		markup?: InlineKeyboardMarkup,
+		markup: InlineKeyboardMarkup | undefined,
+		binding?: CallbackBinding,
 	): Promise<Array<Array<{ text: string; callbackData?: string; url?: string }>> | undefined> {
 		if (markup === undefined || this.encryptionKey === undefined) return undefined;
+		if (this.identityKey === undefined || binding === undefined) {
+			throw new BotApiError(
+				"authenticated callback data requires the bot identity key and message binding",
+				0,
+				0,
+			);
+		}
+		const identityKey = this.identityKey;
 		return Promise.all(
 			markup.inlineKeyboard.map(async (row) =>
 				Promise.all(
@@ -1424,6 +1708,7 @@ export class BotClient {
 								: await encryptCallbackData(
 										button.callbackData,
 										this.encryptionKey?.publicKey ?? "",
+										{ identityKey, binding },
 									);
 						if (callbackData !== undefined && callbackData.length > 256) {
 							throw new BotApiError("encrypted callback data is too long", 0, 0);
@@ -1435,17 +1720,22 @@ export class BotClient {
 		);
 	}
 
-	async getUserDeviceKeys(userID: string): Promise<UserDeviceKey[]> {
+	async getUserDeviceKeys(
+		userID: string,
+		context?: { chatId?: string; messageId?: string },
+	): Promise<UserDeviceKey[]> {
 		type RawDevice = { id: string; publicKey: string; keyVersion?: number };
 		const result = await this.request<
 			RawDevice[] | { devices: RawDevice[] }
 		>("POST", "/api/bot-api/getUserDeviceKeys", { userId: userID });
 		const devices = Array.isArray(result) ? result : result.devices;
-		return devices.map((device) => ({
+		const mapped = devices.map((device) => ({
 			id: device.id,
 			publicKey: device.publicKey,
 			keyVersion: device.keyVersion ?? 1,
 		}));
+		await this.validateRecipientDevices(userID, mapped, context ?? {});
+		return mapped;
 	}
 
 	/** Starts the long-polling loop. Rejects only on unexpected errors. */
@@ -1474,8 +1764,9 @@ export class BotClient {
 							if (update.callbackQuery !== undefined) {
 								for (const handler of this.callbackHandlers) await handler(update.callbackQuery);
 							}
-						} catch {
+						} catch (error) {
 							if (!this.running) return;
+							this.reportError(error);
 							handlerFailures += 1;
 							if (handlerFailures < 3) {
 								await sleep(backoff, this.controller.signal);
@@ -1488,8 +1779,9 @@ export class BotClient {
 						this.offset = Math.max(this.offset, update.updateId + 1);
 						this.onOffset?.(this.offset);
 					}
-				} catch {
+				} catch (error) {
 					if (!this.running || this.controller.signal.aborted) return;
+					this.reportError(error);
 					await sleep(backoff, this.controller.signal);
 					backoff = Math.min(backoff * 2, 30_000);
 				}
@@ -1514,14 +1806,36 @@ export class BotClient {
 		if (raw.callback_query !== undefined) {
 			let data = raw.callback_query.data;
 			let undecryptable = false;
-			if (this.encryptionKey !== undefined) {
-				try {
-					data = await decryptCallbackData(data, this.encryptionKey);
-				} catch {
+			let undecryptableReason: string | undefined;
+			const e2ee = this.isE2EEActive();
+			if (e2ee) {
+				if (!data.startsWith("fcbenc:")) {
 					undecryptable = true;
+					undecryptableReason = "plaintext-callback";
+				} else if (
+					this.encryptionKey === undefined ||
+					this.identityKey === undefined
+				) {
+					undecryptable = true;
+					undecryptableReason = "missing-keys";
+				} else {
+					try {
+						data = await decryptCallbackData(data, this.encryptionKey, {
+							identityKey: this.identityKey,
+							binding: {
+								chatId: raw.callback_query.chat_id,
+								messageId: raw.callback_query.message_id,
+							},
+							allowLegacy: false,
+						});
+					} catch {
+						undecryptable = true;
+						undecryptableReason = "decrypt-failed";
+					}
 				}
 			} else if (data.startsWith("fcbenc:")) {
 				undecryptable = true;
+				undecryptableReason = "missing-keys";
 			}
 			callbackQuery = {
 				id: raw.callback_query.id,
@@ -1530,6 +1844,7 @@ export class BotClient {
 				chatId: raw.callback_query.chat_id,
 				data,
 				undecryptable,
+				undecryptableReason,
 			};
 			this.callbackContexts.set(callbackQuery.id, {
 				chatId: callbackQuery.chatId,
@@ -1543,16 +1858,35 @@ export class BotClient {
 
 	private async toMessage(raw: RawMessage, decrypt = true): Promise<BotMessage> {
 		const base = toMessage(raw);
+		if (decrypt && raw.encrypted !== true && this.isE2EEActive()) {
+			base.unencrypted = true;
+		}
 		if (
 			decrypt &&
 			raw.encrypted === true &&
 			(this.encryptionKey === undefined || raw.encrypted_payload === undefined)
 		) {
 			base.undecryptable = true;
+			base.undecryptableReason = "missing-keys";
 			base.text = "[encrypted message]";
 		}
 		if (decrypt && this.encryptionKey !== undefined && raw.encrypted === true && raw.encrypted_payload !== undefined) {
+			const payloadKeys = extractPayloadKeys(raw.encrypted_payload);
+			const pin = this.peerPins.get(raw.from.id);
 			try {
+				if (payloadKeys !== undefined && pin?.identityKey !== undefined) {
+					if (!keysEqualStrings(pin.identityKey, payloadKeys.identityKey)) {
+						await this.notifyIdentityChanged({
+							userId: raw.from.id,
+							chatId: raw.chat_id,
+							messageId: raw.message_id,
+							reason: "identity-key-changed",
+							previousKey: pin.identityKey,
+							newKey: payloadKeys.identityKey,
+						});
+						throw new SenderIdentityChangedError();
+					}
+				}
 				const botID = this.botID ?? (await this.getMe()).id ?? "";
 				const content = await decryptBotMessage(
 					raw.text,
@@ -1564,24 +1898,38 @@ export class BotClient {
 						messageId: raw.message_id,
 						fromId: raw.from.id,
 					},
+					pin?.identityKey !== undefined
+						? { pinnedIdentityKey: pin.identityKey }
+						: undefined,
 				);
-				base.text = typeof content.text === "string" ? content.text : "";
-				base.location = content.location;
-				base.fileKeys = content.fileKeys;
-				base.fileMeta = content.fileMeta;
+				const sanitized = sanitizeBotContent(content);
+				if (
+					payloadKeys !== undefined &&
+					raw.from.id !== botID &&
+					!raw.from.is_bot
+				) {
+					await this.setPeerPin(raw.from.id, {
+						identityKey: payloadKeys.identityKey,
+						senderKey: payloadKeys.senderKey,
+					});
+				}
+				base.text = sanitized.text;
+				base.location = sanitized.location;
+				base.fileKeys = sanitized.fileKeys;
+				base.fileMeta = sanitized.fileMeta;
 				base.files = (raw.files ?? [])
 					.filter(
 						(file) =>
 							file.hash !== undefined &&
-							content.fileMeta !== undefined &&
-							Object.hasOwn(content.fileMeta, file.hash),
+							sanitized.fileMeta !== undefined &&
+							Object.hasOwn(sanitized.fileMeta, file.hash),
 					)
 					.map((file) => {
 					const meta =
 						file.hash !== undefined &&
-						content.fileMeta !== undefined &&
-						Object.hasOwn(content.fileMeta, file.hash)
-							? content.fileMeta[file.hash]
+						sanitized.fileMeta !== undefined &&
+						Object.hasOwn(sanitized.fileMeta, file.hash)
+							? sanitized.fileMeta[file.hash]
 							: undefined;
 					return meta === undefined
 						? file
@@ -1614,8 +1962,12 @@ export class BotClient {
 						};
 					}
 				}
-			} catch {
+			} catch (error) {
 				base.undecryptable = true;
+				base.undecryptableReason =
+					error instanceof SenderIdentityChangedError
+						? "identity-key-changed"
+						: "decrypt-failed";
 				base.text = "[encrypted message]";
 			}
 		}
@@ -1628,31 +1980,181 @@ export class BotClient {
 		path: string,
 		body?: unknown,
 		signal?: AbortSignal,
+		timeoutMs = this.timeoutMs,
 	): Promise<T> {
-		const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-			method,
-			headers: {
-				Authorization: `Bearer ${this.token}`,
-				"Content-Type": "application/json",
-			},
-			body: body === undefined ? undefined : JSON.stringify(body),
-			signal,
-		});
-		let envelope: ApiEnvelope<T>;
+		const timed = withRequestTimeout(timeoutMs, signal);
 		try {
-			envelope = (await response.json()) as ApiEnvelope<T>;
-		} catch {
-			throw new BotApiError("invalid JSON response", response.status, response.status);
+			const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+				method,
+				headers: {
+					Authorization: `Bearer ${this.token}`,
+					"Content-Type": "application/json",
+				},
+				body: body === undefined ? undefined : JSON.stringify(body),
+				signal: timed.signal,
+			});
+			let envelope: ApiEnvelope<T>;
+			try {
+				envelope = (await response.json()) as ApiEnvelope<T>;
+			} catch {
+				throw new BotApiError("invalid JSON response", response.status, response.status);
+			}
+			if (!response.ok || envelope.ok !== true) {
+				throw new BotApiError(
+					envelope.error ?? envelope.description ?? `HTTP ${response.status}`,
+					response.status,
+					envelope.error_code ?? response.status,
+				);
+			}
+			return envelope.result;
+		} finally {
+			timed.cleanup();
 		}
-		if (!response.ok || envelope.ok !== true) {
-			throw new BotApiError(
-				envelope.error ?? envelope.description ?? `HTTP ${response.status}`,
-				response.status,
-				envelope.error_code ?? response.status,
-			);
-		}
-		return envelope.result;
 	}
+}
+
+function decodeKeyBytes(value: string): Uint8Array | undefined {
+	try {
+		let normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+		while (normalized.endsWith("=")) normalized = normalized.slice(0, -1);
+		const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+		const binary = atob(padded);
+		return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+	} catch {
+		return undefined;
+	}
+}
+
+function keysEqualStrings(left: string, right: string): boolean {
+	const a = decodeKeyBytes(left);
+	const b = decodeKeyBytes(right);
+	if (a === undefined || b === undefined) return left === right;
+	if (a.length !== b.length) return false;
+	let diff = 0;
+	for (let i = 0; i < a.length; i += 1) {
+		diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+	}
+	return diff === 0;
+}
+
+function extractPayloadKeys(
+	payloadJSON: string,
+): { identityKey: string; senderKey: string } | undefined {
+	try {
+		const payload = JSON.parse(payloadJSON) as {
+			identityKey?: unknown;
+			senderKey?: unknown;
+		};
+		if (
+			typeof payload?.identityKey === "string" &&
+			typeof payload.senderKey === "string"
+		) {
+			return {
+				identityKey: payload.identityKey,
+				senderKey: payload.senderKey,
+			};
+		}
+	} catch {
+		// decryptBotMessage reports the parse failure.
+	}
+	return undefined;
+}
+
+function sanitizeBotContent(content: BotContent): {
+	text: string;
+	location?: BotLocation;
+	fileKeys?: Record<string, FileKey>;
+	fileMeta?: Record<string, FileMeta>;
+} {
+	if (content === null || typeof content !== "object") {
+		throw new Error("invalid decrypted message content");
+	}
+	const out: {
+		text: string;
+		location?: BotLocation;
+		fileKeys?: Record<string, FileKey>;
+		fileMeta?: Record<string, FileMeta>;
+	} = {
+		text: typeof content.text === "string" ? content.text : "",
+	};
+	const location = content.location as unknown;
+	if (typeof location === "object" && location !== null) {
+		const lat = (location as { lat?: unknown }).lat;
+		const lng = (location as { lng?: unknown }).lng;
+		if (
+			typeof lat === "number" &&
+			typeof lng === "number" &&
+			Number.isFinite(lat) &&
+			Number.isFinite(lng) &&
+			lat >= -90 &&
+			lat <= 90 &&
+			lng >= -180 &&
+			lng <= 180
+		) {
+			out.location = { lat, lng };
+		}
+	}
+	const fileKeys = content.fileKeys as unknown;
+	if (typeof fileKeys === "object" && fileKeys !== null && !Array.isArray(fileKeys)) {
+		const keys: Record<string, FileKey> = Object.create(null);
+		for (const [key, value] of Object.entries(fileKeys)) {
+			if (typeof value !== "object" || value === null) continue;
+			const nonce = (value as { nonce?: unknown }).nonce;
+			const rawKey = (value as { key?: unknown }).key;
+			if (typeof nonce !== "string" || typeof rawKey !== "string") continue;
+			keys[key] = { nonce, key: rawKey };
+		}
+		out.fileKeys = keys;
+	}
+	const fileMeta = content.fileMeta as unknown;
+	if (typeof fileMeta === "object" && fileMeta !== null && !Array.isArray(fileMeta)) {
+		const meta: Record<string, FileMeta> = Object.create(null);
+		for (const [key, value] of Object.entries(fileMeta)) {
+			if (typeof value !== "object" || value === null) continue;
+			const mimeType = (value as { mimeType?: unknown }).mimeType;
+			const name = (value as { name?: unknown }).name;
+			const size = (value as { size?: unknown }).size;
+			if (
+				typeof mimeType !== "string" ||
+				typeof name !== "string" ||
+				typeof size !== "number" ||
+				!Number.isFinite(size) ||
+				size < 0
+			) {
+				continue;
+			}
+			meta[key] = { mimeType, name, size };
+		}
+		out.fileMeta = meta;
+	}
+	return out;
+}
+
+function withRequestTimeout(
+	timeoutMs: number,
+	external?: AbortSignal,
+): { signal: AbortSignal; cleanup: () => void } {
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const onAbort = () => controller.abort(external?.reason);
+	if (external !== undefined) {
+		if (external.aborted) controller.abort(external.reason);
+		else external.addEventListener("abort", onAbort, { once: true });
+	}
+	if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+		timer = setTimeout(
+			() => controller.abort(new Error("request timed out")),
+			timeoutMs,
+		);
+		(timer as { unref?: () => void }).unref?.();
+	}
+	return {
+		signal: controller.signal,
+		cleanup: () => {
+			if (timer !== undefined) clearTimeout(timer);
+			external?.removeEventListener("abort", onAbort);
+		},
+	};
 }
 
 function normalizePlaintextHash(value: string | undefined): string | undefined {
@@ -1890,7 +2392,9 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 export type {
+	BotContent,
 	ByteSource,
+	CallbackBinding,
 	ChannelKey,
 	ChannelKeyRecord,
 	ChannelPostEnvelope,EncryptionKeyPair, 
@@ -1916,7 +2420,9 @@ export {
 	generateFileKey,
 	generateSigningKeyPair,
 	hashBytes,
+	MAX_LEGACY_FILE_BYTES,
 	openChannelKey,
+	SenderIdentityChangedError,
 	sealChannelKey,
 	verifyChannelKeyRecord,
 } from "./crypto.js";

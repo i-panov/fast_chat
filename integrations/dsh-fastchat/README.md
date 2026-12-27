@@ -78,9 +78,14 @@ or through **Account → Bots** in the Fast Chat client.
 - the session ID is derived from bot name, `cwd`, and chat ID;
 - DSH sessions are persisted and reused after restart;
 - long polling is used, so no public IP or webhook is required;
-- incoming files are downloaded to
-  `<cwd>/.fastchat/incoming/<file-id>-<name>` and the path is included in the
-  prompt;
+- incoming files are downloaded with a size/quota limit (25 MiB per file,
+  20 files and 100 MiB per message) to
+  `<os.tmpdir()>/fastchat-incoming/<bot-digest>/<file-id>-<name>` (outside the
+  agent workspace), included in the prompt, and deleted after the turn; the
+  per-chat queue is capped at 16 pending messages and a failed poller/startup
+  is retried with backoff;
+- presented files are streamed from disk with `uploadFilePath` instead of being
+  read into memory;
 - locations are included as `[location: lat,lng]`;
 - the final assistant text is sent back to Fast Chat;
 - files declared with the DSH `present` tool are uploaded and sent as Fast Chat

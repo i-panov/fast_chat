@@ -56,6 +56,28 @@ export interface ChannelKeyRecord {
 	publisherIdentitySig?: string;
 }
 
+export class SenderIdentityChangedError extends Error {
+	constructor(message = "sender identity key changed") {
+		super(message);
+		this.name = "SenderIdentityChangedError";
+	}
+}
+
+function keysEqual(left: string, right: string): boolean {
+	try {
+		const a = decodeBase64(left);
+		const b = decodeBase64(right);
+		if (a.length !== b.length) return false;
+		let diff = 0;
+		for (let i = 0; i < a.length; i += 1) {
+			diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+		}
+		return diff === 0;
+	} catch {
+		return left === right;
+	}
+}
+
 export function channelAAD(
 	chatId: string,
 	messageId: string,
@@ -149,6 +171,7 @@ export async function channelKeyBindingSignature(
 
 export async function verifyChannelKeyRecord(
 	record: ChannelKeyRecord,
+	options?: { pinnedPublisherIdentityKey?: string },
 ): Promise<void> {
 	await sodium.ready;
 	if (
@@ -157,6 +180,17 @@ export async function verifyChannelKeyRecord(
 		record.publisherIdentitySig === undefined
 	) {
 		throw new Error("channel key is missing its publisher binding");
+	}
+	if (
+		options?.pinnedPublisherIdentityKey !== undefined &&
+		!keysEqual(
+			record.publisherIdentityKey,
+			options.pinnedPublisherIdentityKey,
+		)
+	) {
+		throw new SenderIdentityChangedError(
+			"channel key publisher identity key changed",
+		);
 	}
 	const binding = channelKeyBinding(
 		record.chatId ?? "",
@@ -176,8 +210,9 @@ export async function openChannelKey(
 	record: ChannelKeyRecord,
 	keyId: string,
 	encryptionKey: EncryptionKeyPair,
+	options?: { pinnedPublisherIdentityKey?: string },
 ): Promise<ChannelKey> {
-	await verifyChannelKeyRecord(record);
+	await verifyChannelKeyRecord(record, options);
 	for (const envelope of record.envelopes ?? []) {
 		if (envelope.keyId !== keyId) continue;
 		try {
@@ -341,10 +376,26 @@ export async function decryptChannelContent(
 	keyId: string,
 	key: EncryptionKeyPair,
 	binding: MessageBinding,
+	options?: {
+		pinnedSignPublicKey?: string;
+		pinnedBoxPublicKey?: string;
+	},
 ): Promise<BotContent> {
 	await sodium.ready;
 	const payload = JSON.parse(payloadJSON) as ChannelEncryptedPayload;
 	if (payload.v !== 4) throw new Error("unsupported encrypted payload version");
+	if (
+		options?.pinnedSignPublicKey !== undefined &&
+		!keysEqual(payload.channelSignKey, options.pinnedSignPublicKey)
+	) {
+		throw new Error("channel post sign key does not match the pinned key");
+	}
+	if (
+		options?.pinnedBoxPublicKey !== undefined &&
+		!keysEqual(payload.channelBoxKey, options.pinnedBoxPublicKey)
+	) {
+		throw new Error("channel post box key does not match the pinned key");
+	}
 	const aad = channelAAD(binding.chatId, binding.messageId, binding.threadId);
 	const bindingText = channelPostBinding(
 		aad,
@@ -494,11 +545,34 @@ export async function decryptBotMessage(
 	botID: string,
 	key: EncryptionKeyPair,
 	binding: MessageBinding,
+	options?: {
+		pinnedIdentityKey?: string;
+		pinnedSenderKey?: string;
+	},
 ): Promise<BotContent> {
 	await sodium.ready;
 	const payload = JSON.parse(payloadJSON) as EncryptedPayload;
 	if (payload.v !== 3) {
 		throw new Error("unsupported encrypted payload version");
+	}
+	if (
+		typeof payload.senderKey !== "string" ||
+		typeof payload.identityKey !== "string" ||
+		typeof payload.identitySig !== "string"
+	) {
+		throw new Error("sender identity signature is invalid");
+	}
+	if (
+		options?.pinnedIdentityKey !== undefined &&
+		!keysEqual(payload.identityKey, options.pinnedIdentityKey)
+	) {
+		throw new SenderIdentityChangedError();
+	}
+	if (
+		options?.pinnedSenderKey !== undefined &&
+		!keysEqual(payload.senderKey, options.pinnedSenderKey)
+	) {
+		throw new SenderIdentityChangedError("sender encryption key changed");
 	}
 
 	const aadText = messageAAD(binding);
@@ -612,23 +686,120 @@ export async function encryptBotReply(
 	return { text: sodium.to_base64(ciphertext), payload: JSON.stringify(payload) };
 }
 
+export interface CallbackBinding {
+	chatId: string;
+	messageId: string;
+}
+
+export interface CallbackCryptoOptions {
+	identityKey?: EncryptionKeyPair;
+	binding?: CallbackBinding;
+	/** Allow the legacy unauthenticated seal format (default: true here; BotClient disables it). */
+	allowLegacy?: boolean;
+}
+
+const CALLBACK_V2_PREFIX = "fcbenc:v2:";
+const CALLBACK_V2_DOMAIN = "fastchat-callback-v2|";
+const CALLBACK_MAX_LENGTH = 256;
+
+function callbackKeyFromIdentity(seedPrivateKey: string): Uint8Array {
+	const raw = decodeBase64(seedPrivateKey);
+	const seed = raw.length >= 32 ? raw.subarray(0, 32) : raw;
+	const input = new Uint8Array(
+		CALLBACK_V2_DOMAIN.length + seed.length,
+	);
+	input.set(new TextEncoder().encode(CALLBACK_V2_DOMAIN), 0);
+	input.set(seed, CALLBACK_V2_DOMAIN.length);
+	return sodium.crypto_generichash(32, input);
+}
+
+function callbackAAD(binding: CallbackBinding): Uint8Array {
+	return new TextEncoder().encode(
+		[CALLBACK_V2_DOMAIN.slice(0, -1), binding.chatId, binding.messageId].join(
+			"|",
+		),
+	);
+}
+
+function assertCallbackLength(value: string): string {
+	if (value.length > CALLBACK_MAX_LENGTH) {
+		throw new RangeError("encrypted callback data is too long (max 256 chars)");
+	}
+	return value;
+}
+
 export async function encryptCallbackData(
 	data: string,
 	botPublicKey: string,
+	options?: { identityKey?: EncryptionKeyPair; binding?: CallbackBinding },
 ): Promise<string> {
 	await sodium.ready;
+	if (options !== undefined) {
+		if (options.identityKey === undefined || options.binding === undefined) {
+			throw new Error(
+				"authenticated callback data requires both identityKey and binding",
+			);
+		}
+		const nonce = sodium.randombytes_buf(
+			sodium.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES,
+		);
+		const ciphertext = sodium.crypto_aead_xchacha20poly1305_ietf_encrypt(
+			new TextEncoder().encode(data),
+			callbackAAD(options.binding),
+			null,
+			nonce,
+			callbackKeyFromIdentity(options.identityKey.privateKey),
+		);
+		const combined = new Uint8Array(nonce.length + ciphertext.length);
+		combined.set(nonce, 0);
+		combined.set(ciphertext, nonce.length);
+		return assertCallbackLength(
+			`${CALLBACK_V2_PREFIX}${sodium.to_base64(combined)}`,
+		);
+	}
+	// Legacy unauthenticated format: kept for callers that only have the bot
+	// public key. BotClient never uses it in E2EE mode.
 	const sealed = sodium.crypto_box_seal(
 		new TextEncoder().encode(data),
 		decodeBase64(botPublicKey),
 	);
-	return `fcbenc:${sodium.to_base64(sealed)}`;
+	return assertCallbackLength(`fcbenc:${sodium.to_base64(sealed)}`);
 }
 
 export async function decryptCallbackData(
 	data: string,
 	key: EncryptionKeyPair,
+	options?: CallbackCryptoOptions,
 ): Promise<string> {
+	if (data.startsWith(CALLBACK_V2_PREFIX)) {
+		await sodium.ready;
+		const identityKey = options?.identityKey;
+		const binding = options?.binding;
+		if (identityKey === undefined || binding === undefined) {
+			throw new Error(
+				"decrypting authenticated callback data requires identityKey and binding",
+			);
+		}
+		const combined = decodeBase64(data.slice(CALLBACK_V2_PREFIX.length));
+		const nonceLength = sodium.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
+		if (combined.length <= nonceLength) {
+			throw new Error("invalid authenticated callback data");
+		}
+		const nonce = combined.subarray(0, nonceLength);
+		const ciphertext = combined.subarray(nonceLength);
+		const plain = sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(
+			null,
+			ciphertext,
+			callbackAAD(binding),
+			nonce,
+			callbackKeyFromIdentity(identityKey.privateKey),
+		);
+		return new TextDecoder().decode(plain);
+	}
 	if (!data.startsWith("fcbenc:")) return data;
+	if (options?.allowLegacy === false) {
+		throw new Error("legacy unauthenticated callback data is not accepted");
+	}
 	await sodium.ready;
 	const plain = sodium.crypto_box_seal_open(
 		decodeBase64(data.slice("fcbenc:".length)),
@@ -802,21 +973,38 @@ class AsyncByteReader {
 		return this.pull();
 	}
 }
+export const MAX_LEGACY_FILE_BYTES = 64 * 1024 * 1024;
+
 /**
  * Stream-decrypt a chunked E2EE file, accepting the legacy whole-file AEAD
- * format when the stream does not start with FCFILE01.
+ * format when the stream does not start with FCFILE01. Legacy files must be
+ * buffered as a whole for AEAD verification, so their size is capped (64 MiB
+ * by default) to keep a hostile server from exhausting memory.
  */
 export async function* decryptFileChunks(
 	source: ByteSource,
 	fileKey: FileKey,
+	options?: { maxLegacyBytes?: number },
 ): AsyncGenerator<Uint8Array> {
 	await sodium.ready;
 	const key = decodeBase64(fileKey.key);
 	const nonce = decodeBase64(fileKey.nonce);
+	const maxLegacyBytes =
+		options?.maxLegacyBytes ?? MAX_LEGACY_FILE_BYTES;
+	if (!Number.isSafeInteger(maxLegacyBytes) || maxLegacyBytes < 0) {
+		throw new RangeError(
+			"maxLegacyBytes must be a non-negative safe integer",
+		);
+	}
 	const reader = new AsyncByteReader(source);
 	const magic = await reader.readUpTo(FILE_MAGIC.length);
 	if (magic.length < FILE_MAGIC.length || !startsWithFileMagic(magic)) {
-		const rest = await reader.readUpTo(Number.MAX_SAFE_INTEGER);
+		const rest = await reader.readUpTo(
+			Math.max(0, maxLegacyBytes - magic.length) + 1,
+		);
+		if (magic.length + rest.length > maxLegacyBytes) {
+			throw new Error("legacy encrypted file is too large");
+		}
 		const combined = new Uint8Array(magic.length + rest.length);
 		combined.set(magic, 0);
 		combined.set(rest, magic.length);
