@@ -3,7 +3,13 @@ import { chatsRepo } from "../db/chatsRepo.ts";
 import { setActiveAccountKey } from "../db/init.ts";
 import type { ChannelKeyInfo, Message } from "../types/api.ts";
 import { encryptedPayloadJSON, encryptForChat } from "./chat-encrypt.ts";
-import { generateKeyPair, type KeyPair } from "./crypto.ts";
+import {
+	channelPostBinding,
+	generateChannelKeyPair,
+	generateKeyPair,
+	type KeyPair,
+	signChannelPost,
+} from "./crypto.ts";
 import { confirmNewKey, ensureAccountKeys } from "./keys.ts";
 import { decryptMessage } from "./message.ts";
 
@@ -184,6 +190,86 @@ describe("channel v4 encryption", () => {
 		);
 		expect(asAdmin.text).toBe("anonymous post");
 		expect(asAdmin.channelAuthorId).toBe("alice:test");
+	});
+
+	it("marks a post unverified when its channel key differs from the pinned published key", async () => {
+		const encrypted = await encryptForChat(
+			"token",
+			"chan-e2ee",
+			{ text: "pinned post" },
+			{},
+			undefined,
+			{ messageId: "m-chan-pin", fromId: "alice:test" },
+		);
+		if (encrypted === null) throw new Error("encryptForChat returned null");
+		const payload = encryptedPayloadJSON(encrypted);
+		// Pin the published key version 1 first.
+		const first = await decryptMessage(
+			channelMessage("m-chan-pin", encrypted.ciphertext, payload),
+			"carol:test",
+			keyStore.carol,
+		);
+		expect(first.text).toBe("pinned post");
+
+		const parsed = JSON.parse(payload) as {
+			nonce: string;
+			channelKeyVersion: number;
+			channelSignKey: string;
+			channelBoxKey: string;
+			signature: string;
+		};
+		const attacker = await generateChannelKeyPair();
+		const aad = `chan-e2ee|m-chan-pin|channel|`;
+		const binding = channelPostBinding({
+			aad,
+			channelKeyVersion: parsed.channelKeyVersion,
+			channelSignKey: attacker.signPublicKey,
+			channelBoxKey: attacker.boxPublicKey,
+			nonce: parsed.nonce,
+			ciphertext: encrypted.ciphertext,
+		});
+		parsed.channelSignKey = attacker.signPublicKey;
+		parsed.channelBoxKey = attacker.boxPublicKey;
+		parsed.signature = await signChannelPost(attacker.signPrivateKey, binding);
+		const forged = await decryptMessage(
+			channelMessage(
+				"m-chan-pin",
+				encrypted.ciphertext,
+				JSON.stringify(parsed),
+			),
+			"carol:test",
+			keyStore.carol,
+		);
+		expect(forged.undecryptable).toBe(true);
+		expect(forged.undecryptableReason).toBe("channel-post-unverified");
+	});
+
+	it("marks an admin post whose author envelope is missing as unverified", async () => {
+		const encrypted = await encryptForChat(
+			"token",
+			"chan-e2ee",
+			{ text: "no author envelope" },
+			{},
+			undefined,
+			{ messageId: "m-chan-noauthor", fromId: "alice:test" },
+		);
+		if (encrypted === null) throw new Error("encryptForChat returned null");
+		const parsed = JSON.parse(encryptedPayloadJSON(encrypted)) as {
+			authorEnvelopes: unknown[];
+		};
+		parsed.authorEnvelopes = [];
+		const out = await decryptMessage(
+			channelMessage(
+				"m-chan-noauthor",
+				encrypted.ciphertext,
+				JSON.stringify(parsed),
+			),
+			"bob:test",
+			keyStore.bob,
+		);
+		expect(out.text).toBe("no author envelope");
+		expect(out.channelAuthorUnverified).toBe(true);
+		expect(out.channelAuthorId).toBeUndefined();
 	});
 
 	it("rejects a channel post whose channel signature was tampered with", async () => {

@@ -87,6 +87,7 @@ interface Props {
 	encrypted?: boolean;
 	undecryptable?: boolean;
 	undecryptableReason?: Message["undecryptableReason"];
+	channelAuthorUnverified?: boolean;
 }
 
 // SafeMarkdownImage renders a markdown image without leaking a read
@@ -136,6 +137,7 @@ export function MessageBody({
 	encrypted,
 	undecryptable,
 	undecryptableReason,
+	channelAuthorUnverified,
 }: Props) {
 	const { t } = useTranslation();
 
@@ -217,6 +219,11 @@ export function MessageBody({
 
 	return (
 		<div style={{ minWidth: 0, maxWidth: "100%" }}>
+			{channelAuthorUnverified === true && (
+				<Text size="xs" c="orange" role="note">
+					{t("message.channelAuthorUnverified")}
+				</Text>
+			)}
 			<div
 				style={{
 					whiteSpace: "pre-wrap",

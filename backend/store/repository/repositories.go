@@ -137,6 +137,7 @@ type ChatRepository interface {
 	CreateChannel(ctx context.Context, name, ownerID, description, encryptionMode, username string) (*model.Chat, error)
 	CreateChat(ctx context.Context, member1, member2, remoteServer string) (*model.Chat, error)
 	CreateGroupChat(ctx context.Context, name, ownerID string, memberIDs []string, remoteServer string) (*model.Chat, error)
+	CreateGroupChatWithIntent(ctx context.Context, intentID, name, ownerID string, memberIDs []string, remoteServer string) (*model.Chat, bool, error)
 	CreateRemoteChat(ctx context.Context, chat *model.Chat) error
 	DeleteChat(ctx context.Context, chatID string) error
 	DeletedChatsSince(ctx context.Context, userID string, since time.Time, sinceID string, limit int) (DeltaPage[model.DeletedChat], error)

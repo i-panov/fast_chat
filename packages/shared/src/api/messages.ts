@@ -18,7 +18,7 @@ export function getMessages(
 	query: GetMessagesQuery = {},
 ) {
 	return request<{ messages: Message[]; nextCursor?: string }>(
-		`/api/chats/${chatId}/messages/query`,
+		`/api/chats/${encodeURIComponent(chatId)}/messages/query`,
 		token,
 		{
 			method: "POST",
@@ -44,8 +44,8 @@ export interface SendMessageParams {
 export function sendMessage(token: string, params: SendMessageParams) {
 	const path =
 		params.threadId === undefined
-			? `/api/chats/${params.chatId}/messages`
-			: `/api/chats/${params.chatId}/threads/${params.threadId}/messages`;
+			? `/api/chats/${encodeURIComponent(params.chatId)}/messages`
+			: `/api/chats/${encodeURIComponent(params.chatId)}/threads/${encodeURIComponent(params.threadId)}/messages`;
 	return request<{ message: Message }>(path, token, {
 		method: "POST",
 		body: JSON.stringify({
@@ -68,7 +68,7 @@ export function deleteMessage(
 	messageId: string,
 ) {
 	return request<{ status: string }>(
-		`/api/chats/${chatId}/messages/${messageId}`,
+		`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}`,
 		token,
 		{ method: "DELETE" },
 	);
@@ -81,7 +81,7 @@ export function addMessageReaction(
 	emoji: string,
 ) {
 	return request<{ reactions: ReactionSummary[] }>(
-		`/api/chats/${chatId}/messages/${messageId}/reactions`,
+		`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/reactions`,
 		token,
 		{ method: "POST", body: JSON.stringify({ emoji }) },
 	);
@@ -94,7 +94,7 @@ export function removeMessageReaction(
 	emoji: string,
 ) {
 	return request<{ reactions: ReactionSummary[] }>(
-		`/api/chats/${chatId}/messages/${messageId}/reactions/${encodeURIComponent(emoji)}`,
+		`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(emoji)}`,
 		token,
 		{ method: "DELETE" },
 	);
@@ -147,8 +147,8 @@ function buildEditBody(params: EditMessageParams): Record<string, unknown> {
 export function editMessage(token: string, params: EditMessageParams) {
 	const path =
 		params.threadId === undefined
-			? `/api/chats/${params.chatId}/messages/${params.messageId}`
-			: `/api/chats/${params.chatId}/threads/${params.threadId}/messages/${params.messageId}`;
+			? `/api/chats/${encodeURIComponent(params.chatId)}/messages/${encodeURIComponent(params.messageId)}`
+			: `/api/chats/${encodeURIComponent(params.chatId)}/threads/${encodeURIComponent(params.threadId)}/messages/${encodeURIComponent(params.messageId)}`;
 	return request<{ message: Message }>(path, token, {
 		method: "PATCH",
 		body: JSON.stringify(buildEditBody(params)),
@@ -157,7 +157,7 @@ export function editMessage(token: string, params: EditMessageParams) {
 
 export function pinMessage(token: string, chatId: string, messageId: string) {
 	return request<{ status: string }>(
-		`/api/chats/${chatId}/pins/${messageId}`,
+		`/api/chats/${encodeURIComponent(chatId)}/pins/${encodeURIComponent(messageId)}`,
 		token,
 		{ method: "POST" },
 	);
@@ -165,19 +165,22 @@ export function pinMessage(token: string, chatId: string, messageId: string) {
 
 export function unpinMessage(token: string, chatId: string, messageId: string) {
 	return request<{ status: string }>(
-		`/api/chats/${chatId}/pins/${messageId}`,
+		`/api/chats/${encodeURIComponent(chatId)}/pins/${encodeURIComponent(messageId)}`,
 		token,
 		{ method: "DELETE" },
 	);
 }
 
 export function getPinnedMessages(token: string, chatId: string) {
-	return request<{ messages: Message[] }>(`/api/chats/${chatId}/pins`, token);
+	return request<{ messages: Message[] }>(
+		`/api/chats/${encodeURIComponent(chatId)}/pins`,
+		token,
+	);
 }
 
 export function createThread(token: string, chatId: string, messageId: string) {
 	return request<{ thread: Thread }>(
-		`/api/chats/${chatId}/messages/${messageId}/thread`,
+		`/api/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/thread`,
 		token,
 		{ method: "POST" },
 	);
@@ -196,18 +199,25 @@ export function getThreadMessages(
 	const qs = params.toString();
 
 	return request<{ messages: Message[]; nextCursor?: string }>(
-		`/api/chats/${chatId}/threads/${threadId}/messages${qs ? `?${qs}` : ""}`,
+		`/api/chats/${encodeURIComponent(chatId)}/threads/${encodeURIComponent(threadId)}/messages${qs ? `?${qs}` : ""}`,
 		token,
 	);
 }
 
 export function getThreads(token: string, chatId: string) {
-	return request<{ threads: Thread[] }>(`/api/chats/${chatId}/threads`, token);
+	return request<{ threads: Thread[] }>(
+		`/api/chats/${encodeURIComponent(chatId)}/threads`,
+		token,
+	);
 }
 
 export function sendTyping(token: string, chatId: string, active: boolean) {
-	return request<{ status: string }>(`/api/chats/${chatId}/typing`, token, {
-		method: "POST",
-		body: JSON.stringify({ active }),
-	});
+	return request<{ status: string }>(
+		`/api/chats/${encodeURIComponent(chatId)}/typing`,
+		token,
+		{
+			method: "POST",
+			body: JSON.stringify({ active }),
+		},
+	);
 }

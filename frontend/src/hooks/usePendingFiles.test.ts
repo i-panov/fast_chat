@@ -28,6 +28,23 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
+function captureNotifications(): {
+	notifications: Array<{ message: string; type: string }>;
+	dispose: () => void;
+} {
+	const notifications: Array<{ message: string; type: string }> = [];
+	const listener = (event: Event) => {
+		notifications.push(
+			(event as CustomEvent<{ message: string; type: string }>).detail,
+		);
+	};
+	window.addEventListener("app:notification", listener);
+	return {
+		notifications,
+		dispose: () => window.removeEventListener("app:notification", listener),
+	};
+}
+
 describe("usePendingFiles", () => {
 	it("attaches small files encrypted", async () => {
 		const { result } = renderHook(() => usePendingFiles());
@@ -49,19 +66,25 @@ describe("usePendingFiles", () => {
 		expect(result.current.pendingFiles[1].fileType).toBe("photo");
 	});
 
-	it("attaches at most ten files", async () => {
+	it("attaches at most ten files and tells the user about dropped ones", async () => {
 		// The server rejects more than ten attachments per message; encrypting
 		// and uploading the extras first only produces a terminal 400 and
 		// orphaned blobs.
-		const { result } = renderHook(() => usePendingFiles());
+		const captured = captureNotifications();
+		try {
+			const { result } = renderHook(() => usePendingFiles());
 
-		await act(async () => {
-			await result.current.handleAttachFiles(
-				Array.from({ length: 12 }, (_, i) => smallFile(`f${i}.txt`)),
-			);
-		});
+			await act(async () => {
+				await result.current.handleAttachFiles(
+					Array.from({ length: 12 }, (_, i) => smallFile(`f${i}.txt`)),
+				);
+			});
 
-		expect(result.current.pendingFiles).toHaveLength(10);
+			expect(result.current.pendingFiles).toHaveLength(10);
+			expect(captured.notifications.some((n) => n.type === "error")).toBe(true);
+		} finally {
+			captured.dispose();
+		}
 	});
 
 	it("encrypts large files by default", async () => {
@@ -91,13 +114,7 @@ describe("usePendingFiles", () => {
 	});
 
 	it("rejects files above maxFileBytes before previewing or prompting", async () => {
-		const notifications: Array<{ message: string; type: string }> = [];
-		const listener = (event: Event) => {
-			notifications.push(
-				(event as CustomEvent<{ message: string; type: string }>).detail,
-			);
-		};
-		window.addEventListener("app:notification", listener);
+		const captured = captureNotifications();
 		const onLargeFile = vi.fn();
 		try {
 			const { result } = renderHook(() => usePendingFiles(onLargeFile, 4));
@@ -113,9 +130,9 @@ describe("usePendingFiles", () => {
 				"fits.bin",
 			]);
 			expect(onLargeFile).not.toHaveBeenCalled();
-			expect(notifications.some((n) => n.type === "error")).toBe(true);
+			expect(captured.notifications.some((n) => n.type === "error")).toBe(true);
 		} finally {
-			window.removeEventListener("app:notification", listener);
+			captured.dispose();
 		}
 	});
 

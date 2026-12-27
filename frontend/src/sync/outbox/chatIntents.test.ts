@@ -73,11 +73,23 @@ describe("honest-UX chat intents", () => {
 
 		await replayPendingChatIntents("tok", "alice:test");
 
-		expect(createChatMock).toHaveBeenCalledWith("tok", {
+		expect(createChatMock).toHaveBeenCalledTimes(1);
+		const [calledToken, calledOptions] = createChatMock.mock.calls[0] as [
+			string,
+			{
+				type: string;
+				name: string;
+				memberIds: string[];
+				intentId?: string;
+			},
+		];
+		expect(calledToken).toBe("tok");
+		expect(calledOptions).toMatchObject({
 			type: "group",
 			name: "fresh",
 			memberIds: ["bob:test"],
 		});
+		expect(typeof calledOptions.intentId).toBe("string");
 		expect(await listChatIntents()).toEqual([]);
 		expect((await chatsRepo.getById("chat-new"))?.name).toBe("fresh");
 	});

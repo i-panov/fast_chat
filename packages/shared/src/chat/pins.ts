@@ -41,5 +41,5 @@ export async function togglePinnedMessage(params: {
 	const next = pinned
 		? current.filter((id) => id !== messageId)
 		: [messageId, ...current];
-	await chatsRepo.upsert({ ...chat, pinnedMessageIds: next });
+	await chatsRepo.setPinnedMessageIds(chatId, next);
 }

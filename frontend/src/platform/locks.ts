@@ -65,6 +65,27 @@ function randomToken(): string {
 	return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+function writeFallbackLock(key: string, owner: string): void {
+	try {
+		localStorage.setItem(
+			key,
+			JSON.stringify({
+				owner,
+				expiresAt: Date.now() + FALLBACK_LOCK_LEASE_MS,
+			}),
+		);
+	} catch {
+		// Storage unavailable: in-tab serialization still applies.
+	}
+}
+
+function renewFallbackLock(key: string, owner: string): boolean {
+	const held = readFallbackLock(key);
+	if (held?.owner !== owner) return false;
+	writeFallbackLock(key, owner);
+	return true;
+}
+
 async function acquireFallbackLock(name: string): Promise<() => void> {
 	warnWebLocksMissing();
 	const key = `fastchat.lock.${name}`;
@@ -78,22 +99,18 @@ async function acquireFallbackLock(name: string): Promise<() => void> {
 			held.expiresAt <= Date.now() ||
 			held.owner === owner;
 		if (free) {
-			try {
-				localStorage.setItem(
-					key,
-					JSON.stringify({
-						owner,
-						expiresAt: Date.now() + FALLBACK_LOCK_LEASE_MS,
-					}),
-				);
-			} catch {
-				// Storage unavailable: in-tab serialization still applies.
-			}
+			writeFallbackLock(key, owner);
 			if (readFallbackLock(key)?.owner === owner) {
 				return () => removeFallbackLock(key, owner);
 			}
 		}
-		if (Date.now() >= deadline) return () => {};
+		if (Date.now() >= deadline) {
+			// Fail closed: running a key/backup critical section without the
+			// lock could race another tab and overwrite key material.
+			throw new Error(
+				`could not acquire fallback lock "${name}" within ${FALLBACK_LOCK_LEASE_MS * 3} ms`,
+			);
+		}
 		await new Promise<void>((resolve) => {
 			setTimeout(resolve, FALLBACK_LOCK_POLL_MS);
 		});
@@ -107,9 +124,25 @@ function withFallbackLock<T>(
 	const previous = fallbackLockQueues.get(name) ?? Promise.resolve();
 	const run = previous.then(async () => {
 		const release = await acquireFallbackLock(name);
+		const key = `fastchat.lock.${name}`;
+		const owner = readFallbackLock(key)?.owner;
+		// Renew the lease while the callback runs: slow KDF/network work used
+		// to outlive the 10s lease and let a second tab enter the section.
+		const renewal =
+			owner === undefined
+				? null
+				: setInterval(
+						() => {
+							if (!renewFallbackLock(key, owner)) {
+								if (renewal !== null) clearInterval(renewal);
+							}
+						},
+						Math.max(250, Math.floor(FALLBACK_LOCK_LEASE_MS / 3)),
+					);
 		try {
 			return await callback();
 		} finally {
+			if (renewal !== null) clearInterval(renewal);
 			release();
 		}
 	});

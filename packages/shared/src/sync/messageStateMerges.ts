@@ -16,20 +16,23 @@ export function appendReader(
 export async function applyReadState(
 	messageId: string,
 	readerId: string,
+	chatId?: string,
 ): Promise<void> {
-	await getStorage().applyReadState(messageId, readerId);
+	await getStorage().applyReadState(messageId, readerId, chatId);
 }
 
 export async function applyViewCount(
 	messageId: string,
 	viewCount: number,
+	chatId?: string,
 ): Promise<void> {
-	await getStorage().applyViewCount(messageId, viewCount);
+	await getStorage().applyViewCount(messageId, viewCount, chatId);
 }
 
 export async function applyReactionsState(
 	messageId: string,
 	reactions: ReactionSummary[],
+	chatId?: string,
 ): Promise<void> {
-	await getStorage().applyReactionsState(messageId, reactions);
+	await getStorage().applyReactionsState(messageId, reactions, chatId);
 }

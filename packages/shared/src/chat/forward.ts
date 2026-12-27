@@ -1,6 +1,7 @@
 import { decryptFileBlob } from "../e2ee/file-crypto.ts";
 import { getCrypto, getFiles, getNotifications } from "../runtime.ts";
 import type { Message } from "../types/api.ts";
+import { authHeadersForUrl } from "../utils/url.ts";
 import type { PendingFileForSend, SendMessageParams } from "./messageSender.ts";
 
 class ForwardFileTooLargeError extends Error {
@@ -45,8 +46,9 @@ export async function forwardAttachments(
 			const key =
 				(file.hash === undefined ? undefined : message.fileKeys?.[file.hash]) ??
 				message.fileKeys?.[file.id];
-			const headers: Record<string, string> = {};
-			if (token !== undefined) headers.Authorization = `Bearer ${token}`;
+			// Never leak the bearer token to a cross-origin URL supplied by the
+			// server: only the configured origin may receive Authorization.
+			const headers = authHeadersForUrl(file.url, token);
 			const response = await fetch(file.url, { headers });
 			if (!response.ok) throw new Error(`forward fetch ${response.status}`);
 			const blob = await response.blob();

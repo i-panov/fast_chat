@@ -22,6 +22,27 @@ beforeEach(() => {
 	URL.revokeObjectURL = mockRevokeObjectURL;
 });
 
+describe("threadMessagesRepo composite keys", () => {
+	it("keeps the same message id in different threads as separate rows", async () => {
+		await threadMessagesRepo.upsert({ ...msg("same"), chatId: "c1" }, "th1");
+		await threadMessagesRepo.upsert({ ...msg("same"), chatId: "c2" }, "th2");
+
+		expect((await threadMessagesRepo.getById("th1", "same"))?.chatId).toBe(
+			"c1",
+		);
+		expect((await threadMessagesRepo.getById("th2", "same"))?.chatId).toBe(
+			"c2",
+		);
+		await threadMessagesRepo.applyDelete("th1", "same");
+		expect((await threadMessagesRepo.getById("th1", "same"))?.status).toBe(
+			"deleted",
+		);
+		expect((await threadMessagesRepo.getById("th2", "same"))?.status).toBe(
+			"sent",
+		);
+	});
+});
+
 describe("threadMessagesRepo", () => {
 	it("upserts and lists by thread in order", async () => {
 		await threadMessagesRepo.upsertMany(

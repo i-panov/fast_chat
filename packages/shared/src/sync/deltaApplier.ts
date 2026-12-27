@@ -163,6 +163,26 @@ export async function applyDelta(
 	await applyReadUpdates(readUpdates, ensure);
 }
 
+// serverEditWins decides whether a server snapshot supersedes a queued local
+// edit. When the op recorded the server editedAt it was based on, any other
+// server editedAt means a different (newer) edit regardless of clock skew.
+function serverEditWins(
+	editOp: { clientEditedAt: string; baseEditedAt?: string },
+	msg: Message,
+): boolean {
+	if (editOp.baseEditedAt !== undefined) {
+		return msg.editedAt !== undefined && msg.editedAt !== editOp.baseEditedAt;
+	}
+	const serverEditedAt =
+		msg.editedAt === undefined ? Number.NaN : new Date(msg.editedAt).getTime();
+	const localEditedAt = new Date(editOp.clientEditedAt).getTime();
+	return (
+		!Number.isNaN(serverEditedAt) &&
+		!Number.isNaN(localEditedAt) &&
+		serverEditedAt > localEditedAt
+	);
+}
+
 // applyMessages stores the chat messages of the delta, resolving the
 // conflicts with the local outbox.
 async function applyMessages(
@@ -177,60 +197,90 @@ async function applyMessages(
 
 	for (const original of messages) {
 		ensure();
-		const local = await messagesRepo.getById(original.chatId, original.id);
-
-		// If we have a queued send-op for this id, keep the local
-		// copy (which contains our pending file references) and
-		// let the outbox finish uploading/inserting. The server
-		// will then resend the canonical record with status sent.
-		if (local?.status === "queued" || local?.status === "failed") {
+		if (
+			original === null ||
+			typeof original !== "object" ||
+			typeof original.id !== "string" ||
+			original.id === "" ||
+			typeof original.chatId !== "string" ||
+			original.chatId === ""
+		) {
+			console.warn("skipped malformed delta message", original);
 			continue;
 		}
+		try {
+			const local = await messagesRepo.getById(original.chatId, original.id);
 
-		// A queued reaction keeps the optimistic aggregate: the server copy
-		// predates the queued op, and storing it would revert the emoji the
-		// user just tapped until the replay lands.
-		const msg =
-			pendingReactionIds.has(original.id) && local?.reactions !== undefined
-				? { ...original, reactions: local.reactions }
-				: original;
-
-		// LWW: if a queued edit was beaten by a fresher server
-		// edit, drop the local outbox op and accept the server
-		// record. Otherwise the local row stays for replay: a server copy
-		// without a (newer) editedAt predates our edit, and overwriting it
-		// would lose the edit if the replay later fails.
-		const editOp = outbox.find(
-			(o) => o.kind === "edit" && o.messageId === msg.id,
-		);
-		if (editOp !== undefined && editOp.kind === "edit") {
-			const serverEditedAt =
-				msg.editedAt === undefined ? NaN : new Date(msg.editedAt).getTime();
-			const localEditedAt = new Date(editOp.clientEditedAt).getTime();
-			if (
-				!Number.isNaN(serverEditedAt) &&
-				!Number.isNaN(localEditedAt) &&
-				serverEditedAt > localEditedAt
-			) {
-				await outboxRepo.remove(editOp.opId);
-				if (editOp.pendingFileClientIds.length > 0) {
-					await pendingBlobsRepo.deleteMany(editOp.pendingFileClientIds);
-				}
-			} else {
-				// The local edit is newer (or the timestamps are not
-				// comparable): keep the outbox op for replay and do not
-				// overwrite the local row with the stale server copy —
-				// otherwise a failed replay would lose the edit.
+			// If we have a queued send-op for this id, keep the local
+			// copy (which contains our pending file references) and
+			// let the outbox finish uploading/inserting. The server
+			// will then resend the canonical record with status sent.
+			if (local?.status === "queued" || local?.status === "failed") {
 				continue;
 			}
-		}
 
-		stored.push(msg);
+			// A queued reaction keeps the optimistic aggregate: the server copy
+			// predates the queued op, and storing it would revert the emoji the
+			// user just tapped until the replay lands.
+			const msg =
+				pendingReactionIds.has(original.id) && local?.reactions !== undefined
+					? { ...original, reactions: local.reactions }
+					: original;
+
+			// LWW: if a queued edit was beaten by a fresher server
+			// edit, drop the local outbox op and accept the server
+			// record. Otherwise the local row stays for replay: a server copy
+			// without a (newer) editedAt predates our edit, and overwriting it
+			// would lose the edit if the replay later fails.
+			const editOp = outbox.find(
+				(o) => o.kind === "edit" && o.messageId === msg.id,
+			);
+			if (editOp !== undefined && editOp.kind === "edit") {
+				if (serverEditWins(editOp, msg)) {
+					await outboxRepo.remove(editOp.opId);
+					if (editOp.pendingFileClientIds.length > 0) {
+						await pendingBlobsRepo.deleteMany(editOp.pendingFileClientIds);
+					}
+				} else {
+					// The local edit is newer (or the timestamps are not
+					// comparable): keep the outbox op for replay and do not
+					// overwrite the local row with the stale server copy —
+					// otherwise a failed replay would lose the edit.
+					continue;
+				}
+			}
+
+			stored.push(msg);
+		} catch (err) {
+			console.warn(
+				"skipped delta message that failed to apply",
+				original.id,
+				err,
+			);
+		}
 	}
 
 	if (stored.length > 0) {
 		ensure();
-		await messagesRepo.upsertMany(stored);
+		try {
+			await messagesRepo.upsertMany(stored);
+		} catch (err) {
+			// One poisoned row must not block the whole page: retry one by one
+			// and skip only the records that fail to persist.
+			console.warn("delta message batch failed, retrying per record", err);
+			for (const msg of stored) {
+				ensure();
+				try {
+					await messagesRepo.upsert(msg);
+				} catch (recordError) {
+					console.warn(
+						"skipped unpersistable delta message",
+						msg.id,
+						recordError,
+					);
+				}
+			}
+		}
 	}
 }
 
@@ -238,6 +288,21 @@ async function applyMessages(
 // same conflict resolution as top-level messages: queued/failed locals
 // are kept for the outbox, and LWW decides between a queued edit and a
 // fresher server edit.
+function isValidThreadMessage(
+	original: Message,
+): original is Message & { threadId: string } {
+	return (
+		original !== null &&
+		typeof original === "object" &&
+		typeof original.id === "string" &&
+		original.id !== "" &&
+		typeof original.chatId === "string" &&
+		original.chatId !== "" &&
+		typeof original.threadId === "string" &&
+		original.threadId !== ""
+	);
+}
+
 async function applyThreadMessages(
 	threadMessages: Message[],
 	outbox: OutboxOp[],
@@ -252,52 +317,56 @@ async function applyThreadMessages(
 	const localIds = new Set<string>();
 
 	for (const original of threadMessages) {
-		if (original.threadId === undefined) continue;
-
-		ensure();
-		const local = await threadMessagesRepo.getById(
-			original.threadId,
-			original.id,
-		);
-		if (local !== undefined)
-			localIds.add(`${original.threadId}:${original.id}`);
-
-		if (local?.status === "queued" || local?.status === "failed") {
+		if (!isValidThreadMessage(original)) {
+			console.warn("skipped malformed delta thread message", original);
 			continue;
 		}
 
-		// Same optimistic-reaction guard as top-level messages: a queued
-		// reaction op keeps the local aggregate until its replay lands.
-		const msg =
-			pendingReactionIds.has(original.id) && local?.reactions !== undefined
-				? { ...original, reactions: local.reactions }
-				: original;
-		if (msg.threadId === undefined) continue;
+		ensure();
+		try {
+			const local = await threadMessagesRepo.getById(
+				original.threadId,
+				original.id,
+			);
+			if (local !== undefined)
+				localIds.add(`${original.threadId}:${original.id}`);
 
-		const editOp = outbox.find(
-			(o) => o.kind === "edit" && o.messageId === msg.id,
-		);
-		if (editOp !== undefined && editOp.kind === "edit") {
-			const serverEditedAt =
-				msg.editedAt === undefined ? NaN : new Date(msg.editedAt).getTime();
-			const localEditedAt = new Date(editOp.clientEditedAt).getTime();
-			if (
-				!Number.isNaN(serverEditedAt) &&
-				!Number.isNaN(localEditedAt) &&
-				serverEditedAt > localEditedAt
-			) {
-				await outboxRepo.remove(editOp.opId);
-				if (editOp.pendingFileClientIds.length > 0) {
-					await pendingBlobsRepo.deleteMany(editOp.pendingFileClientIds);
-				}
-			} else {
-				// Same as top-level messages: without a (newer) server
-				// editedAt the local edit stays for replay.
+			if (local?.status === "queued" || local?.status === "failed") {
 				continue;
 			}
-		}
 
-		stored.push({ threadId: msg.threadId, msg });
+			// Same optimistic-reaction guard as top-level messages: a queued
+			// reaction op keeps the local aggregate until its replay lands.
+			const msg =
+				pendingReactionIds.has(original.id) && local?.reactions !== undefined
+					? { ...original, reactions: local.reactions }
+					: original;
+			if (msg.threadId === undefined) continue;
+
+			const editOp = outbox.find(
+				(o) => o.kind === "edit" && o.messageId === msg.id,
+			);
+			if (editOp !== undefined && editOp.kind === "edit") {
+				if (serverEditWins(editOp, msg)) {
+					await outboxRepo.remove(editOp.opId);
+					if (editOp.pendingFileClientIds.length > 0) {
+						await pendingBlobsRepo.deleteMany(editOp.pendingFileClientIds);
+					}
+				} else {
+					// Same as top-level messages: without a (newer) server
+					// editedAt the local edit stays for replay.
+					continue;
+				}
+			}
+
+			stored.push({ threadId: msg.threadId, msg });
+		} catch (err) {
+			console.warn(
+				"skipped delta thread message that failed to apply",
+				original.id,
+				err,
+			);
+		}
 	}
 
 	if (stored.length > 0) {
@@ -310,7 +379,26 @@ async function applyThreadMessages(
 		}
 		for (const [threadId, list] of byThread) {
 			ensure();
-			await threadMessagesRepo.upsertMany(list, threadId);
+			try {
+				await threadMessagesRepo.upsertMany(list, threadId);
+			} catch (err) {
+				console.warn(
+					"delta thread message batch failed, retrying per record",
+					err,
+				);
+				for (const msg of list) {
+					ensure();
+					try {
+						await threadMessagesRepo.upsert(msg, threadId);
+					} catch (recordError) {
+						console.warn(
+							"skipped unpersistable delta thread message",
+							msg.id,
+							recordError,
+						);
+					}
+				}
+			}
 			// The "N replies" link reads threads.messageCount: count a message
 			// the first time it lands. A delta replay finds the row locally and
 			// must not count it twice (see the `stored` push above).
@@ -332,43 +420,68 @@ async function applyDeletions(
 ): Promise<void> {
 	for (const d of deletedMessages) {
 		ensure();
-		// The tombstone wins over a queued send. Keeping the send (or merely
-		// skipping the tombstone) would replay the message after the delete and
-		// bring it back for every participant; the local tombstone also blocks
-		// the outbox from retrying this id between this tick and the next one.
-		await markLocalTombstone(d.messageId);
-		const sendOp = outbox.find(
-			(o) => o.kind === "send" && o.msgId === d.messageId,
-		);
-		if (sendOp !== undefined && sendOp.kind === "send") {
-			if (sendOp.pendingFileClientIds.length > 0) {
-				await pendingBlobsRepo.deleteMany(sendOp.pendingFileClientIds);
+		if (
+			d === null ||
+			typeof d !== "object" ||
+			typeof d.chatId !== "string" ||
+			d.chatId === "" ||
+			typeof d.messageId !== "string" ||
+			d.messageId === ""
+		) {
+			console.warn("skipped malformed delta deletion", d);
+			continue;
+		}
+		try {
+			// The tombstone wins over a queued send. Keeping the send (or merely
+			// skipping the tombstone) would replay the message after the delete and
+			// bring it back for every participant; the local tombstone also blocks
+			// the outbox from retrying this id between this tick and the next one.
+			await markLocalTombstone(d.messageId);
+			const sendOp = outbox.find(
+				(o) => o.kind === "send" && o.msgId === d.messageId,
+			);
+			if (sendOp !== undefined && sendOp.kind === "send") {
+				if (sendOp.pendingFileClientIds.length > 0) {
+					await pendingBlobsRepo.deleteMany(sendOp.pendingFileClientIds);
+				}
+				await outboxRepo.remove(sendOp.opId);
 			}
-			await outboxRepo.remove(sendOp.opId);
-		}
 
-		// If we have a queued delete-op, it's now redundant — the
-		// server already removed the message, so the op is a no-op.
-		const deleteOp = outbox.find(
-			(o) => o.kind === "delete" && o.messageId === d.messageId,
-		);
-		if (deleteOp !== undefined) {
-			await outboxRepo.remove(deleteOp.opId);
-		}
+			// If we have a queued delete-op, it's now redundant — the
+			// server already removed the message, so the op is a no-op.
+			const deleteOp = outbox.find(
+				(o) => o.kind === "delete" && o.messageId === d.messageId,
+			);
+			if (deleteOp !== undefined) {
+				await outboxRepo.remove(deleteOp.opId);
+			}
 
-		// An edit, reaction or pin of a deleted message can never succeed:
-		// replaying it would only fail with 404 and resurrect the row as
-		// "failed". The tombstone wins, so the queued intent is dropped.
-		await dropOpsForDeletedMessage(outbox, d.messageId);
+			// An edit, reaction or pin of a deleted message can never succeed:
+			// replaying it would only fail with 404 and resurrect the row as
+			// "failed". The tombstone wins, so the queued intent is dropped.
+			await dropOpsForDeletedMessage(outbox, d.messageId);
 
-		await messagesRepo.applyDelete(d.chatId, d.messageId);
+			await messagesRepo.applyDelete(d.chatId, d.messageId);
 
-		// The same tombstone covers the messages of the threads: they live in
-		// their own store, and a deleted thread message has to disappear from
-		// it as well.
-		const threadMessage = await threadMessagesRepo.getByIdAny(d.messageId);
-		if (threadMessage !== undefined) {
-			await threadMessagesRepo.applyDelete(threadMessage.threadId, d.messageId);
+			// The same tombstone covers the messages of the threads: they live in
+			// their own store, and a deleted thread message has to disappear from
+			// it as well.
+			const threadMessage = await threadMessagesRepo.getByIdAny(
+				d.messageId,
+				d.chatId,
+			);
+			if (threadMessage !== undefined) {
+				await threadMessagesRepo.applyDelete(
+					threadMessage.threadId,
+					d.messageId,
+				);
+			}
+		} catch (err) {
+			console.warn(
+				"skipped delta deletion that failed to apply",
+				d.messageId,
+				err,
+			);
 		}
 	}
 }
@@ -385,11 +498,33 @@ async function applyReactionUpdates(
 ): Promise<void> {
 	for (const update of reactionUpdates) {
 		ensure();
+		if (
+			update === null ||
+			typeof update !== "object" ||
+			typeof update.messageId !== "string" ||
+			update.messageId === "" ||
+			!Array.isArray(update.reactions)
+		) {
+			console.warn("skipped malformed delta reaction update", update);
+			continue;
+		}
 		if (pendingReactionIds.has(update.messageId)) continue;
 		// A tombstone applied in this same delta (or an earlier one) wins:
 		// the merge helper also skips rows already marked deleted.
 		if (isLocallyTombstoned(update.messageId)) continue;
-		await applyReactionsState(update.messageId, update.reactions);
+		try {
+			await applyReactionsState(
+				update.messageId,
+				update.reactions,
+				update.chatId,
+			);
+		} catch (err) {
+			console.warn(
+				"skipped delta reaction update that failed",
+				update.messageId,
+				err,
+			);
+		}
 	}
 }
 
@@ -409,10 +544,29 @@ async function applyReadUpdates(
 ): Promise<void> {
 	for (const update of readUpdates) {
 		ensure();
+		if (
+			update === null ||
+			typeof update !== "object" ||
+			typeof update.messageId !== "string" ||
+			update.messageId === "" ||
+			typeof update.userId !== "string" ||
+			update.userId === ""
+		) {
+			console.warn("skipped malformed delta read update", update);
+			continue;
+		}
 		// Only receipts promote state; any other status carries no reader to
 		// merge and must not flip deliveryStatus.
 		if (update.status !== "read") continue;
-		await applyReadState(update.messageId, update.userId);
+		try {
+			await applyReadState(update.messageId, update.userId, update.chatId);
+		} catch (err) {
+			console.warn(
+				"skipped delta read update that failed",
+				update.messageId,
+				err,
+			);
+		}
 	}
 }
 
@@ -423,7 +577,7 @@ async function forgetPinnedMessage(op: OutboxOpPin): Promise<void> {
 	const pinned = (chat.pinnedMessageIds ?? []).filter(
 		(id) => id !== op.messageId,
 	);
-	await chatsRepo.upsert({ ...chat, pinnedMessageIds: pinned });
+	await chatsRepo.setPinnedMessageIds(op.chatId, pinned);
 }
 
 // dropOpsForDeletedMessage removes the queued operations whose target was

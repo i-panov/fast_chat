@@ -22,33 +22,45 @@ export function acceptCall(token: string, callId: string, answer: string) {
 		callId: string;
 		state: string;
 		iceServers?: ICEConfig;
-	}>(`/api/calls/${callId}/accept`, token, {
+	}>(`/api/calls/${encodeURIComponent(callId)}/accept`, token, {
 		method: "POST",
 		body: JSON.stringify({ answer }),
 	});
 }
 
 export function rejectCall(token: string, callId: string) {
-	return request<{ status: string }>(`/api/calls/${callId}/reject`, token, {
-		method: "POST",
-	});
+	return request<{ status: string }>(
+		`/api/calls/${encodeURIComponent(callId)}/reject`,
+		token,
+		{
+			method: "POST",
+		},
+	);
 }
 
 export function hangupCall(token: string, callId: string, reason?: string) {
-	return request<{ status: string }>(`/api/calls/${callId}/hangup`, token, {
-		method: "POST",
-		body: JSON.stringify({ reason }),
-	});
+	return request<{ status: string }>(
+		`/api/calls/${encodeURIComponent(callId)}/hangup`,
+		token,
+		{
+			method: "POST",
+			body: JSON.stringify({ reason }),
+		},
+	);
 }
 
 // hangupCallOnLeave ends the call when the page goes away. The request must
 // survive the unload of the page, so it is sent with keepalive.
 export function hangupCallOnLeave(token: string, callId: string) {
-	return request<{ status: string }>(`/api/calls/${callId}/hangup`, token, {
-		method: "POST",
-		body: JSON.stringify({ reason: "peer-left" }),
-		keepalive: true,
-	}).catch(() => undefined);
+	return request<{ status: string }>(
+		`/api/calls/${encodeURIComponent(callId)}/hangup`,
+		token,
+		{
+			method: "POST",
+			body: JSON.stringify({ reason: "peer-left" }),
+			keepalive: true,
+		},
+	).catch(() => undefined);
 }
 
 // sendCallIce forwards an ICE candidate. The candidate travels as it comes
@@ -65,10 +77,14 @@ export function sendCallIce(
 	callId: string,
 	candidate: IceCandidateInit,
 ) {
-	return request<{ status: string }>(`/api/calls/${callId}/ice`, token, {
-		method: "POST",
-		body: JSON.stringify({ candidate }),
-	});
+	return request<{ status: string }>(
+		`/api/calls/${encodeURIComponent(callId)}/ice`,
+		token,
+		{
+			method: "POST",
+			body: JSON.stringify({ candidate }),
+		},
+	);
 }
 
 export function getCurrentCall(token: string) {
@@ -79,7 +95,7 @@ export function getCurrentCall(token: string) {
 
 export function joinGroupCall(token: string, chatId: string) {
 	return request<{ call: GroupCall; token: string; livekitUrl: string }>(
-		`/api/chats/${chatId}/group-call/join`,
+		`/api/chats/${encodeURIComponent(chatId)}/group-call/join`,
 		token,
 		{ method: "POST" },
 	);
@@ -87,13 +103,16 @@ export function joinGroupCall(token: string, chatId: string) {
 
 export function getChatGroupCall(token: string, chatId: string) {
 	return request<{ call?: GroupCall }>(
-		`/api/chats/${chatId}/group-call`,
+		`/api/chats/${encodeURIComponent(chatId)}/group-call`,
 		token,
 	);
 }
 
 export function getGroupCall(token: string, callId: string) {
-	return request<{ call: GroupCall }>(`/api/group-calls/${callId}`, token);
+	return request<{ call: GroupCall }>(
+		`/api/group-calls/${encodeURIComponent(callId)}`,
+		token,
+	);
 }
 
 export function putGroupCallKey(
@@ -102,15 +121,19 @@ export function putGroupCallKey(
 	version: number,
 	envelopes: GroupCallEnvelopes,
 ) {
-	return request<{ status: string }>(`/api/group-calls/${callId}/key`, token, {
-		method: "PUT",
-		body: JSON.stringify({ version, envelopes }),
-	});
+	return request<{ status: string }>(
+		`/api/group-calls/${encodeURIComponent(callId)}/key`,
+		token,
+		{
+			method: "PUT",
+			body: JSON.stringify({ version, envelopes }),
+		},
+	);
 }
 
 export function getGroupCallKey(token: string, callId: string) {
 	return request<{ version: number; envelopes: GroupCallEnvelopes }>(
-		`/api/group-calls/${callId}/key`,
+		`/api/group-calls/${encodeURIComponent(callId)}/key`,
 		token,
 	);
 }

@@ -360,19 +360,21 @@ async function enableServerPasskeyLocked(
 		throw new Error("set the backup password first");
 	}
 	if (getAccountScope() !== scope) throw new Error(ACCOUNT_CHANGED);
+	const wrapper = {
+		credentialId: toBase64Url(credentialId),
+		salt: toBase64Url(salt),
+		blob,
+	};
 	await setKeyBackup(
 		token,
 		encodeServerBackup({
 			...latest,
 			masterKeyVersion: version,
-			passkey: {
-				credentialId: toBase64Url(credentialId),
-				salt: toBase64Url(salt),
-				blob,
-			},
+			passkey: wrapper,
 		}),
 		version,
 	);
+	await metaRepo.setNoNotifyFor(scope, "e2ee.serverPasskeyWrapper", wrapper);
 	notifyKeyMaterialChanged(scope);
 }
 
@@ -401,6 +403,7 @@ async function disableServerPasskeyLocked(
 	next.masterKeyVersion = version;
 	if (getAccountScope() !== scope) throw new Error(ACCOUNT_CHANGED);
 	await setKeyBackup(token, encodeServerBackup(next), version);
+	await metaRepo.setNoNotifyFor(scope, "e2ee.serverPasskeyWrapper", null);
 	notifyKeyMaterialChanged(scope);
 }
 

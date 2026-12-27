@@ -94,7 +94,9 @@ export class SseTransportController {
 		let watchdogTimer: ReturnType<typeof setInterval> | null = null;
 
 		const emit = (event: string, data: unknown): void => {
-			void this.handler(event, data);
+			void Promise.resolve(this.handler(event, data)).catch((err) => {
+				console.warn("SSE handler failed", event, err);
+			});
 		};
 
 		const noteActivity = (): void => {
@@ -179,8 +181,8 @@ export class SseTransportController {
 						handler(JSON.parse(raw) as Record<string, unknown>);
 						noteActivity();
 						reconnectAttempt = 0;
-					} catch {
-						/* ignore */
+					} catch (err) {
+						console.warn("ignored malformed SSE payload", event, err);
 					}
 				});
 			};
@@ -195,7 +197,9 @@ export class SseTransportController {
 						})
 						.then(
 							() => undefined,
-							() => undefined,
+							(err) => {
+								console.warn("SSE handler failed", event, err);
+							},
 						);
 				});
 			}

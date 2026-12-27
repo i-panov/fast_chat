@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- profile, members, invites, bots and danger actions share one settings dialog. */
 import {
 	Alert,
 	Badge,
@@ -307,6 +308,7 @@ function ChannelInvitesSection({
 	);
 }
 
+// eslint-disable-next-line max-lines-per-function -- the dialog owns all channel settings sections.
 export function ChannelSettingsModal({
 	open,
 	chat,
@@ -329,6 +331,7 @@ export function ChannelSettingsModal({
 	const [invites, setInvites] = useState<ChatInvite[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [confirming, setConfirming] = useState<"leave" | "delete" | null>(null);
 
 	const chatId = chat?.id;
 	const isOwner = chat !== null && chat.ownerId === myId;
@@ -343,6 +346,7 @@ export function ChannelSettingsModal({
 		setDescriptionDraft(chat.description ?? "");
 		setHandleDraft(chat.username ?? "");
 		setError(null);
+		setConfirming(null);
 	}, [chatId, open]);
 
 	// Invites are an admin fact; loading them for a subscriber would just
@@ -375,16 +379,35 @@ export function ChannelSettingsModal({
 
 	if (chat === null) return null;
 
-	async function run(action: () => void | Promise<void>) {
+	async function run(action: () => void | Promise<void>): Promise<boolean> {
 		setBusy(true);
 		setError(null);
 		try {
 			await action();
 			onRefresh();
+			return true;
 		} catch (err) {
 			setError(t(actionErrorKey(err)));
+			return false;
 		} finally {
 			setBusy(false);
+		}
+	}
+
+	async function confirmDangerAction() {
+		const action = confirming;
+		if (action === null) return;
+		if (action === "delete") {
+			const ok = await run(() => onDelete());
+			if (ok) setConfirming(null);
+			return;
+		}
+		// Leaving must wait for the server answer before closing: otherwise
+		// a refusal is invisible and the dialog disappears with the error.
+		const ok = await run(() => onRemoveMember(myId));
+		if (ok) {
+			setConfirming(null);
+			onClose();
 		}
 	}
 
@@ -454,6 +477,16 @@ export function ChannelSettingsModal({
 						});
 					}}
 					onRemove={(userId) => {
+						const member = chat.members.find((m) => m.id === userId);
+						if (
+							!window.confirm(
+								t("channel.removeMemberConfirm", {
+									nick: member?.nick ?? userId,
+								}),
+							)
+						) {
+							return;
+						}
 						void run(() => onRemoveMember(userId));
 					}}
 				/>
@@ -489,33 +522,58 @@ export function ChannelSettingsModal({
 						}}
 					/>
 				)}
-				<Group justify="flex-end">
-					{!isOwner && (
+				{confirming === null ? (
+					<Group justify="flex-end">
+						{!isOwner && (
+							<Button
+								color="orange"
+								variant="default"
+								loading={busy}
+								onClick={() => setConfirming("leave")}
+							>
+								{t("channel.leave")}
+							</Button>
+						)}
+						{isOwner && (
+							<Button
+								color="red"
+								variant="default"
+								loading={busy}
+								onClick={() => setConfirming("delete")}
+							>
+								{t("channel.deleteChannel")}
+							</Button>
+						)}
+					</Group>
+				) : (
+					<Group justify="flex-end">
+						<Text size="sm" c={confirming === "delete" ? "red" : "orange"}>
+							{confirming === "delete"
+								? t("channel.deleteConfirm", { name: chat.name })
+								: t("channel.leaveConfirm", { name: chat.name })}
+						</Text>
 						<Button
-							color="orange"
-							variant="default"
+							color={confirming === "delete" ? "red" : "orange"}
+							size="xs"
 							loading={busy}
 							onClick={() => {
-								void run(() => onRemoveMember(myId));
-								onClose();
+								void confirmDangerAction();
 							}}
 						>
-							{t("channel.leave")}
+							{confirming === "delete"
+								? t("channel.deleteChannel")
+								: t("channel.leave")}
 						</Button>
-					)}
-					{isOwner && (
 						<Button
-							color="red"
 							variant="default"
-							loading={busy}
-							onClick={() => {
-								void run(() => onDelete());
-							}}
+							size="xs"
+							disabled={busy}
+							onClick={() => setConfirming(null)}
 						>
-							{t("channel.deleteChannel")}
+							{t("accounts.cancel")}
 						</Button>
-					)}
-				</Group>
+					</Group>
+				)}
 			</Stack>
 		</Modal>
 	);

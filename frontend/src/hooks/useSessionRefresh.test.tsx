@@ -24,15 +24,15 @@ afterEach(() => {
 
 describe("refreshDue", () => {
 	it("is due inside the refresh window", () => {
-		expect(refreshDue(new Date(Date.now() + 30 * 60 * 1000).toISOString())).toBe(
-			true,
-		);
+		expect(
+			refreshDue(new Date(Date.now() + 30 * 60 * 1000).toISOString()),
+		).toBe(true);
 	});
 
 	it("is not due for a fresh session", () => {
-		expect(refreshDue(new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString())).toBe(
-			false,
-		);
+		expect(
+			refreshDue(new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString()),
+		).toBe(false);
 	});
 
 	it("is not due for an expired session", () => {
@@ -62,7 +62,10 @@ describe("useSessionRefresh", () => {
 		const refresh = vi.fn();
 
 		renderHook(() =>
-			useSessionRefresh(storedAccount(Date.now() + 6 * 60 * 60 * 1000), refresh),
+			useSessionRefresh(
+				storedAccount(Date.now() + 6 * 60 * 60 * 1000),
+				refresh,
+			),
 		);
 
 		expect(refresh).not.toHaveBeenCalled();

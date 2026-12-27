@@ -1,3 +1,4 @@
+import { authHeadersForUrl } from "@fastchat/shared/utils/url";
 import type { FileKey } from "../e2ee/file-crypto.ts";
 import { decryptFileBlob } from "../e2ee/file-crypto.ts";
 
@@ -9,10 +10,7 @@ export async function fetchFileBlob(
 	fileKey?: FileKey,
 	mimeType?: string,
 ): Promise<Blob> {
-	const headers: Record<string, string> = {};
-	if (token) {
-		headers.Authorization = `Bearer ${token}`;
-	}
+	const headers = authHeadersForUrl(fileUrl, token);
 
 	const resp = await fetch(fileUrl, { headers });
 	if (!resp.ok) {

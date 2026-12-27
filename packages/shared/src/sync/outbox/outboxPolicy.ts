@@ -46,6 +46,19 @@ export function isUnauthorized(err: unknown): boolean {
 	return err instanceof Error && err.message.toLowerCase() === "unauthorized";
 }
 
+// A transient failure is retried with backoff, but not forever: a permanent
+// programming error or a deterministic 5xx would otherwise pin the head of the
+// queue (and every chat behind it) as "sending" indefinitely.
+export const MAX_TRANSIENT_ATTEMPTS = 6;
+const TRANSIENT_5XX = new Set([500, 502, 503, 504]);
+const NETWORK_ERROR_PATTERN =
+	/network|fetch failed|failed to fetch|load failed|timed out|offline|internet/i;
+
+function isNetworkLikeError(err: Error): boolean {
+	if (err.name === "AbortError" || err.name === "TimeoutError") return true;
+	return NETWORK_ERROR_PATTERN.test(err.message);
+}
+
 export function isTransient(err: unknown): boolean {
 	if (err instanceof Error) {
 		const msg = err.message.toLowerCase();
@@ -53,13 +66,19 @@ export function isTransient(err: unknown): boolean {
 		const statusMatch = HTTP_STATUS_RE.exec(msg);
 		if (statusMatch !== null) {
 			const code = Number(statusMatch[1]);
-			// 429 Too Many Requests is transient; other 4xx are terminal.
-			// 5xx are transient too.
-			return code >= 500 || code === 429;
+			// 429 and transient gateway/server errors retry; deterministic 4xx
+			// and deterministic 5xx (501, 505, ...) are terminal.
+			return code === 429 || TRANSIENT_5XX.has(code);
 		}
-		// Network errors (fetch failed, DNS, etc.) are transient.
-		return true;
+		if (err instanceof TypeError) {
+			// Browser/Node fetch failures are TypeErrors with a network message;
+			// a programming TypeError ("Cannot read ...") is terminal.
+			return isNetworkLikeError(err);
+		}
+		return isNetworkLikeError(err);
 	}
+	// Unknown throw shapes are retried within the bounded attempt budget
+	// instead of hanging the queue forever.
 	return true;
 }
 

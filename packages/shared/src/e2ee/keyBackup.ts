@@ -16,7 +16,11 @@ import {
 	encryptBackupData,
 	type PasskeyBackupWrapper,
 } from "./backup.ts";
-import { type KeyPair, samePublicKey } from "./crypto.ts";
+import {
+	type KeyPair,
+	samePublicKey,
+	signAccountKeyBinding,
+} from "./crypto.ts";
 import {
 	ensureIdentityKeys,
 	getIdentityChain,
@@ -49,6 +53,7 @@ import {
 	MAX_IDENTITY_HISTORY_LENGTH,
 	MAX_KEY_HISTORY_LENGTH,
 	notifyKeyMaterialChanged,
+	notifyLocalLockRemoved,
 	PASSKEY_LOCK_META,
 	PRIVATE_KEY_META,
 	PUBLIC_KEY_META,
@@ -118,12 +123,9 @@ async function uploadPublicKeyIfNeeded(
 		if (current === null) return;
 		const identity = await ensureIdentityKeys(scope);
 		if (accountScope() !== scope) throw new Error(ACCOUNT_CHANGED);
-		await uploadPublicKey(
-			token,
-			current.publicKey,
-			identity.publicKey,
-			await getMyKeyVersion(scope),
-		);
+		const version = await getMyKeyVersion(scope);
+		const keySig = await signAccountKeyBinding(identity, current.publicKey, version);
+		await uploadPublicKey(token, current.publicKey, identity.publicKey, version, keySig);
 		await metaRepo.setNoNotifyFor(scope, PUBLIC_KEY_UPLOADED_META, true);
 	} catch (err) {
 		if (err instanceof Error && err.message === ACCOUNT_CHANGED) throw err;
@@ -171,11 +173,13 @@ async function uploadKeyBackupLocked(
 		server.identityPublicKey === ""
 	) {
 		try {
+			const keySig = await signAccountKeyBinding(identityKeyPair, currentKey.publicKey, version);
 			await uploadPublicKey(
 				token,
 				currentKey.publicKey,
 				identityKeyPair.publicKey,
 				version,
+				keySig,
 			);
 			await metaRepo.setNoNotifyFor(scope, PUBLIC_KEY_UPLOADED_META, true);
 		} catch (err) {
@@ -195,17 +199,66 @@ async function uploadKeyBackupLocked(
 		identityChain: await getIdentityChain(scope),
 	});
 	// Password changes must not drop the passkey wrapper: the master key is
-	// unchanged, so the existing passkey blob stays valid.
+	// unchanged, so the existing passkey blob stays valid. Prefer the wrapper
+	// remembered locally: a malicious server omitting `passkey` from its
+	// response must not make the client silently drop the second factor.
 	let passkey: PasskeyBackupWrapper | undefined;
-	try {
-		const current = await getKeyBackup(token);
-		passkey = decodeServerBackup(current.backup)?.passkey;
-	} catch (err) {
-		const message = err instanceof Error ? err.message.toLowerCase() : "";
-		if (!message.includes("404") && !message.includes("not found")) {
-			// A transient read failure must not silently discard the passkey
-			// wrapper: leaving the old blob is safer than overwriting it.
-			throw err;
+	const localPasskeyRaw = await metaRepo.getFor(scope, PASSKEY_LOCK_META);
+	if (typeof localPasskeyRaw === "string" && localPasskeyRaw !== "") {
+		try {
+			const local = JSON.parse(
+				localPasskeyRaw,
+			) as Partial<PasskeyBackupWrapper>;
+			if (
+				typeof local.credentialId === "string" &&
+				typeof local.salt === "string" &&
+				typeof local.blob === "string"
+			) {
+				passkey = {
+					credentialId: local.credentialId,
+					salt: local.salt,
+					blob: local.blob,
+				};
+			}
+		} catch {
+			// Fall back to the cached server wrapper below.
+		}
+	}
+	if (passkey === undefined) {
+		const cached = await metaRepo.getFor(scope, "e2ee.serverPasskeyWrapper");
+		if (cached !== null && typeof cached === "object") {
+			const wrapper = cached as Partial<PasskeyBackupWrapper>;
+			if (
+				typeof wrapper.credentialId === "string" &&
+				typeof wrapper.salt === "string" &&
+				typeof wrapper.blob === "string"
+			) {
+				passkey = {
+					credentialId: wrapper.credentialId,
+					salt: wrapper.salt,
+					blob: wrapper.blob,
+				};
+			}
+		}
+	}
+	if (passkey === undefined) {
+		try {
+			const current = await getKeyBackup(token);
+			passkey = decodeServerBackup(current.backup)?.passkey;
+			if (passkey !== undefined) {
+				await metaRepo.setNoNotifyFor(
+					scope,
+					"e2ee.serverPasskeyWrapper",
+					passkey,
+				);
+			}
+		} catch (err) {
+			const message = err instanceof Error ? err.message.toLowerCase() : "";
+			if (!message.includes("404") && !message.includes("not found")) {
+				// A transient read failure must not silently discard the passkey
+				// wrapper: leaving the old blob is safer than overwriting it.
+				throw err;
+			}
 		}
 	}
 	if (accountScope() !== scope) throw new Error(ACCOUNT_CHANGED);
@@ -333,8 +386,10 @@ async function persistServerBackupData(
 	}
 	// Restoring under a closed lock would leave plaintext keys next to the
 	// old wrapper. An unlocked session may restore, but the old wrapper no
-	// longer matches the restored key and must be dropped.
-	if (await hasLocalLock(scope)) {
+	// longer matches the restored key and must be dropped. Emit an event so
+	// every UI layer (web and mobile) can warn about the removed protection.
+	const hadLocalLock = await hasLocalLock(scope);
+	if (hadLocalLock) {
 		if (!isLocalLockUnlocked(scope)) throw new LocalLockEnabledError();
 		await Promise.all([
 			metaRepo.setNoNotifyFor(scope, LOCAL_LOCK_META, null),
@@ -364,6 +419,7 @@ async function persistServerBackupData(
 	keyHistoryByAccount.set(scope, keyHistory);
 	identityHistoryByAccount.set(scope, identityHistory);
 	identityChainByAccount.set(scope, identityChain);
+	if (hadLocalLock) notifyLocalLockRemoved(scope);
 	notifyKeyMaterialChanged(scope);
 }
 

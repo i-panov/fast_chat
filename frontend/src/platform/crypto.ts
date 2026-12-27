@@ -51,6 +51,9 @@ export const webCrypto: CryptoPort = {
 			privateKey: Uint8Array.from(pair.privateKey),
 		};
 	},
+	boxPublicKeyFromPrivate(privateKey) {
+		return Uint8Array.from(sodium.crypto_scalarmult_base(privateKey));
+	},
 	signDetached(message, privateKey) {
 		return Uint8Array.from(sodium.crypto_sign_detached(message, privateKey));
 	},

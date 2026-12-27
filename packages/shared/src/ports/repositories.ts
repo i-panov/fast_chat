@@ -18,6 +18,11 @@ export interface ChatsRepoPort {
 	upsertMany(chats: Chat[]): Promise<void>;
 	mergeServerChat(chat: Chat): Promise<void>;
 	setPinnedAt(id: string, pinnedAt: string | null): Promise<void>;
+	/**
+	 * Point update of the pinned message list in one transaction; hosts that
+	 * do not implement it fall back to read-modify-write in the facade.
+	 */
+	setPinnedMessageIds?(id: string, pinnedMessageIds: string[]): Promise<void>;
 	setUnread(id: string, unreadCount: number): Promise<void>;
 	setName(id: string, name: string): Promise<void>;
 	setMembers(id: string, members: StoredChat["members"]): Promise<void>;
@@ -48,7 +53,10 @@ export interface MessagesRepoPort {
 		chatId: string,
 		messageId: string,
 	): Promise<StoredMessage | undefined>;
-	getByIdAny(messageId: string): Promise<StoredMessage | undefined>;
+	getByIdAny(
+		messageId: string,
+		chatId?: string,
+	): Promise<StoredMessage | undefined>;
 	upsert(message: Message, status?: StoredStatus): Promise<void>;
 	updateReactions(
 		chatId: string,
@@ -69,9 +77,14 @@ export interface MessagesRepoPort {
 		messageId: string,
 		status: StoredMessage["deliveryStatus"],
 		readBy?: string[],
+		chatId?: string,
 	): Promise<void>;
-	updateViewCount(messageId: string, viewCount: number): Promise<void>;
-	markAsRead(messageIds: string[]): Promise<void>;
+	updateViewCount(
+		messageId: string,
+		viewCount: number,
+		chatId?: string,
+	): Promise<void>;
+	markAsRead(messageIds: string[], chatId?: string): Promise<void>;
 	getReadMessageIds(): Promise<string[]>;
 }
 
@@ -82,7 +95,10 @@ export interface ThreadMessagesRepoPort {
 		threadId: string,
 		messageId: string,
 	): Promise<StoredThreadMessage | undefined>;
-	getByIdAny(messageId: string): Promise<StoredThreadMessage | undefined>;
+	getByIdAny(
+		messageId: string,
+		chatId?: string,
+	): Promise<StoredThreadMessage | undefined>;
 	upsert(
 		message: Message,
 		threadId: string,
@@ -109,9 +125,14 @@ export interface ThreadMessagesRepoPort {
 		messageId: string,
 		status: StoredThreadMessage["deliveryStatus"],
 		readBy?: string[],
+		chatId?: string,
 	): Promise<void>;
-	updateViewCount(messageId: string, viewCount: number): Promise<void>;
-	markAsRead(messageIds: string[]): Promise<void>;
+	updateViewCount(
+		messageId: string,
+		viewCount: number,
+		chatId?: string,
+	): Promise<void>;
+	markAsRead(messageIds: string[], chatId?: string): Promise<void>;
 }
 
 export interface ThreadsRepoPort {

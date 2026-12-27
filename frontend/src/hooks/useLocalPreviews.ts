@@ -23,16 +23,16 @@ interface LocalPreview {
 // A per-row lookup would open one IndexedDB transaction per encrypted chat on
 // every list render.
 async function readLastMessages(
-	messageIds: string[],
+	refs: Array<{ chatId: string; id: string }>,
 ): Promise<Map<string, StoredMessage>> {
 	const result = new Map<string, StoredMessage>();
-	if (messageIds.length === 0) return result;
+	if (refs.length === 0) return result;
 
 	const db = await getDB();
 	const tx = db.transaction("messages");
-	for (const id of new Set(messageIds)) {
-		const stored = await tx.store.get(id);
-		if (stored !== undefined) result.set(id, stored);
+	for (const ref of refs) {
+		const stored = await tx.store.get([ref.chatId, ref.id]);
+		if (stored !== undefined) result.set(ref.id, stored);
 	}
 	await tx.done;
 	return result;
@@ -54,13 +54,25 @@ function useLocalPreviews(
 		const seen = new Set<string>();
 		for (const chat of chats) {
 			const last = chat.lastMessage;
-			if (last?.encrypted === true) seen.add(last.id);
+			if (last?.encrypted === true) {
+				seen.add(`${chat.id}\u0000${last.id}`);
+			}
 		}
 		return [...seen].join("\n");
 	}, [chats]);
-	const messageIds = useMemo(
-		() => (idsKey === "" ? [] : idsKey.split("\n")),
+	const messageRefs = useMemo(
+		() =>
+			idsKey === ""
+				? []
+				: idsKey.split("\n").map((entry) => {
+						const [chatId = "", id = ""] = entry.split("\u0000");
+						return { chatId, id };
+					}),
 		[idsKey],
+	);
+	const messageIds = useMemo(
+		() => messageRefs.map((ref) => ref.id),
+		[messageRefs],
 	);
 	const [previews, setPreviews] = useState<Map<string, LocalPreview>>(
 		() => new Map(),
@@ -80,7 +92,7 @@ function useLocalPreviews(
 					return;
 				}
 
-				const stored = await readLastMessages(messageIds);
+				const stored = await readLastMessages(messageRefs);
 				if (!alive || stored.size === 0) return;
 
 				const key = await getMyKeyPair();
@@ -138,7 +150,7 @@ function useLocalPreviews(
 			alive = false;
 			unsubscribe();
 		};
-	}, [messageIds, userId, identityTrustRevision]);
+	}, [messageIds, messageRefs, userId, identityTrustRevision]);
 
 	return previews;
 }

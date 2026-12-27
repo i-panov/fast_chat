@@ -353,7 +353,7 @@ export async function resolveEditTarget(
 	if (inChat !== undefined)
 		return { current: inChat, storageThreadId: undefined };
 
-	const inAnyThread = await threadMessagesRepo.getByIdAny(messageId);
+	const inAnyThread = await threadMessagesRepo.getByIdAny(messageId, chatId);
 	if (inAnyThread !== undefined && inAnyThread.chatId === chatId) {
 		return { current: inAnyThread, storageThreadId: inAnyThread.threadId };
 	}
@@ -479,6 +479,7 @@ export async function doEditMessage(
 				clearLocation: clearLocation === true,
 				mentions: mentionField,
 				clientEditedAt: now,
+				baseEditedAt: current.editedAt,
 				createdAt: now,
 				attempts: 0,
 				threadId: storageThreadId,
@@ -538,6 +539,7 @@ export async function doEditMessage(
 			clearLocation: clearLocation === true,
 			mentions: mentionField,
 			clientEditedAt: now,
+			baseEditedAt: current.editedAt,
 			createdAt: now,
 			attempts: 0,
 			threadId: storageThreadId,

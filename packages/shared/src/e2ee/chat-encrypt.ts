@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- channel v4 and pairwise v3 encryption share file preparation helpers. */
 import { fileExistsByHash, getChatInfo } from "../api/index.ts";
 import { chatsRepo, pendingBlobsRepo } from "../repositories.ts";
 import { getCrypto, getNetwork, getNotifications } from "../runtime.ts";
@@ -34,6 +35,7 @@ import {
 	getIdentityChain,
 	getMyKeyVersion,
 	getRecipientDeviceKeys,
+	RecipientKeyChangedError,
 	RecoveryRequiredError,
 } from "./keys.ts";
 
@@ -384,6 +386,12 @@ export async function encryptForChat(
 	} catch (err) {
 		// Recovery must surface to the UI, not hide behind a generic notice.
 		if (err instanceof RecoveryRequiredError) throw err;
+		if (err instanceof RecipientKeyChangedError) {
+			// The confirmation dialog is raised by the recipient-key event; do
+			// not silently encrypt to the new key.
+			getNotifications().notify("error.recipientKeyChanged");
+			return null;
+		}
 		console.warn("encryptForChat failed:", err);
 		getNotifications().notify("error.encryptionKeyMissing");
 		return null;
@@ -550,11 +558,11 @@ export async function prepareFilePayloads<T extends PendingFileInput>(
 		blobs.push({
 			id: clientId,
 			blob: ciphertext,
-			// The server stores the multipart filename. For an encrypted
-			// upload it must not learn the real name: the sender restores
-			// it from fileMeta after decryption.
+			// The server stores the multipart filename and declared MIME type.
+			// For an encrypted upload it must not learn either: the real name
+			// and type travel inside the encrypted fileMeta.
 			name: "encrypted",
-			mimeType: pf.mimeType,
+			mimeType: "application/octet-stream",
 			size: pf.size,
 			plaintextHash,
 			encrypted: true,

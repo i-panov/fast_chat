@@ -17,7 +17,10 @@ export function createChat(token: string, opts: CreateChatOptions) {
 }
 
 export function getChatInfo(token: string, chatId: string) {
-	return request<{ chat: Chat }>(`/api/chats/${chatId}`, token);
+	return request<{ chat: Chat }>(
+		`/api/chats/${encodeURIComponent(chatId)}`,
+		token,
+	);
 }
 
 export function updateChat(
@@ -25,35 +28,55 @@ export function updateChat(
 	chatId: string,
 	body: { name?: string; description?: string; username?: string },
 ) {
-	return request<{ chat: Chat }>(`/api/chats/${chatId}`, token, {
-		method: "PATCH",
-		body: JSON.stringify(body),
-	});
+	return request<{ chat: Chat }>(
+		`/api/chats/${encodeURIComponent(chatId)}`,
+		token,
+		{
+			method: "PATCH",
+			body: JSON.stringify(body),
+		},
+	);
 }
 
 export function deleteChat(token: string, chatId: string) {
-	return request<{ status: string }>(`/api/chats/${chatId}`, token, {
-		method: "DELETE",
-	});
+	return request<{ status: string }>(
+		`/api/chats/${encodeURIComponent(chatId)}`,
+		token,
+		{
+			method: "DELETE",
+		},
+	);
 }
 
 export function pinChat(token: string, chatId: string) {
-	return request<{ status: "pinned" }>(`/api/chats/${chatId}/pin`, token, {
-		method: "PUT",
-	});
+	return request<{ status: "pinned" }>(
+		`/api/chats/${encodeURIComponent(chatId)}/pin`,
+		token,
+		{
+			method: "PUT",
+		},
+	);
 }
 
 export function unpinChat(token: string, chatId: string) {
-	return request<{ status: "unpinned" }>(`/api/chats/${chatId}/pin`, token, {
-		method: "DELETE",
-	});
+	return request<{ status: "unpinned" }>(
+		`/api/chats/${encodeURIComponent(chatId)}/pin`,
+		token,
+		{
+			method: "DELETE",
+		},
+	);
 }
 
 export function addChatMember(token: string, chatId: string, userId: string) {
-	return request<{ chat: Chat }>(`/api/chats/${chatId}/members`, token, {
-		method: "POST",
-		body: JSON.stringify({ userId }),
-	});
+	return request<{ chat: Chat }>(
+		`/api/chats/${encodeURIComponent(chatId)}/members`,
+		token,
+		{
+			method: "POST",
+			body: JSON.stringify({ userId }),
+		},
+	);
 }
 
 export function removeChatMember(
@@ -62,7 +85,7 @@ export function removeChatMember(
 	userId: string,
 ) {
 	return request<{ chat: Chat }>(
-		`/api/chats/${chatId}/members/${userId}`,
+		`/api/chats/${encodeURIComponent(chatId)}/members/${encodeURIComponent(userId)}`,
 		token,
 		{
 			method: "DELETE",
@@ -77,7 +100,7 @@ export function setMemberRole(
 	role: "admin" | "subscriber",
 ) {
 	return request<{ chat: Chat }>(
-		`/api/chats/${chatId}/members/${userId}`,
+		`/api/chats/${encodeURIComponent(chatId)}/members/${encodeURIComponent(userId)}`,
 		token,
 		{ method: "PATCH", body: JSON.stringify({ role }) },
 	);
@@ -85,7 +108,7 @@ export function setMemberRole(
 
 export function getChannelKeys(token: string, chatId: string) {
 	return request<{ keys: ChannelKeyInfo[] }>(
-		`/api/chats/${chatId}/channel-keys`,
+		`/api/chats/${encodeURIComponent(chatId)}/channel-keys`,
 		token,
 	);
 }
@@ -106,7 +129,7 @@ export function putChannelKey(
 	params: PutChannelKeyParams,
 ) {
 	return request<{ status: string }>(
-		`/api/chats/${chatId}/channel-keys`,
+		`/api/chats/${encodeURIComponent(chatId)}/channel-keys`,
 		token,
 		{ method: "PUT", body: JSON.stringify(params) },
 	);
@@ -117,23 +140,31 @@ export function uploadChatAvatar(
 	chatId: string,
 	fileId: string,
 ) {
-	return request<{ chat: Chat }>(`/api/chats/${chatId}/avatar`, token, {
-		method: "POST",
-		body: JSON.stringify({ fileId }),
-	});
+	return request<{ chat: Chat }>(
+		`/api/chats/${encodeURIComponent(chatId)}/avatar`,
+		token,
+		{
+			method: "POST",
+			body: JSON.stringify({ fileId }),
+		},
+	);
 }
 
 export function previewInvite(token: string, authToken?: string) {
 	return request<{ preview: InvitePreview }>(
-		`/api/invites/${token}`,
+		`/api/invites/${encodeURIComponent(token)}`,
 		authToken,
 	);
 }
 
 export function joinInvite(token: string, authToken: string) {
-	return request<{ chat: Chat }>(`/api/invites/${token}`, authToken, {
-		method: "POST",
-	});
+	return request<{ chat: Chat }>(
+		`/api/invites/${encodeURIComponent(token)}`,
+		authToken,
+		{
+			method: "POST",
+		},
+	);
 }
 
 export function createInvite(
@@ -142,7 +173,7 @@ export function createInvite(
 	body: { expiresInHours?: number; maxUses?: number },
 ) {
 	return request<{ invite: ChatInvite }>(
-		`/api/chats/${chatId}/invites`,
+		`/api/chats/${encodeURIComponent(chatId)}/invites`,
 		authToken,
 		{ method: "POST", body: JSON.stringify(body) },
 	);
@@ -150,14 +181,14 @@ export function createInvite(
 
 export function listInvites(authToken: string, chatId: string) {
 	return request<{ invites: ChatInvite[] }>(
-		`/api/chats/${chatId}/invites`,
+		`/api/chats/${encodeURIComponent(chatId)}/invites`,
 		authToken,
 	);
 }
 
 export function revokeInvite(authToken: string, chatId: string, token: string) {
 	return request<{ status: string }>(
-		`/api/chats/${chatId}/invites/${token}`,
+		`/api/chats/${encodeURIComponent(chatId)}/invites/${encodeURIComponent(token)}`,
 		authToken,
 		{ method: "DELETE" },
 	);

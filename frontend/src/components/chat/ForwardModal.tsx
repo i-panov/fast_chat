@@ -1,4 +1,13 @@
-import { Button, Group, Modal, ScrollArea, Stack, Text } from "@mantine/core";
+import { isPlaintextChat } from "@fastchat/shared/chat/messageSender";
+import {
+	Badge,
+	Button,
+	Group,
+	Modal,
+	ScrollArea,
+	Stack,
+	Text,
+} from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import type { Chat, Message } from "../../types/api.ts";
 import { chatTitle } from "../../utils/chat.ts";
@@ -43,20 +52,41 @@ export function ForwardModal({
 								{t("forward.empty")}
 							</Text>
 						)}
-						{chats.map((chat) => (
-							<Button
-								key={chat.id}
-								variant="subtle"
-								color="gray"
-								fullWidth
-								justify="flex-start"
-								onClick={() => onForward(chat.id)}
-							>
-								<Group gap="xs" wrap="nowrap">
-									<Text size="sm">{chatTitle(chat, userId)}</Text>
-								</Group>
-							</Button>
-						))}
+						{chats.map((chat) => {
+							const plaintextTarget =
+								message?.encrypted === true && isPlaintextChat(chat);
+							const title = chatTitle(chat, userId);
+							return (
+								<Button
+									key={chat.id}
+									variant="subtle"
+									color="gray"
+									fullWidth
+									justify="flex-start"
+									onClick={() => {
+										if (plaintextTarget) {
+											if (
+												!window.confirm(
+													t("forward.toPlaintextConfirm", { name: title }),
+												)
+											) {
+												return;
+											}
+										}
+										onForward(chat.id);
+									}}
+								>
+									<Group gap="xs" wrap="nowrap">
+										<Text size="sm">{title}</Text>
+										{plaintextTarget && (
+											<Badge size="xs" color="orange" variant="light">
+												{t("forward.plaintextBadge")}
+											</Badge>
+										)}
+									</Group>
+								</Button>
+							);
+						})}
 					</Stack>
 				</ScrollArea.Autosize>
 			</Stack>

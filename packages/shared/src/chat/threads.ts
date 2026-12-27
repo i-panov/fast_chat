@@ -93,7 +93,7 @@ export async function resolveThreadParentTexts(
 	const list = Object.values(threadsMap);
 	const entries = await Promise.all(
 		list.map(async (t): Promise<[string, string]> => {
-			const parent = await messagesRepo.getByIdAny(t.parentMessageId);
+			const parent = await messagesRepo.getByIdAny(t.parentMessageId, t.chatId);
 			if (parent === undefined) return [t.id, t.parentMessageText];
 			if (parent.status === "deleted") return [t.id, ""];
 			if (!parent.encrypted) return [t.id, parent.text];
@@ -225,7 +225,7 @@ export async function createThreadSession(params: {
 	const { token, chatId, messageId, setActiveThreadId } = params;
 	if (!token) return;
 	if (!getNetwork().isOnline()) {
-		const parent = await messagesRepo.getByIdAny(messageId);
+		const parent = await messagesRepo.getByIdAny(messageId, chatId);
 		await threadsRepo.upsert(
 			optimisticThreadRow(chatId, messageId, {
 				text: parent?.text,

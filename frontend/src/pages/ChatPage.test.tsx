@@ -626,6 +626,7 @@ describe("chat page", () => {
 
 	it("opens the window of an incoming call", async () => {
 		seedAccount();
+		await chatsRepo.upsert({ ...privateChat(), id: "chat-2" });
 		renderPage();
 
 		const handler = sseHandler();

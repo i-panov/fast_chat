@@ -110,6 +110,10 @@ export interface OutboxOpEdit {
 	clearLocation?: boolean;
 	mentions?: string[];
 	clientEditedAt: string;
+	// baseEditedAt is the server editedAt of the row the edit was based on.
+	// Comparing it with the snapshot's editedAt resolves conflicts without
+	// trusting the client clock.
+	baseEditedAt?: string;
 	// uploadedFileIds persists successfully uploaded file IDs so a retry
 	// after a crash does not re-upload the same blobs (server orphans).
 	uploadedFileIds?: string[];

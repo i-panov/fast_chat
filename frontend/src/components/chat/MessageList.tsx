@@ -445,6 +445,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 				encrypted={msg.encrypted}
 				undecryptable={msg.undecryptable}
 				undecryptableReason={msg.undecryptableReason}
+				channelAuthorUnverified={msg.channelAuthorUnverified}
 				fileKeys={msg.fileKeys}
 				replyMarkup={msg.replyMarkup}
 				hideInlineKeyboard={hideInlineKeyboard}

@@ -222,15 +222,35 @@ describe("recipient key pinning", () => {
 		serverRecipientKey = "attacker-or-rotated-key";
 
 		let changed = 0;
-		const off = (await import("./keys.ts")).onRecipientKeyChanged(() => {
+		const keysModule = await import("./keys.ts");
+		const off = keysModule.onRecipientKeyChanged(() => {
 			changed += 1;
 		});
+		// The pin must not be overwritten silently: sending is refused until
+		// the user confirms the new key.
+		await expect(
+			getRecipientDeviceKeys("token", ["bob:test"]),
+		).rejects.toBeInstanceOf(keysModule.RecipientKeyChangedError);
+		expect(changed).toBe(1);
+		expect(
+			await metaRepo.getFor(scope, "e2ee.pinnedRecipientKey.bob:test"),
+		).toBe("first-recipient-key");
+		expect(
+			await keysModule.pendingRecipientKeyChange("bob:test"),
+		).toMatchObject({
+			previousKey: "first-recipient-key",
+			receivedKey: "attacker-or-rotated-key",
+		});
+
+		await keysModule.confirmRecipientKeyChange(
+			"bob:test",
+			"attacker-or-rotated-key",
+		);
 		const second = await getRecipientDeviceKeys("token", ["bob:test"]);
 		off();
 		expect(second.get("bob:test")?.[0]?.publicKey).toBe(
 			"attacker-or-rotated-key",
 		);
-		expect(changed).toBe(1);
 		expect(
 			await metaRepo.getFor(scope, "e2ee.pinnedRecipientKey.bob:test"),
 		).toBe("attacker-or-rotated-key");

@@ -97,6 +97,7 @@ beforeEach(() => {
 
 describe("useSseEvents", () => {
 	it("stores new and updated messages", async () => {
+		await chatsRepo.upsert(chat());
 		renderHook(() => useSseEvents(baseParams()));
 		const h = handler();
 
@@ -109,6 +110,7 @@ describe("useSseEvents", () => {
 	});
 
 	it("stores a new message wrapped like the local server event", async () => {
+		await chatsRepo.upsert(chat());
 		renderHook(() => useSseEvents(baseParams()));
 		const h = handler();
 
@@ -120,6 +122,7 @@ describe("useSseEvents", () => {
 	});
 
 	it("stores a flat federated new message", async () => {
+		await chatsRepo.upsert(chat());
 		renderHook(() => useSseEvents(baseParams()));
 		const h = handler();
 
@@ -173,7 +176,7 @@ describe("useSseEvents", () => {
 		const h = handler();
 
 		await h("message_deleted", { chatId: "c1", messageId: "m1" });
-		await h("message_deleted", { chatId: "th1", messageId: "tm1" });
+		await h("message_deleted", { chatId: "c1", messageId: "tm1" });
 
 		await waitFor(async () => {
 			expect((await messagesRepo.getById("c1", "m1"))?.status).toBe("deleted");
@@ -201,6 +204,7 @@ describe("useSseEvents", () => {
 	});
 
 	it("does not clobber a queued message with an incoming SSE copy", async () => {
+		await chatsRepo.upsert(chat());
 		await messagesRepo.upsert({ ...msg("m1"), text: "local queued" }, "queued");
 		renderHook(() => useSseEvents(baseParams()));
 		const h = handler();
@@ -327,6 +331,7 @@ describe("useSseEvents", () => {
 	});
 
 	it("stores threads and thread messages", async () => {
+		await chatsRepo.upsert(chat());
 		renderHook(() => useSseEvents(baseParams()));
 		const h = handler();
 
@@ -484,6 +489,7 @@ describe("useSseEvents", () => {
 			handleIce: vi.fn(),
 		};
 
+		await chatsRepo.upsert({ ...chat(), id: "chat-1" });
 		renderHook(() => useSseEvents(baseParams({ callManager })));
 		const h = handler();
 
@@ -594,6 +600,7 @@ describe("useSseEvents", () => {
 	});
 
 	it("counts thread messages once in the thread record", async () => {
+		await chatsRepo.upsert(chat());
 		await threadsRepo.upsert({
 			id: "th1",
 			chatId: "c1",

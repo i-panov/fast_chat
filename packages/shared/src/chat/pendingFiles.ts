@@ -18,12 +18,23 @@ export async function createPendingFileEntries(params: {
 	onLargeFile?: LargeFileHandler;
 	maxFileBytes?: number;
 	onFileTooLarge?: FileTooLargeHandler;
+	onFilesLimit?: (dropped: number) => void;
 }): Promise<PendingFile[]> {
-	const { files, existingCount, onLargeFile, maxFileBytes, onFileTooLarge } =
-		params;
+	const {
+		files,
+		existingCount,
+		onLargeFile,
+		maxFileBytes,
+		onFileTooLarge,
+		onFilesLimit,
+	} = params;
 	const entries: PendingFile[] = [];
+	let dropped = 0;
 	for (const file of files) {
-		if (existingCount + entries.length >= MAX_PENDING_FILES) break;
+		if (existingCount + entries.length >= MAX_PENDING_FILES) {
+			dropped += 1;
+			continue;
+		}
 		if (maxFileBytes !== undefined && file.size > maxFileBytes) {
 			onFileTooLarge?.(file);
 			continue;
@@ -46,6 +57,7 @@ export async function createPendingFileEntries(params: {
 			encrypted: encrypt,
 		});
 	}
+	if (dropped > 0) onFilesLimit?.(dropped);
 	return entries;
 }
 

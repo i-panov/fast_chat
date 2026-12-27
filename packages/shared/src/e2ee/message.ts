@@ -1,6 +1,11 @@
 /* eslint-disable max-lines -- v3/v4 content decryption and reply handling share one parser. */
-import { messagesRepo, threadMessagesRepo } from "../repositories.ts";
+import {
+	chatsRepo,
+	messagesRepo,
+	threadMessagesRepo,
+} from "../repositories.ts";
 import { getTranslator } from "../runtime.ts";
+import { metaRepo } from "../storage.ts";
 import type {
 	FileInfo,
 	IdentityChangeInfo,
@@ -9,6 +14,7 @@ import type {
 } from "../types/api.ts";
 import { fileTypeForMime } from "../utils/fileType.ts";
 import { openChannelAuthor, openChannelMessageKey } from "./channel-decrypt.ts";
+import { verifyChannelPostKey } from "./channelKeys.ts";
 import { messageAAD } from "./chat-encrypt.ts";
 import {
 	channelAAD,
@@ -35,6 +41,74 @@ import {
 } from "./keys.ts";
 
 const UNDECRYPTABLE_I18N_KEY = "message.undecryptable";
+
+// SenderIdentitySignatureInvalidError separates a forged or corrupted identity
+// signature from a missing key: the former is a security signal to log, not
+// a transient "cannot decrypt yet" state.
+export class SenderIdentitySignatureInvalidError extends Error {
+	constructor() {
+		super("sender identity signature is invalid");
+		this.name = "SenderIdentitySignatureInvalidError";
+	}
+}
+
+function safeMapKey(key: string): boolean {
+	return (
+		key !== "" &&
+		key !== "__proto__" &&
+		key !== "constructor" &&
+		key !== "prototype"
+	);
+}
+
+function sanitizeFileKeys(value: unknown): Record<string, FileKey> {
+	const out: Record<string, FileKey> = {};
+	if (value === null || typeof value !== "object" || Array.isArray(value)) {
+		return out;
+	}
+	for (const [hash, raw] of Object.entries(value as Record<string, unknown>)) {
+		if (!safeMapKey(hash) || raw === null || typeof raw !== "object") continue;
+		const nonce = (raw as { nonce?: unknown }).nonce;
+		const key = (raw as { key?: unknown }).key;
+		if (
+			typeof nonce !== "string" ||
+			nonce === "" ||
+			typeof key !== "string" ||
+			key === ""
+		) {
+			continue;
+		}
+		out[hash] = { nonce, key };
+	}
+	return out;
+}
+
+function sanitizeFileMeta(value: unknown): Record<string, FileMeta> {
+	const out: Record<string, FileMeta> = {};
+	if (value === null || typeof value !== "object" || Array.isArray(value)) {
+		return out;
+	}
+	for (const [hash, raw] of Object.entries(value as Record<string, unknown>)) {
+		if (!safeMapKey(hash) || raw === null || typeof raw !== "object") continue;
+		const mimeType = (raw as { mimeType?: unknown }).mimeType;
+		const name = (raw as { name?: unknown }).name;
+		const size = (raw as { size?: unknown }).size;
+		if (
+			typeof mimeType !== "string" ||
+			mimeType.length > 255 ||
+			typeof name !== "string" ||
+			name.length > 512 ||
+			typeof size !== "number" ||
+			!Number.isFinite(size) ||
+			size < 0 ||
+			size > Number.MAX_SAFE_INTEGER
+		) {
+			continue;
+		}
+		out[hash] = { mimeType, name, size: Math.floor(size) };
+	}
+	return out;
+}
 
 function sanitizeLocation(value: unknown): Message["location"] {
 	if (value === null || typeof value !== "object") return;
@@ -120,7 +194,7 @@ async function openBoundV3(
 		threadId: msg.threadId,
 	});
 	if (!(await verifySenderBinding(identityKey, aad, senderKey, identitySig))) {
-		throw new Error("sender identity signature is invalid");
+		throw new SenderIdentitySignatureInvalidError();
 	}
 	// The identity is pinned only after the envelope actually opens and the
 	// content decrypts: a forged, unreadable record must not claim the peer's
@@ -132,7 +206,7 @@ async function openAnyEnvelope(
 	payload: EncryptedPayloadV3,
 	userId: string,
 	key: KeyPair,
-): Promise<Uint8Array> {
+): Promise<{ msgKey: Uint8Array; keyVersion: number }> {
 	// Only this account's envelopes can be opened. Envelopes for other
 	// participants are skipped without touching IndexedDB.
 	const own = payload.envelopes.filter((envelope) => envelope.keyId === userId);
@@ -159,11 +233,14 @@ async function openAnyEnvelope(
 				: [key];
 		for (const recipientKey of candidates) {
 			try {
-				return await openMessageKeyV2(
-					envelope,
-					payload.senderKey,
-					recipientKey.privateKey,
-				);
+				return {
+					msgKey: await openMessageKeyV2(
+						envelope,
+						payload.senderKey,
+						recipientKey.privateKey,
+					),
+					keyVersion: envelope.keyVersion,
+				};
 			} catch {
 				// The envelope belongs to another version; try the next candidate.
 			}
@@ -186,6 +263,7 @@ export interface EncryptedContentSource {
 	id?: string;
 	fromId?: string;
 	threadId?: string;
+	createdAt?: string;
 }
 
 export interface DecryptedContent {
@@ -196,12 +274,44 @@ export interface DecryptedContent {
 	replyMarkup?: InlineKeyboardMarkup;
 	// authorId is set only for channel posts the admin envelopes opened.
 	authorId?: string;
+	// channelAuthorUnverified is set on an admin's view of an anonymous channel
+	// post when the author envelope is missing or invalid.
+	channelAuthorUnverified?: boolean;
 	// Verified Ed25519 signing identity from the decrypted payload.
 	identityKey?: string;
 }
 
 type DecryptContentResult =
-	{ content: DecryptedContent } | { identityChange: IdentityChangeInfo } | null;
+	| { content: DecryptedContent }
+	| { identityChange: IdentityChangeInfo }
+	| {
+			reason: "signature-invalid" | "old-key" | "channel-post-unverified";
+			detail?: number;
+	  }
+	| null;
+
+async function channelRetiredAt(
+	scope: string,
+	keyVersion: number,
+): Promise<number | null> {
+	const raw = await metaRepo.getFor(scope, `e2ee.keyRetiredAt.${keyVersion}`);
+	return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+}
+
+async function isChannelAdmin(
+	chatId: string,
+	userId: string,
+): Promise<boolean> {
+	try {
+		const chat = await chatsRepo.getById(chatId);
+		if (chat === undefined) return false;
+		if (chat.ownerId === userId) return true;
+		const member = chat.members.find((item) => item.id === userId);
+		return member?.role === "owner" || member?.role === "admin";
+	} catch {
+		return false;
+	}
+}
 
 // decryptMessageContentDetailed keeps an unconfirmed sender identity separate
 // from a broken ciphertext. The content decrypts either way; only the TOFU pin
@@ -223,7 +333,24 @@ async function decryptMessageContentDetailed(
 		throw new Error("unsupported encrypted payload version");
 	}
 	const aad = await openBoundV3(payload, msg);
-	const msgKey = await openAnyEnvelope(payload, userId, key);
+	const { msgKey, keyVersion } = await openAnyEnvelope(payload, userId, key);
+	const currentVersion = await getMyKeyVersion();
+	if (keyVersion < currentVersion) {
+		// Watermark: a message encrypted on a retired key is accepted only if
+		// it was created before the rotation. A malicious server replaying an
+		// old key for fresh traffic cannot downgrade encryption silently.
+		const retiredAt = await channelRetiredAt(
+			userId === "" ? "" : userId,
+			keyVersion,
+		);
+		const created =
+			msg.createdAt === undefined
+				? Number.NaN
+				: new Date(msg.createdAt).getTime();
+		if (retiredAt !== null && !Number.isNaN(created) && created > retiredAt) {
+			return { reason: "old-key", detail: keyVersion };
+		}
+	}
 
 	let content: Awaited<ReturnType<typeof decryptContent>>;
 	try {
@@ -256,8 +383,8 @@ async function decryptMessageContentDetailed(
 		content: {
 			text: content.text,
 			location: sanitizeLocation(content.location),
-			fileKeys: content.fileKeys ?? {},
-			fileMeta: content.fileMeta ?? {},
+			fileKeys: sanitizeFileKeys(content.fileKeys),
+			fileMeta: sanitizeFileMeta(content.fileMeta),
 			replyMarkup: sanitizeMarkup(content.replyMarkup),
 			identityKey: payload.identityKey,
 		},
@@ -302,8 +429,30 @@ async function decryptChannelV4(
 	) {
 		throw new Error("channel post signature is invalid");
 	}
+	const verifiedKey = await verifyChannelPostKey({
+		chatId,
+		version: payload.channelKeyVersion,
+		signPublicKey: payload.channelSignKey,
+		boxPublicKey: payload.channelBoxKey,
+		viewerId: userId,
+	});
+	if (!verifiedKey) {
+		return { reason: "channel-post-unverified" };
+	}
 
-	const msgKey = await openChannelMessageKey(payload.envelopes, userId, key);
+	const openedKey = await openChannelMessageKey(payload.envelopes, userId, key);
+	const currentVersion = await getMyKeyVersion();
+	if (openedKey.keyVersion < currentVersion) {
+		const retiredAt = await channelRetiredAt(userId, openedKey.keyVersion);
+		const created =
+			msg.createdAt === undefined
+				? Number.NaN
+				: new Date(msg.createdAt).getTime();
+		if (retiredAt !== null && !Number.isNaN(created) && created > retiredAt) {
+			return { reason: "old-key", detail: openedKey.keyVersion };
+		}
+	}
+	const msgKey = openedKey.msgKey;
 	let content: Awaited<ReturnType<typeof decryptContent>>;
 	try {
 		content = await decryptContent(
@@ -316,7 +465,22 @@ async function decryptChannelV4(
 	}
 	if (typeof content.text !== "string") return null;
 
-	const author = await openChannelAuthor(payload, userId, key, postBinding);
+	let author: Awaited<ReturnType<typeof openChannelAuthor>> = null;
+	let authorUnverified = false;
+	const addressedToMe = payload.authorEnvelopes.some(
+		(item) => item.keyId === userId,
+	);
+	if (addressedToMe || (await isChannelAdmin(chatId, userId))) {
+		try {
+			author = await openChannelAuthor(payload, userId, key, postBinding);
+		} catch {
+			author = null;
+		}
+		// An admin must be able to attribute every post: a missing or invalid
+		// author envelope is shown as "author not confirmed" instead of a
+		// normal anonymous post.
+		if (author === null) authorUnverified = true;
+	}
 	if (author !== null) {
 		try {
 			await pinSenderIdentity(
@@ -336,10 +500,11 @@ async function decryptChannelV4(
 		content: {
 			text: content.text,
 			location: sanitizeLocation(content.location),
-			fileKeys: content.fileKeys ?? {},
-			fileMeta: content.fileMeta ?? {},
+			fileKeys: sanitizeFileKeys(content.fileKeys),
+			fileMeta: sanitizeFileMeta(content.fileMeta),
 			replyMarkup: sanitizeMarkup(content.replyMarkup),
 			authorId: author?.authorId,
+			channelAuthorUnverified: authorUnverified,
 			identityKey: author?.identityKey,
 		},
 	};
@@ -452,6 +617,40 @@ function toMessage(m: EncryptedMessageLike): Message {
 	};
 }
 
+function applyReasonResult(
+	out: Message,
+	result: {
+		reason: "signature-invalid" | "old-key" | "channel-post-unverified";
+	},
+	message: EncryptedMessageLike,
+): void {
+	out.undecryptable = true;
+	out.undecryptableReason = result.reason;
+	if (result.reason === "signature-invalid") {
+		console.warn("message signature invalid", message.chatId, message.id);
+		out.text = getTranslator().translate("message.signatureInvalid");
+	} else if (result.reason === "old-key") {
+		out.text = getTranslator().translate("message.oldKey");
+	} else {
+		out.text = getTranslator().translate("message.channelPostUnverified");
+	}
+}
+
+function applyDecryptError(
+	out: Message,
+	err: unknown,
+	message: EncryptedMessageLike,
+): void {
+	out.undecryptable = true;
+	if (err instanceof SenderIdentitySignatureInvalidError) {
+		console.warn("message signature invalid", message.chatId, message.id);
+		out.undecryptableReason = "signature-invalid";
+		out.text = getTranslator().translate("message.signatureInvalid");
+	} else {
+		out.text = getTranslator().translate(UNDECRYPTABLE_I18N_KEY);
+	}
+}
+
 export async function decryptMessage(
 	message: EncryptedMessageLike,
 	userId: string,
@@ -471,8 +670,8 @@ export async function decryptMessage(
 	}
 
 	if (
-		message.encrypted &&
-		(message.encryptedPayload === undefined || message.encryptedPayload === "")
+		message.encryptedPayload === undefined ||
+		message.encryptedPayload === ""
 	) {
 		// Fail closed: a record marked encrypted without an envelope is
 		// server-controlled and must never be rendered as plaintext.
@@ -518,6 +717,9 @@ export async function decryptMessage(
 			if (content.authorId !== undefined) {
 				out.channelAuthorId = content.authorId;
 			}
+			if (content.channelAuthorUnverified === true) {
+				out.channelAuthorUnverified = true;
+			}
 			const authenticatedFiles = (serverFiles ?? []).filter(
 				(file) =>
 					file.hash !== undefined &&
@@ -538,21 +740,28 @@ export async function decryptMessage(
 				out.text = getTranslator().translate("message.identityPending");
 				out.identityChange = change;
 			}
+		} else if (result !== null && "reason" in result) {
+			applyReasonResult(out, result, message);
 		} else {
 			out.text = getTranslator().translate(UNDECRYPTABLE_I18N_KEY);
 			out.undecryptable = true;
 		}
-	} catch {
-		out.text = getTranslator().translate(UNDECRYPTABLE_I18N_KEY);
-		out.undecryptable = true;
+	} catch (err) {
+		applyDecryptError(out, err, message);
 	}
 
 	if (message.replyTo !== undefined) {
 		let parentText = "";
 		try {
 			const parent =
-				(await messagesRepo.getByIdAny(message.replyTo.messageId)) ??
-				(await threadMessagesRepo.getByIdAny(message.replyTo.messageId));
+				(await messagesRepo.getByIdAny(
+					message.replyTo.messageId,
+					message.chatId,
+				)) ??
+				(await threadMessagesRepo.getByIdAny(
+					message.replyTo.messageId,
+					message.chatId,
+				));
 
 			if (parent !== undefined) {
 				if (parent.encrypted) {

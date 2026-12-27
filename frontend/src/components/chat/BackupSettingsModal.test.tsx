@@ -103,7 +103,7 @@ describe("backup settings modal", () => {
 			</MantineProvider>,
 		);
 
-		typePassword("secret123");
+		typePassword("Str0ng-Passw0rd-2026");
 		expect(saveButton().disabled).toBe(false);
 		fireEvent.click(saveButton());
 
@@ -168,7 +168,7 @@ describe("backup settings modal", () => {
 			</MantineProvider>,
 		);
 
-		typePassword("secret123");
+		typePassword("Str0ng-Passw0rd-2026");
 		fireEvent.click(saveButton());
 
 		await waitFor(() => {

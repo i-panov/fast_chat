@@ -53,13 +53,21 @@ export interface StoragePort {
 	 * append readerId to readBy once, promote deliveryStatus to "read", bump
 	 * _updatedAt on changed rows, commit, then notify live queries.
 	 */
-	applyReadState(messageId: string, readerId: string): Promise<void>;
+	applyReadState(
+		messageId: string,
+		readerId: string,
+		chatId?: string,
+	): Promise<void>;
 	/**
 	 * Monotonic view counter across both message stores: ignore a value not
 	 * greater than the stored counter (no write, no _updatedAt bump), otherwise
 	 * store it with a fresh _updatedAt, commit, then notify.
 	 */
-	applyViewCount(messageId: string, viewCount: number): Promise<void>;
+	applyViewCount(
+		messageId: string,
+		viewCount: number,
+		chatId?: string,
+	): Promise<void>;
 	/**
 	 * Replace the reaction aggregate in both message stores, skipping rows with
 	 * status "deleted"; update _updatedAt on changed rows, commit, then notify.
@@ -67,6 +75,7 @@ export interface StoragePort {
 	applyReactionsState(
 		messageId: string,
 		reactions: ReactionSummary[],
+		chatId?: string,
 	): Promise<void>;
 }
 

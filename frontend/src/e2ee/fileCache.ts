@@ -1,3 +1,4 @@
+import { authHeadersForUrl } from "@fastchat/shared/utils/url";
 import {
 	decryptedFilesRepo,
 	MAX_DECRYPTED_BYTES,
@@ -232,8 +233,7 @@ export async function saveFileOffline(
 	if (await fileCacheRepo.isCached(fileUrl)) return;
 	void navigator.storage?.persist?.().catch(() => false);
 
-	const headers: Record<string, string> = {};
-	if (token !== undefined) headers.Authorization = `Bearer ${token}`;
+	const headers = authHeadersForUrl(fileUrl, token);
 	const response = await fetch(fileUrl, { headers });
 	if (!response.ok) throw new Error(`Failed to load file: ${response.status}`);
 	const blob = await response.blob();
@@ -278,10 +278,7 @@ async function loadFile(
 	}
 
 	const tok = token ?? getToken();
-	const headers: Record<string, string> = {};
-	if (tok) {
-		headers.Authorization = `Bearer ${tok}`;
-	}
+	const headers = authHeadersForUrl(fileUrl, tok);
 	const resp = await fetch(fileUrl, { headers });
 	if (!resp.ok) {
 		throw new Error(`Failed to load file: ${resp.status}`);

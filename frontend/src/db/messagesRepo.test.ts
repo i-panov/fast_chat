@@ -69,6 +69,35 @@ describe("messagesRepo.getByChat ordering", () => {
 	});
 });
 
+describe("messagesRepo composite keys", () => {
+	it("keeps the same message id in different chats as separate rows", async () => {
+		await messagesRepo.upsertMany([
+			msg("same-id", "2026-08-26T14:45:09Z", "in chat-1"),
+			{
+				...msg("same-id", "2026-08-26T14:45:10Z", "in chat-2"),
+				chatId: "chat-2",
+			},
+		]);
+
+		expect((await messagesRepo.getById("chat-1", "same-id"))?.text).toBe(
+			"in chat-1",
+		);
+		expect((await messagesRepo.getById("chat-2", "same-id"))?.text).toBe(
+			"in chat-2",
+		);
+		await messagesRepo.applyDelete("chat-1", "same-id");
+		expect((await messagesRepo.getById("chat-1", "same-id"))?.status).toBe(
+			"deleted",
+		);
+		expect((await messagesRepo.getById("chat-2", "same-id"))?.status).toBe(
+			"sent",
+		);
+		expect((await messagesRepo.getByIdAny("same-id", "chat-2"))?.text).toBe(
+			"in chat-2",
+		);
+	});
+});
+
 describe("messagesRepo lookups", () => {
 	it("finds by id and respects the chat boundary", async () => {
 		await messagesRepo.upsertMany([msg("m1", "2026-08-26T14:45:09Z", "one")]);

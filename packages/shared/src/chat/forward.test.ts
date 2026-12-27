@@ -36,6 +36,7 @@ const revokeObjectUrl = vi.fn();
 beforeEach(() => {
 	resetShared();
 	vi.clearAllMocks();
+	vi.stubGlobal("location", { origin: "https://chat.test" });
 	configureShared({
 		crypto: {
 			randomUUID: () => "uuid-1",
@@ -123,6 +124,32 @@ describe("forwardMessage", () => {
 		expect(createObjectUrl).toHaveBeenCalledTimes(1);
 		expect(revokeObjectUrl).toHaveBeenCalledWith("blob:created");
 		expect(notify).not.toHaveBeenCalled();
+	});
+
+	it("omits the bearer token for a cross-origin file URL", async () => {
+		const fetchMock = vi.fn(() => Promise.resolve(new Response("hello")));
+		vi.stubGlobal("fetch", fetchMock);
+		await forwardMessage({
+			targetChatId: "c2",
+			message: makeMessage({
+				files: [
+					{
+						id: "f1",
+						mimeType: "application/octet-stream",
+						size: 5,
+						originalName: "small.bin",
+						fileType: "file",
+						url: "https://evil.test/f1",
+					},
+				],
+			}),
+			token: "tok",
+			maxFileBytes: 5,
+			sendMessage: () => Promise.resolve(false),
+		});
+		expect(fetchMock).toHaveBeenCalledWith("https://evil.test/f1", {
+			headers: {},
+		});
 	});
 
 	it("cleans up partially saved files when a later attachment is oversized", async () => {

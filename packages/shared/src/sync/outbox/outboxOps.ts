@@ -19,7 +19,7 @@ import {
 	pendingBlobsRepo,
 	threadMessagesRepo,
 } from "../../repositories.ts";
-import { getFiles } from "../../runtime.ts";
+import { getFiles, getNotifications } from "../../runtime.ts";
 import { getActiveAccountKey } from "../../storage.ts";
 import type {
 	OutboxOp,
@@ -316,10 +316,21 @@ async function revertPin(op: OutboxOpPin): Promise<void> {
 		op.previousPinned === true
 			? [op.messageId, ...current.filter((id) => id !== op.messageId)]
 			: current.filter((id) => id !== op.messageId);
-	await chatsRepo.upsert({ ...chat, pinnedMessageIds: pinned });
+	await chatsRepo.setPinnedMessageIds(op.chatId, pinned);
 }
 
-export async function failOp(op: OutboxOp, _err: unknown): Promise<void> {
+export async function failOp(op: OutboxOp, err: unknown): Promise<void> {
+	console.warn(
+		"outbox operation failed",
+		op.kind,
+		op.opId,
+		err instanceof Error ? err.message : err,
+	);
+	getNotifications().notify(
+		op.kind === "send" || op.kind === "edit"
+			? "error.send"
+			: "error.requestFailed",
+	);
 	// Chat/thread ops own their terminal handling (revert + drop): the
 	// message paths below must not see them.
 	if (

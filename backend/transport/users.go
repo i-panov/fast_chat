@@ -171,6 +171,8 @@ func registerUserSearch(api huma.API, st *store.Store, fed *federation.Client, c
 }
 
 // registerUserKeys registers a subset of the operations.
+//
+//nolint:gocognit,funlen // two key operations share setup and validation
 func registerUserKeys(api huma.API, st *store.Store, fed *federation.Client, cfg *config.Config) {
 	huma.Register(api, huma.Operation{
 		OperationID: "update-public-key",
@@ -196,8 +198,11 @@ func registerUserKeys(api huma.API, st *store.Store, fed *federation.Client, cfg
 		normalized := base64.StdEncoding.EncodeToString(rawKey)
 		normalizedIdentity := base64.StdEncoding.EncodeToString(rawIdentity)
 		version := max(input.Body.MasterKeyVersion, 1)
+		if err := service.ValidateAccountKeySignature(normalized, normalizedIdentity, input.Body.KeyIdentitySig, version); err != nil {
+			return nil, &statusError{ErrorMessage: msgInvalidPublicKey, code: http.StatusBadRequest}
+		}
 
-		if err := st.UpdateUserMasterKey(ctx, user.ID, normalized, normalizedIdentity, version); err != nil {
+		if err := st.UpdateUserMasterKeyWithSig(ctx, user.ID, normalized, normalizedIdentity, input.Body.KeyIdentitySig, version); err != nil {
 			if errors.Is(err, store.ErrStaleMasterKey) {
 				return nil, &statusError{
 					ErrorMessage: "stale E2EE key version",
@@ -227,12 +232,12 @@ func registerUserKeys(api huma.API, st *store.Store, fed *federation.Client, cfg
 
 		remoteDomain := service.RemoteServerFromIDFor(input.UserID, cfg.Federation.AllowPrivateAddresses)
 		if remoteDomain == "" || remoteDomain == cfg.Server.Domain {
-			publicKey, identityKey, version, exists := st.GetUserMasterKey(ctx, input.UserID)
+			publicKey, identityKey, identitySig, version, exists := st.GetUserMasterKeyWithSig(ctx, input.UserID)
 			if !exists {
 				return nil, &statusError{ErrorMessage: "user has no public key", code: http.StatusNotFound}
 			}
 
-			return publicKeyResponseBody(publicKey, identityKey, version), nil
+			return publicKeyResponseBody(publicKey, identityKey, identitySig, version), nil
 		}
 
 		if fed == nil {
@@ -250,6 +255,8 @@ func registerUserKeys(api huma.API, st *store.Store, fed *federation.Client, cfg
 		var result struct {
 			PublicKey         string `json:"publicKey"`
 			IdentityPublicKey string `json:"identityPublicKey"`
+			KeyIdentityKey    string `json:"keyIdentityKey"`
+			KeyIdentitySig    string `json:"keyIdentitySig"`
 			KeyVersion        string `json:"keyVersion"`
 			MasterKeyVersion  int    `json:"masterKeyVersion"`
 		}
@@ -276,10 +283,22 @@ func registerUserKeys(api huma.API, st *store.Store, fed *federation.Client, cfg
 			keyVersion = service.KeyVersionFor(result.PublicKey)
 		}
 		version := max(result.MasterKeyVersion, 1)
+		if result.KeyIdentitySig != "" {
+			identityKey := result.KeyIdentityKey
+			if identityKey == "" {
+				identityKey = result.IdentityPublicKey
+			}
+			if err := service.ValidateAccountKeySignature(result.PublicKey, identityKey, result.KeyIdentitySig, version); err != nil {
+				return nil, &statusError{ErrorMessage: "invalid remote key identity signature", code: http.StatusBadGateway}
+			}
+			result.IdentityPublicKey = identityKey
+		}
 
 		var out publicKeyOutput
 		out.Body.PublicKey = result.PublicKey
 		out.Body.IdentityPublicKey = result.IdentityPublicKey
+		out.Body.KeyIdentityKey = result.KeyIdentityKey
+		out.Body.KeyIdentitySig = result.KeyIdentitySig
 		out.Body.KeyVersion = keyVersion
 		out.Body.MasterKeyVersion = version
 
@@ -413,6 +432,7 @@ type updatePublicKeyInput struct {
 	Body struct {
 		PublicKey         string `json:"publicKey"`
 		IdentityPublicKey string `json:"identityPublicKey"`
+		KeyIdentitySig    string `json:"keyIdentitySig,omitempty"`
 		MasterKeyVersion  int    `json:"masterKeyVersion"`
 	}
 }
@@ -431,17 +451,21 @@ type publicKeyOutput struct {
 	Body struct {
 		PublicKey         string `json:"publicKey"`
 		IdentityPublicKey string `json:"identityPublicKey"`
+		KeyIdentityKey    string `json:"keyIdentityKey,omitempty"`
+		KeyIdentitySig    string `json:"keyIdentitySig,omitempty"`
 		KeyVersion        string `json:"keyVersion"`
 		MasterKeyVersion  int    `json:"masterKeyVersion"`
 		EncryptionMode    string `json:"encryptionMode,omitempty"`
 	}
 }
 
-func publicKeyResponseBody(key, identityKey string, version int) *publicKeyOutput {
+func publicKeyResponseBody(key, identityKey, identitySig string, version int) *publicKeyOutput {
 	version = max(version, 1)
 	var out publicKeyOutput
 	out.Body.PublicKey = key
 	out.Body.IdentityPublicKey = identityKey
+	out.Body.KeyIdentityKey = identityKey
+	out.Body.KeyIdentitySig = identitySig
 	out.Body.KeyVersion = service.KeyVersionFor(key)
 	out.Body.MasterKeyVersion = version
 	out.Body.EncryptionMode = "server"

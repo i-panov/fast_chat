@@ -88,7 +88,7 @@ func registerChatCRUD(api huma.API, svc *service.Service, fed *federation.Client
 		}
 
 		if input.Body.Type == chatTypeGroup {
-			view, err := svc.CreateGroupChat(ctx, user.ID, input.Body.Name, input.Body.MemberIDs)
+			view, err := svc.CreateGroupChatWithIntent(ctx, user.ID, input.Body.Name, input.Body.MemberIDs, input.Body.IntentID)
 			if err != nil {
 				return nil, chatOrInternalError(err)
 			}
@@ -646,6 +646,7 @@ type createChatInput struct {
 		EncryptionMode string   `json:"encryptionMode,omitempty"`
 		Username       string   `json:"username,omitempty"`
 		MemberIDs      []string `json:"memberIDs,omitempty"      maxItems:"1000"`
+		IntentID       string   `json:"intentId,omitempty"`
 	}
 }
 

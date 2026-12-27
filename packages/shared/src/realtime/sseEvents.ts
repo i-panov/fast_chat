@@ -1,4 +1,4 @@
-/* eslint-disable max-statements, complexity -- one dispatch chain covers every event type. */
+/* eslint-disable max-statements, complexity, max-lines, max-lines-per-function -- one dispatch chain covers every event type. */
 import {
 	getMyKeyPair,
 	hasLocalLock,
@@ -28,6 +28,8 @@ import type {
 	Thread,
 	TypingPayload,
 } from "../types/api.ts";
+
+const SSE_THREAD_MESSAGE_INVALID = "ignored malformed SSE thread message";
 
 const SYNC_CATCHUP_EVENTS: ReadonlySet<string> = new Set([
 	"sse_closed",
@@ -81,7 +83,7 @@ async function applyChatPinEvent(data: {
 			? current
 			: [data.messageId, ...current]
 		: current.filter((id) => id !== data.messageId);
-	await chatsRepo.upsert({ ...chat, pinnedMessageIds: ids });
+	await chatsRepo.setPinnedMessageIds(data.chatId, ids);
 }
 
 function groupCallFromEvent(data: unknown): GroupCall | null {
@@ -202,7 +204,20 @@ function messageFromEvent(data: unknown): Message | null {
 	if (candidate === null || typeof candidate !== "object") return null;
 
 	const message = candidate as Partial<Message>;
-	if (typeof message.id !== "string" || typeof message.chatId !== "string") {
+	if (
+		typeof message.id !== "string" ||
+		message.id === "" ||
+		typeof message.chatId !== "string" ||
+		message.chatId === "" ||
+		typeof message.fromId !== "string" ||
+		message.fromId === "" ||
+		typeof message.text !== "string" ||
+		typeof message.createdAt !== "string" ||
+		message.createdAt === "" ||
+		(message.threadId !== undefined && typeof message.threadId !== "string") ||
+		(message.files !== undefined && !Array.isArray(message.files)) ||
+		(message.reactions !== undefined && !Array.isArray(message.reactions))
+	) {
 		return null;
 	}
 
@@ -220,6 +235,14 @@ async function applyMessageEvent(
 		console.warn("ignored malformed SSE message", event);
 		return true;
 	}
+	const chat = await chatsRepo.getById(message.chatId);
+	if (chat === undefined) {
+		// A message for a chat this device does not know yet must not create
+		// an orphan row or overwrite another chat. Pull the delta instead.
+		console.warn("ignored SSE message for unknown chat", message.chatId);
+		scheduleSync();
+		return true;
+	}
 	await messagesRepo.upsert(message);
 
 	return true;
@@ -229,23 +252,51 @@ function chatFromEvent(data: unknown): Chat | null {
 	const payload = data as { chat?: Chat; id?: string } | null;
 	if (payload === null || typeof payload !== "object") return null;
 
-	if (payload.chat !== undefined && payload.chat !== null) {
-		return payload.chat;
+	const candidate =
+		payload.chat !== undefined && payload.chat !== null
+			? payload.chat
+			: typeof payload.id === "string"
+				? (payload as unknown as Chat)
+				: null;
+	if (candidate === null || typeof candidate !== "object") return null;
+	if (
+		typeof candidate.id !== "string" ||
+		candidate.id === "" ||
+		typeof candidate.type !== "string" ||
+		typeof candidate.name !== "string" ||
+		typeof candidate.ownerId !== "string" ||
+		!Array.isArray(candidate.members)
+	) {
+		return null;
 	}
-
-	if (typeof payload.id === "string") {
-		return payload as unknown as Chat;
-	}
-
-	return null;
+	return candidate;
 }
 
 async function upsertThreadMessage(
 	message: Message,
 	threadId: string,
 ): Promise<void> {
-	const existing = await threadMessagesRepo.getByIdAny(message.id);
-	await threadMessagesRepo.upsert(message, threadId);
+	if (
+		typeof threadId !== "string" ||
+		threadId === "" ||
+		(message.threadId !== undefined && message.threadId !== threadId)
+	) {
+		console.warn(SSE_THREAD_MESSAGE_INVALID, threadId);
+		return;
+	}
+	const chat = await chatsRepo.getById(message.chatId);
+	if (chat === undefined) {
+		console.warn("ignored SSE thread message for unknown chat", message.chatId);
+		scheduleSync();
+		return;
+	}
+	const normalized =
+		message.threadId === threadId ? message : { ...message, threadId };
+	const existing = await threadMessagesRepo.getByIdAny(
+		message.id,
+		message.chatId,
+	);
+	await threadMessagesRepo.upsert(normalized, threadId);
 	if (existing !== undefined) return;
 
 	const thread = await threadsRepo.getById(threadId);
@@ -270,10 +321,13 @@ async function showBotCallbackAnswer(
 		chatId?: string;
 		messageId?: string;
 	};
-	if (answer.text === undefined || answer.text === "") return;
+	if (typeof answer.text !== "string" || answer.text === "") return;
 	if ((await hasLocalLock()) && !isLocalLockUnlocked()) return;
 	let text = answer.text;
-	if (answer.encrypted === true && answer.encryptedPayload !== undefined) {
+	if (
+		answer.encrypted === true &&
+		typeof answer.encryptedPayload === "string"
+	) {
 		if (
 			userId === undefined ||
 			answer.botId === undefined ||
@@ -300,6 +354,26 @@ async function showBotCallbackAnswer(
 			text = content.text;
 		} catch {
 			return;
+		}
+	} else {
+		// A plaintext bot answer is only legitimate in a server-mode chat.
+		// In an E2EE chat the server could otherwise forge the bot's answer.
+		let chatId = answer.chatId;
+		if (chatId === undefined && answer.messageId !== undefined) {
+			const local =
+				(await messagesRepo.getByIdAny(answer.messageId, chatId)) ??
+				(await threadMessagesRepo.getByIdAny(answer.messageId, chatId));
+			chatId = local?.chatId;
+		}
+		if (chatId !== undefined) {
+			const chat = await chatsRepo.getById(chatId);
+			if (chat?.encryptionMode === "e2ee") {
+				console.warn(
+					"ignored plaintext bot callback answer in E2EE chat",
+					chatId,
+				);
+				return;
+			}
 		}
 	}
 	ctx.showNotice({
@@ -373,6 +447,42 @@ export function createSseEventProcessor(
 		}
 
 		if (isCallEvent(event)) {
+			if (event === "call_incoming") {
+				const incoming = data as {
+					chatId?: unknown;
+					from?: { id?: unknown };
+				};
+				if (
+					typeof incoming?.chatId !== "string" ||
+					incoming.chatId === "" ||
+					typeof incoming.from?.id !== "string" ||
+					incoming.from.id === ""
+				) {
+					return;
+				}
+				const chat = await chatsRepo.getById(incoming.chatId);
+				if (chat === undefined) {
+					console.warn(
+						"ignored incoming call for unknown chat",
+						incoming.chatId,
+					);
+					scheduleSync();
+					return;
+				}
+				if (!chat.members.some((member) => member.id === incoming.from?.id)) {
+					console.warn(
+						"ignored incoming call from a non-member",
+						incoming.from.id,
+					);
+					return;
+				}
+				if (
+					state.userId !== undefined &&
+					!chat.members.some((member) => member.id === state.userId)
+				) {
+					return;
+				}
+			}
 			ctx.onCallEvent?.(event, data);
 			return;
 		}
@@ -385,51 +495,119 @@ export function createSseEventProcessor(
 		}
 		if (await applyMessageEvent(event, data)) return;
 		if (event === "thread_message_updated") {
-			const { threadId, message } = data as {
-				threadId: string;
-				message: Message;
-			};
-			await upsertThreadMessage(message, threadId);
+			const payload = data as { threadId?: unknown; message?: unknown };
+			const message = messageFromEvent(payload.message);
+			if (message === null || typeof payload.threadId !== "string") {
+				console.warn(SSE_THREAD_MESSAGE_INVALID, event);
+				return;
+			}
+			await upsertThreadMessage(message, payload.threadId);
 			return;
 		}
 		if (event === "message_reactions_updated") {
 			const payload = data as {
-				messageId: string;
-				reactions: ReactionSummary[];
+				messageId?: unknown;
+				reactions?: unknown;
+				chatId?: unknown;
 			};
-			await applyReactionsState(payload.messageId, payload.reactions);
+			if (
+				typeof payload?.messageId !== "string" ||
+				payload.messageId === "" ||
+				!Array.isArray(payload.reactions)
+			) {
+				console.warn("ignored malformed SSE reaction update", payload);
+				return;
+			}
+			await applyReactionsState(
+				payload.messageId,
+				payload.reactions as ReactionSummary[],
+				typeof payload.chatId === "string" ? payload.chatId : undefined,
+			);
 			return;
 		}
 		if (event === "message_deleted") {
-			const { chatId, messageId } = data as {
-				chatId: string;
-				messageId: string;
-			};
-			await messagesRepo.applyDelete(chatId, messageId);
-			const threadMessage = await threadMessagesRepo.getByIdAny(messageId);
+			const payload = data as { chatId?: unknown; messageId?: unknown };
+			if (
+				typeof payload?.chatId !== "string" ||
+				payload.chatId === "" ||
+				typeof payload.messageId !== "string" ||
+				payload.messageId === ""
+			) {
+				console.warn("ignored malformed SSE deletion", payload);
+				return;
+			}
+			await messagesRepo.applyDelete(payload.chatId, payload.messageId);
+			const threadMessage = await threadMessagesRepo.getByIdAny(
+				payload.messageId,
+				payload.chatId,
+			);
 			if (threadMessage !== undefined) {
-				await threadMessagesRepo.applyDelete(threadMessage.threadId, messageId);
+				await threadMessagesRepo.applyDelete(
+					threadMessage.threadId,
+					payload.messageId,
+				);
 			}
 			return;
 		}
 		if (event === "message_delivered") {
-			const { messageId } = data as { messageId: string };
-			await messagesRepo.updateDeliveryStatus(messageId, "delivered");
-			await threadMessagesRepo.updateDeliveryStatus(messageId, "delivered");
+			const payload = data as { messageId?: unknown; chatId?: unknown };
+			if (typeof payload?.messageId !== "string" || payload.messageId === "") {
+				console.warn("ignored malformed SSE delivery", payload);
+				return;
+			}
+			const chatId =
+				typeof payload.chatId === "string" ? payload.chatId : undefined;
+			await messagesRepo.updateDeliveryStatus(
+				payload.messageId,
+				"delivered",
+				undefined,
+				chatId,
+			);
+			await threadMessagesRepo.updateDeliveryStatus(
+				payload.messageId,
+				"delivered",
+				undefined,
+				chatId,
+			);
 			return;
 		}
 		if (event === "message_read") {
-			const payload = data as { messageId: string; readerId: string };
-			await applyReadState(payload.messageId, payload.readerId);
+			const payload = data as {
+				messageId?: unknown;
+				readerId?: unknown;
+				chatId?: unknown;
+			};
+			if (
+				typeof payload?.messageId !== "string" ||
+				payload.messageId === "" ||
+				typeof payload.readerId !== "string" ||
+				payload.readerId === ""
+			) {
+				console.warn("ignored malformed SSE read receipt", payload);
+				return;
+			}
+			await applyReadState(
+				payload.messageId,
+				payload.readerId,
+				typeof payload.chatId === "string" ? payload.chatId : undefined,
+			);
 			return;
 		}
 		if (event === "message_views_updated") {
-			const { messageId, viewCount } = data as {
-				messageId: string;
-				viewCount: number;
+			const payload = data as {
+				messageId?: unknown;
+				viewCount?: unknown;
+				chatId?: unknown;
 			};
-			if (typeof viewCount === "number") {
-				await applyViewCount(messageId, viewCount);
+			if (
+				typeof payload?.messageId === "string" &&
+				typeof payload.viewCount === "number"
+			) {
+				await applyViewCount(
+					payload.messageId,
+					payload.viewCount,
+					typeof payload.chatId === "string" ? payload.chatId : undefined,
+				);
 			}
 			return;
 		}
@@ -446,40 +624,87 @@ export function createSseEventProcessor(
 			return;
 		}
 		if (event === "chat_pinned") {
-			await applyChatPinEvent(
-				data as { chatId: string; messageId: string; pinned: boolean },
-			);
+			const payload = data as {
+				chatId?: unknown;
+				messageId?: unknown;
+				pinned?: unknown;
+			};
+			if (
+				typeof payload?.chatId === "string" &&
+				payload.chatId !== "" &&
+				typeof payload.messageId === "string" &&
+				payload.messageId !== "" &&
+				typeof payload.pinned === "boolean"
+			) {
+				await applyChatPinEvent({
+					chatId: payload.chatId,
+					messageId: payload.messageId,
+					pinned: payload.pinned,
+				});
+			}
 			return;
 		}
 		if (event === "chat_deleted") {
-			const { chatId } = data as { chatId: string };
-			await chatsRepo.remove(chatId);
+			const payload = data as { chatId?: unknown };
+			if (typeof payload?.chatId !== "string" || payload.chatId === "") {
+				console.warn("ignored malformed SSE chat deletion", payload);
+				return;
+			}
+			await chatsRepo.removeMany([payload.chatId]);
 			return;
 		}
 		if (event === "thread_created") {
-			const thread = data as Thread;
-			await threadsRepo.upsert(thread);
+			const thread = data as Partial<Thread>;
+			if (
+				typeof thread?.id !== "string" ||
+				thread.id === "" ||
+				typeof thread.chatId !== "string" ||
+				thread.chatId === "" ||
+				typeof thread.parentMessageId !== "string" ||
+				typeof thread.createdAt !== "string"
+			) {
+				console.warn("ignored malformed SSE thread", thread);
+				return;
+			}
+			await threadsRepo.upsert({
+				...(thread as Thread),
+				messageCount:
+					typeof thread.messageCount === "number" ? thread.messageCount : 0,
+			});
 			return;
 		}
 		if (event === "thread_message_new") {
-			const { threadId, message } = data as {
-				threadId: string;
-				message: Message;
-			};
-			await upsertThreadMessage(message, threadId);
+			const payload = data as { threadId?: unknown; message?: unknown };
+			const message = messageFromEvent(payload.message);
+			if (message === null || typeof payload.threadId !== "string") {
+				console.warn(SSE_THREAD_MESSAGE_INVALID, event);
+				return;
+			}
+			await upsertThreadMessage(message, payload.threadId);
 			return;
 		}
 		if (await applyUserEvent(event, data, state.userId, ctx)) return;
 		if (event === "typing") {
-			ctx.addTypingUser(data as TypingPayload);
+			const payload = data as Partial<TypingPayload>;
+			if (
+				typeof payload?.chatId !== "string" ||
+				typeof payload.userId !== "string" ||
+				typeof payload.nick !== "string"
+			) {
+				return;
+			}
+			ctx.addTypingUser(payload as TypingPayload);
 			return;
 		}
 		if (event === "typing_stop") {
-			const { chatId, userId } = data as {
-				chatId: string;
-				userId: string;
-			};
-			ctx.clearTyping(chatId, userId);
+			const payload = data as { chatId?: unknown; userId?: unknown };
+			if (
+				typeof payload?.chatId !== "string" ||
+				typeof payload.userId !== "string"
+			) {
+				return;
+			}
+			ctx.clearTyping(payload.chatId, payload.userId);
 			return;
 		}
 		if (event === "token_expiring") {

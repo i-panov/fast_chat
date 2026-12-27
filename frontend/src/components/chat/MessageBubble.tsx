@@ -77,6 +77,7 @@ export interface MessageBubbleProps {
 	encrypted?: boolean;
 	undecryptable?: boolean;
 	undecryptableReason?: Message["undecryptableReason"];
+	channelAuthorUnverified?: boolean;
 	// fileKeys maps file ID to decryption key for encrypted files.
 	fileKeys?: Record<string, FileKey>;
 	reactions?: ReactionSummary[];
@@ -143,6 +144,7 @@ function primitivePropsEqual(
 		prev.encrypted === next.encrypted &&
 		prev.undecryptable === next.undecryptable &&
 		prev.undecryptableReason === next.undecryptableReason &&
+		prev.channelAuthorUnverified === next.channelAuthorUnverified &&
 		prev.hideInlineKeyboard === next.hideInlineKeyboard
 	);
 }
@@ -355,6 +357,7 @@ export const MessageBubble = memo(function MessageBubble({
 	encrypted,
 	undecryptable,
 	undecryptableReason,
+	channelAuthorUnverified,
 	fileKeys,
 	reactions,
 	replyMarkup,
@@ -612,6 +615,7 @@ export const MessageBubble = memo(function MessageBubble({
 						encrypted={encrypted}
 						undecryptable={undecryptable}
 						undecryptableReason={undecryptableReason}
+						channelAuthorUnverified={channelAuthorUnverified}
 					/>
 					{replyMarkup !== undefined && !hideInlineKeyboard && (
 						<InlineKeyboard

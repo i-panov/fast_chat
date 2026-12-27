@@ -23,6 +23,12 @@ declare class FormData {
 	append(name: string, value: unknown, filename?: string): void;
 }
 
+declare class URL {
+	constructor(input: string, base?: string);
+	readonly origin: string;
+	readonly protocol: string;
+}
+
 declare class URLSearchParams {
 	constructor(
 		init?:

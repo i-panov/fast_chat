@@ -141,6 +141,9 @@ async function replayIntent(
 				type: "group",
 				name: intent.name,
 				memberIds: intent.memberIds,
+				// Retry idempotency: the server can deduplicate a lost response
+				// by this stable intent id instead of creating a second group.
+				intentId: intent.intentId,
 			});
 			ensureIntentAccount(accountKey);
 			await chatsRepo.upsert(chat);
@@ -152,6 +155,7 @@ async function replayIntent(
 				type: "private",
 				withUserId: intent.withUserId,
 				withUserIsBot: intent.withUserIsBot,
+				intentId: intent.intentId,
 			});
 			ensureIntentAccount(accountKey);
 			await chatsRepo.upsert(chat);

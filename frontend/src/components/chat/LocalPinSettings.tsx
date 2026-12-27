@@ -214,6 +214,7 @@ export function LocalPinSettings({ token }: { token: string }) {
 
 	async function handleServerPasskeyDisable() {
 		if (busy) return;
+		if (!window.confirm(t("localLock.disablePasskeyConfirm"))) return;
 		setBusy(true);
 		setError(null);
 		try {
@@ -229,6 +230,7 @@ export function LocalPinSettings({ token }: { token: string }) {
 
 	async function handlePasskeyDisable() {
 		if (busy) return;
+		if (!window.confirm(t("localLock.disablePasskeyConfirm"))) return;
 		setBusy(true);
 		setError(null);
 		try {

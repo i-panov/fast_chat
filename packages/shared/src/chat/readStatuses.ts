@@ -98,9 +98,9 @@ export class ReadStatusController {
 				attempts: 0,
 			});
 			if (isInThread === true) {
-				await threadMessagesRepo.markAsRead(messageIds);
+				await threadMessagesRepo.markAsRead(messageIds, chatId);
 			} else {
-				await messagesRepo.markAsRead(messageIds);
+				await messagesRepo.markAsRead(messageIds, chatId);
 			}
 			await chatsRepo.setUnread(chatId, 0);
 			scheduleSync();
@@ -113,9 +113,9 @@ export class ReadStatusController {
 		try {
 			await markMessagesRead(token, chatId, messageIds);
 			if (isInThread === true) {
-				await threadMessagesRepo.markAsRead(messageIds);
+				await threadMessagesRepo.markAsRead(messageIds, chatId);
 			} else {
-				await messagesRepo.markAsRead(messageIds);
+				await messagesRepo.markAsRead(messageIds, chatId);
 			}
 			await chatsRepo.setUnread(chatId, 0);
 			scheduleSync();

@@ -3,7 +3,10 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setActiveAccountKey } from "../../db/init.ts";
 import { metaRepo } from "../../db/metaRepo.ts";
-import { generateKeyPair } from "../../e2ee/crypto.ts";
+import {
+	generateKeyPair,
+	generateKeyPair as generateKeyPairForNewAccount,
+} from "../../e2ee/crypto.ts";
 import { BackupSetupGate } from "./BackupSetupGate.tsx";
 
 let serverBackup: string | null = null;
@@ -64,7 +67,7 @@ describe("BackupSetupGate", () => {
 			(el) => el.getAttribute("type") === "password",
 		);
 		for (const input of passwords) {
-			fireEvent.change(input, { target: { value: "secret123" } });
+			fireEvent.change(input, { target: { value: "Str0ng-Passw0rd-2026" } });
 		}
 		const save = [...document.querySelectorAll("button")].find((button) =>
 			SAVE.test(button.textContent ?? ""),
@@ -85,7 +88,7 @@ describe("BackupSetupGate", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("reopens for a different token after a dismissal", async () => {
+	it("stays dismissed after a token rotation and reopens for another account", async () => {
 		const view = render(
 			<MantineProvider>
 				<BackupSetupGate activeToken="tok" />
@@ -96,7 +99,7 @@ describe("BackupSetupGate", () => {
 			(el) => el.getAttribute("type") === "password",
 		);
 		for (const input of passwords) {
-			fireEvent.change(input, { target: { value: "secret123" } });
+			fireEvent.change(input, { target: { value: "Str0ng-Passw0rd-2026" } });
 		}
 		const save = [...document.querySelectorAll("button")].find((button) =>
 			SAVE.test(button.textContent ?? ""),
@@ -108,9 +111,27 @@ describe("BackupSetupGate", () => {
 			expect(screen.queryByRole("dialog")).toBeNull();
 		});
 
+		// A token rotation of the same account must not reopen the gate.
 		view.rerender(
 			<MantineProvider>
 				<BackupSetupGate activeToken="tok-2" />
+			</MantineProvider>,
+		);
+		await new Promise((resolve) => {
+			setTimeout(resolve, 50);
+		});
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		// Another account has its own dismissal state and gets the gate again.
+		setActiveAccountKey(`gate-${counter++}:test`);
+		const keys = await generateKeyPairForNewAccount();
+		await metaRepo.setNoNotify("e2ee.publicKey", keys.publicKey);
+		await metaRepo.setNoNotify("e2ee.privateKey", keys.privateKey);
+		await metaRepo.setNoNotify("e2ee.keyVersion", 1);
+		await metaRepo.setNoNotify("e2ee.publicKeyUploaded", true);
+		view.rerender(
+			<MantineProvider>
+				<BackupSetupGate activeToken="tok-3" />
 			</MantineProvider>,
 		);
 		await waitFor(() => {

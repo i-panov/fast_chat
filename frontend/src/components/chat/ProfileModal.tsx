@@ -203,7 +203,9 @@ export function ProfileModal({ open, onClose, token, user }: Props) {
 				<Group justify="center">
 					{blobUrl === null ? (
 						<Avatar size={96} radius="xl" color="blue">
-							{loading ? "" : (user?.nick[0] ?? "?").toUpperCase()}
+							{loading
+								? ""
+								: (Array.from(user?.nick ?? "?")[0] ?? "?").toUpperCase()}
 						</Avatar>
 					) : (
 						<img
@@ -285,6 +287,7 @@ export function ProfileModal({ open, onClose, token, user }: Props) {
 							loading={busy === "remove"}
 							disabled={busy !== null}
 							onClick={() => {
+								if (!window.confirm(t("profile.removeConfirm"))) return;
 								void remove();
 							}}
 						>

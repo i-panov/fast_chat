@@ -10,13 +10,27 @@ import { getStorage } from "./runtime.ts";
 
 // Same call sites as the old web repositories; the host supplies the real
 // implementation (IndexedDB on web, SQLite in the mobile client).
-export const chatsRepo: ChatsRepoPort = {
+type ChatsRepoFacade = ChatsRepoPort & {
+	setPinnedMessageIds: NonNullable<ChatsRepoPort["setPinnedMessageIds"]>;
+};
+
+export const chatsRepo: ChatsRepoFacade = {
 	getAll: () => getStorage().chats.getAll(),
 	getById: (id) => getStorage().chats.getById(id),
 	upsert: (chat) => getStorage().chats.upsert(chat),
 	upsertMany: (chats) => getStorage().chats.upsertMany(chats),
 	mergeServerChat: (chat) => getStorage().chats.mergeServerChat(chat),
 	setPinnedAt: (id, pinnedAt) => getStorage().chats.setPinnedAt(id, pinnedAt),
+	setPinnedMessageIds: async (id, pinnedMessageIds) => {
+		const store = getStorage().chats;
+		if (store.setPinnedMessageIds !== undefined) {
+			return store.setPinnedMessageIds(id, pinnedMessageIds);
+		}
+		const chat = await store.getById(id);
+		if (chat !== undefined) {
+			await store.upsert({ ...chat, pinnedMessageIds });
+		}
+	},
 	setUnread: (id, count) => getStorage().chats.setUnread(id, count),
 	setName: (id, name) => getStorage().chats.setName(id, name),
 	setMembers: (id, members) => getStorage().chats.setMembers(id, members),
@@ -44,7 +58,8 @@ export const messagesRepo: MessagesRepoPort = {
 	getAll: () => getStorage().messages.getAll(),
 	getById: (chatId, messageId) =>
 		getStorage().messages.getById(chatId, messageId),
-	getByIdAny: (messageId) => getStorage().messages.getByIdAny(messageId),
+	getByIdAny: (messageId, chatId) =>
+		getStorage().messages.getByIdAny(messageId, chatId),
 	upsert: (message, status) => getStorage().messages.upsert(message, status),
 	updateReactions: (chatId, messageId, reactions) =>
 		getStorage().messages.updateReactions(chatId, messageId, reactions),
@@ -58,11 +73,17 @@ export const messagesRepo: MessagesRepoPort = {
 		getStorage().messages.markStatus(chatId, messageId, status),
 	removeByChat: (chatId) => getStorage().messages.removeByChat(chatId),
 	getPending: () => getStorage().messages.getPending(),
-	updateDeliveryStatus: (messageId, status, readBy) =>
-		getStorage().messages.updateDeliveryStatus(messageId, status, readBy),
-	updateViewCount: (messageId, viewCount) =>
-		getStorage().messages.updateViewCount(messageId, viewCount),
-	markAsRead: (messageIds) => getStorage().messages.markAsRead(messageIds),
+	updateDeliveryStatus: (messageId, status, readBy, chatId) =>
+		getStorage().messages.updateDeliveryStatus(
+			messageId,
+			status,
+			readBy,
+			chatId,
+		),
+	updateViewCount: (messageId, viewCount, chatId) =>
+		getStorage().messages.updateViewCount(messageId, viewCount, chatId),
+	markAsRead: (messageIds, chatId) =>
+		getStorage().messages.markAsRead(messageIds, chatId),
 	getReadMessageIds: () => getStorage().messages.getReadMessageIds(),
 };
 
@@ -71,7 +92,8 @@ export const threadMessagesRepo: ThreadMessagesRepoPort = {
 	getByThread: (threadId) => getStorage().threadMessages.getByThread(threadId),
 	getById: (threadId, messageId) =>
 		getStorage().threadMessages.getById(threadId, messageId),
-	getByIdAny: (messageId) => getStorage().threadMessages.getByIdAny(messageId),
+	getByIdAny: (messageId, chatId) =>
+		getStorage().threadMessages.getByIdAny(messageId, chatId),
 	upsert: (message, threadId, status) =>
 		getStorage().threadMessages.upsert(message, threadId, status),
 	updateReactions: (threadId, messageId, reactions) =>
@@ -84,12 +106,17 @@ export const threadMessagesRepo: ThreadMessagesRepoPort = {
 		getStorage().threadMessages.remove(threadId, messageId),
 	markStatus: (threadId, messageId, status) =>
 		getStorage().threadMessages.markStatus(threadId, messageId, status),
-	updateDeliveryStatus: (messageId, status, readBy) =>
-		getStorage().threadMessages.updateDeliveryStatus(messageId, status, readBy),
-	updateViewCount: (messageId, viewCount) =>
-		getStorage().threadMessages.updateViewCount(messageId, viewCount),
-	markAsRead: (messageIds) =>
-		getStorage().threadMessages.markAsRead(messageIds),
+	updateDeliveryStatus: (messageId, status, readBy, chatId) =>
+		getStorage().threadMessages.updateDeliveryStatus(
+			messageId,
+			status,
+			readBy,
+			chatId,
+		),
+	updateViewCount: (messageId, viewCount, chatId) =>
+		getStorage().threadMessages.updateViewCount(messageId, viewCount, chatId),
+	markAsRead: (messageIds, chatId) =>
+		getStorage().threadMessages.markAsRead(messageIds, chatId),
 };
 
 export const threadsRepo: ThreadsRepoPort = {

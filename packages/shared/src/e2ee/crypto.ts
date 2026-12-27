@@ -1,6 +1,6 @@
 import { getCrypto } from "../runtime.ts";
 import type { FileKey } from "../types/api.ts";
-import { decodeBase64, encodeBase64Url } from "../utils/base64.ts";
+import { decodeBase64, encodeBase64Url, encodeBase64 } from "../utils/base64.ts";
 import { utf8Decode, utf8Encode } from "../utils/utf8.ts";
 
 export { decodeBase64, samePublicKey } from "../utils/base64.ts";
@@ -153,6 +153,26 @@ export async function signSenderBinding(
 		decodeBase64(identity.privateKey),
 	);
 	return encodeBase64Url(signature);
+}
+
+// canonicalAccountPublicKey returns the server's padded standard-base64 form
+// of a public key; account-key identity signatures bind this exact string.
+export function canonicalAccountPublicKey(publicKey: string): string {
+	return encodeBase64(decodeBase64(publicKey));
+}
+
+// signAccountKeyBinding signs the account encryption key with the account
+// identity key so recipients can verify the key against a pinned identity.
+export async function signAccountKeyBinding(
+	identity: IdentityKeyPair,
+	publicKey: string,
+	version: number,
+): Promise<string> {
+	return signSenderBinding(
+		identity,
+		`account-key:${Math.max(1, Math.trunc(version))}`,
+		canonicalAccountPublicKey(publicKey),
+	);
 }
 
 export async function verifySenderBinding(
@@ -369,6 +389,43 @@ export async function openMessageKeyV2(
 	);
 }
 
+// deriveChannelSecretPublicKeys computes the public halves of an opened channel
+// key secret. The server cannot alter the record without breaking the publisher
+// signature, so a secret whose private halves do not derive those public halves
+// was re-sealed by someone else and must not be accepted.
+export async function deriveChannelSecretPublicKeys(secret: {
+	signPrivateKey: string;
+	boxPrivateKey: string;
+}): Promise<{ signPublicKey: string | null; boxPublicKey: string | null }> {
+	await ensureSodium();
+	let signPublicKey: string | null = null;
+	try {
+		const raw = decodeBase64(secret.signPrivateKey);
+		// Ed25519 native secret keys are seed(32) || public(32); PyNaCl/SDK may
+		// also store a bare 32-byte seed.
+		const seed = raw.length === 64 ? raw.slice(0, 32) : raw;
+		if (seed.length === 32) {
+			signPublicKey = encodeBase64Url(
+				getCrypto().signKeypairFromSeed(seed).publicKey,
+			);
+		}
+	} catch {
+		signPublicKey = null;
+	}
+	let boxPublicKey: string | null = null;
+	try {
+		const cryptoPort = getCrypto();
+		if (cryptoPort.boxPublicKeyFromPrivate !== undefined) {
+			boxPublicKey = encodeBase64Url(
+				cryptoPort.boxPublicKeyFromPrivate(decodeBase64(secret.boxPrivateKey)),
+			);
+		}
+	} catch {
+		boxPublicKey = null;
+	}
+	return { signPublicKey, boxPublicKey };
+}
+
 // FileMeta describes a file without revealing its content. It travels inside
 // the encrypted message content because the server only ever sees the
 // ciphertext of an encrypted upload: without it the type of an encrypted
@@ -387,8 +444,8 @@ export interface MessageContent {
 	replyMarkup?: import("../types/api.ts").InlineKeyboardMarkup;
 	location?: { lat: number; lng: number };
 	replyToText?: string;
-	// fileKeys maps file ID to its decryption key. Only encrypted files have
-	// an entry; unencrypted files are absent (download as-is).
+	// fileKeys maps the plaintext hash of a file to its decryption key. Only
+	// encrypted files have an entry; unencrypted files are absent (download as-is).
 	fileKeys?: Record<string, FileKey>;
 	// fileMeta maps the plaintext hash of a file to its metadata. The hash is
 	// the key because the server assigns a different file id to the same

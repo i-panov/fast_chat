@@ -1,6 +1,7 @@
 import {
 	createPendingFileEntries,
 	type LargeFileHandler,
+	MAX_PENDING_FILES,
 	PendingFileUrlTracker,
 } from "@fastchat/shared/chat/pendingFiles";
 import { getNotifications } from "@fastchat/shared/runtime";
@@ -47,6 +48,11 @@ export function usePendingFiles(
 				onFileTooLarge: (file) => {
 					getNotifications().notify("error.fileTooLarge", {
 						name: file.name,
+					});
+				},
+				onFilesLimit: () => {
+					getNotifications().notify("error.tooManyFiles", {
+						max: MAX_PENDING_FILES,
 					});
 				},
 			});

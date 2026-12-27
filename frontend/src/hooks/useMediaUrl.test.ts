@@ -166,7 +166,7 @@ describe("useMediaUrl", () => {
 		});
 
 		const { result: noToken } = renderHook(() =>
-			useMediaUrl("https://srv/v", undefined),
+			useMediaUrl(`${window.location.origin}/v`, undefined),
 		);
 		expect(noToken.current.mediaUrl).toBeNull();
 	});
@@ -179,7 +179,9 @@ describe("useMediaUrl", () => {
 	});
 
 	it("falls back to a blob download for unsupported types", async () => {
-		const { result } = renderHook(() => useMediaUrl("https://srv/v", "tok"));
+		const { result } = renderHook(() =>
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
+		);
 
 		await waitFor(() => {
 			expect(result.current.mediaUrl).toBe("blob:mock-0");
@@ -193,7 +195,9 @@ describe("useMediaUrl", () => {
 
 	it("falls back to blob when HEAD fails", async () => {
 		headFails = true;
-		const { result } = renderHook(() => useMediaUrl("https://srv/v", "tok"));
+		const { result } = renderHook(() =>
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
+		);
 
 		await waitFor(() => {
 			expect(result.current.mediaUrl).toBe("blob:mock-0");
@@ -203,7 +207,9 @@ describe("useMediaUrl", () => {
 	it("reports an error for a missing media file", async () => {
 		headStatus = 404;
 		getFails = true;
-		const { result } = renderHook(() => useMediaUrl("https://srv/v", "tok"));
+		const { result } = renderHook(() =>
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
+		);
 
 		await waitFor(() => {
 			expect(result.current.error).toBeTruthy();
@@ -215,7 +221,9 @@ describe("useMediaUrl", () => {
 	it("falls back to a blob when the server ignores the range request", async () => {
 		StubMediaSource.isTypeSupported = () => true;
 		ignoreRange = true;
-		const { result } = renderHook(() => useMediaUrl("https://srv/v", "tok"));
+		const { result } = renderHook(() =>
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
+		);
 
 		await waitFor(() => {
 			expect(result.current.mediaUrl).toBe("blob:mock-0");
@@ -232,7 +240,9 @@ describe("useMediaUrl", () => {
 
 	it("reports an error when the download fails", async () => {
 		getFails = true;
-		const { result } = renderHook(() => useMediaUrl("https://srv/v", "tok"));
+		const { result } = renderHook(() =>
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
+		);
 
 		await waitFor(() => {
 			expect(result.current.error).toBeTruthy();
@@ -243,7 +253,9 @@ describe("useMediaUrl", () => {
 
 	it("streams supported media through MSE with range requests", async () => {
 		StubMediaSource.isTypeSupported = (m) => m === "video/mp4";
-		const { result } = renderHook(() => useMediaUrl("https://srv/v", "tok"));
+		const { result } = renderHook(() =>
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
+		);
 
 		await waitFor(() => {
 			expect(result.current.mediaUrl).toBe("blob:mock-0");
@@ -270,7 +282,9 @@ describe("useMediaUrl", () => {
 	it("resolves codec variants for MSE", async () => {
 		headHeaders = { "Content-Length": "100", "Content-Type": "video/mp4" };
 		StubMediaSource.isTypeSupported = (m) => m.includes("avc1.42E01E");
-		const { result } = renderHook(() => useMediaUrl("https://srv/v", "tok"));
+		const { result } = renderHook(() =>
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
+		);
 
 		await waitFor(() => {
 			expect(result.current.mediaUrl).toBe("blob:mock-0");
@@ -280,7 +294,9 @@ describe("useMediaUrl", () => {
 
 	it("falls back to blob when appending fails", async () => {
 		StubMediaSource.isTypeSupported = () => true;
-		const { result } = renderHook(() => useMediaUrl("https://srv/v", "tok"));
+		const { result } = renderHook(() =>
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
+		);
 
 		await waitFor(() => {
 			expect(result.current.mediaUrl).toBe("blob:mock-0");
@@ -301,7 +317,7 @@ describe("useMediaUrl", () => {
 
 	it("revokes object URLs on unmount", async () => {
 		const { result, unmount } = renderHook(() =>
-			useMediaUrl("https://srv/v", "tok"),
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
 		);
 
 		await waitFor(() => {
@@ -326,7 +342,7 @@ describe("useMediaUrl", () => {
 		);
 
 		const { result, unmount } = renderHook(() =>
-			useMediaUrl("https://srv/v", "tok"),
+			useMediaUrl(`${window.location.origin}/v`, "tok"),
 		);
 		unmount();
 		act(() => {

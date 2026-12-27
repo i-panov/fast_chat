@@ -89,7 +89,8 @@ function openDatabase(name: string): Promise<IDBPDatabase<FCSchema>> {
 		rejectBlocked = reject;
 	});
 	const opened = openDB<FCSchema>(name, DB_VERSION, {
-		upgrade(db, oldVersion) {
+		// eslint-disable-next-line @typescript-eslint/no-misused-promises -- idb keeps the versionchange transaction alive across awaited requests.
+		async upgrade(db, oldVersion, _newVersion, tx) {
 			if (!db.objectStoreNames.contains("chats")) {
 				const chats = db.createObjectStore("chats", { keyPath: "id" });
 				chats.createIndex("_updatedAt", "_updatedAt");
@@ -97,11 +98,46 @@ function openDatabase(name: string): Promise<IDBPDatabase<FCSchema>> {
 
 			if (!db.objectStoreNames.contains("messages")) {
 				const messages = db.createObjectStore("messages", {
-					keyPath: "id",
+					keyPath: ["chatId", "id"],
 				});
 				messages.createIndex("chatId", "chatId");
+				messages.createIndex("id", "id");
 				messages.createIndex("_updatedAt", "_updatedAt");
 				messages.createIndex("status", "status");
+			}
+
+			if (oldVersion > 0 && oldVersion < 5) {
+				// v4 keyed messages by id alone. Re-key the store by
+				// [chatId, id] while preserving every cached row.
+				const oldMessages = tx.objectStore("messages");
+				const rows = await oldMessages.getAll();
+				db.deleteObjectStore("messages");
+				const messages = db.createObjectStore("messages", {
+					keyPath: ["chatId", "id"],
+				});
+				messages.createIndex("chatId", "chatId");
+				messages.createIndex("id", "id");
+				messages.createIndex("_updatedAt", "_updatedAt");
+				messages.createIndex("status", "status");
+				for (const row of rows) {
+					await messages.put(row);
+				}
+
+				if (oldVersion >= 2) {
+					const oldThreadMessages = tx.objectStore("threadMessages");
+					const threadRows = await oldThreadMessages.getAll();
+					db.deleteObjectStore("threadMessages");
+					const tm = db.createObjectStore("threadMessages", {
+						keyPath: ["threadId", "id"],
+					});
+					tm.createIndex("threadId", "threadId");
+					tm.createIndex("chatId", "chatId");
+					tm.createIndex("id", "id");
+					tm.createIndex("_updatedAt", "_updatedAt");
+					for (const row of threadRows) {
+						await tm.put(row);
+					}
+				}
 			}
 
 			if (!db.objectStoreNames.contains("outbox")) {
@@ -126,10 +162,11 @@ function openDatabase(name: string): Promise<IDBPDatabase<FCSchema>> {
 
 				if (!db.objectStoreNames.contains("threadMessages")) {
 					const tm = db.createObjectStore("threadMessages", {
-						keyPath: "id",
+						keyPath: ["threadId", "id"],
 					});
 					tm.createIndex("threadId", "threadId");
 					tm.createIndex("chatId", "chatId");
+					tm.createIndex("id", "id");
 					tm.createIndex("_updatedAt", "_updatedAt");
 				}
 

@@ -2,8 +2,9 @@ import type { Chat } from "../types/api.ts";
 import { compareChats } from "../utils/chatCompare.ts";
 import { getDB } from "./init.ts";
 import { releaseLocalFileUrls } from "./localFileUrls.ts";
+import { dropDecryptedFiles } from "./messagesRepo.ts";
 import { notify } from "./notify.ts";
-import type { OutboxOp, StoredChat } from "./schema.ts";
+import type { OutboxOp, StoredChat, StoredMessage } from "./schema.ts";
 
 function stamp(chat: Chat): StoredChat {
 	return { ...chat, _updatedAt: new Date().toISOString() };
@@ -87,6 +88,29 @@ export const chatsRepo = {
 		await tx.store.put({
 			...existing,
 			pinnedAt,
+			_updatedAt: new Date().toISOString(),
+		});
+		await tx.done;
+		notify();
+	},
+
+	// setPinnedMessageIds touches only the pinned list in one transaction so a
+	// concurrent sync that refreshed the preview, unread badge or members is
+	// not reverted by a stale chat snapshot from a render closure.
+	async setPinnedMessageIds(
+		id: string,
+		pinnedMessageIds: string[],
+	): Promise<void> {
+		const db = await getDB();
+		const tx = db.transaction("chats", "readwrite");
+		const existing = await tx.store.get(id);
+		if (existing === undefined) {
+			await tx.done;
+			return;
+		}
+		await tx.store.put({
+			...existing,
+			pinnedMessageIds,
 			_updatedAt: new Date().toISOString(),
 		});
 		await tx.done;
@@ -192,6 +216,7 @@ export const chatsRepo = {
 			"readwrite",
 		);
 		const chatIDs = new Set(ids);
+		const filesToDrop: Array<StoredMessage["files"]> = [];
 
 		for (const id of ids) {
 			await tx.objectStore("chats").delete(id);
@@ -208,6 +233,7 @@ export const chatsRepo = {
 				cursor !== null;
 				cursor = await cursor.continue()
 			) {
+				filesToDrop.push(cursor.value.files);
 				releaseLocalFileUrls(cursor.value.files);
 				await cursor.delete();
 			}
@@ -221,6 +247,7 @@ export const chatsRepo = {
 				cursor !== null;
 				cursor = await cursor.continue()
 			) {
+				filesToDrop.push(cursor.value.files);
 				releaseLocalFileUrls(cursor.value.files);
 				await cursor.delete();
 			}
@@ -249,6 +276,9 @@ export const chatsRepo = {
 		}
 
 		await tx.done;
+		for (const files of filesToDrop) {
+			await dropDecryptedFiles(files);
+		}
 		notify();
 	},
 
@@ -258,33 +288,39 @@ export const chatsRepo = {
 		lastSeenAt?: string,
 	): Promise<void> {
 		const db = await getDB();
-		const chats = await db.getAll("chats");
 		const tx = db.transaction("chats", "readwrite");
 		let changed = false;
-		for (const chat of chats) {
+		// Read and write happen inside the same readwrite transaction so a
+		// concurrent sync/SSE chat update between a pre-read and put cannot be
+		// reverted with a stale row.
+		for (
+			let cursor = await tx.store.openCursor();
+			cursor !== null;
+			cursor = await cursor.continue()
+		) {
+			const chat = cursor.value;
 			const memberIndex = chat.members.findIndex((m) => m.id === userId);
-			if (memberIndex !== -1) {
-				const member = chat.members[memberIndex];
-				// Only a direct chat carries the trail. Going online clears
-				// it; going offline keeps the fresh instant from the event or
-				// the one already stored. A group row is left without the
-				// field even if an older build had written one.
-				let seen: string | undefined;
-				if (chat.type === "private") {
-					seen = online ? undefined : (lastSeenAt ?? member.lastSeenAt);
-				}
-				if (member.online === online && member.lastSeenAt === seen) {
-					continue;
-				}
-				chat.members[memberIndex] = {
-					...member,
-					online,
-					lastSeenAt: seen,
-				};
-				chat._updatedAt = new Date().toISOString();
-				await tx.store.put(chat);
-				changed = true;
+			if (memberIndex === -1) continue;
+			const member = chat.members[memberIndex];
+			// Only a direct chat carries the trail. Going online clears
+			// it; going offline keeps the fresh instant from the event or
+			// the one already stored. A group row is left without the
+			// field even if an older build had written one.
+			let seen: string | undefined;
+			if (chat.type === "private") {
+				seen = online ? undefined : (lastSeenAt ?? member.lastSeenAt);
 			}
+			if (member.online === online && member.lastSeenAt === seen) {
+				continue;
+			}
+			chat.members[memberIndex] = {
+				...member,
+				online,
+				lastSeenAt: seen,
+			};
+			chat._updatedAt = new Date().toISOString();
+			await cursor.update(chat);
+			changed = true;
 		}
 		await tx.done;
 		if (changed) notify();

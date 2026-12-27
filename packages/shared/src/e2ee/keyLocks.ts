@@ -7,7 +7,12 @@ import type {
 	IdentityRotation,
 	KeyHistoryEntry,
 } from "./backup.ts";
-import { type IdentityKeyPair, type KeyPair, samePublicKey } from "./crypto.ts";
+import {
+	type IdentityKeyPair,
+	type KeyPair,
+	samePublicKey,
+	verifySenderBinding,
+} from "./crypto.ts";
 import { KEY_TAB_ID } from "./tabId.ts";
 export const PRIVATE_KEY_META = "e2ee.privateKey";
 export const PUBLIC_KEY_META = "e2ee.publicKey";
@@ -132,6 +137,24 @@ export class StaleKeyStateError extends Error {
 	}
 }
 
+// Raised when the server advertises a different encryption key for a contact
+// whose key was already pinned. The pin is not overwritten silently: the user
+// must confirm the change (see confirmRecipientKeyChange) before the client
+// encrypts anything to the new key.
+export class RecipientKeyChangedError extends Error {
+	readonly userId: string;
+	readonly previousKey: string;
+	readonly receivedKey: string;
+
+	constructor(userId: string, previousKey: string, receivedKey: string) {
+		super("recipient encryption key changed");
+		this.name = "RecipientKeyChangedError";
+		this.userId = userId;
+		this.previousKey = previousKey;
+		this.receivedKey = receivedKey;
+	}
+}
+
 // Raised when the new public key could not be published. The local key is
 // already persisted so a later retry can publish the same version.
 export class KeyPublishError extends Error {
@@ -178,6 +201,21 @@ function pubKeyCacheKey(userId: string): string {
 // so an expiring cache entry does not erase the pin.
 function recipientKeyPinKey(userId: string): string {
 	return `e2ee.pinnedRecipientKey.${userId}`;
+}
+
+function recipientKeyTrustKey(userId: string): string {
+	return `e2ee.recipientKeyTrust.${userId}`;
+}
+
+function recipientKeyPendingKey(userId: string): string {
+	return `e2ee.recipientKeyPending.${userId}`;
+}
+
+interface PendingRecipientKeyChange {
+	previousKey: string;
+	receivedKey: string;
+	keyVersion: number;
+	detectedAt: number;
 }
 
 // Cached recipient public keys live at most this long before they are
@@ -289,6 +327,7 @@ const NEW_KEY_EVENT = "e2ee:new-key-confirmation-needed";
 const IDENTITY_REPLACEMENT_EVENT = "e2ee:identity-replacement-needed";
 const SERVER_BACKUP_CHANGED_EVENT = "e2ee:server-backup-changed";
 const RECIPIENT_KEY_CHANGED_EVENT = "e2ee:recipient-key-changed";
+const LOCAL_LOCK_REMOVED_EVENT = "e2ee:local-lock-removed";
 const confirmedNewKey = new Set<string>();
 const confirmedIdentityReplacement = new Set<string>();
 // Scopes where the user explicitly declined the existing backup: the
@@ -423,6 +462,9 @@ export function onServerBackupChanged(listener: () => void): () => void {
 
 export interface RecipientKeyChange {
 	userId: string;
+	previousKey?: string;
+	receivedKey?: string;
+	confirmed?: boolean;
 }
 
 export function onRecipientKeyChanged(
@@ -430,6 +472,20 @@ export function onRecipientKeyChanged(
 ): () => void {
 	return getEvents().on(RECIPIENT_KEY_CHANGED_EVENT, (detail) => {
 		fn(detail as RecipientKeyChange);
+	});
+}
+
+// Emitted when restoring a backup removes an existing local PIN/passkey
+// wrapper. The shared key layer cannot warn on its own (headless callers and
+// the mobile client have no dialog here), so the UI subscribes to this event.
+export function notifyLocalLockRemoved(scope: string): void {
+	getEvents().emit(LOCAL_LOCK_REMOVED_EVENT, { scope });
+}
+
+export function onLocalLockRemoved(fn: (scope: string) => void): () => void {
+	return getEvents().on(LOCAL_LOCK_REMOVED_EVENT, (detail) => {
+		const scope = (detail as { scope?: unknown } | undefined)?.scope;
+		fn(typeof scope === "string" ? scope : "");
 	});
 }
 
@@ -468,8 +524,18 @@ async function getRecipientPublicKey(
 
 	let publicKey: string;
 	let masterKeyVersion: number;
+	let keyIdentityKey: string | undefined;
+	let keyIdentitySig: string | undefined;
 	try {
-		({ publicKey, masterKeyVersion } = await getPublicKey(token, userId));
+		const fetched = await getPublicKey(token, userId);
+		publicKey = fetched.publicKey;
+		masterKeyVersion = fetched.masterKeyVersion;
+		keyIdentityKey = (fetched as { keyIdentityKey?: unknown }).keyIdentityKey as
+			| string
+			| undefined;
+		keyIdentitySig = (fetched as { keyIdentitySig?: unknown }).keyIdentitySig as
+			| string
+			| undefined;
 	} catch (err) {
 		// Offline/5xx: a slightly stale key is better than dropping the
 		// message as "no key". A 4xx means the server answered (404: user has
@@ -489,25 +555,71 @@ async function getRecipientPublicKey(
 	}
 	// biome-ignore lint/complexity/useMathMinMax: NaN-safe v1 fallback for an absent field.
 	const keyVersion = masterKeyVersion >= 1 ? masterKeyVersion : 1;
+	// Optional identity signature of the account key: when a server publishes
+	// it, verify it against the sender identity before trusting the directory
+	// entry. Older servers omit it and the TOFU confirmation below remains the
+	// binding.
+	if (keyIdentityKey !== undefined && keyIdentitySig !== undefined) {
+		const valid = await verifySenderBinding(
+			keyIdentityKey,
+			`account-key:${keyVersion}`,
+			publicKey,
+			keyIdentitySig,
+		);
+		if (!valid) {
+			throw new Error("recipient encryption key identity signature is invalid");
+		}
+	}
 	// The directory is served by the same server that could swap the key, so
-	// pin the first key seen for this contact. A later change is exactly the
-	// signature of a one-sided read-MITM (or a legitimate rotation the UI
-	// cannot tell apart), and must be visible instead of silently trusted.
+	// pin the first key seen for this contact. A later change is not
+	// overwritten silently: it raises RecipientKeyChangedError until the user
+	// explicitly confirms the new key.
 	const pinKey = recipientKeyPinKey(userId);
-	const pinned = await metaRepo.getFor(scope, pinKey);
-	if (
-		typeof pinned === "string" &&
-		pinned !== "" &&
-		!samePublicKey(pinned, publicKey)
-	) {
+	const pinnedRaw = await metaRepo.getFor(scope, pinKey);
+	const pinned = typeof pinnedRaw === "string" ? pinnedRaw : "";
+	const trustedRaw = await metaRepo.getFor(scope, recipientKeyTrustKey(userId));
+	const trustedKeys = Array.isArray(trustedRaw)
+		? trustedRaw.filter((item): item is string => typeof item === "string")
+		: [];
+	const trusted =
+		trustedKeys.some((key) => samePublicKey(key, publicKey)) ||
+		(pinned !== "" && samePublicKey(pinned, publicKey));
+	if (pinned !== "" && !trusted) {
+		const pending: PendingRecipientKeyChange = {
+			previousKey: pinned,
+			receivedKey: publicKey,
+			keyVersion,
+			detectedAt: Date.now(),
+		};
+		const previousPending = (await metaRepo.getFor(
+			scope,
+			recipientKeyPendingKey(userId),
+		)) as Partial<PendingRecipientKeyChange> | null;
+		const alreadyPending =
+			previousPending !== null &&
+			typeof previousPending === "object" &&
+			typeof previousPending.receivedKey === "string" &&
+			samePublicKey(previousPending.receivedKey, publicKey);
+		if (!alreadyPending) {
+			await metaRepo.setNoNotifyFor(
+				scope,
+				recipientKeyPendingKey(userId),
+				pending,
+			);
+		}
 		console.warn("recipient encryption key changed", userId);
 		getEvents().emit(RECIPIENT_KEY_CHANGED_EVENT, {
 			userId,
+			previousKey: pinned,
+			receivedKey: publicKey,
 		} satisfies RecipientKeyChange);
+		throw new RecipientKeyChangedError(userId, pinned, publicKey);
 	}
-	if (typeof pinned !== "string" || !samePublicKey(pinned, publicKey)) {
+	if (pinned === "") {
 		await metaRepo.setNoNotifyFor(scope, pinKey, publicKey);
 	}
+	// Do not cache an unconfirmed key under the pin; a trusted key (pin or
+	// previously confirmed historical key) may be used normally.
 	await metaRepo.setNoNotifyFor(scope, pubKeyCacheKey(userId), {
 		publicKey,
 		keyVersion,
@@ -515,6 +627,76 @@ async function getRecipientPublicKey(
 	});
 
 	return { publicKey, keyVersion };
+}
+
+// confirmRecipientKeyChange records the user's explicit acceptance of a
+// rotated encryption key. expectedKey guards against confirming a different
+// key than the one the dialog displayed.
+export function confirmRecipientKeyChange(
+	userId: string,
+	expectedKey: string,
+): Promise<void> {
+	const scope = accountScope();
+	return withKeyLock(`recipient-key:${scope}`, async () => {
+		const pendingRaw = await metaRepo.getFor(
+			scope,
+			recipientKeyPendingKey(userId),
+		);
+		const pending = pendingRaw as Partial<PendingRecipientKeyChange> | null;
+		if (
+			pending === null ||
+			typeof pending !== "object" ||
+			typeof pending.receivedKey !== "string" ||
+			!samePublicKey(pending.receivedKey, expectedKey)
+		) {
+			throw new Error("recipient key confirmation is stale");
+		}
+		const pinKey = recipientKeyPinKey(userId);
+		const pinnedRaw = await metaRepo.getFor(scope, pinKey);
+		const pinned = typeof pinnedRaw === "string" ? pinnedRaw : "";
+		const trustedRaw = await metaRepo.getFor(
+			scope,
+			recipientKeyTrustKey(userId),
+		);
+		const trusted = Array.isArray(trustedRaw)
+			? trustedRaw.filter((item): item is string => typeof item === "string")
+			: [];
+		const merged = [...trusted];
+		for (const key of [pinned, pending.receivedKey]) {
+			if (key !== "" && !merged.some((known) => samePublicKey(known, key))) {
+				merged.push(key);
+			}
+		}
+		await metaRepo.setNoNotifyFor(scope, pinKey, pending.receivedKey);
+		await metaRepo.setNoNotifyFor(scope, recipientKeyTrustKey(userId), merged);
+		await metaRepo.setNoNotifyFor(scope, recipientKeyPendingKey(userId), null);
+		const keyVersion =
+			typeof pending.keyVersion === "number" ? pending.keyVersion : 1;
+		await metaRepo.setNoNotifyFor(scope, pubKeyCacheKey(userId), {
+			publicKey: pending.receivedKey,
+			keyVersion,
+			fetchedAt: Date.now(),
+		});
+		getEvents().emit(RECIPIENT_KEY_CHANGED_EVENT, {
+			userId,
+			previousKey: pinned,
+			receivedKey: pending.receivedKey,
+			confirmed: true,
+		} satisfies RecipientKeyChange & { confirmed: boolean });
+	});
+}
+
+export function pendingRecipientKeyChange(
+	userId: string,
+	scope: string = accountScope(),
+): Promise<PendingRecipientKeyChange | null> {
+	return metaRepo
+		.getFor(scope, recipientKeyPendingKey(userId))
+		.then((raw) =>
+			raw === null || raw === undefined
+				? null
+				: (raw as PendingRecipientKeyChange),
+		);
 }
 
 // hasPinLock reports whether this account's keys are wrapped by a PIN.
@@ -673,7 +855,8 @@ export async function getRecipientDeviceKeys(
 				if (publicKey !== "") {
 					out.set(userId, [{ keyId: userId, publicKey, keyVersion }]);
 				}
-			} catch {
+			} catch (err) {
+				if (err instanceof RecipientKeyChangedError) throw err;
 				// The caller reports the missing key.
 			}
 		}),

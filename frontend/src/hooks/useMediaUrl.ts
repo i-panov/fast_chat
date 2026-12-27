@@ -1,3 +1,4 @@
+import { authHeadersForUrl } from "@fastchat/shared/utils/url";
 import { useEffect, useRef, useState } from "react";
 
 const CHUNK_SIZE = 1024 * 1024; // 1MB
@@ -40,7 +41,7 @@ async function fetchMediaBlobUrl(
 	isCancelled: () => boolean,
 ): Promise<string | null> {
 	const resp = await fetch(url, {
-		headers: { Authorization: `Bearer ${token}` },
+		headers: authHeadersForUrl(url, token),
 		signal,
 	});
 	if (!resp.ok) {
@@ -87,6 +88,7 @@ async function streamMedia(
 		return;
 	}
 	hooks.onSource(blobUrl);
+	const sourceBufferRef: { current: SourceBuffer | null } = { current: null };
 
 	await new Promise<void>((resolve, reject) => {
 		ms.addEventListener(
@@ -99,6 +101,7 @@ async function streamMedia(
 
 				try {
 					const sb = ms.addSourceBuffer(mime);
+					sourceBufferRef.current = sb;
 
 					let offset = 0;
 
@@ -126,10 +129,9 @@ async function streamMedia(
 
 							const end = Math.min(offset + CHUNK_SIZE - 1, totalBytes - 1);
 							const resp = await fetch(loadUrl, {
-								headers: {
-									Authorization: `Bearer ${token}`,
+								headers: authHeadersForUrl(loadUrl, token, {
 									Range: `bytes=${offset}-${end}`,
-								},
+								}),
 								signal,
 							});
 
@@ -181,6 +183,21 @@ async function streamMedia(
 			{ once: true },
 		);
 	});
+	// Release the MediaSource URL and detach the buffer once the hook cleans
+	// up or the stream is cancelled; otherwise every watched MSE video kept
+	// its blob URL and SourceBuffer alive until page unload.
+	const buffer = sourceBufferRef.current;
+	if (buffer !== null) {
+		try {
+			if (ms.readyState === "open" && buffer.updating) {
+				buffer.abort();
+			}
+			if (ms.readyState === "open") ms.removeSourceBuffer(buffer);
+		} catch {
+			/* source buffer already detached */
+		}
+	}
+	URL.revokeObjectURL(blobUrl);
 }
 
 export function useMediaUrl(
@@ -232,7 +249,7 @@ export function useMediaUrl(
 
 			try {
 				const headResp = await fetch(url, {
-					headers: { Authorization: `Bearer ${token}` },
+					headers: authHeadersForUrl(url, token),
 					method: "HEAD",
 					signal: ac.signal,
 				});
@@ -296,7 +313,12 @@ export function useMediaUrl(
 		): Promise<void> {
 			await streamMedia(loadUrl, mime, totalBytes, authToken, signal, {
 				isCancelled: () => cancelledRef.current,
-				onSource: (url) => setMedia({ source: loadUrl, url }),
+				onSource: (url) => {
+					// Track the MediaSource URL in the same revocation list as
+					// blob downloads so cleanup below always revokes it.
+					revokeRef.current.push(url);
+					setMedia({ source: loadUrl, url });
+				},
 				onDone: () => setLoading(false),
 			});
 		}

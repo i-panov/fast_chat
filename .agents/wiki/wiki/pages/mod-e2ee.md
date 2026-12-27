@@ -5,7 +5,7 @@ summary: Сквозное шифрование v3 — мастер-ключ ак
 tags: [module, e2ee, crypto, x25519, ed25519, webauthn]
 sources: [raw/readme-2026-11-30.md, raw/session-state-2026-11-30b.md, raw/frontend-e2ee-message-2026-12-06.ts, raw/frontend-identity-trust-2026-12-06.ts, raw/frontend-e2ee-crypto-2026-12-06.ts, raw/frontend-identity-fingerprint-2026-12-06.tsx]
 created: 2026-11-30
-updated: 2026-12-06
+updated: 2026-12-27
 ---
 
 # E2EE layer (client-side crypto)
@@ -160,3 +160,13 @@ v3-клиент их не использует.[^22]
 [^24]: raw/frontend-e2ee-crypto-2026-12-06.ts §identityFingerprint L114-128 — BLAKE2b-128, 16 байт, группы по 4 hex; raw/frontend-identity-fingerprint-2026-12-06.tsx §IdentityFingerprint L12-76 — отпечаток собственной identity с копированием в настройках бэкапа.
 [^25]: raw/frontend-identity-trust-2026-12-06.ts §trustSenderIdentity L204-291 — один вызов принимает массив ключей, пин не откатывается на уже доверенный ключ, запись под `withAccountKeyLock`; §evaluatePeerIdentity L74-110 — подписанная цепочка по-прежнему принимается автоматически.
 [^26]: packages/shared/src/e2ee/message.ts §senderIdentityKey; frontend/src/utils/identityTimeline.ts §collectIdentityChangeEvents; frontend/src/components/chat/MessageList.tsx; frontend/src/components/chat/IdentityChangeNotice.tsx — постоянный маркер смены ключа подписи в хронологии.
+
+## Ревью-2026-12-26 (клиентская модель доверия)
+
+- Входящие v3-сообщения пиннят identity отправителя (TOFU), смена identity — fail-closed с подтверждением;
+- v4-посты каналов сверяют `channelSignKey`/`channelBoxKey` с закреплённой/опубликованной версией ключа канала, отсутствие author-конверта у админа помечается `channelAuthorUnverified`;
+- Ключ шифрования аккаунта может быть подписан identity (`account-key:<version>|<publicKey>`), сервер хранит и отдаёт `keyIdentityKey`/`keyIdentitySig` (миграция `00029`);
+- смена ключа получателя не перезаписывает пин молча, требуется подтверждение; ретированные версии ключа помечаются `old-key`;
+- callback data E2EE ботов — аутентифицированный `fcbenc:v2` с привязкой `chatId|messageId`.
+
+Источник: `packages/shared/src/e2ee/{message,keyLocks,channelKeys,keyRotationEncryption}.ts`, `backend/service/keys.go`, `backend/store/migrations/00029_account_key_signature.go`.

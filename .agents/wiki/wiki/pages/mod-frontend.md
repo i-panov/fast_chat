@@ -311,3 +311,13 @@ updated: 2026-12-27
 [^40]: frontend/src/platform/cryptoOffload.ts; frontend/src/platform/cryptoWorker.ts; frontend/src/platform/cryptoOffload.test.ts; frontend/src/platform/cryptoOffload.worker.test.ts; frontend/src/hooks/chatPageAssembly.ts; frontend/src/hooks/useChatInteraction.ts; packages/shared/src/chat/forward.ts — worker-offload файловой криптографии с fallback и проверка maxFileBytes при выборе/пересылке вложений.
 
 [^41]: frontend/src/styles.css, frontend/src/hooks/useReducedMotion.ts, frontend/src/hooks/useReducedMotion.test.tsx, frontend/src/components/chat/bubble/MessageContextMenu.tsx, frontend/src/components/chat/ChatListSkeleton.tsx, frontend/src/components/chat/AppHeader.tsx, frontend/src/components/chat/input/MessageForm.tsx — токены, focus-visible, reduced motion, группировка меню, skeleton/empty состояния и статус синхронизации.
+
+## Ревью-2026-12-26 (веб/мобильный клиент)
+
+- Локальное хранилище сообщений/тредов переведено на составные ключи `[chatId,id]`/`[threadId,id]` (IndexedDB v5, SQLite миграция mobile);
+- окно refresh токена — 1 час (меньше 24ч TTL), group-call teardown привязан к `userId`, а не к токену;
+- опасные действия (удаление/выход/бан/роли/сессии/PIN/бэкап/участники) требуют подтверждения; пароль бэкапа ≥12 символов;
+- расшифрованные вложения очищаются при удалении чата/сообщений/лока, на мобильном — ограниченный кэш в `cache/fastchat-attachments`;
+- deep-link действия звонка требуют native nonce и подтверждения в приложении; push-payload валидируется; SQLite/ключи исключены из ОС-бэкапов.
+
+Источник: `frontend/src/db/{schema,init,messagesRepo,chatsRepo}.ts`, `mobile/src/platform/{sqliteStorage,attachmentStore}.ts`, `mobile/src/app/useNotificationDeepLinks.ts`.

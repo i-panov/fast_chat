@@ -35,21 +35,34 @@ describe("fileCache", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("fetches with an auth header and caches in IDB", async () => {
+	it("fetches with an auth header on the same origin and caches in IDB", async () => {
 		const fetchMock = vi.fn(() => Promise.resolve(okResponse("data")));
 		vi.stubGlobal("fetch", fetchMock);
+		const sameOrigin = `${window.location.origin}/f/1`;
 
-		const url = await acquireFileBlobUrl("https://srv/f/1", "tok");
+		const url = await acquireFileBlobUrl(sameOrigin, "tok");
 
 		expect(url).toBe("blob:mock-0");
-		expect(fetchMock).toHaveBeenCalledWith("https://srv/f/1", {
+		expect(fetchMock).toHaveBeenCalledWith(sameOrigin, {
 			headers: { Authorization: "Bearer tok" },
 		});
 
 		await vi.waitFor(async () => {
-			expect(await fileCacheRepo.get("https://srv/f/1")).not.toBeUndefined();
+			expect(await fileCacheRepo.get(sameOrigin)).not.toBeUndefined();
 		});
 
+		releaseFileBlobUrl(sameOrigin);
+	});
+
+	it("omits the auth header for a cross-origin URL", async () => {
+		const fetchMock = vi.fn(() => Promise.resolve(okResponse("data")));
+		vi.stubGlobal("fetch", fetchMock);
+
+		await acquireFileBlobUrl("https://srv/f/1", "tok");
+
+		expect(fetchMock).toHaveBeenCalledWith("https://srv/f/1", {
+			headers: {},
+		});
 		releaseFileBlobUrl("https://srv/f/1");
 	});
 

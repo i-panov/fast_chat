@@ -50,6 +50,14 @@ let inFlightController: AbortController | null = null;
 // re-read from its start on every tick.
 let parkedCursor: { since: string; sinceId: string } | null = null;
 
+// A page that keeps failing at the same cursor is a poisoned row or a
+// deterministic error, not a network blip. After a few attempts surface it
+// instead of reporting "idle" forever.
+const MAX_SAME_CURSOR_FAILURES = 3;
+let failureCursor: string | null = null;
+let failureCount = 0;
+let activeSyncCursor: string | null = null;
+
 function clearRetryTimer(): void {
 	if (retryTimer !== null) {
 		clearTimeout(retryTimer);
@@ -139,13 +147,22 @@ export async function runSync(): Promise<void> {
 		lastError = null;
 		retryAttempt = 0;
 		clearRetryTimer();
+		failureCursor = null;
+		failureCount = 0;
 		setState("idle");
 		// The delta was parked at the continuation (maxSyncRounds): schedule
 		// the next tick now, otherwise history stops silently until some
 		// unrelated event (SSE, online transition) triggers a sync.
 		if (outbox.hasMore === true) scheduleSync();
 	} catch (err) {
-		if (isTransientSyncError(err)) {
+		const cursor = activeSyncCursor;
+		if (failureCursor === cursor) {
+			failureCount += 1;
+		} else {
+			failureCursor = cursor;
+			failureCount = 1;
+		}
+		if (isTransientSyncError(err) && failureCount < MAX_SAME_CURSOR_FAILURES) {
 			// Transient failures (429 rate limiting, 5xx, network) must
 			// not flip the UI to a permanent "error" state. Back off
 			// (honouring Retry-After when present) and retry; the next
@@ -154,8 +171,20 @@ export async function runSync(): Promise<void> {
 			setState("idle");
 			scheduleTransientRetry(extractRetryAfterMs(err));
 		} else {
+			if (isTransientSyncError(err)) {
+				console.error(
+					"sync failing repeatedly at the same cursor",
+					cursor,
+					err,
+				);
+			} else {
+				console.error("sync failed", err);
+			}
 			lastError = err;
 			setState("error");
+			// Keep retrying with backoff so a transient outage can recover,
+			// but the state stays "error" until a tick succeeds.
+			scheduleTransientRetry(extractRetryAfterMs(err));
 		}
 	} finally {
 		running = false;
@@ -168,6 +197,13 @@ export async function runSync(): Promise<void> {
 
 function isTransientSyncError(err: unknown): boolean {
 	if (err instanceof Error) {
+		if (
+			err.name === "DataError" ||
+			err.name === "ConstraintError" ||
+			err.name === "DataCloneError"
+		) {
+			return false;
+		}
 		const msg = err.message.toLowerCase();
 		if (msg === "unauthorized") return false;
 		const statusMatch = HTTP_STATUS_RE.exec(msg);
@@ -254,6 +290,7 @@ async function processOutboxAndPullUnlocked(): Promise<SyncTickResult> {
 	if (getActiveAccountKey() !== accountKey) {
 		return { completed: true, retryAfterMs: null };
 	}
+	activeSyncCursor = since;
 
 	// Page through the delta: one response is bounded server-side, and
 	// NextSince points at the continuation. Pages apply as they arrive
@@ -326,6 +363,9 @@ export function setTokenProvider(fn: () => string | null): void {
 	retryAttempt = 0;
 	// Cursors and tombstones are account-scoped state.
 	parkedCursor = null;
+	failureCursor = null;
+	failureCount = 0;
+	activeSyncCursor = null;
 	resetLocalTombstones();
 	tokenProvider = fn;
 }

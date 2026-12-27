@@ -10,6 +10,7 @@ import {
 	type IdentityKeyPair,
 	samePublicKey,
 	signSenderBinding,
+	signAccountKeyBinding,
 } from "./crypto.ts";
 import {
 	getIdentityChain,
@@ -148,7 +149,8 @@ async function rotateSigningKeyLocked(
 	notifyKeyMaterialChanged(scope);
 
 	try {
-		await uploadPublicKey(token, keyPair.publicKey, next.publicKey, version);
+		const keySig = await signAccountKeyBinding(next, keyPair.publicKey, version);
+		await uploadPublicKey(token, keyPair.publicKey, next.publicKey, version, keySig);
 		await metaRepo.setNoNotifyFor(scope, PUBLIC_KEY_UPLOADED_META, true);
 	} catch (err) {
 		throw new KeyPublishError(err);

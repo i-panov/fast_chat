@@ -30,7 +30,7 @@ export async function openChannelMessageKey(
 	envelopes: EncryptedPayloadV4["envelopes"],
 	userId: string,
 	key: KeyPair,
-): Promise<Uint8Array> {
+): Promise<{ msgKey: Uint8Array; keyVersion: number }> {
 	const own = envelopes.filter((envelope) => envelope.keyId === userId);
 	const newestVersion =
 		own.length > 0
@@ -40,11 +40,14 @@ export async function openChannelMessageKey(
 		const candidates = await keyCandidatesForEnvelope(key, envelope.keyVersion);
 		for (const candidate of candidates) {
 			try {
-				return await openChannelBoxBytes(
-					envelope.box,
-					candidate.publicKey,
-					candidate.privateKey,
-				);
+				return {
+					msgKey: await openChannelBoxBytes(
+						envelope.box,
+						candidate.publicKey,
+						candidate.privateKey,
+					),
+					keyVersion: envelope.keyVersion,
+				};
 			} catch {
 				// Try the next key version candidate.
 			}

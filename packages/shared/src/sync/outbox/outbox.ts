@@ -29,6 +29,7 @@ import {
 	extractRetryAfterMs,
 	isTransient,
 	isUnauthorized,
+	MAX_TRANSIENT_ATTEMPTS,
 	type OutboxResult,
 } from "./outboxPolicy.ts";
 import { hydrateTombstones } from "./tombstones.ts";
@@ -156,10 +157,32 @@ export class Outbox {
 				// caller re-authenticates and the queue survives.
 				if (isUnauthorized(err)) throw err;
 				if (isTransient(err)) {
-					return {
-						completed: false,
-						retryAfterMs: extractRetryAfterMs(err),
-					};
+					ensureAccount(accountKey);
+					// Re-read the stored op: runSend may have persisted
+					// uploadedFileIds while the operation was in flight, and
+					// overwriting with the pre-run copy would re-upload them.
+					const latest =
+						(await outboxRepo.list()).find((item) => item.opId === op.opId) ??
+						op;
+					const attempts = (latest.attempts ?? 0) + 1;
+					const updated = { ...latest, attempts };
+					if (attempts < MAX_TRANSIENT_ATTEMPTS) {
+						await outboxRepo.update(updated);
+						return {
+							completed: false,
+							retryAfterMs: extractRetryAfterMs(err),
+						};
+					}
+					// Attempt budget exhausted: surface the failure instead of
+					// blocking the queue head forever.
+					console.warn(
+						"outbox op exceeded transient retry budget",
+						op.kind,
+						op.opId,
+						err,
+					);
+					await failOp(updated, err);
+					continue;
 				}
 				ensureAccount(accountKey);
 				await failOp(op, err);

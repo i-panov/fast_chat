@@ -5,7 +5,12 @@ import {
 	encodeServerBackup,
 	encryptBackupData,
 } from "./backup.ts";
-import { generateKeyPair, type KeyPair, samePublicKey } from "./crypto.ts";
+import {
+	generateKeyPair,
+	type KeyPair,
+	samePublicKey,
+	signAccountKeyBinding,
+} from "./crypto.ts";
 import {
 	getIdentityChain,
 	getIdentityHistory,
@@ -101,6 +106,13 @@ async function rotateEncryptionKeyLocked(
 	// Persist the new key before publishing it: if the upload fails, the key
 	// is not lost and the same version/key can be retried later.
 	await metaRepo.setNoNotifyFor(scope, KEY_HISTORY_META, history);
+	// Watermark the retired version: messages created after this instant must
+	// not be accepted when encrypted with an old (possibly compromised) key.
+	await metaRepo.setNoNotifyFor(
+		scope,
+		`e2ee.keyRetiredAt.${localVersion}`,
+		Date.now(),
+	);
 	keyHistoryByAccount.set(scope, history);
 	await metaRepo.setNoNotifyFor(scope, PUBLIC_KEY_META, next.publicKey);
 	await metaRepo.setNoNotifyFor(scope, PRIVATE_KEY_META, next.privateKey);
@@ -110,7 +122,8 @@ async function rotateEncryptionKeyLocked(
 	notifyKeyMaterialChanged(scope);
 
 	try {
-		await uploadPublicKey(token, next.publicKey, identity.publicKey, version);
+		const keySig = await signAccountKeyBinding(identity, next.publicKey, version);
+		await uploadPublicKey(token, next.publicKey, identity.publicKey, version, keySig);
 		await metaRepo.setNoNotifyFor(scope, PUBLIC_KEY_UPLOADED_META, true);
 	} catch (err) {
 		throw new KeyPublishError(err);

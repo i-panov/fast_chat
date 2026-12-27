@@ -5,6 +5,7 @@ import type {
 	SyncResponse,
 	User,
 } from "../types/api.ts";
+import { decodeBase64, encodeBase64 } from "../utils/base64.ts";
 import { KEY_BACKUP_ENDPOINT, request } from "./client.ts";
 
 export function getBlockedUsers(token: string) {
@@ -98,10 +99,17 @@ export function uploadPublicKey(
 	publicKey: string,
 	identityPublicKey: string,
 	masterKeyVersion: number,
+	keyIdentitySig?: string,
 ) {
+	const canonical = encodeBase64(decodeBase64(publicKey));
 	return request<{ status: string }>("/api/users/public-key", token, {
 		method: "PUT",
-		body: JSON.stringify({ publicKey, identityPublicKey, masterKeyVersion }),
+		body: JSON.stringify({
+			publicKey: canonical,
+			identityPublicKey,
+			masterKeyVersion,
+			...(keyIdentitySig ? { keyIdentitySig } : {}),
+		}),
 	});
 }
 
@@ -109,6 +117,8 @@ export function getPublicKey(token: string, userId: string) {
 	return request<{
 		publicKey: string;
 		identityPublicKey: string;
+		keyIdentityKey?: string;
+		keyIdentitySig?: string;
 		keyVersion?: string;
 		masterKeyVersion: number;
 	}>(`/api/users/${encodeURIComponent(userId)}/public-key`, token);

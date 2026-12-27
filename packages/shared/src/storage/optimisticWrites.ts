@@ -119,9 +119,7 @@ export async function writeOptimisticDelete(
 	// Post-commit effects mirror the non-atomic repos: previews die with
 	// the row, and the main store additionally scrubs decrypted bytes.
 	getFileLifecycle().releaseLocalFileUrls(removedFiles);
-	if (write.storageThreadId === undefined) {
-		await getFileLifecycle().dropDecryptedFiles(removedFiles);
-	}
+	await getFileLifecycle().dropDecryptedFiles(removedFiles);
 	getChanges().notify();
 }
 

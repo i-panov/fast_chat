@@ -710,7 +710,7 @@ function callbackKeyFromIdentity(seedPrivateKey: string): Uint8Array {
 	);
 	input.set(new TextEncoder().encode(CALLBACK_V2_DOMAIN), 0);
 	input.set(seed, CALLBACK_V2_DOMAIN.length);
-	return sodium.crypto_generichash(32, input);
+	return sodium.crypto_generichash(32, input, null);
 }
 
 function callbackAAD(binding: CallbackBinding): Uint8Array {

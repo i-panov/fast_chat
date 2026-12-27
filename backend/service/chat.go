@@ -64,6 +64,7 @@ const (
 // stable user-facing message; the service never depends on the transport.
 var (
 	ErrChatNotFound     = errors.New("chat not found")
+	ErrIntentIDInvalid  = errors.New("invalid chat intent id")
 	ErrWithUserRequired = errors.New("withUserId required for private chat")
 	ErrChatWithSelf     = errors.New("cannot chat with yourself")
 	ErrUserNotFound     = errors.New("user not found")

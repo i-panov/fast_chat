@@ -1,6 +1,7 @@
 import { apiUrl, getApiConfig } from "./runtime.ts";
 
 const HTTP_UNAUTHORIZED = 401;
+const REQUEST_TIMEOUT_MS = 30_000;
 export const KEY_BACKUP_ENDPOINT = "/api/users/key-backup";
 
 // ApiError is the refusal of the server with the status the interface needs
@@ -64,10 +65,29 @@ export async function request<T>(
 ): Promise<T> {
 	const mergedHeaders = buildHeaders(init, token);
 	const config = getApiConfig();
-	const res = await config.fetch(apiUrl(path), {
-		...init,
-		headers: mergedHeaders,
-	});
+	// A hung request without a caller AbortSignal would block the outbox and
+	// every UI wait forever. Bound default requests with a timeout; callers
+	// that pass an explicit signal already own cancellation.
+	const timeoutController =
+		init?.signal === undefined ? new AbortController() : null;
+	const timeoutTimer =
+		timeoutController === null
+			? null
+			: setTimeout(() => {
+					timeoutController.abort();
+				}, REQUEST_TIMEOUT_MS);
+	let res: Response;
+	try {
+		res = await config.fetch(apiUrl(path), {
+			...init,
+			headers: mergedHeaders,
+			...(timeoutController === null
+				? {}
+				: { signal: timeoutController.signal }),
+		});
+	} finally {
+		if (timeoutTimer !== null) clearTimeout(timeoutTimer);
+	}
 	if (res.status === HTTP_UNAUTHORIZED) {
 		const replacement =
 			token === undefined ? undefined : config.replacementToken?.(token);

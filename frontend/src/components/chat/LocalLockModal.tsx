@@ -1,10 +1,20 @@
-import { Alert, Button, Modal, Stack, Text, TextInput } from "@mantine/core";
+import {
+	Alert,
+	Button,
+	Group,
+	Modal,
+	Stack,
+	Text,
+	TextInput,
+} from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { E2EBackupError } from "../../e2ee/backup.ts";
+import { identityFingerprint } from "../../e2ee/crypto.ts";
 import { clearDecryptedFileCache } from "../../e2ee/fileCache.ts";
 import {
+	confirmRecipientKeyChange,
 	getAccountScope,
 	getServerBackupState,
 	hasLocalLock,
@@ -14,7 +24,9 @@ import {
 	KEY_MATERIAL_CHANNEL,
 	KEY_TAB_ID,
 	lockLocalKeys,
+	onLocalLockRemoved,
 	onRecipientKeyChanged,
+	type RecipientKeyChange,
 	requestRecoveryAfterForgotPin,
 } from "../../e2ee/keys.ts";
 import {
@@ -40,6 +52,9 @@ import {
 	unlockWithPasskey,
 } from "../../e2ee/passkeyLock.ts";
 
+/* eslint-disable max-lines -- unlock, local lock state, recipient key confirmation and auto-lock share one modal. */
+const ERROR_FAILED_KEY = "localLock.error.failed";
+
 // LocalLockModal keeps the master key out of the running session until the
 // user enters the PIN. Auto-lock clears the in-memory copy again.
 // eslint-disable-next-line max-lines-per-function -- PIN/passkey, timers and lifecycle handlers share one lock surface.
@@ -59,6 +74,14 @@ export function LocalLockModal({
 	const [lockSettings, setLockSettings] = useState<LocalLockSettings>(
 		DEFAULT_LOCK_SETTINGS,
 	);
+	const [recipientChange, setRecipientChange] = useState<
+		| (RecipientKeyChange & {
+				previousFingerprint: string;
+				receivedFingerprint: string;
+		  })
+		| null
+	>(null);
+	const [recipientBusy, setRecipientBusy] = useState(false);
 	const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const backgroundTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -103,13 +126,49 @@ export function LocalLockModal({
 	}, [activeToken]);
 
 	// The recipient key directory is server-supplied. A change of a pinned
-	// contact key is the visible signal of a read-MITM (or a rotation) and
-	// must not stay buried in the console.
+	// contact key is the visible signal of a read-MITM (or a rotation): the
+	// pin is not overwritten and sends to that contact wait for an explicit
+	// confirmation showing both fingerprints.
 	useEffect(() => {
-		return onRecipientKeyChanged(() => {
+		return onRecipientKeyChanged((change) => {
+			if (change.confirmed === true) {
+				setRecipientChange(null);
+				return;
+			}
+			if (
+				change.previousKey === undefined ||
+				change.receivedKey === undefined
+			) {
+				notifications.show({
+					color: "yellow",
+					message: t("localLock.recipientKeyChanged"),
+				});
+				return;
+			}
+			const previousKey = change.previousKey;
+			const receivedKey = change.receivedKey;
+			void Promise.all([
+				identityFingerprint(previousKey).catch(() => previousKey),
+				identityFingerprint(receivedKey).catch(() => receivedKey),
+			]).then(([previousFingerprint, receivedFingerprint]) => {
+				setRecipientChange({
+					...change,
+					previousKey,
+					receivedKey,
+					previousFingerprint,
+					receivedFingerprint,
+				});
+			});
+		});
+	}, [t]);
+
+	// Restoring a server backup removes the local PIN/passkey wrapper in the
+	// shared key layer; surface it even in flows that did not warn up front.
+	useEffect(() => {
+		return onLocalLockRemoved(() => {
 			notifications.show({
-				color: "yellow",
-				message: t("localLock.recipientKeyChanged"),
+				color: "orange",
+				message: t("localLock.lockRemovedByRestore"),
 			});
 		});
 	}, [t]);
@@ -278,7 +337,7 @@ export function LocalLockModal({
 				? t("localLock.wrongPin")
 				: t("localLock.corruptPin");
 		}
-		return t("localLock.error.failed");
+		return t(ERROR_FAILED_KEY);
 	}
 
 	async function handlePasskey() {
@@ -346,7 +405,7 @@ export function LocalLockModal({
 			setLocked(false);
 			if (activeToken !== null) requestRecoveryAfterForgotPin(activeToken);
 		} catch {
-			setError(t("localLock.error.failed"));
+			setError(t(ERROR_FAILED_KEY));
 		} finally {
 			// A partial wipe must still leave the UI matching the stored state.
 			const stillEnabled = await hasLocalLock().catch(() => false);
@@ -354,6 +413,67 @@ export function LocalLockModal({
 			setLocked(stillEnabled && !isLocalLockUnlocked());
 			setBusy(false);
 		}
+	}
+
+	if (recipientChange !== null) {
+		return (
+			<Modal
+				opened
+				onClose={() => {}}
+				title={t("localLock.recipientKeyChangeTitle")}
+				centered
+				closeOnClickOutside={false}
+				closeOnEscape={false}
+				withCloseButton={false}
+			>
+				<Stack gap="md">
+					<Text size="sm">
+						{t("localLock.recipientKeyChangeBody", {
+							userId: recipientChange.userId,
+						})}
+					</Text>
+					<Text size="xs" c="dimmed">
+						{t("localLock.recipientKeyOld")}:{" "}
+						{recipientChange.previousFingerprint}
+					</Text>
+					<Text size="xs" c="dimmed">
+						{t("localLock.recipientKeyNew")}:{" "}
+						{recipientChange.receivedFingerprint}
+					</Text>
+					<Group justify="flex-end">
+						<Button
+							variant="default"
+							disabled={recipientBusy}
+							onClick={() => setRecipientChange(null)}
+						>
+							{t("localLock.recipientKeyCancel")}
+						</Button>
+						<Button
+							color="orange"
+							loading={recipientBusy}
+							onClick={() => {
+								if (recipientChange.receivedKey === undefined) return;
+								setRecipientBusy(true);
+								void confirmRecipientKeyChange(
+									recipientChange.userId,
+									recipientChange.receivedKey,
+								)
+									.then(() => setRecipientChange(null))
+									.catch(() => {
+										notifications.show({
+											color: "red",
+											message: t(ERROR_FAILED_KEY),
+										});
+									})
+									.finally(() => setRecipientBusy(false));
+							}}
+						>
+							{t("localLock.recipientKeyConfirm")}
+						</Button>
+					</Group>
+				</Stack>
+			</Modal>
+		);
 	}
 
 	if (!enabled || !locked) return null;

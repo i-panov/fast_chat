@@ -1,4 +1,6 @@
 import { ApiError, getChannelKeys, putChannelKey } from "../api/index.ts";
+import { getSession } from "../runtime.ts";
+import { metaRepo } from "../storage.ts";
 import type {
 	ChannelKeyEnvelope,
 	ChannelKeyInfo,
@@ -8,13 +10,19 @@ import type {
 import {
 	type ChannelKeyPair,
 	channelKeyBinding,
+	deriveChannelSecretPublicKeys,
 	generateChannelKeyPair,
 	openChannelBox,
+	samePublicKey,
 	sealChannelBox,
 	signSenderBinding,
 	verifySenderBinding,
 } from "./crypto.ts";
-import { pinSenderIdentity } from "./identityTrust.ts";
+import {
+	pinSenderIdentity,
+	SenderIdentityChangedError,
+} from "./identityTrust.ts";
+import { getAccountScope } from "./keyLocks.ts";
 import {
 	ensureAccountKeys,
 	ensureIdentityKeys,
@@ -37,6 +45,164 @@ interface ChannelKeySecret {
 }
 
 const MAX_KEY_PUBLISH_ATTEMPTS = 3;
+
+// Pinned public halves of one channel key version. The first version seen is
+// pinned on TOFU; a later post claiming another version must match the
+// published record (and its publisher identity signature when the server
+// exposes it to admins).
+interface PinnedChannelKey {
+	version: number;
+	signPublicKey: string;
+	boxPublicKey: string;
+}
+
+function channelKeyPinKey(chatId: string, version: number): string {
+	return `e2ee.channelKey.${chatId}.${version}`;
+}
+
+function pinnedChannelKey(value: unknown): PinnedChannelKey | null {
+	if (value === null || typeof value !== "object") return null;
+	const record = value as Partial<PinnedChannelKey>;
+	if (
+		typeof record.version !== "number" ||
+		typeof record.signPublicKey !== "string" ||
+		typeof record.boxPublicKey !== "string" ||
+		record.signPublicKey === "" ||
+		record.boxPublicKey === ""
+	) {
+		return null;
+	}
+	return {
+		version: record.version,
+		signPublicKey: record.signPublicKey,
+		boxPublicKey: record.boxPublicKey,
+	};
+}
+
+function hasPublisherFields(record: ChannelKeyInfo): boolean {
+	return (
+		record.createdBy !== "" ||
+		record.publisherKey !== undefined ||
+		record.publisherIdentityKey !== undefined ||
+		record.publisherIdentitySig !== undefined
+	);
+}
+
+async function verifyRecordPublisher(
+	record: ChannelKeyInfo,
+	viewerId: string,
+): Promise<boolean> {
+	if (!hasPublisherFields(record)) {
+		// Subscriber views omit the publisher fields; the public halves are
+		// still bound to the version by the pin below.
+		return true;
+	}
+	if (
+		record.createdBy === "" ||
+		record.publisherKey === undefined ||
+		record.publisherIdentityKey === undefined ||
+		record.publisherIdentitySig === undefined
+	) {
+		return false;
+	}
+	const binding = channelKeyBinding({
+		chatId: record.chatId,
+		version: record.version,
+		signPublicKey: record.signPublicKey,
+		boxPublicKey: record.boxPublicKey,
+	});
+	if (
+		!(await verifySenderBinding(
+			record.publisherIdentityKey,
+			binding,
+			record.publisherKey,
+			record.publisherIdentitySig,
+		))
+	) {
+		return false;
+	}
+	if (viewerId !== "") {
+		try {
+			await pinSenderIdentity(
+				record.createdBy,
+				record.publisherIdentityKey,
+				viewerId,
+			);
+		} catch {
+			return false;
+		}
+	}
+	return true;
+}
+
+async function pinChannelKeyRecord(
+	record: ChannelKeyInfo,
+	viewerId: string,
+): Promise<boolean> {
+	const scope = viewerId === "" ? getAccountScope() : viewerId;
+	const key = channelKeyPinKey(record.chatId, record.version);
+	const existing = pinnedChannelKey(await metaRepo.getFor(scope, key));
+	if (existing !== null) {
+		return (
+			samePublicKey(existing.signPublicKey, record.signPublicKey) &&
+			samePublicKey(existing.boxPublicKey, record.boxPublicKey)
+		);
+	}
+	if (
+		typeof record.signPublicKey !== "string" ||
+		record.signPublicKey === "" ||
+		typeof record.boxPublicKey !== "string" ||
+		record.boxPublicKey === ""
+	) {
+		return false;
+	}
+	await metaRepo.setNoNotifyFor(scope, key, {
+		version: record.version,
+		signPublicKey: record.signPublicKey,
+		boxPublicKey: record.boxPublicKey,
+	} satisfies PinnedChannelKey);
+	return true;
+}
+
+// verifyChannelPostKey binds a v4 channel post to the channel key version the
+// server published for this chat. Without it a malicious server could verify
+// a post with a key pair of its own choosing and sign valid-looking messages
+// in any E2EE channel.
+export async function verifyChannelPostKey(params: {
+	chatId: string;
+	version: number;
+	signPublicKey: string;
+	boxPublicKey: string;
+	viewerId: string;
+}): Promise<boolean> {
+	const { chatId, version, signPublicKey, boxPublicKey, viewerId } = params;
+	const scope = viewerId === "" ? getAccountScope() : viewerId;
+	const pinKey = channelKeyPinKey(chatId, version);
+	const existing = pinnedChannelKey(await metaRepo.getFor(scope, pinKey));
+	if (existing !== null) {
+		return (
+			samePublicKey(existing.signPublicKey, signPublicKey) &&
+			samePublicKey(existing.boxPublicKey, boxPublicKey)
+		);
+	}
+	let record: ChannelKeyInfo | undefined;
+	try {
+		const token = (await getSession().getActiveToken()) ?? "";
+		const { keys } = await getChannelKeys(token, chatId);
+		record = keys.find((item) => item.version === version);
+	} catch {
+		return false;
+	}
+	if (record === undefined) return false;
+	if (
+		!samePublicKey(record.signPublicKey, signPublicKey) ||
+		!samePublicKey(record.boxPublicKey, boxPublicKey)
+	) {
+		return false;
+	}
+	if (!(await verifyRecordPublisher(record, viewerId))) return false;
+	return pinChannelKeyRecord(record, viewerId);
+}
 
 // adminIdsOf collects the channel owner and every admin from the member list.
 // The owner is added from chat.ownerId as well so an older cached roster with
@@ -122,23 +288,47 @@ async function openChannelKeyRecord(
 			);
 			const secret = JSON.parse(raw) as Partial<ChannelKeySecret>;
 			if (
-				secret.signPrivateKey === undefined ||
-				secret.boxPrivateKey === undefined
+				typeof secret.signPrivateKey !== "string" ||
+				typeof secret.boxPrivateKey !== "string"
+			) {
+				continue;
+			}
+			const derived = await deriveChannelSecretPublicKeys({
+				signPrivateKey: secret.signPrivateKey,
+				boxPrivateKey: secret.boxPrivateKey,
+			});
+			// The private halves must actually derive the public halves pinned
+			// in the publisher-signed record. Comparing only the JSON fields
+			// lets the server re-seal a victim's key with its own private keys.
+			if (
+				derived.signPublicKey === null ||
+				!samePublicKey(derived.signPublicKey, record.signPublicKey)
 			) {
 				continue;
 			}
 			if (
-				secret.signPublicKey !== undefined &&
-				secret.signPublicKey !== record.signPublicKey
+				derived.boxPublicKey === null
+					? !(
+							typeof secret.boxPublicKey === "string" &&
+							samePublicKey(secret.boxPublicKey, record.boxPublicKey)
+						)
+					: !samePublicKey(derived.boxPublicKey, record.boxPublicKey)
 			) {
 				continue;
 			}
 			if (
-				secret.boxPublicKey !== undefined &&
-				secret.boxPublicKey !== record.boxPublicKey
+				typeof secret.signPublicKey === "string" &&
+				!samePublicKey(secret.signPublicKey, record.signPublicKey)
 			) {
 				continue;
 			}
+			if (
+				typeof secret.boxPublicKey === "string" &&
+				!samePublicKey(secret.boxPublicKey, record.boxPublicKey)
+			) {
+				continue;
+			}
+			if (!(await pinChannelKeyRecord(record, myId))) continue;
 			return {
 				version: record.version,
 				signPublicKey: record.signPublicKey,
@@ -248,7 +438,16 @@ export async function loadOrRotateChannelKey(
 			if (sameIds(recipients, adminIds)) {
 				try {
 					return await openChannelKeyRecord(latest, myId, myKeys);
-				} catch {
+				} catch (err) {
+					// A changed publisher identity must reach the admin as a
+					// trust signal instead of being hidden behind a rotation.
+					if (err instanceof SenderIdentityChangedError) throw err;
+					if (
+						err instanceof Error &&
+						err.message === "channel key publisher signature is invalid"
+					) {
+						throw err;
+					}
 					// The envelope is missing or unreadable despite matching ids
 					// (for example this device rotated its account key). Rotate
 					// below so this admin gets a fresh envelope.

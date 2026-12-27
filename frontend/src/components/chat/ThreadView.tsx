@@ -17,6 +17,7 @@ export function ThreadView() {
 	const {
 		activeThread,
 		activeThreadMessages,
+		activeMessages,
 		activeChat,
 		user,
 		activeAccount,
@@ -91,6 +92,29 @@ export function ThreadView() {
 
 	if (activeThread === null) return null;
 
+	// Anonymous E2EE channels keep the author sealed to admins. The server
+	// field parentMessageFrom must never be rendered there: an admin gets the
+	// author from the locally decrypted parent (channelAuthorId), a subscriber
+	// sees the channel name instead.
+	const anonymousChannel =
+		activeChat?.type === "channel" && activeChat.encryptionMode === "e2ee";
+	const parentMessage = activeMessages.find(
+		(message) => message.id === activeThread.parentMessageId,
+	);
+	const parentAuthorId = parentMessage?.channelAuthorId;
+	const parentAuthorNick =
+		parentAuthorId === undefined
+			? undefined
+			: (() => {
+					const member = activeChat?.members.find(
+						(m) => m.id === parentAuthorId,
+					);
+					return member?.displayName ?? member?.nick ?? parentAuthorId;
+				})();
+	const parentAuthorLabel = anonymousChannel
+		? (parentAuthorNick ?? activeChat?.name ?? t("chat.channelFallback"))
+		: activeThread.parentMessageFrom;
+
 	return (
 		<Stack h="100%" gap={0} style={{ minHeight: 0, overflow: "hidden" }}>
 			<Paper
@@ -118,7 +142,7 @@ export function ThreadView() {
 				}}
 			>
 				<Text size="xs" c="dimmed">
-					{activeThread.parentMessageFrom}
+					{parentAuthorLabel}
 				</Text>
 				<Text
 					size="sm"

@@ -73,8 +73,13 @@ export const webStorage: StoragePort = {
 			throw err;
 		}
 	},
-	async applyReadState(messageId, readerId) {
-		await appendReaderToStoredMessage(messageId, readerId, appendReader);
+	async applyReadState(messageId, readerId, chatId) {
+		await appendReaderToStoredMessage(
+			messageId,
+			readerId,
+			appendReader,
+			chatId,
+		);
 	},
 	applyViewCount: applyViewCountWeb,
 	applyReactionsState: applyReactionsStateWeb,

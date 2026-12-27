@@ -252,6 +252,15 @@ export function createInMemoryStorage(
 				_updatedAt: new Date().toISOString(),
 			});
 		},
+		async setPinnedMessageIds(id, pinnedMessageIds) {
+			const existing = active().chats.get(id);
+			if (existing === undefined) return;
+			active().chats.set(id, {
+				...existing,
+				pinnedMessageIds: [...pinnedMessageIds],
+				_updatedAt: new Date().toISOString(),
+			});
+		},
 		async setUnread(id, unreadCount) {
 			const existing = active().chats.get(id);
 			if (existing === undefined || existing.unreadCount === unreadCount)
@@ -386,9 +395,11 @@ export function createInMemoryStorage(
 			const row = active().messages.get(messageId);
 			return row?.chatId === chatId ? cloneValue(row) : undefined;
 		},
-		async getByIdAny(messageId) {
+		async getByIdAny(messageId, chatId) {
 			const row = active().messages.get(messageId);
-			return row === undefined ? undefined : cloneValue(row);
+			if (row === undefined) return;
+			if (chatId !== undefined && row.chatId !== chatId) return;
+			return cloneValue(row);
 		},
 		async upsert(message, status) {
 			upsertMessageRow(active(), message, status);
@@ -433,9 +444,10 @@ export function createInMemoryStorage(
 				.filter((m) => m.status === "queued")
 				.map((m) => cloneValue(m));
 		},
-		async updateDeliveryStatus(messageId, status, readBy) {
+		async updateDeliveryStatus(messageId, status, readBy, chatId) {
 			const row = active().messages.get(messageId);
 			if (row === undefined) return;
+			if (chatId !== undefined && row.chatId !== chatId) return;
 			active().messages.set(messageId, {
 				...row,
 				deliveryStatus: status,
@@ -443,9 +455,10 @@ export function createInMemoryStorage(
 				_updatedAt: new Date().toISOString(),
 			});
 		},
-		async updateViewCount(messageId, viewCount) {
+		async updateViewCount(messageId, viewCount, chatId) {
 			const row = active().messages.get(messageId);
 			if (row === undefined) return;
+			if (chatId !== undefined && row.chatId !== chatId) return;
 			if ((row.viewCount ?? 0) >= viewCount) return;
 			active().messages.set(messageId, {
 				...row,
@@ -453,16 +466,16 @@ export function createInMemoryStorage(
 				_updatedAt: new Date().toISOString(),
 			});
 		},
-		async markAsRead(messageIds) {
+		async markAsRead(messageIds, chatId) {
 			for (const id of messageIds) {
 				const row = active().messages.get(id);
-				if (row !== undefined) {
-					active().messages.set(id, {
-						...row,
-						deliveryStatus: "read",
-						_updatedAt: new Date().toISOString(),
-					});
-				}
+				if (row === undefined) continue;
+				if (chatId !== undefined && row.chatId !== chatId) continue;
+				active().messages.set(id, {
+					...row,
+					deliveryStatus: "read",
+					_updatedAt: new Date().toISOString(),
+				});
 			}
 		},
 		async getReadMessageIds() {
@@ -490,9 +503,11 @@ export function createInMemoryStorage(
 			const row = active().threadMessages.get(messageId);
 			return row?.threadId === threadId ? cloneValue(row) : undefined;
 		},
-		async getByIdAny(messageId) {
+		async getByIdAny(messageId, chatId) {
 			const row = active().threadMessages.get(messageId);
-			return row === undefined ? undefined : cloneValue(row);
+			if (row === undefined) return;
+			if (chatId !== undefined && row.chatId !== chatId) return;
+			return cloneValue(row);
 		},
 		async upsert(message, threadId, status) {
 			upsertThreadMessageRow(active(), message, threadId, status);
@@ -529,9 +544,10 @@ export function createInMemoryStorage(
 			if (row === undefined || row.threadId !== threadId) return;
 			active().threadMessages.set(messageId, { ...row, status });
 		},
-		async updateDeliveryStatus(messageId, status, readBy) {
+		async updateDeliveryStatus(messageId, status, readBy, chatId) {
 			const row = active().threadMessages.get(messageId);
 			if (row === undefined) return;
+			if (chatId !== undefined && row.chatId !== chatId) return;
 			active().threadMessages.set(messageId, {
 				...row,
 				deliveryStatus: status,
@@ -539,9 +555,10 @@ export function createInMemoryStorage(
 				_updatedAt: new Date().toISOString(),
 			});
 		},
-		async updateViewCount(messageId, viewCount) {
+		async updateViewCount(messageId, viewCount, chatId) {
 			const row = active().threadMessages.get(messageId);
 			if (row === undefined) return;
+			if (chatId !== undefined && row.chatId !== chatId) return;
 			if ((row.viewCount ?? 0) >= viewCount) return;
 			active().threadMessages.set(messageId, {
 				...row,
@@ -549,16 +566,16 @@ export function createInMemoryStorage(
 				_updatedAt: new Date().toISOString(),
 			});
 		},
-		async markAsRead(messageIds) {
+		async markAsRead(messageIds, chatId) {
 			for (const id of messageIds) {
 				const row = active().threadMessages.get(id);
-				if (row !== undefined) {
-					active().threadMessages.set(id, {
-						...row,
-						deliveryStatus: "read",
-						_updatedAt: new Date().toISOString(),
-					});
-				}
+				if (row === undefined) continue;
+				if (chatId !== undefined && row.chatId !== chatId) continue;
+				active().threadMessages.set(id, {
+					...row,
+					deliveryStatus: "read",
+					_updatedAt: new Date().toISOString(),
+				});
 			}
 		},
 	};
@@ -822,12 +839,13 @@ export function createInMemoryStorage(
 				throw error;
 			}
 		},
-		async applyReadState(messageId, readerId) {
+		async applyReadState(messageId, readerId, chatId) {
 			const data = active();
 			let changed = false;
 			const row = data.messages.get(messageId);
 			if (
 				row !== undefined &&
+				(chatId === undefined || row.chatId === chatId) &&
 				(row.deliveryStatus !== "read" || !row.readBy?.includes(readerId))
 			) {
 				const readBy = row.readBy?.includes(readerId)
@@ -844,6 +862,7 @@ export function createInMemoryStorage(
 			const threadRow = data.threadMessages.get(messageId);
 			if (
 				threadRow !== undefined &&
+				(chatId === undefined || threadRow.chatId === chatId) &&
 				(threadRow.deliveryStatus !== "read" ||
 					!threadRow.readBy?.includes(readerId))
 			) {
@@ -860,12 +879,13 @@ export function createInMemoryStorage(
 			}
 			if (changed) notifyChange();
 		},
-		async applyViewCount(messageId, viewCount) {
+		async applyViewCount(messageId, viewCount, chatId) {
 			const data = active();
 			let changed = false;
 			for (const map of [data.messages, data.threadMessages]) {
 				const row = map.get(messageId);
 				if (row === undefined) continue;
+				if (chatId !== undefined && row.chatId !== chatId) continue;
 				if ((row.viewCount ?? 0) >= viewCount) continue;
 				changed = true;
 				map.set(messageId, {
@@ -876,12 +896,13 @@ export function createInMemoryStorage(
 			}
 			if (changed) notifyChange();
 		},
-		async applyReactionsState(messageId, reactions: ReactionSummary[]) {
+		async applyReactionsState(messageId, reactions: ReactionSummary[], chatId) {
 			const data = active();
 			let changed = false;
 			for (const map of [data.messages, data.threadMessages]) {
 				const row = map.get(messageId);
 				if (row === undefined || row.status === "deleted") continue;
+				if (chatId !== undefined && row.chatId !== chatId) continue;
 				const current = new Map(
 					(row.reactions ?? []).map((item) => [item.emoji, item]),
 				);

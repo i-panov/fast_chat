@@ -4,7 +4,7 @@
 (на любом компьютере) поднимается по нему за один ход: здесь состояние, планы,
 точки входа и грабли. Историю сессий и отчёты ревью не храним — они отработаны.
 
-- Обновлено: 2026-12-27.
+- Обновлено: 2026-12-27 (ревью 2026-12-26 закрыто по бэкенду и клиентам).
 - Ветка: `master` (последний коммит — `git log -1`).
 - Счётчики сборок: актуальные значения — в `backend/VERSION` и `frontend/VERSION`;
   оба файла принадлежат pre-commit хуку — руками не править.
@@ -64,6 +64,7 @@ make test    # go test -race + vitest
 | @упоминания: ids упомянутых в `messages.mentions` (без чтения текста сервером), `mentionCount` в sync, mention-push, парсинг/подсветка `@username`/`@ник` и `@`-бейдж в web/mobile; обновление/очистка mentions при редактировании (включая федерацию) | готово, тесты backend/shared/frontend/mobile | `mod-bots`, `mod-shared`, `mod-frontend` |
 | Screen sharing: web-групповые звонки (`getDisplayMedia`/LiveKit ScreenShare, E2EE, on/off, отключение при audio-only); mobile Android MediaProjection + foreground service permission + удалённый ScreenShare-трек; iOS — `ScreenCapturePickerView`/ReplayKit + Expo config plugin `withIosScreenBroadcast.js` с нативным Broadcast Upload Extension (`FastChatBroadcast`, Swift `SampleHandler`/`SampleUploader`/`SocketConnection`, App Group/entitlements, `RTCAppGroupIdentifier`/`RTCScreenSharingExtension`, embed `.appex`) | web + Android готово, тесты mobile (iOS-тест picker); iOS-интеграция в репозитории, сборка/проверка на macOS/Xcode — ручной шаг | `mod-group-calls`, `mobile/README.md` |
 | Mobile crash fix: `MobileChatScreen` рендерится через JSX (а не прямым вызовом функции в `MobileApp`) — устранён `Rendered more hooks than during the previous render` при открытии чата | готово, тесты mobile 125 (APK 67) | `mod-shared` |
+| Ревью 2026-12-26 (клиенты, полное закрытие): SDK TS/PY (TOFU-пины identity и получателей, `fcbenc:v2` с привязкой chat/message и подписью identity, таймауты/лимиты потоков, валидация BotContent, ключи enableE2EE), Hermes/DSH (fail-closed авторизация, лимиты/TTL вложений, HTTPS, temp-файлы, очереди/retry), shared/frontend (пин ключей каналов и v4-постов, TOFU-подтверждение смены ключа получателя, подпись account-key identity, композитные ключи IndexedDB v5, атомарные точечные обновления, SSRF/URL-проверки, очистка вложений, подтверждения, пароль бэкапа 12+), mobile (исключение БД из бэкапов, SecureStore для фонового токена, композитные ключи SQLite, nonce+подтверждение deep-link звонков, очистка/шифрование вложений, error boundary, подтверждения, кэш расшифровки), backend intent-idempotency групп (миграция `00028`) и account-key identity signature (миграция `00029`) | готово, `make lint` и `make test` зелёные (backend race — 18/18 пакетов) | `mod-e2ee`, `mod-frontend`, `mod-channels`, `mobile/README.md`, `sdk/*/README.md` |
 | Ревью 2026-12-26 (клиенты, начало): окно refresh `60m` (больше не 3 дня при 24ч токене) — остановлен цикл ротации на mobile/web; group-call identity по `userId` (ротация токена не рвёт звонок); dsh-fastchat default-deny allowlists с `"*"` и молчаливым игнором чужих, README обновлён | готово, тесты refresh/checker зелёные | `mod-frontend`, `mobile/README.md` |
 | Ревью 2026-12-26 (бэкенд, добор Low/Info): атомарные edit сообщения с вложениями/mentions/markup, атомарный `admin-patch-user`, атомарный replay dead-letter, push-очередь вместо drop при >8, батч подписок push, запрет переноса чужой push-подписки, таймаут `push/test`, per-peer async outbox drain, проверка конвертов/санитизация карточек федеративных звонков, лимит federated call-invite, кэш/лимитер поиска каналов с санитизацией карточек, лимит/валидация block-list, скрытие аватара при блокировке, durable key-loss guard, opt-in OpenAPI/docs + guard-тест Security, уведомление long-poll ботов, `GetPeerKeyE`/fail-closed блокировки, атомарные username/invite/боты, DELETE 404 в outbox, POST без inline retry, SSRF-диапазоны, атомарный replay DLQ | готово, `make backend:lint` и `go test ./...` зелёные | `mod-backend`, `mod-federation-policy`, `mod-group-calls` |
 | Ревью 2026-12-26 (бэкенд, финальный добор): per-peer лимит поиска пользователей, резервирование мест группового звонка до подключения клиента, лимит нажатий inline-кнопок, атомарный аудит peer keys, admin-reset версии мастер-ключа, предупреждение об отсутствии SMTP, opt-in OpenAPI/docs, документация трест-модели/квот TURN | готово, `make backend:lint` (0 issues), `go test ./...` зелёные | `mod-backend`, `mod-federation-policy`, `mod-channels-deferred-anonymity` |
@@ -137,8 +138,9 @@ store под PostgreSQL и федеративные бот-чаты.
   разрешения, порядок исправления замечаний ревью, границы хода.
 - Вики обновляется вместе с кодом (`wiki-update`), страница модуля — через
   `wiki-ingest`.
-- Миграции: следующая свободная — `00028` (`00025_federation_policy_singleton`,
-  `00026_chat_key_rotation`, `00027_message_secret_expiry` уже заняты).
+- Миграции: следующая свободная — `00030` (`00025_federation_policy_singleton`,
+  `00026_chat_key_rotation`, `00027_message_secret_expiry`, `00028_chat_intents`,
+  `00029_account_key_signature` уже заняты).
   Нумеруются монотонно, `LatestVersion` в
   `backend/store/migrations/migrations.go` поднимается вместе с файлом.
 - Проверки перед коммитом: `make lint`, `make test`, а перед ревью — ещё

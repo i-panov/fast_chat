@@ -281,6 +281,12 @@ const (
 // UpdateUserMasterKey stores the account's master public key pair and its
 // version. The private halves never reach the server.
 func (s *Store) UpdateUserMasterKey(ctx context.Context, userID, publicKey, identityPublicKey string, version int) error {
+	return s.UpdateUserMasterKeyWithSig(ctx, userID, publicKey, identityPublicKey, "", version)
+}
+
+// UpdateUserMasterKeyWithSig stores the keys together with the account
+// identity signature over the published key.
+func (s *Store) UpdateUserMasterKeyWithSig(ctx context.Context, userID, publicKey, identityPublicKey, keyIdentitySig string, version int) error {
 	version = max(version, 1)
 	if version > maxMasterKeyVersion {
 		return ErrMasterKeyVersionInvalid
@@ -304,6 +310,7 @@ func (s *Store) UpdateUserMasterKey(ctx context.Context, userID, publicKey, iden
 		Updates(map[string]any{
 			fieldPublicKey:        publicKey,
 			"identity_public_key": identityPublicKey,
+			"key_identity_sig":    keyIdentitySig,
 			"key_version":         version,
 		})
 	if result.Error != nil {
@@ -317,14 +324,21 @@ func (s *Store) UpdateUserMasterKey(ctx context.Context, userID, publicKey, iden
 
 // GetUserMasterKey returns the account's master public keys and version.
 func (s *Store) GetUserMasterKey(ctx context.Context, userID string) (string, string, int, bool) {
+	publicKey, identityKey, _, version, ok := s.GetUserMasterKeyWithSig(ctx, userID)
+	return publicKey, identityKey, version, ok
+}
+
+// GetUserMasterKeyWithSig returns the account's master public keys, the
+// identity signature over the published key and the current version.
+func (s *Store) GetUserMasterKeyWithSig(ctx context.Context, userID string) (string, string, string, int, bool) {
 	var user model.User
-	if err := s.db.WithContext(ctx).Select("public_key", "identity_public_key", "key_version").
+	if err := s.db.WithContext(ctx).Select("public_key", "identity_public_key", "key_identity_sig", "key_version").
 		Where("id = ?", userID).First(&user).Error; err != nil || user.PublicKey == "" {
-		return "", "", 0, false
+		return "", "", "", 0, false
 	}
 	version := user.KeyVersion
 	version = max(version, 1)
-	return user.PublicKey, user.IdentityPublicKey, version, true
+	return user.PublicKey, user.IdentityPublicKey, user.KeyIdentitySig, version, true
 }
 
 // ErrStaleKeyBackup reports a backup whose version does not match the

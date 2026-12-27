@@ -1,4 +1,8 @@
 import {
+	evaluateBackupPassword,
+	MIN_BACKUP_PASSWORD_LENGTH,
+} from "@fastchat/shared/utils/passwordStrength";
+import {
 	Alert,
 	Button,
 	Loader,
@@ -86,7 +90,18 @@ export function BackupSettingsModal({
 
 	const exists = view === "backup";
 	const stale = view === "legacy" || view === "stale" || view === "local-stale";
-	const canSave = password.length >= 8 && password === confirm;
+	const passwordVerdict = evaluateBackupPassword(password);
+	const passwordError =
+		password === "" || passwordVerdict === "ok"
+			? undefined
+			: passwordVerdict === "too-short"
+				? t("backup.passwordTooShort", {
+						min: MIN_BACKUP_PASSWORD_LENGTH,
+					})
+				: passwordVerdict === "common"
+					? t("backup.passwordCommon")
+					: t("backup.passwordWeak");
+	const canSave = passwordVerdict === "ok" && password === confirm;
 
 	function isStaleError(err: unknown): boolean {
 		const code =
@@ -210,6 +225,7 @@ export function BackupSettingsModal({
 							value={password}
 							onChange={(e) => setPassword(e.currentTarget.value)}
 							disabled={!hasLocalKey || saving}
+							error={passwordError}
 						/>
 						<PasswordInput
 							label={t("backup.confirm")}

@@ -53,8 +53,9 @@ describe("useFileUrl", () => {
 			Promise.resolve(new Response(new Blob(["data"]))),
 		);
 		vi.stubGlobal("fetch", fetchMock);
+		const sameOrigin = `${window.location.origin}/f/1`;
 
-		const { result } = renderHook(() => useFileUrl("https://srv/f/1", "tok"));
+		const { result } = renderHook(() => useFileUrl(sameOrigin, "tok"));
 
 		expect(result.current.loading).toBe(true);
 
@@ -66,7 +67,7 @@ describe("useFileUrl", () => {
 			loading: false,
 			error: null,
 		});
-		expect(fetchMock).toHaveBeenCalledWith("https://srv/f/1", {
+		expect(fetchMock).toHaveBeenCalledWith(sameOrigin, {
 			headers: { Authorization: "Bearer tok" },
 		});
 		vi.unstubAllGlobals();

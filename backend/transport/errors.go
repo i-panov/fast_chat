@@ -179,6 +179,10 @@ var sentinelErrors = []sentinelErrPair{
 		target:   &statusError{ErrorMessage: "invalid ice servers", code: http.StatusBadRequest},
 	},
 	{
+		sentinel: service.ErrIntentIDInvalid,
+		target:   &statusError{ErrorMessage: service.ErrIntentIDInvalid.Error(), code: http.StatusBadRequest},
+	},
+	{
 		sentinel: service.ErrFederationPolicyInvalid,
 		target:   &statusError{ErrorMessage: "invalid federation policy", code: http.StatusBadRequest},
 	},

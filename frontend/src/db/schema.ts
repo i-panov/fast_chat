@@ -58,7 +58,18 @@ interface MetaEntry {
 }
 
 export const DB_NAME = "fast_chat";
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
+
+// Composite identities: the server allows the same message id in different
+// chats/threads, so a global id key let one participant overwrite another
+// chat's cached row. Keep the key shape in one place.
+export type MessageKey = [string, string];
+export function messageKey(chatId: string, id: string): MessageKey {
+	return [chatId, id];
+}
+export function threadMessageKey(threadId: string, id: string): MessageKey {
+	return [threadId, id];
+}
 
 export type OptimisticTx = IDBPTransaction<
 	FCSchema,
@@ -73,9 +84,14 @@ export interface FCSchema extends DBSchema {
 		indexes: { _updatedAt: string };
 	};
 	messages: {
-		key: string;
+		key: MessageKey;
 		value: StoredMessage;
-		indexes: { chatId: string; _updatedAt: string; status: string };
+		indexes: {
+			chatId: string;
+			id: string;
+			_updatedAt: string;
+			status: string;
+		};
 	};
 	threads: {
 		key: string;
@@ -83,9 +99,14 @@ export interface FCSchema extends DBSchema {
 		indexes: { chatId: string; _updatedAt: string };
 	};
 	threadMessages: {
-		key: string;
+		key: MessageKey;
 		value: StoredThreadMessage;
-		indexes: { threadId: string; chatId: string; _updatedAt: string };
+		indexes: {
+			threadId: string;
+			chatId: string;
+			id: string;
+			_updatedAt: string;
+		};
 	};
 	outbox: {
 		key: string;

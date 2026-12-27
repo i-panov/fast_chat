@@ -24,17 +24,30 @@ function isStringArray(value: unknown): value is string[] {
 	);
 }
 
+const ICE_URL_RE = /^(?:stuns?|turns?):\S+$/i;
+
+// isAllowedIceUrl accepts only the schemes a WebRTC ICE server can use.
+// Anything else (http:, ws:, file:, javascript:, ...) is rejected before it
+// reaches RTCPeerConnection.
+export function isAllowedIceUrl(url: string): boolean {
+	return ICE_URL_RE.test(url.trim());
+}
+
+function isAllowedUrlList(value: unknown): value is string[] {
+	return isStringArray(value) && value.every(isAllowedIceUrl);
+}
+
 // isICEConfig tells whether a value carries ICE servers of the peer. A broken
 // federated payload must not break the call: local servers alone still connect
 // calls inside one network.
 export function isICEConfig(value: unknown): value is ICEConfig {
 	if (!isRecord(value)) return false;
-	if (!isStringArray(value.stun)) return false;
+	if (!isAllowedUrlList(value.stun)) return false;
 	if (!Array.isArray(value.turn)) return false;
 	return value.turn.every(
 		(turn) =>
 			isRecord(turn) &&
-			isStringArray(turn.urls) &&
+			isAllowedUrlList(turn.urls) &&
 			typeof turn.username === "string" &&
 			typeof turn.credential === "string",
 	);
@@ -80,18 +93,24 @@ export function unionIceServers(
 	local: ICEConfig,
 	remote?: ICEConfig,
 ): IceServerLike[] {
+	const filterUrls = (urls: string[]): string[] =>
+		urls.filter((url) => isAllowedIceUrl(url));
 	return [
-		...local.stun.map((url) => ({ urls: url })),
-		...(remote?.stun ?? []).map((url) => ({ urls: url })),
-		...local.turn.map((turn) => ({
-			urls: turn.urls,
-			username: turn.username,
-			credential: turn.credential,
-		})),
-		...(remote?.turn ?? []).map((turn) => ({
-			urls: turn.urls,
-			username: turn.username,
-			credential: turn.credential,
-		})),
+		...filterUrls(local.stun).map((url) => ({ urls: url })),
+		...filterUrls(remote?.stun ?? []).map((url) => ({ urls: url })),
+		...local.turn
+			.map((turn) => ({
+				urls: filterUrls(turn.urls),
+				username: turn.username,
+				credential: turn.credential,
+			}))
+			.filter((turn) => turn.urls.length > 0),
+		...(remote?.turn ?? [])
+			.map((turn) => ({
+				urls: filterUrls(turn.urls),
+				username: turn.username,
+				credential: turn.credential,
+			}))
+			.filter((turn) => turn.urls.length > 0),
 	];
 }

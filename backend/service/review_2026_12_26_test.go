@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -283,5 +287,48 @@ func TestAdminResetUserKeyVersion(t *testing.T) {
 	}
 	if err := s.AdminResetUserKeyVersion(ctx, admin.ID, target.ID, 0); !errors.Is(err, ErrMasterKeyVersionInvalid) {
 		t.Fatalf("zero version error = %v", err)
+	}
+}
+
+func TestValidateAccountKeySignature(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountPub := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	identityPub := base64.StdEncoding.EncodeToString(pub)
+	msg := fmt.Sprintf("account-key:%d|%s", 3, accountPub)
+	sig := base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, []byte(msg)))
+	if err := ValidateAccountKeySignature(accountPub, identityPub, sig, 3); err != nil {
+		t.Fatalf("valid signature rejected: %v", err)
+	}
+	if err := ValidateAccountKeySignature(accountPub, identityPub, sig, 4); err == nil {
+		t.Fatal("signature for another version accepted")
+	}
+	if err := ValidateAccountKeySignature(accountPub, identityPub, "", 3); err != nil {
+		t.Fatalf("legacy empty signature must stay accepted: %v", err)
+	}
+}
+
+func TestCreateGroupChatIntentIdempotent(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	owner, err := s.repos.Users.CreateUser(ctx, "owner@test.local", "owner", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.CreateGroupChatWithIntent(ctx, owner.ID, "Team", nil, "intent-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.CreateGroupChatWithIntent(ctx, owner.ID, "Team", nil, "intent-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID != first.ID {
+		t.Fatalf("retry created a second chat: %s vs %s", second.ID, first.ID)
+	}
+	if _, err := s.CreateGroupChatWithIntent(ctx, owner.ID, "Team", nil, "bad intent!"); !errors.Is(err, ErrIntentIDInvalid) {
+		t.Fatalf("invalid intent error = %v", err)
 	}
 }

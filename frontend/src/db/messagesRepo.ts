@@ -1,4 +1,5 @@
 import type { StoredStatus } from "@fastchat/shared/types/storage";
+import type { IDBPDatabase } from "idb";
 import type { Message, MessageDeliveryStatus } from "../types/api.ts";
 import { compareByCreatedAt } from "../utils/ordering.ts";
 import { decryptedFilesRepo } from "./decryptedFilesRepo.ts";
@@ -8,7 +9,23 @@ import {
 	releaseLocalFileUrls,
 } from "./localFileUrls.ts";
 import { notify } from "./notify.ts";
-import type { OptimisticTx, StoredMessage } from "./schema.ts";
+import type { FCSchema, OptimisticTx, StoredMessage } from "./schema.ts";
+import { messageKey } from "./schema.ts";
+
+// findByAnyId resolves a message id without a chat only when the caller has
+// no chat context (legacy call sites/tests). Prefer chatId: the server allows
+// the same message id in different chats.
+async function findByAnyId(
+	db: IDBPDatabase<FCSchema>,
+	messageId: string,
+	chatId?: string,
+): Promise<StoredMessage | undefined> {
+	if (chatId !== undefined) {
+		return db.get("messages", messageKey(chatId, messageId));
+	}
+	const rows = await db.getAllFromIndex("messages", "id", messageId);
+	return rows[0];
+}
 
 export type { StoredStatus } from "@fastchat/shared/types/storage";
 
@@ -112,20 +129,23 @@ export const messagesRepo = {
 		messageId: string,
 	): Promise<StoredMessage | undefined> {
 		const db = await getDB();
-		const existing = await db.get("messages", messageId);
-		if (existing === undefined) return;
-		if (existing.chatId !== chatId) return;
-		return existing;
+		return db.get("messages", messageKey(chatId, messageId));
 	},
 
-	async getByIdAny(messageId: string): Promise<StoredMessage | undefined> {
+	async getByIdAny(
+		messageId: string,
+		chatId?: string,
+	): Promise<StoredMessage | undefined> {
 		const db = await getDB();
-		return db.get("messages", messageId);
+		return findByAnyId(db, messageId, chatId);
 	},
 
 	async upsert(message: Message, status?: StoredStatus): Promise<void> {
 		const db = await getDB();
-		const existing = await db.get("messages", message.id);
+		const existing = await db.get(
+			"messages",
+			messageKey(message.chatId, message.id),
+		);
 		await db.put("messages", buildUpsertedRow(existing, message, status));
 		// The server copy replaces the optimistic row: revoke its local preview
 		// URLs only after the write committed, so a failed put cannot leave the
@@ -145,7 +165,7 @@ export const messagesRepo = {
 		status?: StoredStatus,
 	): Promise<StoredMessage | undefined> {
 		const store = tx.objectStore("messages");
-		const existing = await store.get(message.id);
+		const existing = await store.get(messageKey(message.chatId, message.id));
 		await store.put(buildUpsertedRow(existing, message, status));
 		return existing;
 	},
@@ -156,7 +176,7 @@ export const messagesRepo = {
 		reactions: Message["reactions"],
 	): Promise<void> {
 		const db = await getDB();
-		const existing = await db.get("messages", messageId);
+		const existing = await db.get("messages", messageKey(chatId, messageId));
 		if (existing === undefined || existing.chatId !== chatId) return;
 		await db.put("messages", {
 			...existing,
@@ -178,7 +198,7 @@ export const messagesRepo = {
 			next: Message["files"];
 		}> = [];
 		for (const m of messages) {
-			const existing = await tx.store.get(m.id);
+			const existing = await tx.store.get(messageKey(m.chatId, m.id));
 			const createdAt = existing?.createdAt ?? m.createdAt;
 
 			// Preserve existing delivery status if it's already "read" (immutable state)
@@ -213,7 +233,7 @@ export const messagesRepo = {
 
 	async applyDelete(chatId: string, messageId: string): Promise<void> {
 		const db = await getDB();
-		const existing = await db.get("messages", messageId);
+		const existing = await db.get("messages", messageKey(chatId, messageId));
 		if (existing === undefined) {
 			notify();
 			return;
@@ -239,9 +259,10 @@ export const messagesRepo = {
 
 	async remove(chatId: string, messageId: string): Promise<void> {
 		const db = await getDB();
-		const existing = await db.get("messages", messageId);
+		const key = messageKey(chatId, messageId);
+		const existing = await db.get("messages", key);
 		if (existing !== undefined && existing.chatId === chatId) {
-			await db.delete("messages", messageId);
+			await db.delete("messages", key);
 			releaseLocalFileUrls(existing.files);
 			await dropDecryptedFiles(existing.files);
 			notify();
@@ -258,7 +279,8 @@ export const messagesRepo = {
 		messageId: string,
 	): Promise<{ files: StoredMessage["files"] }> {
 		const store = tx.objectStore("messages");
-		const existing = await store.get(messageId);
+		const key = messageKey(chatId, messageId);
+		const existing = await store.get(key);
 		if (existing === undefined || existing.chatId !== chatId) {
 			return { files: undefined };
 		}
@@ -276,11 +298,12 @@ export const messagesRepo = {
 		messageId: string,
 	): Promise<{ files: StoredMessage["files"] }> {
 		const store = tx.objectStore("messages");
-		const existing = await store.get(messageId);
+		const key = messageKey(chatId, messageId);
+		const existing = await store.get(key);
 		if (existing === undefined || existing.chatId !== chatId) {
 			return { files: undefined };
 		}
-		await store.delete(messageId);
+		await store.delete(key);
 		return { files: existing.files };
 	},
 
@@ -290,7 +313,8 @@ export const messagesRepo = {
 		status: StoredStatus,
 	): Promise<void> {
 		const db = await getDB();
-		const existing = await db.get("messages", messageId);
+		const key = messageKey(chatId, messageId);
+		const existing = await db.get("messages", key);
 		if (existing === undefined || existing.chatId !== chatId) return;
 		await db.put("messages", { ...existing, status });
 		notify();
@@ -324,10 +348,12 @@ export const messagesRepo = {
 		messageId: string,
 		deliveryStatus: MessageDeliveryStatus,
 		readBy?: string[],
+		chatId?: string,
 	): Promise<void> {
 		const db = await getDB();
-		const existing = await db.get("messages", messageId);
+		const existing = await findByAnyId(db, messageId, chatId);
 		if (existing === undefined) return;
+		if (chatId !== undefined && existing.chatId !== chatId) return;
 		const updated: StoredMessage = {
 			...existing,
 			deliveryStatus,
@@ -340,9 +366,13 @@ export const messagesRepo = {
 		notify();
 	},
 
-	async updateViewCount(messageId: string, viewCount: number): Promise<void> {
+	async updateViewCount(
+		messageId: string,
+		viewCount: number,
+		chatId?: string,
+	): Promise<void> {
 		const db = await getDB();
-		const existing = await db.get("messages", messageId);
+		const existing = await findByAnyId(db, messageId, chatId);
 		if (existing === undefined) return;
 		if ((existing.viewCount ?? 0) >= viewCount) return;
 		await db.put("messages", {
@@ -353,13 +383,18 @@ export const messagesRepo = {
 		notify();
 	},
 
-	async markAsRead(messageIds: string[]): Promise<void> {
+	async markAsRead(messageIds: string[], chatId?: string): Promise<void> {
 		if (messageIds.length === 0) return;
 		const db = await getDB();
 		const tx = db.transaction("messages", "readwrite");
 		for (const id of messageIds) {
-			const existing = await tx.store.get(id);
-			if (existing !== undefined) {
+			const rows =
+				chatId === undefined
+					? await tx.store.index("id").getAll(id)
+					: [await tx.store.get(messageKey(chatId, id))].filter(
+							(row): row is StoredMessage => row !== undefined,
+						);
+			for (const existing of rows) {
 				await tx.store.put({
 					...existing,
 					deliveryStatus: "read",

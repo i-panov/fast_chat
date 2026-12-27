@@ -90,6 +90,32 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 // CreateGroupChat validates and creates a group chat, then notifies all
 // members over the realtime hub. Group members must be local to this server.
 func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, memberIDs []string) (ChatView, error) {
+	return s.createGroupChat(ctx, ownerID, name, memberIDs, "")
+}
+
+// CreateGroupChatWithIntent is the retry-idempotent form used by the queued
+// create-group outbox intent: the server deduplicates by (owner, intentID).
+func (s *Service) CreateGroupChatWithIntent(ctx context.Context, ownerID, name string, memberIDs []string, intentID string) (ChatView, error) {
+	if intentID != "" && !validChatIntentID(intentID) {
+		return ChatView{}, ErrIntentIDInvalid
+	}
+	return s.createGroupChat(ctx, ownerID, name, memberIDs, intentID)
+}
+
+func validChatIntentID(value string) bool {
+	if value == "" || len(value) > 128 {
+		return false
+	}
+	for i := range len(value) {
+		c := value[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) createGroupChat(ctx context.Context, ownerID, name string, memberIDs []string, intentID string) (ChatView, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > groupNameMaxLen {
 		return ChatView{}, ErrGroupNameInvalid
@@ -140,9 +166,14 @@ func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, mem
 		}
 	}
 
-	chat, err := s.repos.Chats.CreateGroupChat(ctx, name, ownerID, cleaned, "")
+	chat, created, err := s.repos.Chats.CreateGroupChatWithIntent(ctx, intentID, name, ownerID, cleaned, "")
 	if err != nil {
 		return ChatView{}, err
+	}
+	if !created {
+		// A retried intent after a lost response: return the already created
+		// chat without re-broadcasting or re-replicating it.
+		return s.ChatViewFor(ctx, chat, ownerID), nil
 	}
 
 	view := s.ChatViewFor(ctx, chat, ownerID)

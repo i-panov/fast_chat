@@ -64,12 +64,12 @@ func registerFederatedUsers(api huma.API, st *store.Store, svc *service.Service,
 			return nil, &statusError{ErrorMessage: "user does not belong to this server", code: http.StatusBadRequest}
 		}
 
-		key, identityKey, version, exists := st.GetUserMasterKey(ctx, input.UserID)
+		key, identityKey, identitySig, version, exists := st.GetUserMasterKeyWithSig(ctx, input.UserID)
 		if !exists {
 			return nil, &statusError{ErrorMessage: "user has no public key", code: http.StatusNotFound}
 		}
 
-		out := publicKeyResponseBody(key, identityKey, version)
+		out := publicKeyResponseBody(key, identityKey, identitySig, version)
 		if bot, ok := st.GetBot(ctx, input.UserID); ok {
 			out.Body.EncryptionMode = bot.EncryptionMode
 		}

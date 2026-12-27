@@ -29,18 +29,30 @@ afterEach(() => {
 });
 
 describe("downloadFile", () => {
-	it("downloads a plaintext file with an auth header", async () => {
+	it("downloads a plaintext file with an auth header on the same origin", async () => {
+		const fetchMock = mockFetch(new Blob(["plain data"]));
+		vi.stubGlobal("fetch", fetchMock);
+		const url = `${window.location.origin}/files/1`;
+
+		await downloadFile(url, "a.txt", "tok");
+
+		expect(fetchMock).toHaveBeenCalledWith(url, {
+			headers: { Authorization: "Bearer tok" },
+		});
+		expect(createObjectURL).toHaveBeenCalledTimes(1);
+		expect(click).toHaveBeenCalledTimes(1);
+		expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock");
+	});
+
+	it("omits the auth header for a cross-origin URL", async () => {
 		const fetchMock = mockFetch(new Blob(["plain data"]));
 		vi.stubGlobal("fetch", fetchMock);
 
 		await downloadFile("https://srv/files/1", "a.txt", "tok");
 
 		expect(fetchMock).toHaveBeenCalledWith("https://srv/files/1", {
-			headers: { Authorization: "Bearer tok" },
+			headers: {},
 		});
-		expect(createObjectURL).toHaveBeenCalledTimes(1);
-		expect(click).toHaveBeenCalledTimes(1);
-		expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock");
 	});
 
 	it("omits the auth header without a token", async () => {

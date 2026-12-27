@@ -17,6 +17,8 @@ export interface CryptoPort {
 	signKeypair(): KeyPairBytes;
 	signKeypairFromSeed(seed: Uint8Array): KeyPairBytes;
 	boxKeypair(): KeyPairBytes;
+	/** X25519 public half derived from a private key, when the host supports it. */
+	boxPublicKeyFromPrivate?(privateKey: Uint8Array): Uint8Array;
 	signDetached(message: Uint8Array, privateKey: Uint8Array): Uint8Array;
 	verifySignDetached(
 		signature: Uint8Array,

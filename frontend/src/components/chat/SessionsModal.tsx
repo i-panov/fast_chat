@@ -74,6 +74,7 @@ export function SessionsModal({ open, onClose, token, onLogoutAll }: Props) {
 
 	async function handleRevoke(sessionID: string) {
 		if (token === undefined) return;
+		if (!window.confirm(t("sessions.revokeConfirm"))) return;
 		setRevoking(sessionID);
 		setError(null);
 		try {

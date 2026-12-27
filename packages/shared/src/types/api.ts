@@ -262,8 +262,19 @@ export interface Message {
 	// changed key, or envelope mismatch). The UI renders it distinctly.
 	undecryptable?: boolean;
 	// identity-changed marks a peer identity that needs explicit confirmation;
-	// own-identity-changed means another device of this account replaced it.
-	undecryptableReason?: "identity-changed" | "own-identity-changed";
+	// own-identity-changed means another device of this account replaced it;
+	// signature-invalid is a forged identity signature; old-key is a message
+	// encrypted with a retired key after rotation; channel-post-unverified
+	// means the post key does not match the published channel key version.
+	undecryptableReason?:
+		| "identity-changed"
+		| "own-identity-changed"
+		| "signature-invalid"
+		| "old-key"
+		| "channel-post-unverified";
+	// channelAuthorUnverified marks an admin's view of an anonymous channel
+	// post whose author envelope is missing or invalid.
+	channelAuthorUnverified?: boolean;
 	// identityChange carries the pinned and received identities for the
 	// confirmation banner. Only set together with "identity-changed".
 	identityChange?: IdentityChangeInfo;
@@ -355,8 +366,13 @@ interface VerifyCodeNew {
 export type VerifyCodeResult = VerifyCodeExisting | VerifyCodeNew;
 
 export type CreateChatOptions =
-	| { type: "private"; withUserId: string; withUserIsBot?: boolean }
-	| { type: "group"; name: string; memberIds: string[] }
+	| {
+			type: "private";
+			withUserId: string;
+			withUserIsBot?: boolean;
+			intentId?: string;
+	  }
+	| { type: "group"; name: string; memberIds: string[]; intentId?: string }
 	| {
 			type: "channel";
 			name: string;

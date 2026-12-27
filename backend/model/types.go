@@ -21,6 +21,10 @@ type User struct {
 	Online            bool   `gorm:"default:false"       json:"online"`
 	PublicKey         string `gorm:"not null;default:''" json:"-"` // master E2E X25519 public key (base64)
 	IdentityPublicKey string `gorm:"not null;default:''" json:"-"` // master Ed25519 identity public key (base64)
+	// KeyIdentitySig is the Ed25519 identity signature over
+	// "account-key:<version>|<publicKey>", letting clients verify that the
+	// account identity vouches for the published encryption key.
+	KeyIdentitySig string `gorm:"not null;default:''" json:"-"`
 	// KeyVersion is the current version of the master encryption key. Old
 	// private keys stay in the password-encrypted backup.
 	KeyVersion   int       `gorm:"not null;default:1"  json:"-"`
@@ -356,6 +360,15 @@ type PeerKey struct {
 	PublicKey string    `gorm:"not null"           json:"publicKey"`
 	PinnedAt  time.Time `gorm:"not null"           json:"pinnedAt"`
 	RotatedAt time.Time `json:"rotatedAt,omitzero"`
+}
+
+// ChatIntent maps a client-supplied idempotency key (used while retrying a
+// queued group creation after a lost response) to the chat it created.
+type ChatIntent struct {
+	OwnerID   string    `gorm:"primaryKey" json:"ownerId"`
+	IntentID  string    `gorm:"primaryKey" json:"intentId"`
+	ChatID    string    `gorm:"not null"   json:"chatId"`
+	CreatedAt time.Time `gorm:"not null"   json:"createdAt"`
 }
 
 type ChatInvite struct {

@@ -156,65 +156,92 @@ func (s *Store) findPrivateChat(ctx context.Context, db *gorm.DB, member1, membe
 }
 
 func (s *Store) CreateGroupChat(ctx context.Context, name, ownerID string, memberIDs []string, remoteServer string) (*model.Chat, error) {
+	chat, _, err := s.CreateGroupChatWithIntent(ctx, "", name, ownerID, memberIDs, remoteServer)
+	return chat, err
+}
+
+// CreateGroupChatWithIntent creates a group chat and records an idempotency
+// key (ownerID, intentID) in the same transaction. A retry with the same key
+// returns the already created chat with created=false instead of minting a
+// duplicate group. An empty intentID keeps the legacy non-idempotent path.
+func (s *Store) CreateGroupChatWithIntent(
+	ctx context.Context,
+	intentID, name, ownerID string,
+	memberIDs []string,
+	remoteServer string,
+) (*model.Chat, bool, error) {
+
 	seen := make(map[string]struct{}, len(memberIDs)+1)
 	dedup := make([]string, 0, len(memberIDs)+1)
 	add := func(id string) {
 		if id == "" {
 			return
 		}
-
 		if _, ok := seen[id]; ok {
 			return
 		}
-
 		seen[id] = struct{}{}
 		dedup = append(dedup, id)
 	}
-
 	add(ownerID)
-
 	for _, m := range memberIDs {
 		add(m)
 	}
-
 	if len(dedup) < 1 {
-		return nil, ErrGroupChatNoMembers
+		return nil, false, ErrGroupChatNoMembers
 	}
 
-	id := GenerateID()
-	chat := &model.Chat{
-		ID:           id,
-		Type:         chatTypeGroup,
-		Name:         name,
-		OwnerID:      ownerID,
-		RemoteServer: remoteServer,
-		CreatedAt:    time.Now().UTC(),
-	}
-
-	members := make([]ChatMember, 0, len(dedup))
-	now := time.Now().UTC()
-	for _, memberID := range dedup {
-		readAt := now
-		role := RoleMember
-		if memberID == ownerID {
-			role = RoleOwner
+	var chat *model.Chat
+	created := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if intentID != "" {
+			var existing model.ChatIntent
+			err := tx.Where("owner_id = ? AND intent_id = ?", ownerID, intentID).First(&existing).Error
+			if err == nil {
+				var found model.Chat
+				if err := tx.First(&found, "id = ?", existing.ChatID).Error; err == nil {
+					found.Members = dedup
+					chat = &found
+					return nil
+				}
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
 		}
-		members = append(members, ChatMember{ChatID: id, UserID: memberID, Role: role, LastReadAt: &readAt})
-	}
 
-	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		id := GenerateID()
+		now := time.Now().UTC()
+		chat = &model.Chat{
+			ID: id, Type: chatTypeGroup, Name: name, OwnerID: ownerID,
+			RemoteServer: remoteServer, CreatedAt: now, Members: dedup,
+		}
+		members := make([]ChatMember, 0, len(dedup))
+		for _, memberID := range dedup {
+			readAt := now
+			role := RoleMember
+			if memberID == ownerID {
+				role = RoleOwner
+			}
+			members = append(members, ChatMember{ChatID: id, UserID: memberID, Role: role, LastReadAt: &readAt})
+		}
 		if err := tx.Create(chat).Error; err != nil {
 			return err
 		}
-
-		return tx.Create(&members).Error
-	}); err != nil {
-		return nil, err
+		if err := tx.Create(&members).Error; err != nil {
+			return err
+		}
+		if intentID != "" {
+			if err := tx.Create(&model.ChatIntent{OwnerID: ownerID, IntentID: intentID, ChatID: id, CreatedAt: now}).Error; err != nil {
+				return err
+			}
+		}
+		created = true
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
 	}
-
-	chat.Members = dedup
-
-	return chat, nil
+	return chat, created, nil
 }
 
 // CreateChannel creates a broadcast chat owned by ownerID. Subscribers are not
