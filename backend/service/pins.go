@@ -19,8 +19,11 @@ var ErrTooManyPinnedChats = errors.New("too many pinned chats")
 // PinChat pins a chat for one user. The pin is per user and needs membership:
 // a chat the user cannot open must not appear in their pinned list.
 func (s *Service) PinChat(ctx context.Context, chatID, userID string) error {
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok || !IsMember(chat, userID) {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil || !IsMember(chat, userID) {
 		return ErrChatNotFound
 	}
 

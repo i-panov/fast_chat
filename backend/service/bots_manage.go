@@ -30,7 +30,11 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	if username == MasterBotUsername || username == legacyMasterBotUsername {
 		return nil, ErrBotUsernameReserved
 	}
-	if _, ok := s.repos.Users.GetUserByID(ctx, ownerID); !ok {
+	owner, err := s.repos.Users.GetUserByIDE(ctx, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	if owner == nil {
 		return nil, ErrUserNotFound
 	}
 	count, err := s.repos.Bots.CountBotsByOwnerE(ctx, ownerID)
@@ -40,7 +44,11 @@ func (s *Service) CreateBot(ctx context.Context, ownerID, username, displayName 
 	if count >= MaxBotsPerOwner {
 		return nil, ErrBotQuotaExceeded
 	}
-	if _, ok := s.repos.Users.GetUserByID(ctx, username+":"+s.ServerDomain()); ok {
+	existing, err := s.repos.Users.GetUserByIDE(ctx, username+":"+s.ServerDomain())
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
 		return nil, ErrBotUsernameTaken
 	}
 	displayName = strings.TrimSpace(displayName)
@@ -86,8 +94,11 @@ func (s *Service) RotateBotToken(ctx context.Context, ownerID, username string) 
 	if !ok {
 		return "", ErrBotUsernameInvalid
 	}
-	bot, ok := s.repos.Bots.GetBot(ctx, username+":"+s.ServerDomain())
-	if !ok || bot.OwnerID != ownerID {
+	bot, err := s.repos.Bots.GetBotE(ctx, username+":"+s.ServerDomain())
+	if err != nil {
+		return "", err
+	}
+	if bot == nil || bot.OwnerID != ownerID {
 		return "", ErrBotNotActive
 	}
 	token, hash, prefix := newBotToken()
@@ -101,18 +112,25 @@ func (s *Service) RotateBotToken(ctx context.Context, ownerID, username string) 
 // the display name of a human account is changed through the profile
 // endpoint.
 func (s *Service) SetBotDisplayName(ctx context.Context, botUserID, name string) error {
-	user, ok := s.repos.Users.GetUserByID(ctx, botUserID)
-	if !ok {
+	user, err := s.repos.Users.GetUserByIDE(ctx, botUserID)
+	if err != nil {
+		return err
+	}
+	if user == nil {
 		return ErrUserNotFound
 	}
 	if !user.IsBot {
 		return ErrBotIdentityRequired
 	}
-	if _, ok := s.repos.Bots.GetBot(ctx, botUserID); !ok {
+	bot, err := s.repos.Bots.GetBotE(ctx, botUserID)
+	if err != nil {
+		return err
+	}
+	if bot == nil {
 		return ErrBotNotActive
 	}
 
-	name, err := normalizeDisplayName(name)
+	name, err = normalizeDisplayName(name)
 	if err != nil {
 		return ErrBotDisplayNameInvalid
 	}
@@ -147,8 +165,11 @@ func (s *Service) DeleteOwnedBot(ctx context.Context, ownerID, username string) 
 		return ErrBotUsernameInvalid
 	}
 
-	bot, ok := s.repos.Bots.GetBot(ctx, username+":"+s.ServerDomain())
-	if !ok || bot.IsMaster || bot.OwnerID != ownerID {
+	bot, err := s.repos.Bots.GetBotE(ctx, username+":"+s.ServerDomain())
+	if err != nil {
+		return err
+	}
+	if bot == nil || bot.IsMaster || bot.OwnerID != ownerID {
 		return ErrBotNotActive
 	}
 
@@ -183,8 +204,11 @@ func (s *Service) ListOwnedBots(ctx context.Context, ownerID string) ([]BotManag
 	}
 	out := make([]BotManagedView, 0, len(bots))
 	for idx := range bots {
-		user, ok := s.repos.Users.GetUserByID(ctx, bots[idx].UserID)
-		if !ok {
+		user, err := s.repos.Users.GetUserByIDE(ctx, bots[idx].UserID)
+		if err != nil {
+			return nil, err
+		}
+		if user == nil {
 			continue
 		}
 		out = append(out, BotManagedView{

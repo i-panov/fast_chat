@@ -86,8 +86,13 @@ func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.
 		return 0, false
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, call.ChatID)
+	if err != nil {
+		log().Warn("failed to load chat after a group call webhook", "chatID", call.ChatID, "err", err)
+
+		return 0, false
+	}
+	if chat == nil {
 		return 0, false
 	}
 	participants, err := s.groupCallLiveParticipants(ctx, chat, call.Room)
@@ -239,8 +244,13 @@ func (s *Service) pushGroupCallStarted(ctx context.Context, chat *model.Chat, ca
 }
 
 func (s *Service) broadcastGroupCall(ctx context.Context, chatID, event string, data any) {
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		log().Warn("failed to load chat for group call broadcast", "chatID", chatID, "err", err)
+
+		return
+	}
+	if chat == nil {
 		return
 	}
 
@@ -297,7 +307,13 @@ func (s *Service) reconcileGroupCalls(ctx context.Context) {
 			continue
 		}
 
-		if _, ok := s.repos.Chats.GetChat(ctx, call.ChatID); !ok {
+		chat, err := s.repos.Chats.GetChatE(ctx, call.ChatID)
+		if err != nil {
+			log().Warn("group call reconcile could not load chat", "callID", call.ID, "chatID", call.ChatID, "err", err)
+
+			continue
+		}
+		if chat == nil {
 			s.finishGroupCall(ctx, call, "chat_deleted")
 			continue
 		}
@@ -326,8 +342,10 @@ func (s *Service) reconcileGroupCalls(ctx context.Context) {
 			continue
 		}
 
-		chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
-		if ok {
+		chat, err = s.repos.Chats.GetChatE(ctx, call.ChatID)
+		if err != nil {
+			log().Warn("group call reconcile could not reload chat", "callID", call.ID, "err", err)
+		} else if chat != nil {
 			s.pruneGroupCallParticipants(ctx, chat, call)
 		}
 	}
@@ -338,7 +356,13 @@ func (s *Service) reconcileGroupCalls(ctx context.Context) {
 // changed flag from the store prevents a second reconciler from rebroadcasting
 // an end that another goroutine already committed.
 func (s *Service) reconcileReplicaGroupCall(ctx context.Context, call *model.GroupCall, now time.Time) {
-	if _, ok := s.repos.Chats.GetChat(ctx, call.ChatID); !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, call.ChatID)
+	if err != nil {
+		log().Warn("replica group call reconcile could not load chat", "callID", call.ID, "err", err)
+
+		return
+	}
+	if chat == nil {
 		if err := s.repos.GroupCalls.DeleteFederatedGroupCall(ctx, call.ID); err != nil {
 			log().Warn("stale group call replica could not be deleted", "call", call.ID, "err", err)
 		}
@@ -405,8 +429,13 @@ func (s *Service) groupCallMembershipChanged(ctx context.Context, chatID string)
 		return
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		log().Warn("failed to load chat after a group call membership change", "chatID", chatID, "err", err)
+
+		return
+	}
+	if chat == nil {
 		return
 	}
 	participants, err := s.groupCallLiveParticipants(ctx, chat, call.Room)

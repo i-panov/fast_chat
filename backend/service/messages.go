@@ -617,7 +617,11 @@ func (s *Service) botChatEncryptionMode(ctx context.Context, chat *model.Chat) (
 	if chat.BotID == "" {
 		return "", nil
 	}
-	if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok {
+	bot, err := s.repos.Bots.GetBotE(ctx, chat.BotID)
+	if err != nil {
+		return "", err
+	}
+	if bot != nil {
 		return bot.EncryptionMode, nil
 	}
 	if chat.RemoteServer == "" {
@@ -671,6 +675,8 @@ func (s *Service) SendMessage(
 // SendMessageWithResult also reports whether the row was newly created. The
 // transport uses it to avoid a second federated POST and push fan-out when an
 // offline retry reuses the same message id.
+//
+//nolint:gocyclo,cyclop // send validation, bot mode, files and idempotency share one path
 func (s *Service) SendMessageWithResult(
 	ctx context.Context,
 	chat *model.Chat,
@@ -710,7 +716,10 @@ func (s *Service) SendMessageWithResult(
 	// Resolve the attachments the sender is allowed to use. The client sends
 	// file ids for uploads it just made and content hashes for files it
 	// already owns; anything else is dropped rather than attached.
-	fileIDs := s.ResolveMessageFiles(ctx, fromID, input.FileIDs, input.FileHashes)
+	fileIDs, err := s.ResolveMessageFilesE(ctx, fromID, input.FileIDs, input.FileHashes)
+	if err != nil {
+		return nil, false, err
+	}
 	if chat.BotID != "" && botMode == EncryptionModeE2EE && !s.filesEncrypted(ctx, fileIDs) {
 		return nil, false, ErrBotEncryptionRequired
 	}
@@ -758,7 +767,10 @@ func (s *Service) SendMessageWithResult(
 	s.notifyMessageSent(ctx, chat, msg, threadID, fromID)
 	if threadID == "" && chat.BotID != "" {
 		s.AppendBotMessageUpdate(ctx, chat.ID, msg)
-		if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok && bot.IsMaster {
+		bot, err := s.repos.Bots.GetBotE(ctx, chat.BotID)
+		if err != nil {
+			log().Warn("failed to load bot for root command dispatch", "chatID", chat.ID, "err", err)
+		} else if bot != nil && bot.IsMaster {
 			s.HandleRootBotCommand(ctx, chat, msg)
 		}
 	}
@@ -877,7 +889,7 @@ func (s *Service) notifyMessageSent(ctx context.Context, chat *model.Chat, msg *
 // and setting files. It returns the updated message plus the resolved edit
 // payload so the transport can fan out federation/push payloads unchanged.
 //
-//nolint:gocyclo,gocognit,cyclop,funlen // edit validation, bot mode, files, location and threads share one flow.
+//nolint:gocyclo,gocognit,cyclop,funlen,maintidx,nestif // edit validation, bot mode, files, location and threads share one flow.
 func (s *Service) EditMessage(
 	ctx context.Context,
 	chatID string,
@@ -901,7 +913,11 @@ func (s *Service) EditMessage(
 
 	// One read serves the block check and the bot-mode checks below: the chat
 	// cannot change between them, and loading it twice per edit is waste.
-	chat, hasChat := s.repos.Chats.GetChat(ctx, chatID)
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return model.Message{}, EditPayload{}, err
+	}
+	hasChat := chat != nil
 
 	if hasChat {
 		if !CanPost(chat, userID) {
@@ -933,7 +949,11 @@ func (s *Service) EditMessage(
 
 	if hasChat && chat.BotID != "" {
 		mode := chat.BotEncryptionMode
-		if bot, found := s.repos.Bots.GetBot(ctx, chat.BotID); found {
+		bot, err := s.repos.Bots.GetBotE(ctx, chat.BotID)
+		if err != nil {
+			return model.Message{}, EditPayload{}, err
+		}
+		if bot != nil {
 			mode = bot.EncryptionMode
 		}
 		if mode == EncryptionModeE2EE {
@@ -957,10 +977,17 @@ func (s *Service) EditMessage(
 	// Resolve the attachments the editor is allowed to use. Files the editor
 	// does not own are dropped: a file id that leaked from another chat must
 	// not become a way to pull the content into a message.
-	fileIDs := s.ResolveMessageFiles(ctx, userID, edit.FileIDs, edit.FileHashes)
+	fileIDs, err := s.ResolveMessageFilesE(ctx, userID, edit.FileIDs, edit.FileHashes)
+	if err != nil {
+		return model.Message{}, EditPayload{}, err
+	}
 	if hasChat && chat.BotID != "" {
 		mode := chat.BotEncryptionMode
-		if bot, found := s.repos.Bots.GetBot(ctx, chat.BotID); found {
+		bot, err := s.repos.Bots.GetBotE(ctx, chat.BotID)
+		if err != nil {
+			return model.Message{}, EditPayload{}, err
+		}
+		if bot != nil {
 			mode = bot.EncryptionMode
 		}
 		if mode == EncryptionModeE2EE && !s.filesEncrypted(ctx, fileIDs) {

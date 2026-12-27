@@ -567,7 +567,11 @@ func uploadFile(
 	if errKey != "" {
 		return nil, &statusError{ErrorMessage: errKey, code: http.StatusBadRequest}
 	}
-	if bot, ok := st.GetBot(ctx, uploader); ok && bot.EncryptionMode == "e2ee" && !encrypted {
+	bot, err := st.GetBotE(ctx, uploader)
+	if err != nil {
+		return nil, err
+	}
+	if bot != nil && bot.EncryptionMode == "e2ee" && !encrypted {
 		return nil, &statusError{ErrorMessage: "encrypted file required for this bot", code: http.StatusBadRequest}
 	}
 	if encrypted {

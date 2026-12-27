@@ -337,7 +337,8 @@ class CryptoTests(unittest.TestCase):
         )
         self.assertEqual(opened["text"], "channel secret")
         bad = json.loads(payload_json)
-        bad["signature"] = "A" + bad["signature"][1:]
+        replacement = "B" if bad["signature"][0] != "B" else "C"
+        bad["signature"] = replacement + bad["signature"][1:]
         with self.assertRaises(ValueError):
             decrypt_channel_content(
                 ciphertext,

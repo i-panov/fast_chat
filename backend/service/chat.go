@@ -437,8 +437,11 @@ func (s *Service) DeleteChat(ctx context.Context, chat *model.Chat) error {
 // member. The other side keeps the chat; reopening it or receiving a new
 // message clears the tombstone.
 func (s *Service) DeleteChatForUser(ctx context.Context, chatID, userID string) error {
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 

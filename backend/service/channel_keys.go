@@ -78,8 +78,11 @@ type channelKeyEvent struct {
 // and admins may publish; every envelope recipient must be an admin too, so a
 // malicious admin cannot hand the channel private key to a subscriber.
 func (s *Service) PutChannelKey(ctx context.Context, actorID, chatID string, input *ChannelKeyInput) error {
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 	if chat.Type != chatTypeChannel {
@@ -137,8 +140,11 @@ func (s *Service) PutChannelKey(ctx context.Context, actorID, chatID string, inp
 // Subscribers get only the public halves; admins get the envelopes too so they
 // can open the private channel signing key.
 func (s *Service) ChannelKeys(ctx context.Context, viewerID, chatID string) ([]ChannelKeyView, error) {
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, ErrChatNotFound
 	}
 	if chat.Type != chatTypeChannel {

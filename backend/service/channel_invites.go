@@ -30,8 +30,11 @@ func (s *Service) CreateInvite(
 	maxUses *int,
 ) (*model.ChatInvite, error) {
 
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, ErrChatNotFound
 	}
 	if chat.Type != chatTypeChannel {
@@ -64,8 +67,11 @@ func (s *Service) CreateInvite(
 
 // ListInvites returns a channel's invites. Only managers may list them.
 func (s *Service) ListInvites(ctx context.Context, actorID, chatID string) ([]model.ChatInvite, error) {
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, ErrChatNotFound
 	}
 	if chat.Type != chatTypeChannel {

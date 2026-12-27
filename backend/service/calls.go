@@ -129,8 +129,11 @@ func (s *Service) StartCall(ctx context.Context, callerID, chatID, offer string,
 		return nil, err
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, ErrCallNotFound
 	}
 
@@ -467,8 +470,13 @@ func domainOfUserID(userID string) string {
 // in the notification title is not a name, while an in-app event can still
 // fall back to it.
 func (s *Service) displayNameOf(ctx context.Context, userID string) (string, bool) {
-	user, ok := s.repos.Users.GetUserByID(ctx, userID)
-	if !ok {
+	user, err := s.repos.Users.GetUserByIDE(ctx, userID)
+	if err != nil {
+		log().Warn("failed to load user display name", "userID", userID, "err", err)
+
+		return "", false
+	}
+	if user == nil {
 		return "", false
 	}
 

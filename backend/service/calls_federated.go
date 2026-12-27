@@ -285,8 +285,11 @@ func (s *Service) validateFederatedInvite(
 			return ErrNotParticipant
 		}
 	}
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrCallNotFound
 	}
 	if chat.Type != callChatTypePrivate {

@@ -505,7 +505,11 @@ func (s *Service) groupCallRoomContainsUser(
 // owner issues their token and the card stores their supplied display name.
 func (s *Service) ensureGroupCallable(ctx context.Context, chat *model.Chat) error {
 	for _, memberID := range chat.Members {
-		if profile, ok := s.repos.Users.GetUserByID(ctx, memberID); ok && profile.IsBot {
+		profile, err := s.repos.Users.GetUserByIDE(ctx, memberID)
+		if err != nil {
+			return err
+		}
+		if profile != nil && profile.IsBot {
 			return ErrGroupCallBotMember
 		}
 	}
@@ -560,8 +564,13 @@ func (s *Service) groupCallLiveParticipants(ctx context.Context, chat *model.Cha
 }
 
 func (s *Service) groupCallIdentity(ctx context.Context, userID string) (string, string) {
-	user, ok := s.repos.Users.GetUserByID(ctx, userID)
-	if !ok {
+	user, err := s.repos.Users.GetUserByIDE(ctx, userID)
+	if err != nil {
+		log().Warn("failed to load group call user identity", "userID", userID, "err", err)
+
+		return userID, ""
+	}
+	if user == nil {
 		return userID, ""
 	}
 
@@ -645,8 +654,11 @@ func (s *Service) PutGroupCallKey(ctx context.Context, userID, callID string, ve
 		return ErrGroupCallNotActive
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, call.ChatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 	if chat.Type != chatTypeGroup {
@@ -720,8 +732,11 @@ func (s *Service) LatestGroupCallKey(ctx context.Context, userID, callID string)
 		return nil, ErrGroupCallNotFound
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, call.ChatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, ErrChatNotFound
 	}
 	if chat.Type != chatTypeGroup {
@@ -768,8 +783,11 @@ func validateGroupCallEnvelopes(envelopes string) error {
 // owner snapshot; a failed owner read is logged and reported as "no call"
 // instead of an HTTP error, so the card still renders.
 func (s *Service) GroupCallForChat(ctx context.Context, userID, chatID string) (*GroupCallView, bool, error) {
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, false, err
+	}
+	if chat == nil {
 		return nil, false, ErrChatNotFound
 	}
 	if chat.Type != chatTypeGroup {
@@ -808,8 +826,11 @@ func (s *Service) GroupCallByID(ctx context.Context, userID, callID string) (*Gr
 		return nil, ErrGroupCallNotFound
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, call.ChatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, ErrChatNotFound
 	}
 	if chat.Type != chatTypeGroup {
@@ -833,8 +854,13 @@ func (s *Service) groupCallViewWithLive(ctx context.Context, call *model.GroupCa
 		return view
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, call.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, call.ChatID)
+	if err != nil {
+		log().Warn("failed to load chat for live group call view", "chatID", call.ChatID, "err", err)
+
+		return view
+	}
+	if chat == nil {
 		return view
 	}
 	participants, err := s.groupCallLiveParticipants(ctx, chat, call.Room)

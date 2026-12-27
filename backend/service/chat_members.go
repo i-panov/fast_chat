@@ -42,8 +42,11 @@ func (s *Service) CreatePrivateChat(ctx context.Context, userID, withUserID stri
 	}
 
 	if remoteServer == "" {
-		target, ok := s.repos.Users.GetUserByID(ctx, withUserID)
-		if !ok {
+		target, err := s.repos.Users.GetUserByIDE(ctx, withUserID)
+		if err != nil {
+			return ChatView{}, err
+		}
+		if target == nil {
 			return ChatView{}, ErrUserNotFound
 		}
 		if target.IsBot {
@@ -157,8 +160,11 @@ func (s *Service) createGroupChat(ctx context.Context, ownerID, name string, mem
 			continue
 		}
 
-		target, ok := s.repos.Users.GetUserByID(ctx, memberID)
-		if !ok {
+		target, err := s.repos.Users.GetUserByIDE(ctx, memberID)
+		if err != nil {
+			return ChatView{}, err
+		}
+		if target == nil {
 			return ChatView{}, &GroupMemberNotFoundError{ID: memberID}
 		}
 		if target.IsBot {
@@ -193,11 +199,18 @@ func (s *Service) createGroupChat(ctx context.Context, ownerID, name string, mem
 // admin cannot grant their own bot the channel keys and posting rights.
 func (s *Service) AddChatMemberBy(ctx context.Context, chatID, userID, actorID string) (ChatView, error) {
 	if actorID != "" {
-		chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-		if !ok {
+		chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+		if err != nil {
+			return ChatView{}, err
+		}
+		if chat == nil {
 			return ChatView{}, ErrChatNotFound
 		}
-		if target, ok := s.repos.Users.GetUserByID(ctx, userID); ok && target.IsBot &&
+		target, err := s.repos.Users.GetUserByIDE(ctx, userID)
+		if err != nil {
+			return ChatView{}, err
+		}
+		if target != nil && target.IsBot &&
 			chat.Type == chatTypeChannel && !CanManageAdmins(chat, actorID) {
 
 			return ChatView{}, ErrChannelRoleForbidden
@@ -208,13 +221,18 @@ func (s *Service) AddChatMemberBy(ctx context.Context, chatID, userID, actorID s
 
 // AddChatMember validates the invitee, adds them to the group and notifies
 // all members.
+//
+//nolint:gocyclo,cyclop // local/remote validation, bot rules and channel fan-out share one path
 func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (ChatView, error) {
 	if userID == "" {
 		return ChatView{}, ErrUserIDRequired
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if chat == nil {
 		return ChatView{}, ErrChatNotFound
 	}
 
@@ -231,8 +249,11 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 			return ChatView{}, ErrRemoteMember
 		}
 	} else {
-		target, ok := s.repos.Users.GetUserByID(ctx, userID)
-		if !ok {
+		target, err := s.repos.Users.GetUserByIDE(ctx, userID)
+		if err != nil {
+			return ChatView{}, err
+		}
+		if target == nil {
 			return ChatView{}, ErrUserNotFound
 		}
 		if target.IsBot {
@@ -260,15 +281,21 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 	// A bot added to a channel is an admin from the start: it can post and
 	// manage, but it is still only added by the channel owner (enforced at
 	// the transport level).
-	target, ok := s.repos.Users.GetUserByID(ctx, userID)
-	if ok && target.IsBot && chat.Type == chatTypeChannel {
+	target, err := s.repos.Users.GetUserByIDE(ctx, userID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if target != nil && target.IsBot && chat.Type == chatTypeChannel {
 		if err := s.repos.Chats.SetMemberRole(ctx, chatID, userID, store.RoleAdmin); err != nil {
 			return ChatView{}, err
 		}
 	}
 
-	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	updated, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if updated == nil {
 		return ChatView{}, ErrChatNotFound
 	}
 
@@ -310,7 +337,10 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 //
 //nolint:gocyclo,cyclop // authorization, membership removal, bot cleanup, calls and fan-out
 func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, actorID string) (ChatView, error) {
-	before, _ := s.repos.Chats.GetChat(ctx, chatID)
+	before, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, err
+	}
 	if before != nil && actorID != "" && actorID != targetUserID {
 		if !IsMember(before, actorID) {
 			return ChatView{}, ErrNotParticipant
@@ -347,8 +377,11 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 		}
 	}
 
-	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	updated, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if updated == nil {
 		return ChatView{}, ErrChatNotFound
 	}
 

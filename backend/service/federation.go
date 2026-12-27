@@ -278,7 +278,11 @@ func (s *Service) CreateFederatedChat(
 			return ChatView{}, false, ErrFederatedMembersNotValid
 		}
 		if UserIDBelongsToServer(memberID, localServer) {
-			if _, ok := s.repos.Users.GetUserByID(ctx, memberID); !ok {
+			user, err := s.repos.Users.GetUserByIDE(ctx, memberID)
+			if err != nil {
+				return ChatView{}, false, err
+			}
+			if user == nil {
 				return ChatView{}, false, ErrFederatedMembersNotValid
 			}
 		}
@@ -295,7 +299,11 @@ func (s *Service) CreateFederatedChat(
 		return ChatView{}, false, err
 	}
 
-	if existing, ok := s.repos.Chats.GetChat(ctx, chatID); ok {
+	existing, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, false, err
+	}
+	if existing != nil {
 		if existing.RemoteServer != remoteServer || existing.Type != callChatTypePrivate || !sameMemberSet(existing.Members, members) {
 			return ChatView{}, false, ErrFederatedMembersNotValid
 		}
@@ -357,8 +365,11 @@ func (s *Service) federatedBotChatMode(ctx context.Context, botID, localServer s
 	if !UserIDBelongsToServer(botID, localServer) || !containsMember(members, botID) {
 		return "", ErrFederatedMembersNotValid
 	}
-	bot, ok := s.repos.Bots.GetBot(ctx, botID)
-	if !ok || !bot.IsActive {
+	bot, err := s.repos.Bots.GetBotE(ctx, botID)
+	if err != nil {
+		return "", err
+	}
+	if bot == nil || !bot.IsActive {
 		return "", ErrBotNotActive
 	}
 
@@ -484,7 +495,7 @@ func isEncryptedChannel(chat *model.Chat) bool {
 // enriching the reply snapshot, and fans out the new-message event. Returns
 // the stored message for the transport response.
 //
-//nolint:gocyclo,cyclop,gocognit,funlen,maintidx // validation, reply, files and fan-out share one transaction boundary.
+//nolint:gocyclo,cyclop,gocognit,funlen,maintidx,nestif // validation, reply, files and fan-out share one transaction boundary.
 func (s *Service) SendFederatedMessage(
 	ctx context.Context,
 	chat *model.Chat,
@@ -525,7 +536,11 @@ func (s *Service) SendFederatedMessage(
 
 	if chat.BotID != "" {
 		mode := chat.BotEncryptionMode
-		if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok {
+		bot, err := s.repos.Bots.GetBotE(ctx, chat.BotID)
+		if err != nil {
+			return nil, err
+		}
+		if bot != nil {
 			mode = bot.EncryptionMode
 		}
 		if mode == EncryptionModeE2EE {
@@ -1227,6 +1242,8 @@ func (s *Service) DeleteFederatedGroup(ctx context.Context, chat *model.Chat) er
 // CreateFederatedGroup stores the owner-server replica of a group on a
 // participant's server. The owner is authoritative; this server only keeps the
 // members it needs to deliver events and accepts the owner's chat id.
+//
+//nolint:gocyclo,cyclop // member validation, idempotent update and event fan-out share one path
 func (s *Service) CreateFederatedGroup(
 	ctx context.Context,
 	chatID, name, ownerID string,
@@ -1269,7 +1286,11 @@ func (s *Service) CreateFederatedGroup(
 			// A local member must be a real account: a ghost id would create
 			// a chat nobody can leave or open, and would leave a phantom row
 			// in every member list.
-			if _, ok := s.repos.Users.GetUserByID(ctx, memberID); !ok {
+			user, err := s.repos.Users.GetUserByIDE(ctx, memberID)
+			if err != nil {
+				return ChatView{}, false, err
+			}
+			if user == nil {
 				return ChatView{}, false, ErrFederatedMembersNotValid
 			}
 		}
@@ -1277,7 +1298,11 @@ func (s *Service) CreateFederatedGroup(
 	if !local {
 		return ChatView{}, false, ErrFederatedMembersNotValid
 	}
-	if existing, ok := s.repos.Chats.GetChat(ctx, chatID); ok {
+	existing, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, false, err
+	}
+	if existing != nil {
 		if existing.RemoteServer != ownerServer || existing.OwnerID != ownerID {
 			return ChatView{}, false, ErrFederatedMembersNotValid
 		}

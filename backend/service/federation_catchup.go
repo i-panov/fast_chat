@@ -245,8 +245,12 @@ func (s *Service) applyFederatedDelta(ctx context.Context, peer string, delta *S
 	}
 
 	for _, deleted := range delta.DeletedMessages {
-		chat, ok := s.repos.Chats.GetChat(ctx, deleted.ChatID)
-		if !ok {
+		chat, err := s.repos.Chats.GetChatE(ctx, deleted.ChatID)
+		if err != nil {
+			log().Warn("federation catch-up could not load chat for deletion", "chatID", deleted.ChatID, "err", err)
+			return false
+		}
+		if chat == nil {
 			continue
 		}
 		// A replica is owned by the peer. A locally owned group has no
@@ -265,7 +269,7 @@ func (s *Service) applyFederatedDelta(ctx context.Context, peer string, delta *S
 
 		// A deletion of a message that is already gone is not an error: the
 		// peer and this server may have processed it in a different order.
-		err := s.DeleteFederatedMessage(ctx, chat, deleted.MessageID, 0)
+		err = s.DeleteFederatedMessage(ctx, chat, deleted.MessageID, 0)
 		if err != nil && !errorsIsMessageNotFound(err) && !isPermanentFederationApplyError(err) {
 			log().Info("federation deletion could not be applied", "peer", peer, "messageID", deleted.MessageID, "err", err)
 			applied = false
@@ -359,8 +363,13 @@ func (s *Service) applyFederatedReactionChange(
 	if err != nil {
 		return true
 	}
-	chat, ok := s.repos.Chats.GetChat(ctx, msg.ChatID)
-	if !ok || (chat.RemoteServer != "" && chat.RemoteServer != peer) {
+	chat, err := s.repos.Chats.GetChatE(ctx, msg.ChatID)
+	if err != nil {
+		log().Warn("federation reaction could not load chat", "chatID", msg.ChatID, "err", err)
+
+		return false
+	}
+	if chat == nil || (chat.RemoteServer != "" && chat.RemoteServer != peer) {
 		return true
 	}
 	if !containsMember(chat.Members, userID) {
@@ -408,8 +417,13 @@ func (s *Service) applyFederatedMessage(ctx context.Context, peer string, msg *m
 		return true
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, msg.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, msg.ChatID)
+	if err != nil {
+		log().Warn("federation message could not load chat", "peer", peer, "chatID", msg.ChatID, "err", err)
+
+		return false
+	}
+	if chat == nil {
 		log().Info("federation message skipped: unknown chat", "peer", peer, "chatID", msg.ChatID)
 		return true
 	}
@@ -483,8 +497,13 @@ func (s *Service) applyFederatedMessage(ctx context.Context, peer string, msg *m
 // row is dropped as well: the outbox PATCH and the catch-up can arrive in
 // either order.
 func (s *Service) applyFederatedEdit(ctx context.Context, peer string, dto *FederatedEditDTO) bool {
-	chat, ok := s.repos.Chats.GetChat(ctx, dto.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, dto.ChatID)
+	if err != nil {
+		log().Warn("federation edit could not load chat", "peer", peer, "chatID", dto.ChatID, "err", err)
+
+		return false
+	}
+	if chat == nil {
 		log().Info("federation edit skipped: unknown chat", "peer", peer, "chatID", dto.ChatID)
 		return true
 	}
@@ -565,7 +584,13 @@ func (s *Service) ensureRemoteChat(ctx context.Context, peer string, chat *Feder
 // whether an absent active call in the snapshot is allowed to end the local
 // replica.
 func (s *Service) ensureRemoteChatAt(ctx context.Context, peer string, chat *FederatedChatDTO, snapshotAt time.Time) bool {
-	existing, ok := s.repos.Chats.GetChat(ctx, chat.ID)
+	existing, err := s.repos.Chats.GetChatE(ctx, chat.ID)
+	if err != nil {
+		log().Warn("federated chat report could not load existing chat", "peer", peer, "chatID", chat.ID, "err", err)
+
+		return false
+	}
+	ok := existing != nil
 	if err := validFederatedChatReport(chat, peer, s.ServerDomain(), !ok); err != nil {
 		log().Warn("federated chat report rejected", "peer", peer, "chatID", chat.ID, "err", err)
 		return true
@@ -576,7 +601,13 @@ func (s *Service) ensureRemoteChatAt(ctx context.Context, peer string, chat *Fed
 	}
 	mode := chat.BotEncryptionMode
 	if chat.BotID != "" && !UserIDBelongsToServer(chat.BotID, peer) {
-		if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok {
+		bot, err := s.repos.Bots.GetBotE(ctx, chat.BotID)
+		if err != nil {
+			log().Warn("federated chat report could not load bot", "peer", peer, "botID", chat.BotID, "err", err)
+
+			return false
+		}
+		if bot != nil {
 			mode = bot.EncryptionMode
 		}
 	}
@@ -703,7 +734,13 @@ func (s *Service) updateRemoteChat(
 // store miss it returns the value passed in, so the caller keeps the previous
 // membership rather than dropping the chat.
 func (s *Service) chatAfterMemberSync(ctx context.Context, chat *model.Chat) *model.Chat {
-	if updated, ok := s.repos.Chats.GetChat(ctx, chat.ID); ok {
+	updated, err := s.repos.Chats.GetChatE(ctx, chat.ID)
+	if err != nil {
+		log().Warn("federated chat reload after member sync failed", "chatID", chat.ID, "err", err)
+
+		return chat
+	}
+	if updated != nil {
 		return updated
 	}
 
@@ -716,7 +753,13 @@ func (s *Service) ensureBotChatReplica(ctx context.Context, chat *model.Chat) {
 	if chat.BotID == "" {
 		return
 	}
-	if _, ok := s.repos.Bots.GetBot(ctx, chat.BotID); !ok {
+	bot, err := s.repos.Bots.GetBotE(ctx, chat.BotID)
+	if err != nil {
+		log().Warn("federated bot chat replica could not load bot", "chatID", chat.ID, "botID", chat.BotID, "err", err)
+
+		return
+	}
+	if bot == nil {
 		return
 	}
 	for _, memberID := range chat.Members {
@@ -754,8 +797,13 @@ func (s *Service) syncRemoteChatMembers(ctx context.Context, peer string, existi
 		return false
 	}
 
-	updated, ok := s.repos.Chats.GetChat(ctx, existing.ID)
-	if !ok {
+	updated, err := s.repos.Chats.GetChatE(ctx, existing.ID)
+	if err != nil {
+		log().Warn("federated chat reload after membership update failed", "chatID", existing.ID, "err", err)
+
+		return false
+	}
+	if updated == nil {
 		return true
 	}
 

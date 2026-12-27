@@ -11,6 +11,7 @@ import (
 	"fast_chat/service"
 )
 
+//nolint:funlen // one registration table lists all bot misc endpoints
 func registerBotsMisc(api huma.API, svc *service.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "bot-set-encryption-key",
@@ -50,7 +51,11 @@ func registerBotsMisc(api huma.API, svc *service.Service) {
 		if err != nil {
 			return nil, err
 		}
-		if _, ok := svc.GetBotChatForUser(ctx, bot.UserID, input.Body.UserID); !ok {
+		botChat, err := svc.GetBotChatForUserE(ctx, bot.UserID, input.Body.UserID)
+		if err != nil {
+			return nil, err
+		}
+		if botChat == nil {
 			return nil, &statusError{ErrorMessage: "bot chat not found", code: http.StatusForbidden}
 		}
 		devices, err := svc.ListUserDeviceKeys(ctx, input.Body.UserID)

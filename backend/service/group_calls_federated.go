@@ -489,8 +489,11 @@ func (s *Service) ApplyFederatedGroupCallEvent(ctx context.Context, peer string,
 		return ErrNotParticipant
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, event.Call.ChatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, event.Call.ChatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 	if chat.Type != chatTypeGroup {
@@ -802,8 +805,11 @@ func (s *Service) ApplyFederatedGroupCallKeyEvent(ctx context.Context, peer, cha
 		return ErrNotParticipant
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 	if chat.RemoteServer != peer {

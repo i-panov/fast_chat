@@ -21,7 +21,11 @@ func (s *Service) GetThreadMessages(ctx context.Context, threadID, userID string
 	}
 
 	if thread, err := s.repos.Threads.GetThreadE(ctx, threadID); err == nil {
-		if chat, ok := s.repos.Chats.GetChat(ctx, thread.ChatID); ok {
+		chat, err := s.repos.Chats.GetChatE(ctx, thread.ChatID)
+		if err != nil {
+			return nil, "", err
+		}
+		if chat != nil {
 			for i := range messages {
 				masked := maskChannelMessageForViewer(chat, userID, &messages[i])
 				if masked != &messages[i] {
@@ -85,8 +89,13 @@ func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, me
 // for subscribers of an encrypted channel.
 func (s *Service) GetThreads(ctx context.Context, chatID, viewerID string) []model.Thread {
 	threads := s.repos.Threads.GetThreadsForChat(ctx, chatID)
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		log().Warn("failed to load chat for thread masking", "chatID", chatID, "err", err)
+
+		return threads
+	}
+	if chat == nil {
 		return threads
 	}
 	for i := range threads {

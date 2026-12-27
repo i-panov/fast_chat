@@ -276,7 +276,11 @@ func (s *Store) GetUserByEmailE(ctx context.Context, email string) (*model.User,
 // list. The fallback nick is the local part of the federated id
 // ("nick:domain").
 func (s *Store) PublicUserByID(ctx context.Context, id string) model.PublicUser {
-	if user, ok := s.GetUserByID(ctx, id); ok {
+	user, err := s.GetUserByIDE(ctx, id)
+	if err != nil {
+		slog.Warn("PublicUserByID: failed to load user", "userID", id, "err", err)
+	}
+	if user != nil {
 		return user.Public()
 	}
 

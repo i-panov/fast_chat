@@ -13,8 +13,11 @@ import (
 )
 
 func (s *Store) AddChatMember(ctx context.Context, chatID, userID string, maxMembers int) error {
-	chat, ok := s.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 
@@ -67,8 +70,11 @@ func (s *Store) AddChatMember(ctx context.Context, chatID, userID string, maxMem
 // that the chat is gone: without it the chat would stay in the local list
 // forever, because the sync delta only carries the chats a user belongs to.
 func (s *Store) RemoveChatMember(ctx context.Context, chatID, userID string) error {
-	chat, ok := s.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 

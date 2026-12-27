@@ -12,8 +12,11 @@ import (
 )
 
 func (s *Store) DeleteChat(ctx context.Context, chatID string) error {
-	chat, ok := s.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 
@@ -29,8 +32,11 @@ func (s *Store) DeleteChat(ctx context.Context, chatID string) error {
 // delta uses to tell clients that the chat is gone. Groups are deleted for
 // everyone and favorites are not deletable.
 func (s *Store) HideChatForUser(ctx context.Context, chatID, userID string) error {
-	chat, ok := s.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 
@@ -98,8 +104,11 @@ func (s *Store) ClearChatDeletes(ctx context.Context, chatID string, userIDs ...
 // take down a private or self chat too; the store-level DeleteChat stays
 // group-only for the owner-facing endpoint.
 func (s *Store) DeleteChatAsAdmin(ctx context.Context, chatID string, audit *model.AdminAuditLog) error {
-	chat, ok := s.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 

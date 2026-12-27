@@ -19,7 +19,10 @@ func (s *Service) BroadcastUserStatus(ctx context.Context, userID string, online
 	// the field.
 	var lastSeen time.Time
 	if !online {
-		if user, ok := s.repos.Users.GetUserByID(ctx, userID); ok && !user.IsBot {
+		user, err := s.repos.Users.GetUserByIDE(ctx, userID)
+		if err != nil {
+			log().Warn("failed to load user for presence broadcast", "userID", userID, "err", err)
+		} else if user != nil && !user.IsBot {
 			lastSeen = s.repos.Presence.LastSeenByUserIDs(ctx, []string{userID})[userID]
 		}
 	}

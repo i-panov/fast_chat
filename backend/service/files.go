@@ -398,6 +398,17 @@ func (s *Service) CanAttachFile(ctx context.Context, userID, fileID string) bool
 // The hashes are resolved inside the caller's own files, so "the server
 // already has this content" cannot be used to attach somebody else's upload.
 func (s *Service) ResolveMessageFiles(ctx context.Context, userID string, fileIDs, fileHashes []string) []string {
+	resolved, err := s.ResolveMessageFilesE(ctx, userID, fileIDs, fileHashes)
+	if err != nil {
+		log().Warn("failed to resolve message files", "userID", userID, "err", err)
+	}
+
+	return resolved
+}
+
+// ResolveMessageFilesE is ResolveMessageFiles with storage failures surfaced
+// instead of treating them as "the user owns no such file".
+func (s *Service) ResolveMessageFilesE(ctx context.Context, userID string, fileIDs, fileHashes []string) ([]string, error) {
 	out := make([]string, 0, len(fileIDs)+len(fileHashes))
 	seen := make(map[string]struct{}, len(fileIDs)+len(fileHashes))
 
@@ -425,16 +436,21 @@ func (s *Service) ResolveMessageFiles(ctx context.Context, userID string, fileID
 	}
 
 	for _, hash := range fileHashes {
-		file, ok := s.repos.Files.FindFileByHashForUploader(ctx, hash, userID)
-		if !ok {
-			legacy, legacyOK := s.repos.Files.FindLegacyFileByHash(ctx, hash)
-			if legacyOK && s.canReachFileThroughChat(ctx, userID, legacy.ID) {
+		file, err := s.repos.Files.FindFileByHashForUploaderE(ctx, hash, userID)
+		if err != nil {
+			return nil, err
+		}
+		if file == nil {
+			legacy, err := s.repos.Files.FindLegacyFileByHashE(ctx, hash)
+			if err != nil {
+				return nil, err
+			}
+			if legacy != nil && s.canReachFileThroughChat(ctx, userID, legacy.ID) {
 				file = legacy
-				ok = true
 			}
 		}
 
-		if !ok {
+		if file == nil {
 			log().Info("dropping file attachment the sender does not own", "hash", hash, "userID", userID)
 
 			continue
@@ -443,7 +459,7 @@ func (s *Service) ResolveMessageFiles(ctx context.Context, userID string, fileID
 		appendFile(file.ID)
 	}
 
-	return out
+	return out, nil
 }
 
 // FileVisibleToServer reports whether a file is attached to a chat that has a

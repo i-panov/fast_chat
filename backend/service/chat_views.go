@@ -110,7 +110,10 @@ func (s *Service) enrichChatFromNicks(
 	}
 
 	if chat.BotID != "" {
-		if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); ok {
+		bot, err := s.repos.Bots.GetBotE(ctx, chat.BotID)
+		if err != nil {
+			log().Warn("failed to load bot for chat view", "chatID", chat.ID, "botID", chat.BotID, "err", err)
+		} else if bot != nil {
 			view.BotEncryptionMode = bot.EncryptionMode
 		}
 	}

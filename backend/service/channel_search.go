@@ -151,8 +151,13 @@ func (s *Service) localChannelSearchResult(ctx context.Context, viewerID, userna
 	if err != nil || chat.Type != chatTypeChannel {
 		return ChannelSearchResult{}, false
 	}
-	full, ok := s.repos.Chats.GetChat(ctx, chat.ID)
-	if !ok {
+	full, err := s.repos.Chats.GetChatE(ctx, chat.ID)
+	if err != nil {
+		log().Warn("channel search chat lookup failed", "chatID", chat.ID, "err", err)
+
+		return ChannelSearchResult{}, false
+	}
+	if full == nil {
 		return ChannelSearchResult{}, false
 	}
 

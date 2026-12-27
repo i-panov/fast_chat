@@ -99,8 +99,11 @@ func (s *Service) SetMemberRole(ctx context.Context, chatID, actorID, targetID, 
 		return ChatView{}, ErrChannelRoleInvalid
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if chat == nil {
 		return ChatView{}, ErrChatNotFound
 	}
 	if chat.Type != chatTypeChannel {
@@ -129,8 +132,11 @@ func (s *Service) SetMemberRole(ctx context.Context, chatID, actorID, targetID, 
 	}
 
 	// Refresh the projection so the returned view carries the new role.
-	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	updated, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if updated == nil {
 		return ChatView{}, ErrChatNotFound
 	}
 
@@ -170,8 +176,13 @@ type ChannelSubscriberKeys struct {
 func (s *Service) ListBotChannels(ctx context.Context, botID string) []ChatView {
 	var out []ChatView
 	for _, c := range s.repos.Users.GetUserChats(ctx, botID) {
-		chat, ok := s.repos.Chats.GetChat(ctx, c.ID)
-		if !ok || chat.Type != chatTypeChannel {
+		chat, err := s.repos.Chats.GetChatE(ctx, c.ID)
+		if err != nil {
+			log().Warn("failed to load bot channel", "chatID", c.ID, "err", err)
+
+			continue
+		}
+		if chat == nil || chat.Type != chatTypeChannel {
 			continue
 		}
 		if chat.Roles[botID] != store.RoleAdmin && chat.Roles[botID] != store.RoleOwner {
@@ -187,8 +198,11 @@ func (s *Service) ListBotChannels(ctx context.Context, botID string) []ChatView 
 // channel. The bot uses them to seal an encrypted post. Only the channel's
 // admins may call it.
 func (s *Service) ChannelSubscriberDeviceKeys(ctx context.Context, botID, chatID string) ([]ChannelSubscriberKeys, error) {
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok || chat.Type != chatTypeChannel {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil || chat.Type != chatTypeChannel {
 		return nil, ErrNotChannel
 	}
 	if chat.Roles[botID] != store.RoleAdmin && chat.Roles[botID] != store.RoleOwner {
@@ -216,8 +230,11 @@ func (s *Service) UpdateChannelProfile(
 	description, username *string,
 ) (ChatView, error) {
 
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if chat == nil {
 		return ChatView{}, ErrChatNotFound
 	}
 	if chat.Type != chatTypeChannel {
@@ -265,8 +282,11 @@ func (s *Service) UpdateChannelProfile(
 		}
 	}
 
-	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	updated, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if updated == nil {
 		return ChatView{}, ErrChatNotFound
 	}
 

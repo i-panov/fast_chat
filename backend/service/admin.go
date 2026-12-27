@@ -79,8 +79,11 @@ type AdminBotView struct {
 // context: a demotion must take effect on the next request, not after a new
 // login.
 func (s *Service) requireAdmin(ctx context.Context, actorID string) error {
-	actor, ok := s.repos.Users.GetUserByID(ctx, actorID)
-	if !ok || !actor.IsAdmin || actor.Banned {
+	actor, err := s.repos.Users.GetUserByIDE(ctx, actorID)
+	if err != nil {
+		return err
+	}
+	if actor == nil || !actor.IsAdmin || actor.Banned {
 		return ErrAdminRequired
 	}
 
@@ -441,8 +444,11 @@ func (s *Service) AdminDeleteChat(ctx context.Context, actorID, chatID string) e
 		return err
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 
@@ -490,7 +496,11 @@ func (s *Service) AdminListMessages(ctx context.Context, actorID, chatID string,
 	if err := s.requireAdmin(ctx, actorID); err != nil {
 		return nil, "", false, err
 	}
-	if _, ok := s.repos.Chats.GetChat(ctx, chatID); !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, "", false, err
+	}
+	if chat == nil {
 		return nil, "", false, ErrChatNotFound
 	}
 	// GORM treats a negative limit as "no limit", which would return the
@@ -508,8 +518,11 @@ func (s *Service) AdminDeleteMessage(ctx context.Context, actorID, chatID, messa
 		return err
 	}
 
-	chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat == nil {
 		return ErrChatNotFound
 	}
 	if _, err := s.repos.Messages.GetMessage(ctx, chatID, messageID); err != nil {
@@ -549,11 +562,17 @@ func (s *Service) AdminListBots(ctx context.Context, actorID string) ([]AdminBot
 	}
 	out := make([]AdminBotView, 0, len(bots))
 	for idx := range bots {
-		user, ok := s.repos.Users.GetUserByID(ctx, bots[idx].UserID)
-		if !ok {
+		user, err := s.repos.Users.GetUserByIDE(ctx, bots[idx].UserID)
+		if err != nil {
+			return nil, err
+		}
+		if user == nil {
 			continue
 		}
-		owner, _ := s.repos.Users.GetUserByID(ctx, bots[idx].OwnerID)
+		owner, err := s.repos.Users.GetUserByIDE(ctx, bots[idx].OwnerID)
+		if err != nil {
+			return nil, err
+		}
 		ownerName := bots[idx].OwnerID
 		if owner != nil {
 			ownerName = owner.Username
@@ -576,7 +595,11 @@ func (s *Service) AdminSetBotActive(ctx context.Context, actorID, botUserID stri
 	if err := s.requireAdmin(ctx, actorID); err != nil {
 		return err
 	}
-	if _, ok := s.repos.Bots.GetBot(ctx, botUserID); !ok {
+	bot, err := s.repos.Bots.GetBotE(ctx, botUserID)
+	if err != nil {
+		return err
+	}
+	if bot == nil {
 		return ErrUserNotFound
 	}
 	entry := auditEntry(ctx, actorID, "bot.active", "bot", botUserID,

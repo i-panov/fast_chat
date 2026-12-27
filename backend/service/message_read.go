@@ -72,8 +72,11 @@ func (s *Service) MarkMessagesRead(ctx context.Context, chatID, userID string, m
 		}
 	}
 
-	chat, chatOK := s.repos.Chats.GetChat(ctx, chatID)
-	if chatOK && chat.Type == chatTypeChannel {
+	chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	if chat != nil && chat.Type == chatTypeChannel {
 		return s.markChannelMessagesRead(ctx, chatID, userID, messages, validIDs, markAt)
 	}
 

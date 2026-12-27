@@ -21,20 +21,33 @@ func (s *Service) OpenBotChat(ctx context.Context, userID, username string) (Cha
 	if !ok {
 		return ChatView{}, ErrBotUsernameInvalid
 	}
-	botUser, ok := s.repos.Users.GetUserByID(ctx, username+":"+s.ServerDomain())
-	if !ok || !botUser.IsBot {
+	botUser, err := s.repos.Users.GetUserByIDE(ctx, username+":"+s.ServerDomain())
+	if err != nil {
+		return ChatView{}, err
+	}
+	if botUser == nil || !botUser.IsBot {
 		return ChatView{}, ErrUserNotFound
 	}
 	if userID == botUser.ID {
 		return ChatView{}, ErrBotSelfChat
 	}
-	bot, ok := s.repos.Bots.GetBot(ctx, botUser.ID)
-	if !ok || !bot.IsActive {
+	bot, err := s.repos.Bots.GetBotE(ctx, botUser.ID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if bot == nil || !bot.IsActive {
 		return ChatView{}, ErrBotNotActive
 	}
-	if bc, ok := s.repos.Bots.GetBotChat(ctx, botUser.ID, userID); ok {
-		chat, ok := s.repos.Chats.GetChat(ctx, bc.ChatID)
-		if ok {
+	bc, err := s.repos.Bots.GetBotChatE(ctx, botUser.ID, userID)
+	if err != nil {
+		return ChatView{}, err
+	}
+	if bc != nil {
+		chat, err := s.repos.Chats.GetChatE(ctx, bc.ChatID)
+		if err != nil {
+			return ChatView{}, err
+		}
+		if chat != nil {
 			if err := s.repos.Chats.ClearChatDeletes(ctx, chat.ID, userID); err != nil {
 				return ChatView{}, err
 			}
@@ -68,13 +81,22 @@ func (s *Service) SetBotEncryptionKeyWithSig(ctx context.Context, botID, publicK
 	// expected to be at and the version written are always the same. The
 	// store keeps both parameters for the account path, where they differ.
 	expectedVersion := 1
-	if user, ok := s.repos.Users.GetUserByID(ctx, botID); ok {
-		if user.KeyVersion >= 1 {
-			expectedVersion = user.KeyVersion
-		}
+	user, err := s.repos.Users.GetUserByIDE(ctx, botID)
+	if err != nil {
+		return err
 	}
-	if bot, ok := s.repos.Bots.GetBot(ctx, botID); ok && bot.EncryptionMode == EncryptionModeE2EE {
-		user, _ := s.repos.Users.GetUserByID(ctx, botID)
+	if user != nil && user.KeyVersion >= 1 {
+		expectedVersion = user.KeyVersion
+	}
+	bot, err := s.repos.Bots.GetBotE(ctx, botID)
+	if err != nil {
+		return err
+	}
+	if bot != nil && bot.EncryptionMode == EncryptionModeE2EE {
+		user, err = s.repos.Users.GetUserByIDE(ctx, botID)
+		if err != nil {
+			return err
+		}
 		if user != nil && user.IdentityPublicKey != "" {
 			if user.IdentityPublicKey != identityPublicKey {
 				// Re-enabling with a different identity would make every
@@ -111,8 +133,11 @@ func (s *Service) SetBotEncryptionKeyWithSig(ctx context.Context, botID, publicK
 		return err
 	}
 	for _, chatID := range chatIDs {
-		chat, ok := s.repos.Chats.GetChat(ctx, chatID)
-		if !ok {
+		chat, err := s.repos.Chats.GetChatE(ctx, chatID)
+		if err != nil {
+			return err
+		}
+		if chat == nil {
 			continue
 		}
 		view := s.EnrichChat(ctx, chat)
@@ -150,12 +175,16 @@ func (s *Service) allowBotCallback(userID string) bool {
 	return true
 }
 
+//nolint:gocyclo,cyclop // callback validation, master handling and update queueing share one path
 func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, messageID, data string) (*model.BotCallbackQuery, error) {
 	if !s.allowBotCallback(userID) {
 		return nil, ErrBotCallbackRateLimited
 	}
-	bc, ok := s.repos.Bots.GetBotChatByChatID(ctx, chatID)
-	if !ok || bc.UserID != userID {
+	bc, err := s.repos.Bots.GetBotChatByChatIDE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if bc == nil || bc.UserID != userID {
 		return nil, ErrChatNotFound
 	}
 	msg, err := s.repos.Messages.GetMessage(ctx, chatID, messageID)
@@ -181,8 +210,16 @@ func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, message
 	// The root bot has no external polling client, so its buttons are
 	// handled in-process; queueing the update would leave it unanswered
 	// forever.
-	if s.isMasterBot(ctx, bc.BotID) {
-		if bot, ok := s.repos.Bots.GetBot(ctx, bc.BotID); !ok || !bot.IsActive {
+	master, err := s.isMasterBotE(ctx, bc.BotID)
+	if err != nil {
+		return nil, err
+	}
+	if master {
+		bot, err := s.repos.Bots.GetBotE(ctx, bc.BotID)
+		if err != nil {
+			return nil, err
+		}
+		if bot == nil || !bot.IsActive {
 			return nil, ErrBotNotActive
 		}
 		// Persist the query so the returned id is truthful for clients that
@@ -197,11 +234,20 @@ func (s *Service) CreateBotCallback(ctx context.Context, userID, chatID, message
 
 		return query, nil
 	}
-	user, _ := s.repos.Users.GetUserByID(ctx, userID)
+	user, err := s.repos.Users.GetUserByIDE(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if user == nil {
+		return nil, ErrUserNotFound
+	}
 	// A deleted bot is gone and a disabled one polls nothing: queueing the
 	// press would make the button "work" while nothing ever answers it.
-	bot, ok := s.repos.Bots.GetBot(ctx, bc.BotID)
-	if !ok || !bot.IsActive {
+	bot, err := s.repos.Bots.GetBotE(ctx, bc.BotID)
+	if err != nil {
+		return nil, err
+	}
+	if bot == nil || !bot.IsActive {
 		return nil, ErrBotNotActive
 	}
 	if err := s.repos.Bots.CreateBotCallbackQuery(ctx, query); err != nil {
@@ -264,8 +310,11 @@ func (s *Service) AnswerBotCallback(
 	if utf8.RuneCountInString(text) > maxBotCallbackAnswerRunes {
 		return ErrBotAnswerTooLong
 	}
-	bot, ok := s.repos.Bots.GetBot(ctx, botID)
-	if !ok || !bot.IsActive {
+	bot, err := s.repos.Bots.GetBotE(ctx, botID)
+	if err != nil {
+		return err
+	}
+	if bot == nil || !bot.IsActive {
 		return ErrBotNotActive
 	}
 	if bot.EncryptionMode == EncryptionModeE2EE {
@@ -344,7 +393,12 @@ func (s *Service) ListUserDeviceKeys(ctx context.Context, userID string) ([]Devi
 }
 
 func (s *Service) GetBotChatForUser(ctx context.Context, botID, userID string) (*model.BotChat, bool) {
-	return s.repos.Bots.GetBotChat(ctx, botID, userID)
+	chat, err := s.GetBotChatForUserE(ctx, botID, userID)
+	return chat, err == nil && chat != nil
+}
+
+func (s *Service) GetBotChatForUserE(ctx context.Context, botID, userID string) (*model.BotChat, error) {
+	return s.repos.Bots.GetBotChatE(ctx, botID, userID)
 }
 
 // RunBotDataPrune periodically prunes expired bot callback/update rows even

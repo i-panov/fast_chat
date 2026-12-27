@@ -278,7 +278,7 @@ SQLite-реализация — тонкий адаптер `Store.Repositories(
 
 ## Ревью-2026-12-26 (добор Low): ошибки чтения, удаление чата, push-секрет
 
-- Геттеры store различили «нет строки» и сбой БД: `GetPeerKeyE`, `GetUserByIDE`, `GetUserByUsernameE`, `GetChatE`, `GetBotE`/`GetBotByTokenHashE`/`GetBotChat*E`/`GetBotCallbackQueryE`/`GetBotFatherStateE`, `GetInviteE`, `LatestChannelKeyE`, `LatestGroupCallKeyE`, `GetKeyBackupE`, `FindFileByHash*E`/`FileExistsByHashE`, `GetThreadByParentMessageE`, `GetChatBotIDE`, `GetSessionByIDE`; fail-closed пути (auth бота, инвайты, ключи, файлы, федеративные чаты) возвращают 5xx вместо 401/404.
+- Геттеры store различили «нет строки» и сбой БД: `GetPeerKeyE`, `GetUserByIDE`, `GetUserByUsernameE`, `GetChatE`, `GetBotE`/`GetBotByTokenHashE`/`GetBotChat*E`/`GetBotCallbackQueryE`/`GetBotFatherStateE`, `GetInviteE`, `LatestChannelKeyE`, `LatestGroupCallKeyE`, `GetKeyBackupE`, `FindFileByHash*E`/`FileExistsByHashE`, `GetThreadByParentMessageE`, `GetChatBotIDE`, `GetSessionByIDE`; все сервисные и транспортные вызовы перечисленных bool-геттеров переведены на `...E` (ошибка БД идёт как 5xx, отсутствие строки — как 404/403/ошибка домена), внутренние вызовы store (удаление/члены/группы) тоже используют `GetChatE`.
 - `DeleteChat` двухфазный: короткая транзакция пишет tombstones и удаляет строку чата, затем сообщения удаляются батчами по `deleteBatchRows` отдельными транзакциями (с tombstones, reactions/read receipts/files), финальная транзакция чистит пины/треды/участников/звонки/бот-чаты; 34k-сообщений тест проходит без долгой write-блокировки.[^review26-store]
 - Миграция `00030_push_payload_secret` добавляет `payload_secret` подписки (HMAC push-payload), `LatestVersion = 30`.
 

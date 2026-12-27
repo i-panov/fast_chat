@@ -509,8 +509,11 @@ func (s *Store) EnsureSelfChat(ctx context.Context, userID string) (*model.Chat,
 }
 
 func (s *Store) findGroupChat(ctx context.Context, chatID string) (*model.Chat, error) {
-	chat, ok := s.GetChat(ctx, chatID)
-	if !ok {
+	chat, err := s.GetChatE(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat == nil {
 		return nil, ErrChatNotFound
 	}
 

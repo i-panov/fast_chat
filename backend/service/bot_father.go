@@ -58,9 +58,12 @@ func (s *Service) masterBotUserID() string {
 	return MasterBotUsername + ":" + s.ServerDomain()
 }
 
-func (s *Service) isMasterBot(ctx context.Context, id string) bool {
-	bot, ok := s.repos.Bots.GetBot(ctx, id)
-	return ok && bot.IsMaster
+func (s *Service) isMasterBotE(ctx context.Context, id string) (bool, error) {
+	bot, err := s.repos.Bots.GetBotE(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return bot != nil && bot.IsMaster, nil
 }
 
 // rootMenu is the main inline keyboard of the built-in bot.
@@ -95,11 +98,19 @@ func (s *Service) EnsureMasterBot(ctx context.Context) (*model.Bot, *model.User,
 		return nil, nil, s.masterBotErr
 	}
 
-	if user, ok := s.repos.Users.GetUserByID(ctx, userID); ok {
+	user, err := s.repos.Users.GetUserByIDE(ctx, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if user != nil {
 		if !user.IsBot {
 			return nil, nil, store.ErrMasterBotNameTaken
 		}
-		if bot, ok := s.repos.Bots.GetBot(ctx, userID); ok {
+		bot, err := s.repos.Bots.GetBotE(ctx, userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if bot != nil {
 			if !bot.IsMaster {
 				return nil, nil, store.ErrMasterBotNameTaken
 			}
@@ -109,7 +120,7 @@ func (s *Service) EnsureMasterBot(ctx context.Context) (*model.Bot, *model.User,
 		}
 		// The account exists but the bot row is missing (partial restore):
 		// repair it instead of failing on the unique username.
-		bot, err := s.createMasterBotRow(ctx, userID)
+		bot, err = s.createMasterBotRow(ctx, userID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -117,14 +128,22 @@ func (s *Service) EnsureMasterBot(ctx context.Context) (*model.Bot, *model.User,
 
 		return bot, user, nil
 	}
-	user := &model.User{
+	user = &model.User{
 		ID: userID, Email: "bot+" + userID + "@bots.local",
 		Username: MasterBotUsername, DisplayName: masterBotDisplayName, IsBot: true,
 	}
 	if err := s.repos.Bots.CreateBotUser(ctx, user); err != nil {
 		// A concurrent boot may have inserted it; re-read.
-		if existing, ok := s.repos.Users.GetUserByID(ctx, userID); ok {
-			if bot, ok := s.repos.Bots.GetBot(ctx, userID); ok {
+		existing, lookupErr := s.repos.Users.GetUserByIDE(ctx, userID)
+		if lookupErr != nil {
+			return nil, nil, lookupErr
+		}
+		if existing != nil {
+			bot, botErr := s.repos.Bots.GetBotE(ctx, userID)
+			if botErr != nil {
+				return nil, nil, botErr
+			}
+			if bot != nil {
 				s.repos.Presence.SetPresence(userID, true)
 
 				return bot, existing, nil
@@ -158,7 +177,13 @@ func (s *Service) createMasterBotRow(ctx context.Context, userID string) (*model
 func (s *Service) HandleRootBotCommand(ctx context.Context, chat *model.Chat, msg *model.Message) {
 	// The in-process root bot does not go through the Bot API token check;
 	// an admin disable must stop it as well.
-	if bot, ok := s.repos.Bots.GetBot(ctx, chat.BotID); !ok || !bot.IsActive {
+	activeBot, err := s.repos.Bots.GetBotE(ctx, chat.BotID)
+	if err != nil {
+		log().Warn("failed to load root bot before dispatch", "chatID", chat.ID, "err", err)
+
+		return
+	}
+	if activeBot == nil || !activeBot.IsActive {
 		return
 	}
 	bot, _, err := s.EnsureMasterBot(ctx)
@@ -288,7 +313,13 @@ func (s *Service) startRootNewBot(ctx context.Context, botID, chatID, userID str
 }
 
 func (s *Service) cancelRootFlow(ctx context.Context, botID, chatID, userID string) {
-	if _, exists := s.repos.Bots.GetBotFatherState(ctx, userID); !exists {
+	state, err := s.repos.Bots.GetBotFatherStateE(ctx, userID)
+	if err != nil {
+		log().Warn("failed to load bot father state", "userID", userID, "err", err)
+
+		return
+	}
+	if state == nil {
 		s.rootReply(ctx, botID, chatID,
 			"Nothing to cancel. Use the buttons below.", rootMenu())
 
@@ -321,8 +352,13 @@ func (s *Service) rootBotsView(ctx context.Context, userID string) (string, *mod
 	builder.WriteString("Your bots:")
 
 	for idx := range bots {
-		user, ok := s.repos.Users.GetUserByID(ctx, bots[idx].UserID)
-		if !ok {
+		user, err := s.repos.Users.GetUserByIDE(ctx, bots[idx].UserID)
+		if err != nil {
+			log().Warn("failed to load bot user for root view", "userID", bots[idx].UserID, "err", err)
+
+			continue
+		}
+		if user == nil {
 			continue
 		}
 
@@ -369,13 +405,23 @@ func (s *Service) ownedBot(ctx context.Context, ownerID, username string) (*mode
 		return nil, nil, false
 	}
 
-	bot, ok := s.repos.Bots.GetBot(ctx, username+":"+s.ServerDomain())
-	if !ok || bot.OwnerID != ownerID {
+	bot, err := s.repos.Bots.GetBotE(ctx, username+":"+s.ServerDomain())
+	if err != nil {
+		log().Warn("failed to load owned bot", "username", username, "err", err)
+
+		return nil, nil, false
+	}
+	if bot == nil || bot.OwnerID != ownerID {
 		return nil, nil, false
 	}
 
-	user, ok := s.repos.Users.GetUserByID(ctx, bot.UserID)
-	if !ok {
+	user, err := s.repos.Users.GetUserByIDE(ctx, bot.UserID)
+	if err != nil {
+		log().Warn("failed to load owned bot user", "botID", bot.UserID, "err", err)
+
+		return nil, nil, false
+	}
+	if user == nil {
 		return nil, nil, false
 	}
 
@@ -616,8 +662,13 @@ func (s *Service) ExpireSecretMessagesOnce(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		chat, ok := s.repos.Chats.GetChat(ctx, updated.ChatID)
-		if !ok {
+		chat, err := s.repos.Chats.GetChatE(ctx, updated.ChatID)
+		if err != nil {
+			log().Warn("failed to load chat for secret message broadcast", "chatID", updated.ChatID, "err", err)
+
+			continue
+		}
+		if chat == nil {
 			continue
 		}
 		for _, memberID := range chat.Members {
