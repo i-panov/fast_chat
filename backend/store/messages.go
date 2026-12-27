@@ -320,6 +320,10 @@ func (s *Store) AddMessage(
 		UpdatedAt:        now,
 		ReplyTo:          replyTo,
 		Location:         location,
+		// A nil slice serializes to SQL NULL through gorm's JSON serializer,
+		// which the NOT NULL mentions column rejects. Store an empty list so
+		// a message without mentions writes "[]" like the column default.
+		Mentions: []string{},
 	}
 
 	// Idempotent insert: a retry from the offline outbox hits the primary key,
@@ -447,6 +451,9 @@ func (s *Store) AddRawMessageOnce(
 
 	if msg.UpdatedAt.IsZero() {
 		msg.UpdatedAt = now
+	}
+	if msg.Mentions == nil {
+		msg.Mentions = []string{}
 	}
 
 	// Insert and the client-visible thread counter share one transaction: a

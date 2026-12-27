@@ -192,6 +192,7 @@ func createGroupCallCard(tx *gorm.DB, call *model.GroupCall, starterID, starterN
 		CallID:    call.ID,
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
+		Mentions:  []string{},
 	}
 
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&card).Error; err != nil {
