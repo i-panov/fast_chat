@@ -2,8 +2,14 @@ declare module "libsodium-wrappers" {
 	const sodium: {
 		ready: Promise<void>;
 		crypto_box_keypair(): { publicKey: Uint8Array; privateKey: Uint8Array };
-		to_base64(data: Uint8Array): string;
-		from_base64(data: string): Uint8Array;
+		to_base64(data: Uint8Array, variant?: number): string;
+		from_base64(data: string, variant?: number): Uint8Array;
+		base64_variants: {
+			ORIGINAL: number;
+			ORIGINAL_NO_PADDING: number;
+			URLSAFE: number;
+			URLSAFE_NO_PADDING: number;
+		};
 		randombytes_buf(length: number): Uint8Array;
 		crypto_generichash(length: number, message: Uint8Array, key: Uint8Array | null, keyLength?: number): Uint8Array;
 		crypto_box_NONCEBYTES: number;

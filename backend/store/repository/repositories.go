@@ -116,6 +116,11 @@ type BotRepository interface {
 	PruneBotData(ctx context.Context, before time.Time) error
 	SetBotActive(ctx context.Context, userID string, active bool, audit *model.AdminAuditLog) error
 	SetBotEncryptionKey(ctx context.Context, userID, publicKey, identityPublicKey string, expectedVersion int, keyVersion int) error
+	SetBotEncryptionKeyWithSig(
+		ctx context.Context,
+		userID, publicKey, identityPublicKey, keyIdentitySig string,
+		expectedVersion, keyVersion int,
+	) error
 	SetBotFatherState(ctx context.Context, state *model.BotFatherState) error
 	SoftDeleteBot(ctx context.Context, botUserID string, audit *model.AdminAuditLog) error
 	UpdateBotToken(ctx context.Context, userID, tokenHash, prefix string) error

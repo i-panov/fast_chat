@@ -25,6 +25,7 @@ import {
 	openChannelKey,
 	SenderIdentityChangedError,
 	sealChannelKey,
+	signAccountKeyBinding,
 } from "./crypto.js";
 
 export interface BotUser {
@@ -1672,9 +1673,15 @@ export class BotClient {
 			};
 		}
 		const keys = this.pendingE2EEKeys;
+		const keyIdentitySig = await signAccountKeyBinding(
+			keys.identityKey,
+			keys.encryptionKey.publicKey,
+			1,
+		);
 		await this.request("PUT", "/api/bot-api/encryption-key", {
 			publicKey: keys.encryptionKey.publicKey,
 			identityPublicKey: keys.identityKey.publicKey,
+			keyIdentitySig,
 		});
 		// Apply the keys only after the server accepted the public halves; a
 		// failed PUT keeps pendingE2EEKeys so a retry sends the same pair.

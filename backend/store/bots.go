@@ -340,6 +340,18 @@ func (s *Store) SetBotEncryptionKey(
 	keyVersion int,
 ) error {
 
+	return s.SetBotEncryptionKeyWithSig(ctx, userID, publicKey, identityPublicKey, "", expectedVersion, keyVersion)
+}
+
+// SetBotEncryptionKeyWithSig stores the bot key and its optional identity
+// signature.
+func (s *Store) SetBotEncryptionKeyWithSig(
+	ctx context.Context,
+	userID, publicKey, identityPublicKey, keyIdentitySig string,
+	expectedVersion int,
+	keyVersion int,
+) error {
+
 	if keyVersion < 1 {
 		keyVersion = 1
 	}
@@ -359,6 +371,7 @@ func (s *Store) SetBotEncryptionKey(
 			Updates(map[string]any{
 				fieldPublicKey:        publicKey,
 				"identity_public_key": identityPublicKey,
+				"key_identity_sig":    keyIdentitySig,
 				"key_version":         keyVersion,
 			})
 		if result.Error != nil {

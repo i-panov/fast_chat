@@ -1415,16 +1415,14 @@ test("enableE2EE accepts pre-generated keys and retries the same pair", async ()
 	const keys = await client.enableE2EE();
 	assert.equal(keys.encryptionKey.publicKey, encryptionKey.publicKey);
 	assert.equal(keys.identityKey.publicKey, identityKey.publicKey);
-	assert.deepEqual(bodies, [
-		{
-			publicKey: encryptionKey.publicKey,
-			identityPublicKey: identityKey.publicKey,
-		},
-		{
-			publicKey: encryptionKey.publicKey,
-			identityPublicKey: identityKey.publicKey,
-		},
-	]);
+	assert.equal(bodies.length, 2);
+	for (const body of bodies) {
+		assert.equal(body.publicKey, encryptionKey.publicKey);
+		assert.equal(body.identityPublicKey, identityKey.publicKey);
+		assert.equal(typeof body.keyIdentitySig, "string");
+		assert.ok(String(body.keyIdentitySig).length > 20);
+	}
+	assert.equal(bodies[0]?.keyIdentitySig, bodies[1]?.keyIdentitySig);
 });
 
 test("requests time out when the server hangs", async () => {

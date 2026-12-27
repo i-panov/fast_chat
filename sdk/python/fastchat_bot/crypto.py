@@ -643,6 +643,16 @@ def _unb64(value: str) -> bytes:
     return base64.urlsafe_b64decode(padded)
 
 
+def sign_account_key_binding(
+    identity_key: EncryptionKeyPair, public_key: str, version: int
+) -> str:
+    """Sign the canonical padded standard-base64 account public key."""
+    canonical = base64.b64encode(_unb64(public_key)).decode()
+    message = f"account-key:{max(1, int(version))}|{canonical}".encode()
+    signature = SigningKey(_unb64(identity_key.private_key)[:32]).sign(message).signature
+    return _b64(signature)
+
+
 def generate_file_key() -> FileKey:
     return FileKey(
         _b64(os.urandom(crypto_aead_xchacha20poly1305_ietf_NPUBBYTES)),

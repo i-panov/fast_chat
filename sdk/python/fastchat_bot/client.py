@@ -40,6 +40,7 @@ from .crypto import (
     open_channel_key,
     same_public_key,
     seal_channel_key,
+    sign_account_key_binding,
 )
 from .types import (
     BotCallbackQuery,
@@ -296,12 +297,16 @@ class BotClient:
             )
         keys = self._pending_e2ee
         encryption_key, identity_key = keys
+        key_identity_sig = sign_account_key_binding(
+            identity_key, encryption_key.public_key, 1
+        )
         self._request(
             "PUT",
             "/api/bot-api/encryption-key",
             {
                 "publicKey": encryption_key.public_key,
                 "identityPublicKey": identity_key.public_key,
+                "keyIdentitySig": key_identity_sig,
             },
         )
         # Apply the keys only after the server accepted the public halves. A

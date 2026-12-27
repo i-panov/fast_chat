@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from fastchat_bot import BotAPIError, BotClient, DeviceKey, generate_key_pair
 from fastchat_bot.crypto import (
@@ -103,6 +103,7 @@ class EncryptedClientTests(unittest.TestCase):
             {
                 "publicKey": encryption_key.public_key,
                 "identityPublicKey": identity_key.public_key,
+                "keyIdentitySig": ANY,
             },
         )
 
@@ -137,6 +138,7 @@ class EncryptedClientTests(unittest.TestCase):
             {
                 "publicKey": encryption_key.public_key,
                 "identityPublicKey": identity_key.public_key,
+                "keyIdentitySig": ANY,
             },
         )
 

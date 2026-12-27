@@ -30,7 +30,12 @@ func registerBotsMisc(api huma.API, svc *service.Service) {
 		if identityErr != nil {
 			return nil, &statusError{ErrorMessage: msgInvalidPublicKey, code: http.StatusBadRequest}
 		}
-		if err := svc.SetBotEncryptionKey(ctx, bot.UserID, encodePublicKey(raw), encodePublicKey(rawIdentity)); err != nil {
+		normalized := encodePublicKey(raw)
+		normalizedIdentity := encodePublicKey(rawIdentity)
+		if err := service.ValidateAccountKeySignature(normalized, normalizedIdentity, input.Body.KeyIdentitySig, 1); err != nil {
+			return nil, &statusError{ErrorMessage: msgInvalidPublicKey, code: http.StatusBadRequest}
+		}
+		if err := svc.SetBotEncryptionKeyWithSig(ctx, bot.UserID, normalized, normalizedIdentity, input.Body.KeyIdentitySig); err != nil {
 			return nil, botError(err)
 		}
 		return newBotOKOutput(), nil
@@ -213,6 +218,7 @@ type botEncryptionInput struct {
 	Body struct {
 		PublicKey         string `json:"publicKey"`
 		IdentityPublicKey string `json:"identityPublicKey"`
+		KeyIdentitySig    string `json:"keyIdentitySig,omitempty"`
 	}
 }
 

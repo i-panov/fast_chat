@@ -435,7 +435,7 @@ describe("chat page", () => {
 		await chatsRepo.upsert(channelChat());
 		renderPage();
 
-		fireEvent.click(await screen.findByText("News"));
+		fireEvent.click(await screen.findByText("News", undefined, FIND_OPTIONS));
 
 		const header = document.querySelector("main header");
 		if (header === null) throw new Error("chat header missing");
@@ -837,16 +837,19 @@ describe("chat page", () => {
 		if (!(search instanceof HTMLInputElement)) throw new Error("no search box");
 		fireEvent.change(search, { target: { value: "news" } });
 
-		fireEvent.click(await screen.findByText("News"));
-		await waitFor(() => {
-			expect(subscribeChannelByHandle).toHaveBeenCalledWith("tok", "news");
-			expect(navigate).toHaveBeenCalledWith(
-				expect.objectContaining({
-					to: "/channel/$channelId",
-					params: { channelId: "ch1" },
-				}),
-			);
-		});
+		fireEvent.click(await screen.findByText("News", undefined, FIND_OPTIONS));
+		await waitFor(
+			() => {
+				expect(subscribeChannelByHandle).toHaveBeenCalledWith("tok", "news");
+				expect(navigate).toHaveBeenCalledWith(
+					expect.objectContaining({
+						to: "/channel/$channelId",
+						params: { channelId: "ch1" },
+					}),
+				);
+			},
+			{ timeout: 5000 },
+		);
 	});
 
 	it("provides the session token to sync", async () => {

@@ -120,6 +120,28 @@ export function channelKeyBinding(
 	].join(":");
 }
 
+// signAccountKeyBinding signs the canonical (padded standard base64) account
+// encryption key with the account identity key. The server and shared clients
+// verify "account-key:<version>|<publicKey>".
+export async function signAccountKeyBinding(
+	identityKey: EncryptionKeyPair,
+	publicKey: string,
+	version: number,
+): Promise<string> {
+	await sodium.ready;
+	const canonical = sodium.to_base64(
+		decodeBase64(publicKey),
+		sodium.base64_variants.ORIGINAL,
+	);
+	const message = `account-key:${Math.max(1, Math.trunc(version))}|${canonical}`;
+	return sodium.to_base64(
+		sodium.crypto_sign_detached(
+			new TextEncoder().encode(message),
+			signingSecretKey(identityKey.privateKey),
+		),
+	);
+}
+
 export async function generateChannelKey(): Promise<ChannelKey> {
 	await sodium.ready;
 	const seed = sodium.randombytes_buf(32);

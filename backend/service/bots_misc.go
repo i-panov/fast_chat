@@ -58,6 +58,12 @@ func (s *Service) PruneBotData(ctx context.Context) error {
 }
 
 func (s *Service) SetBotEncryptionKey(ctx context.Context, botID, publicKey, identityPublicKey string) error {
+	return s.SetBotEncryptionKeyWithSig(ctx, botID, publicKey, identityPublicKey, "")
+}
+
+// SetBotEncryptionKeyWithSig registers the bot key together with its account
+// identity signature.
+func (s *Service) SetBotEncryptionKeyWithSig(ctx context.Context, botID, publicKey, identityPublicKey, keyIdentitySig string) error {
 	// Bots cannot rotate their key (checked below), so the version they are
 	// expected to be at and the version written are always the same. The
 	// store keeps both parameters for the account path, where they differ.
@@ -86,11 +92,12 @@ func (s *Service) SetBotEncryptionKey(ctx context.Context, botID, publicKey, ide
 			return ErrBotKeysAlreadySet
 		}
 	}
-	if err := s.repos.Bots.SetBotEncryptionKey(
+	if err := s.repos.Bots.SetBotEncryptionKeyWithSig(
 		ctx,
 		botID,
 		publicKey,
 		identityPublicKey,
+		keyIdentitySig,
 		expectedVersion,
 		expectedVersion,
 	); err != nil {
