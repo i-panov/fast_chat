@@ -131,6 +131,7 @@ func securityHeadersMiddleware(ipExtractor *ratelimit.ClientIPExtractor, sources
 			w.Header().Set("X-Frame-Options", "DENY")
 			w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 			w.Header().Set("X-XSS-Protection", "0")
+			w.Header().Set("Cross-Origin-Resource-Policy", "same-site")
 			w.Header().Set("Content-Security-Policy", csp)
 			// (self) keeps getUserMedia() working on our own pages (still with
 			// the user's prompt) while () denies it to embedded third-party
