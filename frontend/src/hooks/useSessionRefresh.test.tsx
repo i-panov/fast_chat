@@ -24,13 +24,13 @@ afterEach(() => {
 
 describe("refreshDue", () => {
 	it("is due inside the refresh window", () => {
-		expect(refreshDue(new Date(Date.now() + 2 * DAY_MS).toISOString())).toBe(
+		expect(refreshDue(new Date(Date.now() + 30 * 60 * 1000).toISOString())).toBe(
 			true,
 		);
 	});
 
 	it("is not due for a fresh session", () => {
-		expect(refreshDue(new Date(Date.now() + 6 * DAY_MS).toISOString())).toBe(
+		expect(refreshDue(new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString())).toBe(
 			false,
 		);
 	});
@@ -52,7 +52,7 @@ describe("useSessionRefresh", () => {
 		});
 
 		renderHook(() =>
-			useSessionRefresh(storedAccount(Date.now() + 2 * DAY_MS), refresh),
+			useSessionRefresh(storedAccount(Date.now() + 30 * 60 * 1000), refresh),
 		);
 
 		expect(refresh).toHaveBeenCalledWith("user-1", "current-token");
@@ -62,7 +62,7 @@ describe("useSessionRefresh", () => {
 		const refresh = vi.fn();
 
 		renderHook(() =>
-			useSessionRefresh(storedAccount(Date.now() + 6 * DAY_MS), refresh),
+			useSessionRefresh(storedAccount(Date.now() + 6 * 60 * 60 * 1000), refresh),
 		);
 
 		expect(refresh).not.toHaveBeenCalled();
@@ -75,7 +75,7 @@ describe("useSessionRefresh", () => {
 		});
 
 		renderHook(() =>
-			useSessionRefresh(storedAccount(Date.now() + 2 * DAY_MS), refresh),
+			useSessionRefresh(storedAccount(Date.now() + 30 * 60 * 1000), refresh),
 		);
 		refresh.mockClear();
 
@@ -94,7 +94,7 @@ describe("useSessionRefresh", () => {
 		const refresh = vi.fn().mockRejectedValue(new Error("network down"));
 
 		renderHook(() =>
-			useSessionRefresh(storedAccount(Date.now() + 2 * DAY_MS), refresh),
+			useSessionRefresh(storedAccount(Date.now() + 30 * 60 * 1000), refresh),
 		);
 		await act(async () => {
 			await Promise.resolve();

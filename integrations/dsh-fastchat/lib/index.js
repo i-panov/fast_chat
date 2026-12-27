@@ -195,12 +195,15 @@ async function runBot(ctx, botConfig, signal, handles, sessionBots) {
   const queues = new Map();
 
   bot.client.onMessage((message) => {
-    if (bot.allowedChatIds.length > 0 && !bot.allowedChatIds.includes(message.chatId)) {
-      void bot.client.sendMessage(message.chatId, "This chat is not allowed.").catch(() => {});
-      return;
-    }
-    if (bot.allowedUserIds.length > 0 && !bot.allowedUserIds.includes(message.from.id)) {
-      void bot.client.sendMessage(message.chatId, "You are not allowed to use this bot.").catch(() => {});
+    // Default deny: an empty allowlist no longer means "everyone". Use an
+    // explicit "*" entry to allow all chats or all users. A denied sender gets
+    // no reply (the bot does not confirm its presence to strangers).
+    const allowedChat =
+      bot.allowedChatIds.includes("*") || bot.allowedChatIds.includes(message.chatId);
+    const allowedUser =
+      bot.allowedUserIds.includes("*") || bot.allowedUserIds.includes(message.from.id);
+    if (!allowedChat || !allowedUser) {
+      log(`ignored message from ${message.from.id} in ${message.chatId}: not allowed`);
       return;
     }
     const previous = queues.get(message.chatId) ?? Promise.resolve();

@@ -1,4 +1,7 @@
-const SESSION_REFRESH_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+// Refresh only shortly before expiry. The server token TTL defaults to 24h;
+// a window wider than the TTL makes refreshDue always true and turns every
+// mount/focus into a rotation (mobile loop, web call interruption).
+const SESSION_REFRESH_WINDOW_MS = 60 * 60 * 1000;
 
 // refreshDue reports whether expiresAt is close enough that opening the app
 // should rotate the token. An expired or malformed value is left to the

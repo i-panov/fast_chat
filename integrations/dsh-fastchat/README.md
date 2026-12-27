@@ -46,17 +46,22 @@ work in.
         cwd: ~/projects/project-a
         baseUrl: https://chat.example.com
         preset: standard
-        allowedChatIds: []   # empty = allow every chat of this bot
-        allowedUserIds: []   # empty = allow every user
+        allowedChatIds: []   # required; "*" allows every chat
+        allowedUserIds: ["user:chat.example.com"]   # required; "*" allows every user
 
       - name: billing
         token: fcb_project_b_token
         cwd: ~/projects/project-b
         baseUrl: https://chat.example.com
         preset: standard
-        allowedChatIds: []   # empty = allow every chat of this bot
-        allowedUserIds: []   # empty = allow every user
+        allowedChatIds: ["*"]   # all chats, still only allowedUserIds
+        allowedUserIds: ["*"]   # explicit opt-in to allow any user of the bot
 ```
+
+Both allowlists are evaluated and empty means deny. A message is processed
+only when its chat matches `allowedChatIds` and its sender matches
+`allowedUserIds` (use `"*"` for a wildcard). Unauthorized senders receive no
+reply.
 
 Create one bot per project through `@root_bot`:
 

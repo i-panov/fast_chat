@@ -218,9 +218,11 @@ export function useMobileGroupCall({
 
 	// Switching the active account keeps the same chat mounted. The old room
 	// must stop publishing the previous account's microphone and camera.
-	const identityRef = useRef(`${token ?? ""}|${userId ?? ""}`);
+	// Token rotation is NOT an account switch: keying this effect by token tore
+	// down the active call every time the session refreshed.
+	const identityRef = useRef(userId ?? "");
 	useEffect(() => {
-		const identity = `${token ?? ""}|${userId ?? ""}`;
+		const identity = userId ?? "";
 		if (identityRef.current === identity) return;
 		identityRef.current = identity;
 		joinGenerationRef.current += 1;
@@ -230,7 +232,7 @@ export function useMobileGroupCall({
 		setParticipants([]);
 		setCall(null);
 		setPhase("idle");
-	}, [token, userId, detachManager]);
+	}, [userId, detachManager]);
 
 	const join = useCallback(async () => {
 		if (token === undefined || chatId === null || userId === undefined) return;
