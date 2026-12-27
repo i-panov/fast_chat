@@ -33,7 +33,9 @@ export interface ChatInfo {
 }
 
 const URL_RE = /https?:\/\/[^\s<>()]+/g;
-const MD_LINK_RE = /\[[^\]]+\]\((https?:\/\/[^)\s]+)\)/g;
+// The bracket classes exclude `[` so a failed match stops at the next link
+// start instead of rescanning the rest of the text (CodeQL js/polynomial-redos).
+const MD_LINK_RE = /\[[^[\]]+\]\((https?:\/\/[^[\s)]+)\)/g;
 const URL_TAIL_RE = /[.,;:!?]/;
 
 function trimUrlTail(url: string): string {
