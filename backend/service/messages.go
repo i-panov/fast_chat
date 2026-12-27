@@ -876,7 +876,7 @@ func (s *Service) notifyMessageSent(ctx context.Context, chat *model.Chat, msg *
 // and setting files. It returns the updated message plus the resolved edit
 // payload so the transport can fan out federation/push payloads unchanged.
 //
-//nolint:gocyclo,gocognit,cyclop // edit validation, bot mode, files, location and threads share one flow.
+//nolint:gocyclo,gocognit,cyclop,funlen // edit validation, bot mode, files, location and threads share one flow.
 func (s *Service) EditMessage(
 	ctx context.Context,
 	chatID string,
@@ -903,6 +903,9 @@ func (s *Service) EditMessage(
 	chat, hasChat := s.repos.Chats.GetChat(ctx, chatID)
 
 	if hasChat {
+		if !CanPost(chat, userID) {
+			return model.Message{}, EditPayload{}, ErrChannelReadOnly
+		}
 		if err := s.ensureNotBlocked(ctx, chat, userID); err != nil {
 			return model.Message{}, EditPayload{}, err
 		}
@@ -1094,6 +1097,9 @@ func (s *Service) DeleteMessage(ctx context.Context, chat *model.Chat, messageID
 
 	if msg.FromID != userID {
 		return ErrNotYourMessage
+	}
+	if !CanPost(chat, userID) {
+		return ErrChannelReadOnly
 	}
 
 	if deleteTTL < 0 {

@@ -86,6 +86,11 @@ type Chat struct {
 	// Username is the channel handle (@name) in the same namespace as user
 	// nicknames. Empty means "no public handle" (private channels).
 	Username string `gorm:"default:''" json:"username,omitempty"`
+	// KeyRotationRequired is set when an E2EE channel admin roster changed
+	// (demotion or removal): new posts are rejected until a newer channel key
+	// version is published, so the former admin cannot read further posts
+	// with the old private key. It is internal state, not exposed as JSON.
+	KeyRotationRequired bool `gorm:"not null;default:false" json:"-"`
 	// Roles holds the member roles loaded with the chat. Not persisted on the
 	// chat row itself: it is a projection of chat_members.role.
 	Roles map[string]string `gorm:"-" json:"-"`
@@ -239,6 +244,9 @@ type Message struct {
 	Mentions  []string          `gorm:"serializer:json" json:"mentions,omitempty"`
 	Files     []FileInfo        `gorm:"-"               json:"files,omitempty"`
 	Reactions []ReactionSummary `gorm:"-"               json:"reactions,omitempty"`
+	// SecretExpiresAt marks a message that carries a one-time secret (a bot
+	// token) and must be redacted from durable storage after this instant.
+	SecretExpiresAt *time.Time `gorm:"index" json:"-"`
 }
 
 // ReactionSummary is the aggregate of one emoji on a message. Me tells the
@@ -335,9 +343,11 @@ type DeletedMessage struct {
 // federate with this server. Mode is "open" (default), "allowlist" (only
 // listed domains) or "blocklist" (all except listed domains).
 type FederationPolicy struct {
-	Mode      string    `gorm:"primaryKey" json:"mode"`
-	Allowlist string    `json:"allowlist"` // comma-separated domains
-	Blocklist string    `json:"blocklist"` // comma-separated domains
+	// ID is always 1: the policy is a singleton row, independent of its mode.
+	ID        int       `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	Mode      string    `gorm:"not null"                       json:"mode"`
+	Allowlist string    `json:"allowlist"` // comma-separated canonical domains
+	Blocklist string    `json:"blocklist"` // comma-separated canonical domains
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 

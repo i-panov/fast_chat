@@ -175,6 +175,10 @@ var errThreadNotFound = &statusError{ErrorMessage: "thread not found", code: htt
 
 var sentinelErrors = []sentinelErrPair{
 	{
+		sentinel: service.ErrFederationPolicyInvalid,
+		target:   &statusError{ErrorMessage: "invalid federation policy", code: http.StatusBadRequest},
+	},
+	{
 		sentinel: service.ErrBotGroupMember,
 		target:   &statusError{ErrorMessage: "bots can only be used in 1-1 chats", code: http.StatusBadRequest},
 	},

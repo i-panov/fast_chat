@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"fast_chat/model"
 )
@@ -138,5 +139,93 @@ func (s *Store) UseInvite(ctx context.Context, token string) (string, error) {
 		return "", err
 	}
 
+	return chatID, nil
+}
+
+// ErrInviteUserBlocked is returned when the channel owner has blocked the
+// invited user; the service maps it to its public ErrUserBlocked sentinel.
+var ErrInviteUserBlocked = errors.New("invite user is blocked")
+
+// AcceptInvite validates the invite and adds userID as a subscriber in one
+// transaction. The old two-step UseInvite + AddChatMember path could consume
+// an invite while the membership insert failed, and it skipped the owner's
+// block check and the subscriber cap. An already-present member is returned
+// without consuming another use (matching the service's idempotent join).
+func (s *Store) AcceptInvite(ctx context.Context, token, userID string, maxMembers int) (string, error) {
+	var chatID string
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var invite model.ChatInvite
+		if err := tx.First(&invite, "token = ?", token).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrInviteNotFound
+			}
+			return err
+		}
+		if invite.RevokedAt != nil {
+			return ErrInviteRevoked
+		}
+		if invite.ExpiresAt != nil && time.Now().UTC().After(*invite.ExpiresAt) {
+			return ErrInviteExpired
+		}
+
+		var chat model.Chat
+		if err := tx.First(&chat, "id = ?", invite.ChatID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrChatNotFound
+			}
+			return err
+		}
+		if chat.Type != chatTypeChannel {
+			return ErrInviteNotChannel
+		}
+		chatID = chat.ID
+
+		var exists int64
+		if err := tx.Model(&ChatMember{}).
+			Where("chat_id = ? AND user_id = ?", chat.ID, userID).
+			Count(&exists).Error; err != nil {
+			return err
+		}
+		if exists > 0 {
+			return nil
+		}
+		if invite.MaxUses != nil && invite.Uses >= *invite.MaxUses {
+			return ErrInviteExhausted
+		}
+
+		var blocked int64
+		if err := tx.Model(&model.UserBlock{}).
+			Where("(blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)",
+				chat.OwnerID, userID, userID, chat.OwnerID).
+			Count(&blocked).Error; err != nil {
+			return err
+		}
+		if blocked > 0 {
+			return ErrInviteUserBlocked
+		}
+
+		var members int64
+		if err := tx.Model(&ChatMember{}).Where("chat_id = ?", chat.ID).Count(&members).Error; err != nil {
+			return err
+		}
+		if maxMembers > 0 && members >= int64(maxMembers) {
+			return ErrTooManyMembers
+		}
+		if err := tx.Model(&model.ChatInvite{}).
+			Where("token = ?", token).
+			UpdateColumn("uses", gorm.Expr("uses + 1")).Error; err != nil {
+			return err
+		}
+		readAt := time.Now().UTC()
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+			Create(&ChatMember{ChatID: chat.ID, UserID: userID, Role: RoleSubscriber, LastReadAt: &readAt}).Error; err != nil {
+			return err
+		}
+		return tx.Where("chat_id = ? AND user_id = ?", chat.ID, userID).
+			Delete(&model.DeletedChat{}).Error
+	})
+	if err != nil {
+		return "", err
+	}
 	return chatID, nil
 }

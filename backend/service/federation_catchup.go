@@ -72,6 +72,23 @@ func (s *Service) catchupOnce(ctx context.Context) {
 // always points at undelivered data, so the remainder arrives next tick.
 const maxCatchupRounds = 50
 
+// peerClockSkewTolerance is the most a peer's clock may run ahead of ours for
+// its cursor to be accepted. Without the clamp a peer could send ServerNow or
+// NextSince far in the future once and permanently skip every later row.
+const peerClockSkewTolerance = time.Minute
+
+// clampPeerCursor limits a peer-supplied cursor to our clock plus a small
+// tolerance. A zero result means the cursor is unusable.
+func clampPeerCursor(cursor, now time.Time) time.Time {
+	if cursor.IsZero() {
+		return cursor
+	}
+	if cursor.After(now.Add(peerClockSkewTolerance)) {
+		return now.Add(peerClockSkewTolerance)
+	}
+	return cursor
+}
+
 // catchupPeer pulls the peer's delta page by page and applies it. Pages
 // are applied as they arrive (bounded memory); the cursor advances to
 // ServerNow only on a complete drain, otherwise to the pending NextSince
@@ -80,6 +97,7 @@ func (s *Service) catchupPeer(ctx context.Context, peer string) {
 	since := s.repos.Federation.GetFederationCursor(ctx, peer)
 	cursor := since
 	cursorID := ""
+	localNow := time.Now().UTC()
 
 	for round := 0; ; round++ {
 		syncURL := s.fed.URL(peer, federation.Path("sync")+"?since="+url.QueryEscape(cursor.Format(time.RFC3339))+"&sinceId="+url.QueryEscape(cursorID))
@@ -94,6 +112,18 @@ func (s *Service) catchupPeer(ctx context.Context, peer string) {
 		if err := json.Unmarshal(data, &delta); err != nil {
 			log().Warn("federation catch-up response could not be parsed", "peer", peer, "err", err)
 			return
+		}
+
+		// A peer's clock (or a forged report) must not push the cursor into
+		// the future: every row stamped before that cursor would be skipped
+		// forever.
+		delta.ServerNow = clampPeerCursor(delta.ServerNow, localNow)
+		if delta.NextSince != "" {
+			if next, parseErr := time.Parse(time.RFC3339, delta.NextSince); parseErr == nil {
+				if clamped := clampPeerCursor(next, localNow); !clamped.Equal(next) {
+					delta.NextSince = clamped.UTC().Format(time.RFC3339)
+				}
+			}
 		}
 
 		// Do not advance the cursor past a page that did not fully apply.

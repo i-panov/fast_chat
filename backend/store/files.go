@@ -461,6 +461,18 @@ func (s *Store) UnattachedFileBytes(ctx context.Context, userID string) (int64, 
 	return total, err
 }
 
+// UserFileBytes sums every local file uploaded by a user, attached or not.
+// It backs the total per-account storage quota so attached files cannot grow
+// without bound.
+func (s *Store) UserFileBytes(ctx context.Context, userID string) (int64, error) {
+	var total int64
+	err := s.db.WithContext(ctx).Model(&model.File{}).
+		Where("uploaded_by = ? AND remote_server = ''", userID).
+		Select("COALESCE(SUM(size), 0)").
+		Scan(&total).Error
+	return total, err
+}
+
 // GetFilesByIDs loads file metadata for many ids in one query.
 //
 //nolint:dupl // mirrors the generic bot batch loader.

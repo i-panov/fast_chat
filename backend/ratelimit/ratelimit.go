@@ -196,6 +196,21 @@ func (e *ClientIPExtractor) isTrusted(ip string) bool {
 	return false
 }
 
+// StableKey normalizes one extracted client IP into a rate-limit bucket key.
+// IPv4 uses the exact address; IPv6 is grouped by /64, because a single
+// subscriber routinely controls that whole prefix and rotating the low 64
+// bits would otherwise mint a fresh bucket per request.
+func StableKey(ip string) string {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return ip
+	}
+	if v4 := parsed.To4(); v4 != nil {
+		return v4.String()
+	}
+	return parsed.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
 func remoteHost(remoteAddr string) string {
 	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
@@ -244,7 +259,7 @@ func (rl *RateLimiter) Allow(ip string) bool {
 		rl.prune(cutoff)
 
 		if rl.atCapacity() {
-			rl.evictOldest()
+			rl.evictToMakeRoom()
 		}
 	}
 
@@ -323,6 +338,52 @@ func (rl *RateLimiter) prune(cutoff time.Time) {
 		} else {
 			rl.entries[ip] = valid
 		}
+	}
+}
+
+// evictToMakeRoom drops one oldest entry for small maps, and a bounded batch
+// for larger ones: scanning the whole map on every request at capacity made
+// the flood case O(n) per request under the global mutex.
+func (rl *RateLimiter) evictToMakeRoom() {
+	if rl.maxEntries < 64 {
+		rl.evictOldest()
+		return
+	}
+	batch := max(1, rl.maxEntries/64)
+	rl.evictOldestBatch(batch)
+}
+
+func (rl *RateLimiter) evictOldestBatch(count int) {
+	type entry struct {
+		key  string
+		last time.Time
+	}
+	all := make([]entry, 0, len(rl.entries))
+	for ip, timestamps := range rl.entries {
+		var last time.Time
+		if len(timestamps) > 0 {
+			last = timestamps[len(timestamps)-1]
+		}
+		all = append(all, entry{key: ip, last: last})
+	}
+	slices.SortFunc(all, func(left, right entry) int {
+		if left.last.Before(right.last) {
+			return -1
+		}
+		if left.last.After(right.last) {
+			return 1
+		}
+		return strings.Compare(left.key, right.key)
+	})
+	if count > len(all) {
+		count = len(all)
+	}
+	for i := range count {
+		delete(rl.entries, all[i].key)
+	}
+	if count > 0 {
+		total := rl.evicted.Add(uint64(count))
+		rl.logEvictionThrottled(total)
 	}
 }
 

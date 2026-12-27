@@ -42,7 +42,7 @@ const (
 	fileEncryptionChunkSize     = 4 << 20
 	fileEncryptionMagicBytes    = 8
 	fileEncryptionChunkOverhead = 4 + 16
-	federatedFileWorkers        = 4
+	federatedFileWorkers        = 16
 	// Waiting for a free proxy slot is bounded, so a burst cannot pile up
 	// goroutines behind a stalled transfer.
 	federatedFileSlotTimeout = 10 * time.Second
@@ -214,6 +214,22 @@ func federatedFileStreamError(err error) (*huma.StreamResponse, error) {
 	}
 }
 
+// deadlineWriter renews the response write deadline before every write, so a
+// slow client that reads a little at a time is cut off after the timeout while
+// a healthy large download is never killed by a fixed total-duration deadline.
+type deadlineWriter struct {
+	w          io.Writer
+	controller *http.ResponseController
+	timeout    time.Duration
+}
+
+func (d *deadlineWriter) Write(p []byte) (int, error) {
+	if err := d.controller.SetWriteDeadline(time.Now().Add(d.timeout)); err != nil {
+		slog.Debug("cannot refresh response write deadline", "err", err)
+	}
+	return d.w.Write(p)
+}
+
 // writeFederatedFile relays a peer's response, including its range status,
 // without buffering the whole file.
 func writeFederatedFile(w http.ResponseWriter, resp *http.Response, release func(), fileID string, writeTimeout time.Duration) {
@@ -250,7 +266,7 @@ func writeFederatedFile(w http.ResponseWriter, resp *http.Response, release func
 	}
 
 	w.WriteHeader(resp.StatusCode)
-	if _, err := io.Copy(w, body); err != nil {
+	if _, err := io.Copy(&deadlineWriter{w: w, controller: controller, timeout: writeTimeout}, body); err != nil {
 		slog.Warn("federated file stream interrupted", "fileID", fileID, "err", err)
 		// The response is already committed; a clean return would make a
 		// truncated body look complete on chunked responses.

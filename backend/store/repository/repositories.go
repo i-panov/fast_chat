@@ -136,6 +136,7 @@ type ChatRepository interface {
 	DeletedChatsSince(ctx context.Context, userID string, since time.Time, sinceID string, limit int) (DeltaPage[model.DeletedChat], error)
 	EnsureSelfChat(ctx context.Context, userID string) (*model.Chat, error)
 	GetChannelByUsername(ctx context.Context, username string) (*model.Chat, error)
+	SetChannelKeyRotationRequired(ctx context.Context, chatID string, required bool) error
 	GetChat(ctx context.Context, chatID string) (*model.Chat, bool)
 	GetChatsByAvatarFileID(ctx context.Context, fileID string) ([]string, error)
 	GetChatsByIDs(ctx context.Context, ids []string) ([]model.Chat, error)
@@ -165,7 +166,7 @@ type FederationRepository interface {
 	GetFederatedServers(ctx context.Context) ([]string, error)
 	GetFederationCursor(ctx context.Context, remoteServer string) time.Time
 	GetFederationDeadLetter(ctx context.Context, id string) (*model.FederationDeadLetter, error)
-	GetFederationPolicy(ctx context.Context) model.FederationPolicy
+	GetFederationPolicy(ctx context.Context) (model.FederationPolicy, error)
 	GetPeerKey(ctx context.Context, domain string) (*model.PeerKey, bool)
 	ListFederationDeadLetters(ctx context.Context, limit int) ([]model.FederationDeadLetter, error)
 	ListPeerKeys(ctx context.Context) ([]model.PeerKey, error)
@@ -189,6 +190,7 @@ type FileRepository interface {
 	SaveFile(ctx context.Context, hash, mimeType string, size int64, originalName, storagePath, uploadedBy string) (*model.File, error)
 	SaveFileEncrypted(ctx context.Context, hash, mimeType string, size int64, originalName, storagePath, uploadedBy string, encrypted bool) (*model.File, error) //nolint:lll // signature mirrors the storage contract
 	UnattachedFileBytes(ctx context.Context, userID string) (int64, error)
+	UserFileBytes(ctx context.Context, userID string) (int64, error)
 }
 
 //nolint:interfacebloat // Domain contract mirrors the SQLite store surface; split only when a second backend needs narrower interfaces.
@@ -219,9 +221,11 @@ type GroupCallRepository interface {
 }
 
 type InviteRepository interface {
+	AcceptInvite(ctx context.Context, token, userID string, maxMembers int) (string, error)
 	CreateInvite(ctx context.Context, chatID, createdBy string, expiresAt *time.Time, maxUses *int) (*model.ChatInvite, error)
 	DeleteChannelHandleReservation(ctx context.Context, handle string) error
 	GetChannelHandleReservation(ctx context.Context, handle string) (*model.ChannelHandleReservation, bool)
+	GetChannelHandleReservationE(ctx context.Context, handle string) (*model.ChannelHandleReservation, error)
 	GetInvite(ctx context.Context, token string) (*model.ChatInvite, bool)
 	ListInvites(ctx context.Context, chatID string) ([]model.ChatInvite, error)
 	ReserveChannelHandle(ctx context.Context, handle, chatID string, at time.Time) error
@@ -231,6 +235,9 @@ type InviteRepository interface {
 
 //nolint:interfacebloat // Domain contract mirrors the SQLite store surface; split only when a second backend needs narrower interfaces.
 type MessageRepository interface {
+	ClearMessageSecretExpiry(ctx context.Context, messageID string) error
+	ExpireSecretMessages(ctx context.Context, now time.Time, replacement string) ([]model.Message, error)
+	SetMessageSecretExpiry(ctx context.Context, messageID string, expiresAt time.Time) error
 	AddMessage(ctx context.Context, chatID, threadID, fromID, fromNick, text, messageID, replyToID string, location *model.Location, encrypted bool, encryptedPayload string) (*model.Message, bool, error) //nolint:lll // signature mirrors the storage contract
 	AddMessageFiles(ctx context.Context, messageID string, fileIDs []string) error
 	AddRawMessage(ctx context.Context, msg *model.Message) error
@@ -319,6 +326,7 @@ type UserRepository interface {
 	CreateUser(ctx context.Context, email, username, serverDomain string, tokenExpiry time.Duration) (*model.User, error)
 	CreateUserWithSession(ctx context.Context, email, username, displayName, serverDomain, deviceID, deviceName, userAgent string, ttl time.Duration) (*model.User, *model.Session, string, error) //nolint:lll // signature mirrors the storage contract
 	GetUserByEmail(ctx context.Context, email string) (*model.User, bool)
+	GetUserByEmailE(ctx context.Context, email string) (*model.User, error)
 	GetUserByID(ctx context.Context, id string) (*model.User, bool)
 	GetUserByUsername(ctx context.Context, username string) (*model.User, bool)
 	GetUserChats(ctx context.Context, userID string) []*model.Chat

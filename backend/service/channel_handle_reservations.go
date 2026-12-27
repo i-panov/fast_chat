@@ -18,8 +18,11 @@ func (s *Service) channelHandleReserved(ctx context.Context, handle, currentChat
 	if handle == "" {
 		return false, nil
 	}
-	reservation, ok := s.repos.Invites.GetChannelHandleReservation(ctx, handle)
-	if !ok {
+	reservation, err := s.repos.Invites.GetChannelHandleReservationE(ctx, handle)
+	if err != nil {
+		return false, err
+	}
+	if reservation == nil {
 		return false, nil
 	}
 	if !reservation.ReservedAt.IsZero() && time.Since(reservation.ReservedAt) >= ChannelHandleReservationTTL {

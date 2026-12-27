@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"fast_chat/federation"
+	"fast_chat/internal/feddomain"
 	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
@@ -362,7 +363,7 @@ func (s *Service) GetChatsE(ctx context.Context, userID string) ([]ChatView, err
 
 	out := make([]ChatView, 0, len(chats))
 	for _, c := range chats {
-		view := s.enrichChatFromNicks(ctx, c, nicks, state, lastSeen)
+		view := s.enrichChatFromNicks(ctx, c, nicks, state, lastSeen, userID)
 		s.maskBlockedPeerPresence(ctx, &view, userID)
 		out = append(out, view)
 	}
@@ -593,7 +594,7 @@ func RemoteServerFromIDFor(id string, allowPrivate bool) string {
 		return ""
 	}
 
-	return domain
+	return feddomain.Normalize(domain)
 }
 
 // remoteHost strips a port and IPv6 brackets from a domain.

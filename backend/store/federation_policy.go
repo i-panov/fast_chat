@@ -2,42 +2,72 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"fast_chat/internal/feddomain"
 	"fast_chat/model"
 )
 
-// GetFederationPolicy returns the configured policy, defaulting to "open"
-// when no row exists yet.
-func (s *Store) GetFederationPolicy(ctx context.Context) model.FederationPolicy {
-	var p model.FederationPolicy
-	if err := s.db.WithContext(ctx).First(&p).Error; err != nil {
-		return model.FederationPolicy{Mode: "open"}
-	}
+const federationPolicyID = 1
 
-	return p
+// GetFederationPolicy returns the singleton policy row. A fresh database (or
+// a row deleted out of band) keeps the historical default "open" without
+// hiding storage failures: callers that must fail closed receive the error.
+func (s *Store) GetFederationPolicy(ctx context.Context) (model.FederationPolicy, error) {
+	var policy model.FederationPolicy
+	err := s.db.WithContext(ctx).Where("id = ?", federationPolicyID).First(&policy).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return model.FederationPolicy{ID: federationPolicyID, Mode: "open"}, nil
+	}
+	if err != nil {
+		return model.FederationPolicy{}, err
+	}
+	return policy, nil
 }
 
-// SetFederationPolicy upserts the single policy row.
+// SetFederationPolicy upserts the fixed singleton row (id = 1). The old
+// mode-keyed table inserted a new row on every mode change, so reads kept
+// returning the alphabetically smallest historical mode.
+//
+//nolint:gocritic // policy is a value object passed through the repo contract
 func (s *Store) SetFederationPolicy(ctx context.Context, p model.FederationPolicy) error {
-	return s.db.WithContext(ctx).Save(&p).Error
+	p.ID = federationPolicyID
+	p.Mode = strings.ToLower(strings.TrimSpace(p.Mode))
+	p.Allowlist = feddomain.NormalizeList(p.Allowlist)
+	p.Blocklist = feddomain.NormalizeList(p.Blocklist)
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&p).Error
 }
 
 // PeerAllowed reports whether domain may federate under the given policy.
-func PeerAllowed(p model.FederationPolicy, domain string) bool {
-	switch p.Mode {
-	case "allowlist":
-		return containsDomain(p.Allowlist, domain)
-	case "blocklist":
-		return !containsDomain(p.Blocklist, domain)
-	default:
+// Inputs and persisted list entries are canonicalized before comparison so
+// case, a trailing dot or an explicit :443 cannot bypass a blocklist. An
+// unknown mode fails closed.
+//
+//nolint:gocritic // policy is a value object passed through the repo contract
+func PeerAllowed(policy model.FederationPolicy, domain string) bool {
+	domain = feddomain.Normalize(domain)
+	if domain == "" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(policy.Mode)) {
+	case "open":
 		return true
+	case "allowlist":
+		return containsDomain(policy.Allowlist, domain)
+	case "blocklist":
+		return !containsDomain(policy.Blocklist, domain)
+	default:
+		return false
 	}
 }
 
 func containsDomain(list, domain string) bool {
 	for d := range strings.SplitSeq(list, ",") {
-		if strings.TrimSpace(d) == domain {
+		if feddomain.Normalize(d) == domain {
 			return true
 		}
 	}

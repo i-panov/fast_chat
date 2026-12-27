@@ -5,7 +5,7 @@ summary: Кто может федерироваться с этим сервер
 tags: [module, federation, security, admin]
 sources: [raw/frontend-e2ee-crypto-2026-12-06.ts]
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-27
 ---
 
 # Federation peer policy and pinned keys
@@ -18,13 +18,25 @@ updated: 2026-12-14
 конфиг-файл: владелец решает её из админки, без рестарта и правки файлов на
 сервере.
 
-`FederationPolicy` — одна строка в БД с полем `mode`:
+`FederationPolicy` — единственная строка в БД с фиксированным `id = 1` и полем
+`mode`; смена режима перезаписывает ту же строку (раньше строки копились по
+`mode` и читался лексикографически меньший режим). Домены и списки
+канонизируются (`internal/feddomain`: нижний регистр, без завершающей точки и
+`:443`), поэтому `EVIL.com:443` не обходит blocklist; неизвестный режим и
+ошибка чтения политики закрывают федерацию (fail-closed). При сохранении режим
+валидируется как `open`/`allowlist`/`blocklist`, пустые и повторяющиеся
+элементы списков отбрасываются.[^1]
 
 | Режим | Поведение |
 |---|---|
 | `open` (по умолчанию) | Любой домен допускается. |
 | `allowlist` | Только домены из `allowlist` (через запятую). |
 | `blocklist` | Все, кроме доменов из `blocklist`. |
+
+Ключ пира при ротации проверяется как PEM RSA и сохраняется под каноническим
+доменом; входящий catch-up ограничивает курсор `ServerNow`/`NextSince` часами
+этого сервера плюс минута допуска и отстаёт от текущего времени на safety lag
+(`service/sync.go`), чтобы поздняя запись не потерялась навсегда.[^1]
 
 Проверка стоит в `Manager.getPublicKey`: заблокированный домен не доходит до
 DNS-резолва и HTTP-запроса `.well-known`. Это важно — иначе входящий запрос от
@@ -73,3 +85,5 @@ DoS). Отсюда же следствие: смена политики дейс
   контакты и проверку подписей.
 - Ключи в БД — единственный источник истины для пинов; ручная правка таблицы в
   обход админки не поддерживается (только через `DELETE`/`POST`).
+
+[^1]: backend/internal/feddomain/feddomain.go §Normalize, §NormalizeList; backend/store/federation_policy.go §GetFederationPolicy, §SetFederationPolicy, §PeerAllowed; backend/service/peer_keys.go §AdminSetFederationPolicy; backend/service/sync.go §syncCursorSafetyLag; backend/service/federation_catchup.go §clampPeerCursor.

@@ -75,7 +75,7 @@ func (s *Service) EnrichChatFromNicks(ctx context.Context, chat *model.Chat, nic
 		log().Warn("failed to load the chat list state", "chatID", chat.ID, "err", err)
 	}
 
-	return s.enrichChatFromNicks(ctx, chat, nicks, state, nil)
+	return s.enrichChatFromNicks(ctx, chat, nicks, state, nil, viewerID)
 }
 
 // enrichChatFromNicks builds the view from an already loaded list state. A
@@ -87,6 +87,7 @@ func (s *Service) enrichChatFromNicks(
 	nicks map[string]string,
 	state chatListState,
 	lastSeen map[string]time.Time,
+	viewerID string,
 ) ChatView {
 
 	view := ChatView{
@@ -161,6 +162,7 @@ func (s *Service) enrichChatFromNicks(
 	}
 
 	applyChatListState(&view, chat.ID, state)
+	view.LastMessage = maskChannelLastMessageForViewer(chat, viewerID, view.LastMessage)
 	if call, ok := state.activeCalls[chat.ID]; ok {
 		live := s.groupCallViewWithLive(ctx, call)
 		view.ActiveGroupCall = &live

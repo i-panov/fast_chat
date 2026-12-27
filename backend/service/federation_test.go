@@ -162,6 +162,9 @@ func TestCreateFederatedChat_Validation(t *testing.T) {
 func TestCreateFederatedChat_SuccessAndIdempotent(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
+	if _, err := s.repos.Users.CreateUser(ctx, "a@loc.local", "a", "loc", time.Hour); err != nil {
+		t.Fatal(err)
+	}
 
 	view1, already, err := s.CreateFederatedChat(ctx, "c1", []string{"a:loc", "b:rem"}, "rem", "loc", "")
 	if err != nil {
@@ -456,6 +459,9 @@ func TestSyncFederated(t *testing.T) {
 func TestCreateFederatedChatBroadcastsChatCreated(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
+	if _, err := s.repos.Users.CreateUser(ctx, "a@loc.local", "a", "loc", time.Hour); err != nil {
+		t.Fatal(err)
+	}
 
 	members := []string{"a:loc", "b:rem"}
 	channels := make([]chan sse.Event, 0, len(members))

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -130,8 +131,12 @@ func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, mem
 			continue
 		}
 
-		if _, ok := s.repos.Users.GetUserByID(ctx, memberID); !ok {
+		target, ok := s.repos.Users.GetUserByID(ctx, memberID)
+		if !ok {
 			return ChatView{}, &GroupMemberNotFoundError{ID: memberID}
+		}
+		if target.IsBot {
+			return ChatView{}, ErrBotGroupMember
 		}
 	}
 
@@ -150,6 +155,24 @@ func (s *Service) CreateGroupChat(ctx context.Context, ownerID, name string, mem
 	}
 
 	return view, nil
+}
+
+// AddChatMemberBy is the actor-aware member add used by the HTTP transport:
+// adding a bot admin to a channel is a channel-owner-only operation, so an
+// admin cannot grant their own bot the channel keys and posting rights.
+func (s *Service) AddChatMemberBy(ctx context.Context, chatID, userID, actorID string) (ChatView, error) {
+	if actorID != "" {
+		chat, ok := s.repos.Chats.GetChat(ctx, chatID)
+		if !ok {
+			return ChatView{}, ErrChatNotFound
+		}
+		if target, ok := s.repos.Users.GetUserByID(ctx, userID); ok && target.IsBot &&
+			chat.Type == chatTypeChannel && !CanManageAdmins(chat, actorID) {
+
+			return ChatView{}, ErrChannelRoleForbidden
+		}
+	}
+	return s.AddChatMember(ctx, chatID, userID)
 }
 
 // AddChatMember validates the invitee, adds them to the group and notifies
@@ -253,8 +276,25 @@ func (s *Service) AddChatMember(ctx context.Context, chatID, userID string) (Cha
 
 // RemoveChatMember removes a member (or lets them leave) and notifies the
 // group; the removed peer also receives a chat_deleted tombstone.
+//
+//nolint:gocyclo,cyclop // authorization, membership removal, bot cleanup, calls and fan-out
 func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, actorID string) (ChatView, error) {
 	before, _ := s.repos.Chats.GetChat(ctx, chatID)
+	if before != nil && actorID != "" && actorID != targetUserID {
+		if !IsMember(before, actorID) {
+			return ChatView{}, ErrNotParticipant
+		}
+		if !CanManage(before, actorID) {
+			return ChatView{}, ErrChannelRoleForbidden
+		}
+		// Removing an admin is a demotion; only the owner may demote admins.
+		if RoleOf(before, targetUserID) == store.RoleAdmin && !CanManageAdmins(before, actorID) {
+			return ChatView{}, ErrChannelRoleForbidden
+		}
+	}
+	if before != nil && targetUserID == before.OwnerID && actorID != "" {
+		return ChatView{}, ErrChannelOwnerImmutable
+	}
 
 	if err := s.repos.Chats.RemoveChatMember(ctx, chatID, targetUserID); err != nil {
 		if errors.Is(err, store.ErrNotMember) {
@@ -262,6 +302,18 @@ func (s *Service) RemoveChatMember(ctx context.Context, chatID, targetUserID, ac
 		}
 
 		return ChatView{}, err
+	}
+
+	// A removed channel admin must take their bots' access with them: a bot
+	// left in the channel would keep reading files and channel keys through
+	// its owner's Bot API token.
+	if before != nil && before.Type == chatTypeChannel && targetUserID != before.OwnerID {
+		s.removeOwnedChannelBots(ctx, before, targetUserID)
+		if before.EncryptionMode == ChannelModeE2EE && RoleOf(before, targetUserID) == store.RoleAdmin {
+			if err := s.repos.Chats.SetChannelKeyRotationRequired(ctx, chatID, true); err != nil {
+				log().Warn("failed to mark channel key rotation required", "chatID", chatID, "err", err)
+			}
+		}
 	}
 
 	updated, ok := s.repos.Chats.GetChat(ctx, chatID)
@@ -343,4 +395,49 @@ func (s *Service) remoteBotEncryptionMode(ctx context.Context, userID, remoteSer
 		return "", false
 	}
 	return body.EncryptionMode, body.EncryptionMode != ""
+}
+
+// demoteOwnedChannelBots strips admin roles from bots belonging to a demoted
+// channel admin, so losing the human role also loses the bot's key access.
+func (s *Service) demoteOwnedChannelBots(ctx context.Context, chat *model.Chat, ownerID string) {
+	if chat == nil || chat.Type != chatTypeChannel {
+		return
+	}
+	bots, err := s.repos.Bots.ListBotsByOwner(ctx, ownerID)
+	if err != nil {
+		log().Warn("failed to load owned bots for channel demotion", "owner", ownerID, "err", err)
+		return
+	}
+	for i := range bots {
+		bot := &bots[i]
+		if bot.UserID == chat.OwnerID || chat.Roles[bot.UserID] != store.RoleAdmin {
+			continue
+		}
+		if err := s.repos.Chats.SetMemberRole(ctx, chat.ID, bot.UserID, store.RoleSubscriber); err != nil {
+			log().Warn("failed to demote owned channel bot", "bot", bot.UserID, "chat", chat.ID, "err", err)
+		}
+	}
+}
+
+// removeOwnedChannelBots removes bots of a removed channel admin from the
+// channel; leaving them as subscribers would preserve file/key access through
+// the owner's Bot API token.
+func (s *Service) removeOwnedChannelBots(ctx context.Context, chat *model.Chat, ownerID string) {
+	if chat == nil || chat.Type != chatTypeChannel {
+		return
+	}
+	bots, err := s.repos.Bots.ListBotsByOwner(ctx, ownerID)
+	if err != nil {
+		log().Warn("failed to load owned bots for channel removal", "owner", ownerID, "err", err)
+		return
+	}
+	for i := range bots {
+		bot := &bots[i]
+		if bot.UserID == chat.OwnerID || !slices.Contains(chat.Members, bot.UserID) {
+			continue
+		}
+		if err := s.repos.Chats.RemoveChatMember(ctx, chat.ID, bot.UserID); err != nil && !errors.Is(err, store.ErrNotMember) {
+			log().Warn("failed to remove owned channel bot", "bot", bot.UserID, "chat", chat.ID, "err", err)
+		}
+	}
 }

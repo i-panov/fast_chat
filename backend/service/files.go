@@ -119,6 +119,14 @@ func (s *Service) maxUnattachedFileBytes() int64 {
 	return defaultMaxUnattachedFileBytes
 }
 
+// maxUserStorageBytes returns the configured total per-account storage quota.
+func (s *Service) maxUserStorageBytes() int64 {
+	if s.cfg != nil && s.cfg.Uploads.MaxUserStorageBytes > 0 {
+		return s.cfg.Uploads.MaxUserStorageBytes
+	}
+	return max(config.DefaultMaxUserStorageBytes, defaultMaxUnattachedFileBytes)
+}
+
 // EnsureUploadQuota rejects an upload that would push the user's unattached
 // files past the configured quota. It is checked before the bytes hit the
 // disk, so a rejected upload costs nothing. It is only a fast-path: the
@@ -143,8 +151,14 @@ func (s *Service) checkUploadQuota(ctx context.Context, userID string, size int6
 	if err != nil {
 		return err
 	}
-
 	if used+size > s.maxUnattachedFileBytes() {
+		return ErrUploadQuotaExceeded
+	}
+	total, err := s.repos.Files.UserFileBytes(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if total+size > s.maxUserStorageBytes() {
 		return ErrUploadQuotaExceeded
 	}
 

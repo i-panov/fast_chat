@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -71,7 +72,10 @@ func (s *Store) CreateUserWithSession(
 
 	fullID := username + ":" + serverDomain
 	now := time.Now().UTC()
-	token := GenerateID()
+	token, err := ids.TryGenerate()
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("generate session token: %w", err)
+	}
 
 	user := &model.User{
 		ID:          fullID,
@@ -79,8 +83,12 @@ func (s *Store) CreateUserWithSession(
 		Username:    username,
 		DisplayName: displayName,
 	}
+	sessionID, idErr := ids.TryGenerate()
+	if idErr != nil {
+		return nil, nil, "", fmt.Errorf("generate session id: %w", idErr)
+	}
 	session := &model.Session{
-		ID:         GenerateID(),
+		ID:         sessionID,
 		UserID:     fullID,
 		DeviceID:   deviceID,
 		DeviceName: truncateDeviceName(deviceName),
@@ -94,18 +102,17 @@ func (s *Store) CreateUserWithSession(
 		session.DeviceID = "legacy-" + GenerateID()
 	}
 
-	// Shared namespace: a nickname must not collide with a channel handle or
-	// a handle still held after a channel rename.
-	if _, err := s.GetChannelByUsername(ctx, username); err == nil {
-		return nil, nil, "", ErrNicknameTaken
-	}
-	if reservation, ok := s.GetChannelHandleReservation(ctx, username); ok &&
-		time.Since(reservation.ReservedAt) < model.ChannelHandleReservationTTL {
-
-		return nil, nil, "", ErrNicknameTaken
-	}
-
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// Shared namespace check runs inside the write transaction: a concurrent
+	// channel rename/create must not slip a colliding handle between check and
+	// insert, and a database error must not be mistaken for "handle is free".
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		free, err := channelHandleFreeTx(tx, username, "")
+		if err != nil {
+			return err
+		}
+		if !free {
+			return ErrNicknameTaken
+		}
 		if err := tx.Create(user).Error; err != nil {
 			return err
 		}
@@ -219,12 +226,24 @@ func (s *Store) GetUserByUsername(ctx context.Context, username string) (*model.
 }
 
 func (s *Store) GetUserByEmail(ctx context.Context, email string) (*model.User, bool) {
-	var user model.User
-	if err := s.db.WithContext(ctx).Where("email = ?", email).First(&user).Error; err != nil {
-		return nil, false
-	}
+	user, err := s.GetUserByEmailE(ctx, email)
+	return user, err == nil && user != nil
+}
 
-	return &user, true
+// GetUserByEmailE distinguishes a missing account (nil, nil) from a storage
+// failure; VerifyCode must not consume a one-time code when the lookup failed.
+//
+//nolint:nilnil // a missing account is not a storage error
+func (s *Store) GetUserByEmailE(ctx context.Context, email string) (*model.User, error) {
+	var user model.User
+	err := s.db.WithContext(ctx).Where("email = ?", email).First(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
 }
 
 // PublicUserByID resolves a user for display. Unlike GetUserByID it never
@@ -250,23 +269,37 @@ const fieldPublicKey = "public_key"
 // ErrStaleMasterKey reports a key upload older than the stored version.
 var ErrStaleMasterKey = errors.New("stale E2EE key version")
 
+// ErrMasterKeyVersionInvalid reports an out-of-range key version or a jump
+// large enough to permanently block future rotations.
+var ErrMasterKeyVersionInvalid = errors.New("invalid E2EE key version")
+
+const (
+	maxMasterKeyVersion    = 1<<31 - 1
+	maxMasterKeyVersionJmp = 1000
+)
+
 // UpdateUserMasterKey stores the account's master public key pair and its
 // version. The private halves never reach the server.
 func (s *Store) UpdateUserMasterKey(ctx context.Context, userID, publicKey, identityPublicKey string, version int) error {
 	version = max(version, 1)
-	// An upload may advance the version, or repeat the exact same key (a
-	// lost response retry). A different key or identity under an old/equal
-	// version is a rollback: it would leave the server handing out a key
-	// that the rotating device cannot read or peers cannot verify.
+	if version > maxMasterKeyVersion {
+		return ErrMasterKeyVersionInvalid
+	}
+	// An upload may advance the version by a bounded step, or repeat the
+	// exact same key (a lost response retry). A different key or identity
+	// under an old/equal version is a rollback: it would leave the server
+	// handing out a key that the rotating device cannot read or peers cannot
+	// verify. A huge jump could pin key_version near the limit and block
+	// every later rotation.
+	minVersion := max(version-maxMasterKeyVersionJmp, 0)
 	result := s.db.WithContext(ctx).Model(&model.User{}).
 		Where(
 			`id = ? AND (
-				key_version < ?
-				OR (key_version = ? AND identity_public_key = '')
+				(key_version < ? AND key_version >= ?)
 				OR (key_version = ? AND (public_key = ? OR public_key = '')
 					AND (identity_public_key = ? OR identity_public_key = ''))
 			)`,
-			userID, version, version, version, publicKey, identityPublicKey,
+			userID, version, minVersion, version, publicKey, identityPublicKey,
 		).
 		Updates(map[string]any{
 			fieldPublicKey:        publicKey,

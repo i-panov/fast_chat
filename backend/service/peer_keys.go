@@ -2,13 +2,19 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"fast_chat/federation"
+	"fast_chat/internal/feddomain"
 	"fast_chat/model"
 	"fast_chat/store"
 	"fast_chat/store/repository"
 )
+
+var ErrFederationPolicyInvalid = errors.New("invalid federation policy")
 
 // AdminListPeerKeys returns all pinned peer keys (admin only).
 func (s *Service) AdminListPeerKeys(ctx context.Context, actorID string) ([]model.PeerKey, error) {
@@ -25,6 +31,13 @@ func (s *Service) AdminRotatePeerKey(ctx context.Context, actorID, domain, publi
 		return err
 	}
 
+	domain = feddomain.Normalize(domain)
+	if domain == "" {
+		return fmt.Errorf("%w: empty domain", ErrFederationPolicyInvalid)
+	}
+	if !federation.ValidPublicKeyPEM(publicKey) {
+		return fmt.Errorf("%w: peer public key is not a valid RSA PEM key", ErrFederationPolicyInvalid)
+	}
 	if err := s.repos.Federation.SetPeerKey(ctx, domain, publicKey); err != nil {
 		return err
 	}
@@ -42,6 +55,10 @@ func (s *Service) AdminDeletePeerKey(ctx context.Context, actorID, domain string
 		return err
 	}
 
+	domain = feddomain.Normalize(domain)
+	if domain == "" {
+		return fmt.Errorf("%w: empty domain", ErrFederationPolicyInvalid)
+	}
 	if err := s.repos.Federation.DeletePeerKey(ctx, domain); err != nil {
 		return err
 	}
@@ -84,15 +101,25 @@ func (s *Service) AdminGetFederationPolicy(ctx context.Context, actorID string) 
 		return model.FederationPolicy{}, err
 	}
 
-	return s.repos.Federation.GetFederationPolicy(ctx), nil
+	return s.repos.Federation.GetFederationPolicy(ctx)
 }
 
 // AdminSetFederationPolicy updates the federation policy (admin only, audited).
+//
+//nolint:gocritic // policy is a value object passed through the repo contract
 func (s *Service) AdminSetFederationPolicy(ctx context.Context, actorID string, policy model.FederationPolicy) error {
 	if err := s.requireAdmin(ctx, actorID); err != nil {
 		return err
 	}
 
+	policy.Mode = strings.ToLower(strings.TrimSpace(policy.Mode))
+	switch policy.Mode {
+	case "open", "allowlist", "blocklist":
+	default:
+		return fmt.Errorf("%w: unknown mode %q", ErrFederationPolicyInvalid, policy.Mode)
+	}
+	policy.Allowlist = feddomain.NormalizeList(policy.Allowlist)
+	policy.Blocklist = feddomain.NormalizeList(policy.Blocklist)
 	policy.UpdatedAt = time.Now().UTC()
 	if err := s.repos.Federation.SetFederationPolicy(ctx, policy); err != nil {
 		return err
@@ -107,5 +134,10 @@ func (s *Service) AdminSetFederationPolicy(ctx context.Context, actorID string, 
 
 // FederationPolicyAllowed exposes the policy check to the federation manager.
 func (s *Service) FederationPolicyAllowed(domain string) bool {
-	return store.PeerAllowed(s.repos.Federation.GetFederationPolicy(context.Background()), domain)
+	policy, err := s.repos.Federation.GetFederationPolicy(context.Background())
+	if err != nil {
+		log().Warn("federation policy could not be read, denying peer", "domain", domain, "err", err)
+		return false
+	}
+	return store.PeerAllowed(policy, domain)
 }

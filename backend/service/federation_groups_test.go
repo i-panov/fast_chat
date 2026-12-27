@@ -190,6 +190,9 @@ func TestForwardFederatedGroupMessageSkipsSenderReplica(t *testing.T) {
 func TestSendFederatedMessageStoresRemoteAttachment(t *testing.T) {
 	s := newFedTestService(t)
 	ctx := context.Background()
+	if _, err := s.repos.Users.CreateUser(ctx, "alice@test.local", "alice", "localhost:8080", time.Hour); err != nil {
+		t.Fatal(err)
+	}
 	view, _, err := s.CreateFederatedChat(ctx, "fed-file-chat",
 		[]string{"alice:localhost:8080", "bob:remote.test"}, "remote.test", "localhost:8080", "")
 	if err != nil {

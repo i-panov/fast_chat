@@ -220,18 +220,43 @@ func (s *Store) CreateGroupChat(ctx context.Context, name, ownerID string, membe
 // CreateChannel creates a broadcast chat owned by ownerID. Subscribers are not
 // passed here: a channel is joined through an invite or its public handle, so
 // creation only mints the owner's membership row.
+
+// channelHandleFreeTx checks the shared user/channel handle namespace inside
+// the current write transaction. A storage failure is returned, never folded
+// into "free".
+func channelHandleFreeTx(tx *gorm.DB, handle, currentChatID string) (bool, error) {
+	var count int64
+	if err := tx.Model(&model.User{}).Where("username = ?", handle).Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return false, nil
+	}
+	if err := tx.Model(&model.Chat{}).
+		Where("type = ? AND username = ? AND id <> ?", chatTypeChannel, handle, currentChatID).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return false, nil
+	}
+	var reservation model.ChannelHandleReservation
+	err := tx.Where("handle = ?", handle).First(&reservation).Error
+	if err == nil && reservation.ChatID != currentChatID &&
+		!reservation.ReservedAt.IsZero() && time.Since(reservation.ReservedAt) < model.ChannelHandleReservationTTL {
+
+		return false, nil
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *Store) CreateChannel(
 	ctx context.Context,
 	name, ownerID, description, encryptionMode, username string,
 ) (*model.Chat, error) {
-
-	if username != "" {
-		if reservation, ok := s.GetChannelHandleReservation(ctx, username); ok &&
-			time.Since(reservation.ReservedAt) < model.ChannelHandleReservationTTL {
-
-			return nil, ErrHandleTaken
-		}
-	}
 
 	id := GenerateID()
 	now := time.Now().UTC()
@@ -249,6 +274,15 @@ func (s *Store) CreateChannel(
 	member := ChatMember{ChatID: id, UserID: ownerID, Role: RoleOwner, LastReadAt: &now}
 
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if username != "" {
+			free, err := channelHandleFreeTx(tx, username, "")
+			if err != nil {
+				return err
+			}
+			if !free {
+				return ErrHandleTaken
+			}
+		}
 		if err := tx.Create(chat).Error; err != nil {
 			return err
 		}
@@ -271,16 +305,49 @@ func (s *Store) CreateChannel(
 // SetMemberRole stores role for one member of chat. The caller decides which
 // roles are allowed; the store only guarantees the row exists.
 func (s *Store) SetMemberRole(ctx context.Context, chatID, userID, role string) error {
-	result := s.db.WithContext(ctx).Model(&ChatMember{}).
-		Where("chat_id = ? AND user_id = ?", chatID, userID).
-		Update("role", role)
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&ChatMember{}).
+			Where("chat_id = ? AND user_id = ?", chatID, userID).
+			Update("role", role)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrNotMember
+		}
+		if role == RoleSubscriber {
+			if err := revokeInvitesCreatedBy(tx, chatID, userID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// revokeInvitesCreatedBy retires the join links an admin created when that
+// admin loses the role (demotion or removal): a link they keep would still
+// admit subscribers on their behalf.
+func revokeInvitesCreatedBy(tx *gorm.DB, chatID, userID string) error {
+	if !tx.Migrator().HasTable(&model.ChatInvite{}) {
+		return nil
+	}
+	return tx.Model(&model.ChatInvite{}).
+		Where("chat_id = ? AND created_by = ? AND revoked_at IS NULL", chatID, userID).
+		Update("revoked_at", time.Now().UTC()).Error
+}
+
+// SetChannelKeyRotationRequired marks or clears the pending-key-rotation flag
+// of an E2EE channel.
+func (s *Store) SetChannelKeyRotationRequired(ctx context.Context, chatID string, required bool) error {
+	result := s.db.WithContext(ctx).Model(&model.Chat{}).
+		Where("id = ? AND type = ?", chatID, chatTypeChannel).
+		Update("key_rotation_required", required)
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return ErrNotMember
+		return ErrChatNotFound
 	}
-
 	return nil
 }
 
@@ -558,23 +625,32 @@ func (s *Store) GetUserChatsE(ctx context.Context, userID string) ([]*model.Chat
 	type memberRow struct {
 		ChatID string
 		UserID string
+		Role   string
 	}
 
 	var rows []memberRow
 	if err := s.db.WithContext(ctx).Model(&ChatMember{}).
 		Where("chat_id IN ?", chatIDs).
-		Select("chat_id, user_id").
+		Select("chat_id, user_id, role").
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 
 	membersByChat := make(map[string][]string, len(chats))
+	rolesByChat := make(map[string]map[string]string, len(chats))
 	for _, r := range rows {
 		membersByChat[r.ChatID] = append(membersByChat[r.ChatID], r.UserID)
+		if r.Role != "" {
+			if rolesByChat[r.ChatID] == nil {
+				rolesByChat[r.ChatID] = make(map[string]string)
+			}
+			rolesByChat[r.ChatID][r.UserID] = r.Role
+		}
 	}
 
 	for _, c := range chats {
 		c.Members = membersByChat[c.ID]
+		c.Roles = rolesByChat[c.ID]
 	}
 
 	return chats, nil
@@ -723,20 +799,30 @@ func (s *Store) UpdateChannelProfile(ctx context.Context, chatID string, descrip
 		return nil
 	}
 
-	result := s.db.WithContext(ctx).Model(&model.Chat{}).
-		Where("id = ? AND type = ?", chatID, chatTypeChannel).
-		Updates(updates)
-	if result.Error != nil {
-		msg := result.Error.Error()
-		if strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "username") {
-			return ErrHandleTaken
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if username != nil && *username != "" {
+			free, err := channelHandleFreeTx(tx, *username, chatID)
+			if err != nil {
+				return err
+			}
+			if !free {
+				return ErrHandleTaken
+			}
 		}
+		result := tx.Model(&model.Chat{}).
+			Where("id = ? AND type = ?", chatID, chatTypeChannel).
+			Updates(updates)
+		if result.Error != nil {
+			msg := result.Error.Error()
+			if strings.Contains(msg, "UNIQUE constraint failed") && strings.Contains(msg, "username") {
+				return ErrHandleTaken
+			}
 
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrChatNotFound
-	}
-
-	return nil
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrChatNotFound
+		}
+		return nil
+	})
 }

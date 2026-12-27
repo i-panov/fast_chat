@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"fast_chat/internal/feddomain"
 	"fast_chat/internal/httputil"
 )
 
@@ -176,6 +177,7 @@ type Client struct {
 // NewClient builds a client that signs requests with the manager's key and
 // identifies itself as domain.
 func NewClient(m *Manager, domain, scheme string, timeoutSec int, allowPrivate bool) *Client {
+	domain = feddomain.Normalize(domain)
 	return &Client{
 		manager: m,
 		http:    NewSafeHTTPClient(time.Duration(timeoutSec)*time.Second, allowPrivate),
@@ -198,6 +200,7 @@ func randomNonce() (string, error) {
 
 // URL builds a federation URL using the configured scheme.
 func (c *Client) URL(remoteServer, path string) string {
+	remoteServer = feddomain.Normalize(remoteServer)
 	return fmt.Sprintf("%s://%s%s", c.scheme, remoteServer, path)
 }
 
@@ -228,6 +231,10 @@ func (c *Client) RequestWithLimit(ctx context.Context, method, urlStr string, bo
 	parsedURL, err := url.Parse(urlStr)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errInvalidURL, err)
+	}
+	if normalizedHost := feddomain.Normalize(parsedURL.Host); normalizedHost != "" {
+		parsedURL.Host = normalizedHost
+		urlStr = parsedURL.String()
 	}
 
 	var lastErr error
@@ -361,6 +368,10 @@ func (c *Client) OpenStream(
 	parsedURL, err := url.Parse(urlStr)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errInvalidURL, err)
+	}
+	if normalizedHost := feddomain.Normalize(parsedURL.Host); normalizedHost != "" {
+		parsedURL.Host = normalizedHost
+		urlStr = parsedURL.String()
 	}
 
 	if limit <= 0 {

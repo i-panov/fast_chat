@@ -11,6 +11,13 @@ import (
 
 const syncDefaultSince = "1970-01-01T00:00:00Z"
 
+// syncCursorSafetyLag keeps the delta cursor behind the wall clock. Row
+// timestamps are taken before the write transaction acquires the SQLite write
+// lock, so a reader can observe a cursor past a row that commits moments
+// later; overlapping the tail by a few seconds (applications are idempotent)
+// closes that window for local sync and federation catch-up alike.
+const syncCursorSafetyLag = 5 * time.Second
+
 // SyncChatDTO describes a changed chat in the sync response.
 type SyncChatDTO struct {
 	ID                string             `json:"id"`
@@ -123,10 +130,11 @@ func (s *Service) Sync(ctx context.Context, userID string, since time.Time, sinc
 	}
 
 	// The cursor must be older than every row the response could miss. Taking
-	// it after the queries would let rows committed during the request fall
-	// behind it and disappear from every later delta. Overlap is harmless:
-	// the client applies rows idempotently.
-	serverNow := time.Now().UTC()
+	// it before the queries keeps rows committed during the request visible
+	// to the next delta, and the safety lag covers a writer that stamped its
+	// row before waiting on the write lock. Overlap is harmless: the client
+	// applies rows idempotently.
+	serverNow := time.Now().UTC().Add(-syncCursorSafetyLag)
 
 	// Tombstones are read before the chat list: if a chat is hidden between
 	// the two queries, this delta must not contain the chat at all. The other

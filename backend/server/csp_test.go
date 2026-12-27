@@ -93,7 +93,7 @@ func TestSecurityHeadersPermissionsPolicy(t *testing.T) {
 		t.Fatal("missing Permissions-Policy header")
 	}
 
-	for _, want := range []string{"camera=(self)", "microphone=(self)", "geolocation=()"} {
+	for _, want := range []string{"camera=(self)", "microphone=(self)", "geolocation=(self)"} {
 		if !strings.Contains(policy, want) {
 			t.Errorf("Permissions-Policy = %q, want %q", policy, want)
 		}

@@ -113,6 +113,9 @@ func (s *Store) RemoveChatMember(ctx context.Context, chatID, userID string) err
 				return err
 			}
 		}
+		if err := revokeInvitesCreatedBy(tx, chatID, userID); err != nil {
+			return err
+		}
 
 		return writeChatDeleteTombs(tx, chatID, []string{userID}, time.Now().UTC())
 	})

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"fast_chat/federation"
+	"fast_chat/internal/feddomain"
 	"fast_chat/internal/ids"
 	"fast_chat/model"
 	"fast_chat/sse"
@@ -92,7 +93,7 @@ func UserIDBelongsToServer(userID, serverDomain string) bool {
 		return false
 	}
 
-	return userID[idx+1:] == serverDomain
+	return feddomain.Normalize(userID[idx+1:]) == feddomain.Normalize(serverDomain)
 }
 
 // FederatedChatMembersValid checks that exactly one member belongs to the
@@ -130,6 +131,8 @@ func FederatedChatMembersValid(members []string, remoteServer, localServer strin
 // chat enters the local graph. An update of a chat this server already knows
 // carries the peer's authoritative membership correction, and its owner field
 // is not read at all, so only the shape of the ids is checked there.
+//
+//nolint:gocyclo,cyclop // shape checks per chat type stay together for clarity
 func validFederatedChatReport(chat *FederatedChatDTO, peer, localDomain string, creating bool) error {
 	if !ids.ValidOpaqueID(chat.ID) {
 		return fmt.Errorf("%w: chat id %q", ErrFederatedChatInvalid, chat.ID)
@@ -144,6 +147,21 @@ func validFederatedChatReport(chat *FederatedChatDTO, peer, localDomain string, 
 	for _, memberID := range chat.Members {
 		if !ids.ValidUserID(memberID) {
 			return fmt.Errorf("%w: chat %q member %q", ErrFederatedChatInvalid, chat.ID, memberID)
+		}
+	}
+
+	if chat.Type == chatTypeChannel {
+		if chat.EncryptionMode != "" &&
+			chat.EncryptionMode != ChannelModeServer &&
+			chat.EncryptionMode != ChannelModeE2EE {
+
+			return fmt.Errorf("%w: channel %q encryption mode %q", ErrFederatedChatInvalid, chat.ID, chat.EncryptionMode)
+		}
+		if chat.Username != "" && !validFederatedChannelUsername(chat.Username) {
+			return fmt.Errorf("%w: channel %q handle %q", ErrFederatedChatInvalid, chat.ID, chat.Username)
+		}
+		if utf8.RuneCountInString(strings.TrimSpace(chat.Description)) > channelDescriptionMaxLen {
+			return fmt.Errorf("%w: channel %q description too long", ErrFederatedChatInvalid, chat.ID)
 		}
 	}
 
@@ -174,15 +192,6 @@ func validFederatedChatReport(chat *FederatedChatDTO, peer, localDomain string, 
 		}
 		if !UserIDBelongsToServer(chat.OwnerID, peer) && !UserIDBelongsToServer(chat.OwnerID, localDomain) {
 			return fmt.Errorf("%w: channel %q owner %q is on a third server", ErrFederatedChatInvalid, chat.ID, chat.OwnerID)
-		}
-		if chat.EncryptionMode != "" &&
-			chat.EncryptionMode != ChannelModeServer &&
-			chat.EncryptionMode != ChannelModeE2EE {
-
-			return fmt.Errorf("%w: channel %q encryption mode %q", ErrFederatedChatInvalid, chat.ID, chat.EncryptionMode)
-		}
-		if chat.Username != "" && !validFederatedChannelUsername(chat.Username) {
-			return fmt.Errorf("%w: channel %q handle %q", ErrFederatedChatInvalid, chat.ID, chat.Username)
 		}
 	}
 
@@ -249,7 +258,7 @@ func sameMemberSet(left, right []string) bool {
 	return true
 }
 
-//nolint:nestif // validation and idempotent update share one path.
+//nolint:nestif,gocognit,gocyclo,cyclop // validation and idempotent update share one path.
 func (s *Service) CreateFederatedChat(
 	ctx context.Context,
 	chatID string,
@@ -265,6 +274,16 @@ func (s *Service) CreateFederatedChat(
 
 	if !ids.ValidOpaqueID(chatID) {
 		return ChatView{}, false, ErrFederatedIDInvalid
+	}
+	for _, memberID := range members {
+		if !ids.ValidUserID(memberID) {
+			return ChatView{}, false, ErrFederatedMembersNotValid
+		}
+		if UserIDBelongsToServer(memberID, localServer) {
+			if _, ok := s.repos.Users.GetUserByID(ctx, memberID); !ok {
+				return ChatView{}, false, ErrFederatedMembersNotValid
+			}
+		}
 	}
 
 	if !FederatedChatMembersValid(members, remoteServer, localServer) {
@@ -387,6 +406,41 @@ type FederatedInboundMessage struct {
 	Mentions         []string
 }
 
+// sanitizeFederatedNick replaces control and bidi characters from a peer and
+// bounds the length; an empty result falls back to a neutral label.
+func sanitizeFederatedNick(nick string) string {
+	var builder strings.Builder
+	count := 0
+	for _, r := range strings.TrimSpace(nick) {
+		if forbiddenDisplayRune(r) {
+			continue
+		}
+		if count >= maxFederatedNickRunes {
+			break
+		}
+		builder.WriteRune(r)
+		count++
+	}
+	out := strings.TrimSpace(builder.String())
+	if out == "" {
+		return "Unknown"
+	}
+	return out
+}
+
+func sanitizeFederatedDisplayText(text string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if forbiddenDisplayRune(r) {
+			return -1
+		}
+		return r
+	}, text))
+}
+
+func isEncryptedChannel(chat *model.Chat) bool {
+	return chat != nil && chat.Type == chatTypeChannel && chat.EncryptionMode == ChannelModeE2EE
+}
+
 // SendFederatedMessage validates and persists an inbound federated message,
 // enriching the reply snapshot, and fans out the new-message event. Returns
 // the stored message for the transport response.
@@ -422,6 +476,12 @@ func (s *Service) SendFederatedMessage(
 	// unrelated "admin" of the peer).
 	if !containsMember(chat.Members, in.FromID) {
 		return nil, ErrFederatedFromNotRemote
+	}
+	if !CanPost(chat, in.FromID) {
+		return nil, ErrChannelReadOnly
+	}
+	if err := s.validateChannelMessagePayload(ctx, chat, in.Encrypted, in.EncryptedPayload); err != nil {
+		return nil, err
 	}
 
 	if chat.BotID != "" {
@@ -464,10 +524,9 @@ func (s *Service) SendFederatedMessage(
 	}
 
 	// The peer chooses the nick; it is stored, fanned out over SSE and put
-	// into the push title, so it is bounded like a local display name.
-	if utf8.RuneCountInString(in.FromNick) > maxFederatedNickRunes {
-		in.FromNick = string([]rune(in.FromNick)[:maxFederatedNickRunes])
-	}
+	// into the push title, so it is bounded and stripped of control/bidi
+	// characters like a local display name.
+	in.FromNick = sanitizeFederatedNick(in.FromNick)
 
 	// A peer is bounded by the same attachment count as a local sender:
 	// without it a 1 MiB body could carry thousands of file rows.
@@ -475,10 +534,8 @@ func (s *Service) SendFederatedMessage(
 		return nil, ErrTooManyFiles
 	}
 
-	for _, memberID := range chat.Members {
-		if s.IsBlockedBetween(ctx, memberID, in.FromID) {
-			return nil, ErrUserBlocked
-		}
+	if err := s.ensureNotBlocked(ctx, chat, in.FromID); err != nil {
+		return nil, err
 	}
 
 	if in.Location != nil && !ValidCoords(in.Location.Lat, in.Location.Lng) {
@@ -511,6 +568,9 @@ func (s *Service) SendFederatedMessage(
 
 	if in.ReplyToID != "" {
 		if parent, err := s.repos.Messages.GetMessage(ctx, chat.ID, in.ReplyToID); err == nil {
+			if parent.Kind == model.MessageKindGroupCall {
+				return nil, store.ErrSystemMessageReadOnly
+			}
 			msg.ReplyTo = &model.ReplyToInfo{
 				MessageID: in.ReplyToID,
 				Text:      parent.Text,
@@ -553,11 +613,11 @@ func (s *Service) SendFederatedMessage(
 				RemoteServer: sourceServer,
 			})
 			if errors.Is(err, store.ErrFileConflict) {
-				// The id already belongs to a file of this server. Attaching it
-				// to the peer's message would hand its bytes to every member, so
-				// only an upload of a chat member may be reused here.
+				// The id already belongs to a file of this server. Only the
+				// author's own upload may be reused: another member's file must
+				// not be revived by attaching it to a new message.
 				existing, getErr := s.repos.Files.GetFile(ctx, fileInfo.ID)
-				if getErr != nil || !containsMember(chat.Members, existing.UploadedBy) {
+				if getErr != nil || existing.UploadedBy != in.FromID {
 					continue
 				}
 			} else if err != nil {
@@ -619,14 +679,14 @@ func (s *Service) SendFederatedMessage(
 		s.forwardFederatedGroupMessage(ctx, chat, in)
 		if chat.BotID != "" {
 			s.AppendBotMessageUpdate(ctx, chat.ID, msg)
-			if in.FromID == chat.BotID {
-				for _, memberID := range chat.Members {
-					if UserIDBelongsToServer(memberID, s.cfg.Server.Domain) {
-						s.SendPushForMessage(ctx, chat, msg, "", memberID)
-					}
-				}
-			}
 		}
+	}
+
+	for _, memberID := range chat.Members {
+		if memberID == in.FromID {
+			continue
+		}
+		s.SendPushForMessage(ctx, chat, msg, msg.ThreadID, memberID)
 	}
 
 	return msg, nil
@@ -650,6 +710,12 @@ func (s *Service) EditFederatedMessage(
 
 	if !s.federatedAuthorAllowed(chat, stored.FromID) {
 		return nil, ErrFederatedAuthorNotRemote
+	}
+	if !CanPost(chat, stored.FromID) {
+		return nil, ErrChannelReadOnly
+	}
+	if err := s.ensureNotBlocked(ctx, chat, stored.FromID); err != nil {
+		return nil, err
 	}
 
 	if editTTL < 0 {
@@ -680,6 +746,9 @@ func (s *Service) applyFederatedEditAt(
 
 	edit, err := ParseEditPayload(editReq, stored.Encrypted, stored.EncryptedPayload)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.validateChannelMessagePayload(ctx, chat, edit.Encrypted, edit.EncryptedPayload); err != nil {
 		return nil, err
 	}
 
@@ -829,6 +898,13 @@ func (s *Service) HandleFederatedTyping(
 	active bool,
 ) {
 
+	if s.ensureNotBlocked(ctx, chat, userID) != nil || !CanPost(chat, userID) || isEncryptedChannel(chat) {
+		return
+	}
+	if !s.allowTypingEvent(chat.ID, userID) {
+		return
+	}
+	nick = sanitizeFederatedNick(nick)
 	s.broadcastTyping(chat, userID, nick, active)
 	if !s.canRelayFrom(chat) {
 		return
@@ -1131,17 +1207,29 @@ func (s *Service) CreateFederatedGroup(
 	if !ids.ValidOpaqueID(chatID) {
 		return ChatView{}, false, ErrFederatedIDInvalid
 	}
+	if len(members) > MaxGroupMembers {
+		return ChatView{}, false, ErrTooManyMembers
+	}
 
+	name = sanitizeFederatedDisplayText(name)
 	// The peer chooses the name; bound it like a local group name so it cannot
 	// bloat every chat list it lands in.
-	if utf8.RuneCountInString(name) > groupNameMaxLen {
+	if name == "" || utf8.RuneCountInString(name) > groupNameMaxLen {
 		return ChatView{}, false, ErrGroupNameInvalid
 	}
-	if !UserIDBelongsToServer(ownerID, ownerServer) {
+	if !ids.ValidUserID(ownerID) || !UserIDBelongsToServer(ownerID, ownerServer) {
 		return ChatView{}, false, ErrFederatedMembersNotValid
 	}
 	local := false
+	seenMembers := make(map[string]struct{}, len(members))
 	for _, memberID := range members {
+		if !ids.ValidUserID(memberID) {
+			return ChatView{}, false, ErrFederatedMembersNotValid
+		}
+		if _, dup := seenMembers[memberID]; dup {
+			continue
+		}
+		seenMembers[memberID] = struct{}{}
 		if UserIDBelongsToServer(memberID, localServer) {
 			local = true
 			// A local member must be a real account: a ghost id would create

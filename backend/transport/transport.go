@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,6 +25,7 @@ import (
 
 	"fast_chat/config"
 	"fast_chat/federation"
+	"fast_chat/internal/feddomain"
 	"fast_chat/internal/httputil"
 	"fast_chat/ratelimit"
 	"fast_chat/service"
@@ -82,13 +84,13 @@ func New(deps *Deps) *Transport {
 		bearerScheme: {
 			Type:         "http",
 			Scheme:       "bearer",
-			BearerFormat: "JWT",
+			BearerFormat: "opaque",
 		},
 		federationScheme: {
 			Type:        "apiKey",
 			In:          "header",
 			Name:        "X-Federation-Signature",
-			Description: "Server-to-server federation HMAC signature",
+			Description: "Server-to-server federation RSA-SHA256 signature",
 		},
 	}
 	api := humachi.New(mux, humaConfig)
@@ -134,6 +136,7 @@ type RateLimiters struct {
 	VerifyCode *ratelimit.RateLimiter
 	Register   *ratelimit.RateLimiter
 	SSEAuth    *ratelimit.RateLimiter
+	SSEOpen    *ratelimit.RateLimiter
 	BotAPI     *ratelimit.RateLimiter
 	// BotManage limits the owner-facing bot mutations (create, token
 	// rotation, delete). Creation is the expensive one: it writes two rows
@@ -177,7 +180,7 @@ func rateLimitMiddleware(rl *RateLimiters) func(http.Handler) http.Handler {
 			// client can send a fresh Authorization on every request. The
 			// per-IP budget keeps the total bounded regardless.
 			ipLimited := isCallSignalMutation(r) && rl.CallSignalIP != nil &&
-				!rl.CallSignalIP.Allow(rl.Extractor.ClientIP(r))
+				!rl.CallSignalIP.Allow(ratelimit.StableKey(rl.Extractor.ClientIP(r)))
 			if ipLimited {
 				httputil.WriteRateLimited(w, rl.CallSignalIP.Window())
 				return
@@ -223,7 +226,7 @@ func (rl *RateLimiters) limitKey(r *http.Request) string {
 		}
 	}
 
-	return rl.Extractor.ClientIP(r)
+	return ratelimit.StableKey(rl.Extractor.ClientIP(r))
 }
 
 // bearerTokenValue extracts the credential from an Authorization header
@@ -250,6 +253,9 @@ func tokenHash(token string) string {
 func (rl *RateLimiters) limiterFor(r *http.Request) *ratelimit.RateLimiter {
 	if limiter := rl.authLimiter(r); limiter != nil {
 		return limiter
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/api/events" {
+		return rl.SSEOpen
 	}
 	if isBotManagementMutation(r) {
 		return rl.BotManage
@@ -396,6 +402,10 @@ type fallbackBuffer struct {
 	miss        bool
 	passthrough bool
 }
+
+// Unwrap lets http.ResponseController reach the underlying ResponseWriter
+// (write deadlines for streamed federated files, flusher, hijacker).
+func (f *fallbackBuffer) Unwrap() http.ResponseWriter { return f.ResponseWriter }
 
 func newFallbackBuffer(w http.ResponseWriter) *fallbackBuffer {
 	return &fallbackBuffer{ResponseWriter: w, header: make(http.Header)}
@@ -637,19 +647,14 @@ func runSSE(ctx context.Context, hctx huma.Context, hub *sse.Hub, st *store.Stor
 
 	defer sseActive.Add(-1)
 
-	// Never evict an authenticated connection with an unauthenticated
-	// registration: connection IDs are client-chosen, so anyone could
-	// otherwise close somebody else's stream by reusing its ID.
-	if existing := hub.GetConnection(connectionID); existing != nil {
-		existing.Lock()
-		authorized := existing.Authorized
-		existing.Unlock()
+	// A live connection ID belongs to the stream that opened it: replacing an
+	// authenticated stream would close a victim, and replacing an
+	// unauthenticated one let anyone who knew the ID hijack its auth window.
+	// Clients generate a fresh UUID per connection.
+	if hub.GetConnection(connectionID) != nil {
+		rejectSSE(hctx, http.StatusConflict, "connection id in use")
 
-		if authorized {
-			rejectSSE(hctx, http.StatusConflict, "connection id in use")
-
-			return
-		}
+		return
 	}
 
 	writer := hctx.BodyWriter()
@@ -682,6 +687,8 @@ func runSSE(ctx context.Context, hctx huma.Context, hub *sse.Hub, st *store.Stor
 	hctx.SetHeader("Content-Type", "text/event-stream")
 	hctx.SetHeader("Cache-Control", "no-cache")
 	hctx.SetHeader("Connection", "keep-alive")
+	// nginx buffers proxied responses by default; SSE needs immediate flushes.
+	hctx.SetHeader("X-Accel-Buffering", "no")
 	// The stream answers from inside the Huma stack, so it shares the
 	// single CORS header set with corsMiddleware instead of duplicating
 	// the origin guard here.
@@ -920,7 +927,7 @@ func FederatedAuthMiddleware(fm *federation.Manager) func(ctx huma.Context, next
 			return
 		}
 
-		next(huma.WithValue(ctx, federatedServerKey{}, r.Header.Get("X-Federation-Server")))
+		next(huma.WithValue(ctx, federatedServerKey{}, feddomain.Normalize(r.Header.Get("X-Federation-Server"))))
 	}
 }
 
@@ -936,7 +943,7 @@ func verifyFederatedRequest(fm *federation.Manager, w http.ResponseWriter, r *ht
 	if fm == nil {
 		return false, false
 	}
-	serverDomain := r.Header.Get("X-Federation-Server")
+	serverDomain := feddomain.Normalize(r.Header.Get("X-Federation-Server"))
 	signature := r.Header.Get("X-Federation-Signature")
 	timestampStr := r.Header.Get("X-Federation-Timestamp")
 	nonce := r.Header.Get(federation.NonceHeader)
@@ -975,7 +982,8 @@ func verifyFederatedRequest(fm *federation.Manager, w http.ResponseWriter, r *ht
 	r.Body = http.MaxBytesReader(w, r.Body, maxFederatedBody)
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
-		return false, true
+		var maxErr *http.MaxBytesError
+		return false, errors.As(err, &maxErr)
 	}
 
 	r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
@@ -983,6 +991,7 @@ func verifyFederatedRequest(fm *federation.Manager, w http.ResponseWriter, r *ht
 	if !fm.Verify(r.Context(), serverDomain, signature, r.Method, r.URL.RequestURI(), bodyBytes, timestamp, nonce) {
 		return false, false
 	}
+	r.Header.Set("X-Federation-Server", serverDomain)
 
 	return true, false
 }

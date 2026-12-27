@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"fast_chat/model"
@@ -35,15 +37,27 @@ func (s *Store) ReserveChannelHandle(ctx context.Context, handle, chatID string,
 
 // GetChannelHandleReservation returns the reservation row of a handle.
 func (s *Store) GetChannelHandleReservation(ctx context.Context, handle string) (*model.ChannelHandleReservation, bool) {
+	reservation, err := s.GetChannelHandleReservationE(ctx, handle)
+	return reservation, err == nil && reservation != nil
+}
+
+// GetChannelHandleReservationE distinguishes a missing reservation from a
+// storage error, so callers do not treat an outage as "handle is free".
+//
+//nolint:nilnil // a missing reservation is not a storage error
+func (s *Store) GetChannelHandleReservationE(ctx context.Context, handle string) (*model.ChannelHandleReservation, error) {
 	if handle == "" {
-		return nil, false
+		return nil, nil
 	}
 	var reservation model.ChannelHandleReservation
-	if err := s.db.WithContext(ctx).Where("handle = ?", handle).First(&reservation).Error; err != nil {
-		return nil, false
+	err := s.db.WithContext(ctx).Where("handle = ?", handle).First(&reservation).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
 	}
-
-	return &reservation, true
+	if err != nil {
+		return nil, err
+	}
+	return &reservation, nil
 }
 
 // DeleteChannelHandleReservation removes a reservation, for example after the

@@ -5,7 +5,7 @@ summary: Монолитный Go-сервер fast_chat — слои transport/s
 tags: [module, backend, go, huma, sqlite, sse]
 sources: [raw/readme-2026-11-30.md, backend/transport/files.go, backend/transport/bots_files.go, backend/internal/filestage/filestage.go, backend/config/config.go, backend/server/run.go, backend/server/middleware.go]
 created: 2026-11-30
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # Backend (Go service)
@@ -59,10 +59,13 @@ fallback-хендлер.[^3] По отношению к другим серве�
 
 ## Files and transfer limits
 
-- Размер одной загрузки и квота неприкреплённых файлов задаются
-  `uploads.max_file_bytes` (default 2 GiB) и `uploads.max_unattached_file_bytes`
-  (default 4 GiB), cap 1 TiB; env `FASTCHAT_UPLOADS_MAX_FILE_BYTES` /
-  `FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES`. Для plaintext лимит применяется
+- Размер одной загрузки, квота неприкреплённых файлов и общий лимит хранения
+  аккаунта задаются `uploads.max_file_bytes` (default 2 GiB),
+  `uploads.max_unattached_file_bytes` (default 4 GiB) и
+  `uploads.max_user_storage_bytes` (default 8 GiB), cap 1 TiB; env
+  `FASTCHAT_UPLOADS_MAX_FILE_BYTES` /
+  `FASTCHAT_UPLOADS_MAX_UNATTACHED_FILE_BYTES` /
+  `FASTCHAT_UPLOADS_MAX_USER_STORAGE_BYTES`. Для plaintext лимит применяется
   к телу файла, для encrypted — к ciphertext с overhead FCFILE01.[^14]
 - `uploadFile` читает multipart через `MultipartReader` и сразу пишет в staging
   под uploads dir (без временных файлов в `os.TempDir`), поля `encrypted`/`hash`
@@ -119,3 +122,5 @@ fallback-хендлер.[^3] По отношению к другим серве�
 [^13]: raw/readme-2026-11-30.md §Конфигурация L470 — "| `server.static_dir` | `../frontend/dist` | Путь к собранному фронтенду |"
 
 [^14]: backend/config/config.go §Uploads, §TransferTimeout; backend/transport/files.go §maxStoredFileBytes, §parseUploadMultipart, §uploadFile, §openFederatedFile, §registerServeFile; backend/transport/bots_files.go §registerBotsFiles; backend/internal/filestage/filestage.go §StageAndHashFileWithLimit; backend/server/run.go §newHTTPServer — файловые лимиты, потоковый staging, path guard и масштабируемые дедлайны.
+
+[^15]: backend/server/middleware.go §readDeadlineMiddleware; backend/server/csp.go §securityHeadersMiddleware; backend/ratelimit/ratelimit.go §StableKey, §evictOldestBatch; backend/transport/transport.go §RateLimiters.SSEOpen, §fallbackBuffer.Unwrap; backend/store/messages.go §ExpireSecretMessages — ревью-фиксы 2026-12-26: двухминутный read-deadline для JSON и upload-бюджет для загрузок, `geolocation=(self)`, IPv6 /64-бакеты и batched eviction, per-IP лимит открытия SSE, durable-редактирование одноразовых токенов root-бота.

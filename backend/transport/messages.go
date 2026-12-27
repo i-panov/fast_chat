@@ -243,7 +243,7 @@ func registerThreadLifecycle(api huma.API, svc *service.Service) {
 			return nil, err
 		}
 
-		thread, err := svc.CreateThread(ctx, chat, input.ID, input.MessageID)
+		thread, err := svc.CreateThread(ctx, chat, input.ID, input.MessageID, user.ID)
 		if err != nil {
 			return nil, messageOrInternalError(err)
 		}

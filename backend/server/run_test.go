@@ -376,6 +376,7 @@ func TestCloseAllClosesEveryLimiter(t *testing.T) {
 		{"verifyCode", lm.verifyCode},
 		{"register", lm.register},
 		{"sseAuth", lm.sseAuth},
+		{"sseOpen", lm.sseOpen},
 		{"botAPI", lm.botAPI},
 		{"botManage", lm.botManage},
 		{"profile", lm.profile},

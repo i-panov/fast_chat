@@ -303,7 +303,7 @@ func TestCreateThreadRejectsThreadMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	thread, err := s.CreateThread(ctx, chat, chat.ID, parent.ID)
+	thread, err := s.CreateThread(ctx, chat, chat.ID, parent.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestCreateThreadRejectsThreadMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.CreateThread(ctx, chat, chat.ID, child.ID); !errors.Is(err, ErrThreadOnThread) {
+	if _, err := s.CreateThread(ctx, chat, chat.ID, child.ID, ""); !errors.Is(err, ErrThreadOnThread) {
 		t.Fatalf("err = %v, want ErrThreadOnThread", err)
 	}
 }

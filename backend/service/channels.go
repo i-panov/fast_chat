@@ -64,15 +64,6 @@ func (s *Service) CreateChannel(
 		if !validHandle(username) {
 			return ChatView{}, ErrChannelHandleInvalid
 		}
-		// Shared namespace with user nicknames: a handle must not collide
-		// with an existing user or another channel.
-		if _, ok := s.repos.Users.GetUserByUsername(ctx, username); ok {
-			return ChatView{}, ErrHandleTaken
-		}
-		existing, err := s.repos.Chats.GetChannelByUsername(ctx, username)
-		if err == nil && existing != nil {
-			return ChatView{}, ErrHandleTaken
-		}
 		reserved, err := s.channelHandleReserved(ctx, username, "")
 		if err != nil {
 			return ChatView{}, err
@@ -127,6 +118,14 @@ func (s *Service) SetMemberRole(ctx context.Context, chatID, actorID, targetID, 
 
 	if err := s.repos.Chats.SetMemberRole(ctx, chatID, targetID, role); err != nil {
 		return ChatView{}, err
+	}
+	if role == store.RoleSubscriber {
+		s.demoteOwnedChannelBots(ctx, chat, targetID)
+		if chat.EncryptionMode == ChannelModeE2EE && RoleOf(chat, targetID) == store.RoleAdmin {
+			if err := s.repos.Chats.SetChannelKeyRotationRequired(ctx, chatID, true); err != nil {
+				log().Warn("failed to mark channel key rotation required", "chatID", chatID, "err", err)
+			}
+		}
 	}
 
 	// Refresh the projection so the returned view carries the new role.
@@ -303,13 +302,6 @@ func (s *Service) validateChannelHandle(ctx context.Context, chatID, current, ne
 	}
 	if trimmed == current {
 		return trimmed, nil
-	}
-	if _, taken := s.repos.Users.GetUserByUsername(ctx, trimmed); taken {
-		return "", ErrHandleTaken
-	}
-	existing, err := s.repos.Chats.GetChannelByUsername(ctx, trimmed)
-	if err == nil && existing != nil && existing.ID != chatID {
-		return "", ErrHandleTaken
 	}
 	reserved, err := s.channelHandleReserved(ctx, trimmed, chatID)
 	if err != nil {

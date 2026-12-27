@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fast_chat/model"
+	"fast_chat/sse"
 	"fast_chat/store"
 )
 
@@ -558,6 +559,12 @@ func (s *Service) rootReplySecret(ctx context.Context, botID, chatID, text strin
 		return
 	}
 
+	// Durable cleanup: the expiry is stored on the message row, so a restart
+	// or a disabled bot cannot leave the token in the database forever.
+	if err := s.repos.Messages.SetMessageSecretExpiry(ctx, msg.ID, time.Now().Add(oneTimeTokenTTL)); err != nil {
+		log().Warn("failed to mark a one-time bot token message for expiry", "err", err)
+	}
+
 	// The timer outlives the request, so the request cancellation must not
 	// abort the rewrite; the background work keeps its own deadline. The TTL
 	// is captured here, not read inside the goroutine: a test that shortens it
@@ -580,6 +587,49 @@ func (s *Service) expireRootSecret(ctx context.Context, botID, chatID, messageID
 	if _, err := s.EditBotMessage(ctx, botID, chatID, messageID, rootTokenExpiredText, rootMenu(), false, ""); err != nil {
 		if !errors.Is(err, ErrMessageNotFound) && !errors.Is(err, store.ErrMessageNotFound) {
 			log().Warn("failed to expire a one-time bot token message", "chatID", chatID, "err", err)
+		}
+		return
+	}
+	if err := s.repos.Messages.ClearMessageSecretExpiry(ctx, messageID); err != nil {
+		log().Warn("failed to clear a one-time bot token expiry marker", "err", err)
+	}
+}
+
+// ExpireSecretMessagesOnce redacts every expired one-time secret message and
+// broadcasts the placeholder. It is called periodically and on startup, so a
+// crash or a disabled bot cannot leave a token readable.
+func (s *Service) ExpireSecretMessagesOnce(ctx context.Context) {
+	rows, err := s.repos.Messages.ExpireSecretMessages(ctx, time.Now().UTC(), rootTokenExpiredText)
+	if err != nil {
+		log().Warn("failed to redact expired one-time messages", "err", err)
+		return
+	}
+	for i := range rows {
+		updated, err := s.repos.Messages.GetMessage(ctx, rows[i].ChatID, rows[i].ID)
+		if err != nil {
+			continue
+		}
+		chat, ok := s.repos.Chats.GetChat(ctx, updated.ChatID)
+		if !ok {
+			continue
+		}
+		for _, memberID := range chat.Members {
+			s.sendEvent(memberID, sse.Event{Event: eventMessageUpdated, Data: maskChannelMessageForViewer(chat, memberID, &updated)})
+		}
+	}
+}
+
+// RunSecretExpiry redacts expired one-time secret messages until ctx ends.
+func (s *Service) RunSecretExpiry(ctx context.Context, interval time.Duration) {
+	s.ExpireSecretMessagesOnce(ctx)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.ExpireSecretMessagesOnce(ctx)
 		}
 	}
 }

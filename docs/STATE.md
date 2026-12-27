@@ -4,7 +4,7 @@
 (на любом компьютере) поднимается по нему за один ход: здесь состояние, планы,
 точки входа и грабли. Историю сессий и отчёты ревью не храним — они отработаны.
 
-- Обновлено: 2026-12-25.
+- Обновлено: 2026-12-27.
 - Ветка: `master` (последний коммит — `git log -1`).
 - Счётчики сборок: актуальные значения — в `backend/VERSION` и `frontend/VERSION`;
   оба файла принадлежат pre-commit хуку — руками не править.
@@ -64,6 +64,7 @@ make test    # go test -race + vitest
 | @упоминания: ids упомянутых в `messages.mentions` (без чтения текста сервером), `mentionCount` в sync, mention-push, парсинг/подсветка `@username`/`@ник` и `@`-бейдж в web/mobile; обновление/очистка mentions при редактировании (включая федерацию) | готово, тесты backend/shared/frontend/mobile | `mod-bots`, `mod-shared`, `mod-frontend` |
 | Screen sharing: web-групповые звонки (`getDisplayMedia`/LiveKit ScreenShare, E2EE, on/off, отключение при audio-only); mobile Android MediaProjection + foreground service permission + удалённый ScreenShare-трек; iOS — `ScreenCapturePickerView`/ReplayKit + Expo config plugin `withIosScreenBroadcast.js` с нативным Broadcast Upload Extension (`FastChatBroadcast`, Swift `SampleHandler`/`SampleUploader`/`SocketConnection`, App Group/entitlements, `RTCAppGroupIdentifier`/`RTCScreenSharingExtension`, embed `.appex`) | web + Android готово, тесты mobile (iOS-тест picker); iOS-интеграция в репозитории, сборка/проверка на macOS/Xcode — ручной шаг | `mod-group-calls`, `mobile/README.md` |
 | Mobile crash fix: `MobileChatScreen` рендерится через JSX (а не прямым вызовом функции в `MobileApp`) — устранён `Rendered more hooks than during the previous render` при открытии чата | готово, тесты mobile 125 (APK 67) | `mod-shared` |
+| Ревью 2026-12-26 (бэкенд, волна B1): канонизация доменов федерации и singleton-политика (fail-closed, миграция `00025`), проверки `CanPost`/payload/членства/файлов/typing/push во входящей федерации, маскирование анонимности каналов (`lastMessage`, typing, `create-thread`, fed-треды) и обязательная ротация ключа канала при снятии админа (миграция `00026`), safety lag sync/catch-up и clamp `ServerNow`, атомарные инвайты/username/регистрация, боты только владельцем канала и авто-понижение ботов, `geolocation=(self)`, read/write дедлайны и IPv6/SSE-rate-limit, `max_user_storage_bytes`, durable-очистка токенов root-бота (миграция `00027`) | готово, `make backend:lint` и `make backend:test` зелёные | `mod-federation-policy`, `mod-channels-deferred-anonymity`, `mod-backend` |
 | Store refactor: 19 доменных интерфейсов `backend/store/repository` (Users/Auth/Presence/Admin/Chats/Invites/ChannelKeys/Messages/Threads/Reads/Reactions/Pins/Files/Bots/Push/Blocks/GroupCalls/Federation/Aliases), SQLite-адаптер `Store.Repositories()`, сервис работает только через `repository.Repositories` (`NewWithRepositories`), контрактный тест для будущего PostgreSQL; FK для `contact_aliases` | готово, тесты store/repository/service | `mod-store` |
 | Федеративные бот-чаты: inline-клавиатуры и геолокация проходят через федеративный протокол (create/edit/catch-up/relay), `ErrBotAttachmentRemote` для них снят | готово, тест `TestFederatedBotMessageKeepsKeyboardAndLocation` | `mod-bots`, `mod-federation-policy` |
 | Hermes approval: карточка использует лимит Fast Chat 10000 рун (без `...`), длинные сообщения режутся на чанки, кнопки подтверждения заявлены явно; очистка `replyMarkup` после нажатия покрыта тестом | готово в репозитории; `[manual]` обновить плагин и перезапустить gateway на машине с Hermes | `mod-bots` |
@@ -132,8 +133,9 @@ store под PostgreSQL и федеративные бот-чаты.
   разрешения, порядок исправления замечаний ревью, границы хода.
 - Вики обновляется вместе с кодом (`wiki-update`), страница модуля — через
   `wiki-ingest`.
-- Миграции: следующая свободная — `00025` (`00023_contact_aliases` и
-  `00024_message_mentions` уже заняты). Нумеруются монотонно, `LatestVersion` в
+- Миграции: следующая свободная — `00028` (`00025_federation_policy_singleton`,
+  `00026_chat_key_rotation`, `00027_message_secret_expiry` уже заняты).
+  Нумеруются монотонно, `LatestVersion` в
   `backend/store/migrations/migrations.go` поднимается вместе с файлом.
 - Проверки перед коммитом: `make lint`, `make test`, а перед ревью — ещё
   `make frontend:e2e`.

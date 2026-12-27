@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -165,17 +166,18 @@ func (s *Service) JoinInvite(ctx context.Context, userID, token string) (ChatVie
 		return ChatView{}, store.ErrInviteExhausted
 	}
 
-	if len(chat.Members) >= channelSubscriberLimit {
-		return ChatView{}, ErrChannelFull
-	}
-
-	// Only consume a use when the join will actually happen.
-	if _, err := s.repos.Invites.UseInvite(ctx, token); err != nil {
-		return ChatView{}, err
-	}
-
-	if err := s.repos.Chats.AddChatMember(ctx, invite.ChatID, userID, channelSubscriberLimit); err != nil {
-		return ChatView{}, err
+	// Validation, block check, member cap, invite use and membership insert
+	// are one transaction: a failure can no longer consume the invite or leave
+	// a subscriber untracked.
+	if _, err := s.repos.Invites.AcceptInvite(ctx, token, userID, channelSubscriberLimit); err != nil {
+		switch {
+		case errors.Is(err, store.ErrInviteUserBlocked):
+			return ChatView{}, ErrUserBlocked
+		case errors.Is(err, store.ErrTooManyMembers):
+			return ChatView{}, ErrChannelFull
+		default:
+			return ChatView{}, err
+		}
 	}
 
 	updated, ok := s.repos.Chats.GetChat(ctx, invite.ChatID)

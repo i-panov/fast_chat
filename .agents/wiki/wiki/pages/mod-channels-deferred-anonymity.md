@@ -5,7 +5,7 @@ summary: Настоящая анонимность автора в E2EE-кана
 tags: [module, e2ee, channels, anonymity, crypto_box_seal]
 sources: [raw/backend-service-channel-keys-2026-12-14.go, raw/backend-service-channel-anonymity-2026-12-14.go, raw/backend-store-channel-keys-2026-12-14.go, raw/backend-model-channel-keys-2026-12-14.go, raw/frontend-e2ee-chat-encrypt-2026-12-14.ts, raw/frontend-e2ee-channelKeys-2026-12-14.ts, raw/frontend-e2ee-crypto-2026-12-14.ts, raw/sdk-python-crypto-2026-12-14.py, raw/backend-service-messages-2026-12-14.go]
 created: 2026-12-14
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # True author anonymity in channels (variant B)
@@ -33,9 +33,19 @@ plaintext или старый `v = 3` и требует актуальную в�
 таблице `channel_keys` (миграция `00020`), версии монотонны.[^4]
 
 - `GET /api/chats/{id}/channel-keys` — все версии; подписчик получает только
-  публичные ключи, владелец/админ — ещё и конверты.
+  публичные ключи (без `createdBy`/`publisher*`, чтобы не раскрыть активного
+  админа), владелец/админ — ещё и конверты.
 - `PUT /api/chats/{id}/channel-keys` — публикация новой версии только
   владельцем/админом; все получатели конвертов обязаны быть админами канала.
+- При понижении или удалении админа сервер помечает канал
+  `key_rotation_required` (миграция `00026`): новые посты с прежней версией
+  ключа отклоняются, пока не опубликована новая версия.[^8]
+
+Анонимность в API закрыта на всех путях: `lastMessage` в `GET /api/chats`,
+chat-level SSE и sync маскируется для подписчика; typing в E2EE-канале не
+рассылается вовсе (ни активный, ни stop, и для федеративного typing);
+`create-thread` возвращает замаскированный тред, федеративные
+`thread_created` тоже маскируются.[^8]
 - Бот-админ использует `POST /api/bot-api/getChannelKeys` и
   `PUT /api/bot-api/channel-key`.
 
@@ -83,3 +93,5 @@ best-effort делаются после смены ролей в настрой�
 [^5]: raw/frontend-e2ee-channelKeys-2026-12-14.ts §loadOrRotateChannelKey L229-290 — проверка состава админов, ротация при изменении и повтор при 409.
 [^6]: raw/frontend-e2ee-crypto-2026-12-14.ts §channelPostBinding L80-102, §generateChannelKeyPair L216-236, §sealChannelBoxBytes L293-310; raw/frontend-e2ee-chat-encrypt-2026-12-14.ts §encryptChannelPost L124-205 — формат `v = 4` и author-конверты.
 [^7]: raw/sdk-python-crypto-2026-12-14.py §generate_channel_key L119-127, §open_channel_key L180-227, §encrypt_channel_content L229-310 — те же примитивы в Python SDK; TypeScript SDK экспортирует зеркальные функции.
+
+[^8]: backend/service/channel_keys.go §ChannelKeys, §PutChannelKey, §validateChannelMessagePayload; backend/service/chat_views.go §enrichChatFromNicks; backend/service/typing.go §HandleTyping; backend/service/message_threads.go §CreateThread; backend/model/types.go §Chat.KeyRotationRequired; backend/store/migrations/00026_chat_key_rotation.go.

@@ -29,6 +29,7 @@ type limiters struct {
 	verifyCode   *ratelimit.RateLimiter
 	register     *ratelimit.RateLimiter
 	sseAuth      *ratelimit.RateLimiter
+	sseOpen      *ratelimit.RateLimiter
 	botAPI       *ratelimit.RateLimiter
 	botManage    *ratelimit.RateLimiter
 	profile      *ratelimit.RateLimiter
@@ -44,6 +45,7 @@ func newLimiters(cfg *config.Config) *limiters {
 		verifyCode: ratelimit.New(cfg.RateLimits.VerifyCode.Limit, cfg.RateLimits.VerifyCode.Window, 10000),
 		register:   ratelimit.New(cfg.RateLimits.Register.Limit, cfg.RateLimits.Register.Window, 10000),
 		sseAuth:    ratelimit.New(60, time.Minute, 10000),
+		sseOpen:    ratelimit.New(30, time.Minute, 10000),
 		botAPI:     ratelimit.New(120, time.Minute, 10000),
 		// Creating a bot occupies a globally unique username, so the owner
 		// mutations share the same tight budget as the auth endpoints.
@@ -77,7 +79,7 @@ func (l *limiters) closeAll() {
 
 	all := []*ratelimit.RateLimiter{
 		l.general, l.sendCode, l.verifyCode, l.register,
-		l.sseAuth, l.botAPI, l.botManage, l.profile, l.groupCall,
+		l.sseAuth, l.sseOpen, l.botAPI, l.botManage, l.profile, l.groupCall,
 		l.callSignal, l.callSignalIP,
 	}
 	for _, rl := range all {

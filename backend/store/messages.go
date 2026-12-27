@@ -689,3 +689,50 @@ func (s *Store) SetMessageMentions(ctx context.Context, messageID string, mentio
 		Where("id = ?", messageID).
 		Update("mentions", string(data)).Error
 }
+
+// SetMessageSecretExpiry marks a message whose text carries a one-time secret
+// that must be redacted at expiresAt.
+func (s *Store) SetMessageSecretExpiry(ctx context.Context, messageID string, expiresAt time.Time) error {
+	return s.db.WithContext(ctx).Model(&model.Message{}).
+		Where("id = ?", messageID).
+		Update("secret_expires_at", expiresAt.UTC()).Error
+}
+
+// ClearMessageSecretExpiry removes the expiry marker after the message was
+// redacted through the regular edit path.
+func (s *Store) ClearMessageSecretExpiry(ctx context.Context, messageID string) error {
+	return s.db.WithContext(ctx).Model(&model.Message{}).
+		Where("id = ?", messageID).
+		Update("secret_expires_at", nil).Error
+}
+
+// ExpireSecretMessages redacts every message whose secret expiry has passed.
+// It works directly in the store so a disabled bot or a process restart cannot
+// leave a plaintext token in the database. It returns the affected chat and
+// message ids (and chat ids for broadcasting).
+func (s *Store) ExpireSecretMessages(ctx context.Context, now time.Time, replacement string) ([]model.Message, error) {
+	var rows []model.Message
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("secret_expires_at IS NOT NULL AND secret_expires_at <= ?", now.UTC()).
+			Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		ids := make([]string, len(rows))
+		for i := range rows {
+			ids[i] = rows[i].ID
+		}
+		return tx.Model(&model.Message{}).Where("id IN ?", ids).Updates(map[string]any{
+			"text":              replacement,
+			"encrypted_payload": "",
+			"updated_at":        now.UTC(),
+			"secret_expires_at": nil,
+		}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}

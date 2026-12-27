@@ -60,7 +60,7 @@ type ChannelKeyView struct {
 	SignPublicKey        string               `json:"signPublicKey"`
 	BoxPublicKey         string               `json:"boxPublicKey"`
 	Envelopes            []ChannelKeyEnvelope `json:"envelopes,omitempty"`
-	CreatedBy            string               `json:"createdBy"`
+	CreatedBy            string               `json:"createdBy,omitempty"`
 	PublisherKey         string               `json:"publisherKey,omitempty"`
 	PublisherIdentityKey string               `json:"publisherIdentityKey,omitempty"`
 	PublisherIdentitySig string               `json:"publisherIdentitySig,omitempty"`
@@ -114,6 +114,11 @@ func (s *Service) PutChannelKey(ctx context.Context, actorID, chatID string, inp
 	}); err != nil {
 		return err
 	}
+	if chat.KeyRotationRequired {
+		if err := s.repos.Chats.SetChannelKeyRotationRequired(ctx, chatID, false); err != nil {
+			log().Warn("failed to clear channel key rotation flag", "chatID", chatID, "err", err)
+		}
+	}
 
 	event := channelKeyEvent{
 		ChatID:        chatID,
@@ -153,17 +158,19 @@ func (s *Service) ChannelKeys(ctx context.Context, viewerID, chatID string) ([]C
 	for i := range rows {
 		row := &rows[i]
 		view := ChannelKeyView{
-			ChatID:               chatID,
-			Version:              row.Version,
-			SignPublicKey:        row.SignPublicKey,
-			BoxPublicKey:         row.BoxPublicKey,
-			CreatedBy:            row.CreatedBy,
-			PublisherKey:         row.PublisherKey,
-			PublisherIdentityKey: row.PublisherIdentityKey,
-			PublisherIdentitySig: row.PublisherIdentitySig,
-			CreatedAt:            row.CreatedAt,
+			ChatID:        chatID,
+			Version:       row.Version,
+			SignPublicKey: row.SignPublicKey,
+			BoxPublicKey:  row.BoxPublicKey,
+			CreatedAt:     row.CreatedAt,
 		}
 		if admin {
+			// Subscribers must not learn which admin rotated the key: that
+			// would deanonymise the author of the next anonymous post.
+			view.CreatedBy = row.CreatedBy
+			view.PublisherKey = row.PublisherKey
+			view.PublisherIdentityKey = row.PublisherIdentityKey
+			view.PublisherIdentitySig = row.PublisherIdentitySig
 			envelopes, err := parseChannelEnvelopes(row.Envelopes)
 			if err != nil {
 				return nil, err
@@ -273,6 +280,9 @@ func (s *Service) validateChannelMessagePayload(ctx context.Context, chat *model
 		return ErrChannelPayloadRequired
 	}
 
+	if chat.KeyRotationRequired {
+		return ErrChannelKeyStale
+	}
 	latest, ok := s.repos.ChannelKeys.LatestChannelKey(ctx, chat.ID)
 	if !ok {
 		return ErrChannelKeyNotFound

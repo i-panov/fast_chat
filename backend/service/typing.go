@@ -31,26 +31,38 @@ func (s *Service) HandleTyping(
 	active bool,
 ) bool {
 
-	if s.ensureNotBlocked(ctx, chat, userID) != nil {
+	if s.ensureNotBlocked(ctx, chat, userID) != nil ||
+		!CanPost(chat, userID) ||
+		isEncryptedChannel(chat) {
+
 		return true
 	}
-	if active {
-		key := chatID + ":" + userID
-		if s.hub != nil {
-			now := nowFunc()
-			if last, ok := s.hub.LoadLastTyping(key); ok {
-				if t, ok := last.(time.Time); ok && now.Sub(t) < TypingThrottleInterval {
-					return true
-				}
-			}
-
-			s.hub.StoreLastTyping(key, now)
-		}
+	if !s.allowTypingEvent(chatID, userID) {
+		return true
 	}
 
 	s.broadcastTyping(chat, userID, nick, active)
 
 	return false
+}
+
+// allowTypingEvent applies the per-chat/user throttle to both active and stop
+// events: without throttling stop events, a subscriber could still amplify SSE
+// fan-out without limit. A nil hub (unit tests without realtime) is not
+// throttled.
+func (s *Service) allowTypingEvent(chatID, userID string) bool {
+	if s.hub == nil {
+		return true
+	}
+	key := chatID + ":" + userID
+	now := nowFunc()
+	if last, ok := s.hub.LoadLastTyping(key); ok {
+		if t, ok := last.(time.Time); ok && now.Sub(t) < TypingThrottleInterval {
+			return false
+		}
+	}
+	s.hub.StoreLastTyping(key, now)
+	return true
 }
 
 // broadcastTyping fans out a typing indicator to every chat member except the

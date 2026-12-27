@@ -272,7 +272,7 @@ func registerChatMembership(api huma.API, svc *service.Service) {
 			return nil, err
 		}
 
-		updatedView, err := svc.AddChatMember(ctx, input.ID, input.Body.UserID)
+		updatedView, err := svc.AddChatMemberBy(ctx, input.ID, input.Body.UserID, user.ID)
 		if err != nil {
 			return nil, badRequestOrMapped(err, "failed to add member")
 		}

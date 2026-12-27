@@ -141,8 +141,12 @@ func (s *Service) SyncConfiguredAdmins(ctx context.Context) error {
 	}
 	for _, configured := range s.cfg.Server.Admins {
 		email := normalizeEmail(configured)
-		user, ok := s.repos.Users.GetUserByEmail(ctx, email)
-		if !ok {
+		user, lookupErr := s.repos.Users.GetUserByEmailE(ctx, email)
+		if lookupErr != nil {
+			log().Error("failed to load configured administrator", "email", email, "err", lookupErr)
+			continue
+		}
+		if user == nil {
 			log().Warn("configured administrator has no account yet", "email", email)
 			continue
 		}

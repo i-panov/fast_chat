@@ -1,0 +1,216 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"fast_chat/model"
+)
+
+func TestFederatedSubscriberCannotPostAndE2EEValidated(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	chat := &model.Chat{
+		ID:           "channel-fed",
+		Type:         chatTypeChannel,
+		Members:      []string{"owner:rem", "sub:rem", "a:loc"},
+		Roles:        map[string]string{"owner:rem": "owner", "sub:rem": "subscriber"},
+		RemoteServer: "rem",
+		CreatedAt:    time.Now().UTC(),
+	}
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+
+	// A subscriber of a remote channel cannot post.
+	if _, err := s.SendFederatedMessage(ctx, chat, &FederatedInboundMessage{
+		ID: "m1", FromID: "sub:rem", FromNick: "sub", Text: "hi",
+	}, MaxMessageLen); !errors.Is(err, ErrChannelReadOnly) {
+		t.Fatalf("subscriber post error = %v, want ErrChannelReadOnly", err)
+	}
+
+	// In an E2EE channel the owner must supply a valid encrypted payload.
+	chat.EncryptionMode = ChannelModeE2EE
+	if _, err := s.SendFederatedMessage(ctx, chat, &FederatedInboundMessage{
+		ID: "m2", FromID: "owner:rem", FromNick: "owner", Text: "plain",
+	}, MaxMessageLen); !errors.Is(err, ErrMissingEncryptedPayload) {
+		t.Fatalf("plaintext in E2EE channel error = %v, want ErrMissingEncryptedPayload", err)
+	}
+}
+
+func TestFederatedFileConflictRejectsOtherMembersUpload(t *testing.T) {
+	s := newFedTestService(t)
+	ctx := context.Background()
+
+	if _, err := s.repos.Users.CreateUser(ctx, "a@loc.local", "a", "loc", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.repos.Users.CreateUser(ctx, "owner@rem.local", "owner", "rem", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	chat := &model.Chat{
+		ID: "c-file", Members: []string{"owner:rem", "other:rem", "a:loc"},
+		Roles: map[string]string{"owner:rem": "owner", "other:rem": "owner"}, RemoteServer: "rem",
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := s.repos.Chats.CreateRemoteChat(ctx, chat); err != nil {
+		t.Fatal(err)
+	}
+	// Existing local file uploaded by another member.
+	if err := s.repos.Files.CreateRemoteFile(ctx, &model.File{
+		ID: "f-shared", Hash: "h", MimeType: "text/plain", Size: 1,
+		OriginalName: "a.txt", UploadedBy: "other:rem",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	msg, err := s.SendFederatedMessage(ctx, chat, &FederatedInboundMessage{
+		ID: "m1", FromID: "owner:rem", FromNick: "owner", Text: "see file",
+		Files: []model.FileInfo{{ID: "f-shared", Hash: "h", MimeType: "text/plain", Size: 1, OriginalName: "a.txt"}},
+	}, MaxMessageLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.Files) != 0 {
+		t.Fatalf("foreign file was revived onto the message: %+v", msg.Files)
+	}
+}
+
+func TestChannelAnonymityLastMessageAndThreadMasked(t *testing.T) {
+	env := setupChannelKeyTest(t)
+	svc, ctx, chatID, ownerID, subscriberID := env.svc, env.ctx, env.chatID, env.ownerID, env.subscriber
+
+	parent := &model.Message{
+		ID: "anon-parent", ChatID: chatID, FromID: ownerID, FromNick: "owner",
+		Text: "secret post", CreatedAt: time.Now().UTC(),
+	}
+	if err := svc.repos.Messages.AddRawMessage(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+
+	views, err := svc.GetChatsE(ctx, subscriberID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range views {
+		if v.ID == chatID {
+			if v.LastMessage == nil || v.LastMessage.FromID != "" {
+				t.Fatalf("subscriber lastMessage leaked author: %+v", v.LastMessage)
+			}
+		}
+	}
+
+	chat, ok := svc.repos.Chats.GetChat(ctx, chatID)
+	if !ok {
+		t.Fatal("chat not found")
+	}
+	thread, err := svc.CreateThread(ctx, chat, chatID, parent.ID, subscriberID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thread.ParentMessageFrom != "" {
+		t.Fatalf("CreateThread leaked parent author %q to subscriber", thread.ParentMessageFrom)
+	}
+}
+
+func TestTypingSuppressedInE2EEChannelAndStopThrottled(t *testing.T) {
+	env := setupChannelKeyTest(t)
+	svc, ctx, chatID, adminID := env.svc, env.ctx, env.chatID, env.adminID
+	recorder := &eventRecorder{}
+	svc.events = recorder
+
+	chat, ok := svc.repos.Chats.GetChat(ctx, chatID)
+	if !ok {
+		t.Fatal("chat not found")
+	}
+	if !svc.HandleTyping(ctx, chat, chatID, adminID, "admin", true) {
+		t.Fatal("typing in E2EE channel must be accepted-and-suppressed")
+	}
+	if len(recorder.all()) != 0 {
+		t.Fatalf("typing leaked %d events in E2EE channel", len(recorder.all()))
+	}
+
+	// Stop events are throttled too, so a subscriber cannot amplify fan-out.
+	throttled := newFedTestService(t)
+	plain := &model.Chat{ID: "group-1", Type: chatTypeGroup, Members: []string{"a", "b"}}
+	old := nowFunc
+	defer func() { nowFunc = old }()
+	base := time.Now()
+	nowFunc = func() time.Time { return base }
+	if throttled.HandleTyping(ctx, plain, plain.ID, "a", "a", true) {
+		t.Fatal("first active event throttled")
+	}
+	// A different event type is throttled within the window.
+	if !throttled.HandleTyping(ctx, plain, plain.ID, "a", "a", false) {
+		t.Fatal("stop event within throttle window must be throttled")
+	}
+}
+
+func TestSyncCursorSafetyLagAndPeerCursorClamp(t *testing.T) {
+	s := newTestService(t)
+	ctx := context.Background()
+	user, err := s.repos.Users.CreateUser(ctx, "sync@test.local", "syncuser", "localhost:8080", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.Sync(ctx, user.ID, time.Unix(0, 0).UTC(), "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(resp.ServerNow) < 4*time.Second {
+		t.Fatalf("ServerNow %v is not behind wall clock by the safety lag", resp.ServerNow)
+	}
+
+	now := time.Now().UTC()
+	if got := clampPeerCursor(now.Add(time.Hour), now); !got.Equal(now.Add(peerClockSkewTolerance)) {
+		t.Fatalf("future cursor = %v, want clamped to %v", got, now.Add(peerClockSkewTolerance))
+	}
+	past := now.Add(-time.Hour)
+	if got := clampPeerCursor(past, now); !got.Equal(past) {
+		t.Fatalf("past cursor changed to %v", got)
+	}
+}
+
+func TestChannelKeyViewHidesRotationMetadataFromSubscriber(t *testing.T) {
+	env := setupChannelKeyTest(t)
+	svc, ctx, chatID, ownerID, adminID, subscriberID := env.svc, env.ctx, env.chatID, env.ownerID, env.adminID, env.subscriber
+	if err := putChannelKeyTest(ctx, t, svc, ownerID, chatID, channelTestKeyInput(1, ownerID, adminID)); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := svc.ChannelKeys(ctx, subscriberID, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 1 {
+		t.Fatalf("keys = %+v", keys)
+	}
+	if keys[0].CreatedBy != "" || keys[0].PublisherKey != "" || keys[0].PublisherIdentityKey != "" || keys[0].PublisherIdentitySig != "" {
+		t.Fatalf("subscriber key view leaked admin metadata: %+v", keys[0])
+	}
+	adminKeys, err := svc.ChannelKeys(ctx, adminID, chatID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adminKeys[0].CreatedBy == "" || len(adminKeys[0].Envelopes) != 2 {
+		t.Fatalf("admin key view missing metadata: %+v", adminKeys[0])
+	}
+
+	// Demoting an admin requires a fresh key version before new posts.
+	if _, err := svc.SetMemberRole(ctx, chatID, ownerID, adminID, "subscriber"); err != nil {
+		t.Fatal(err)
+	}
+	chat, _ := svc.repos.Chats.GetChat(ctx, chatID)
+	if !chat.KeyRotationRequired {
+		t.Fatal("demoting an E2EE channel admin must mark key rotation required")
+	}
+	if err := putChannelKeyTest(ctx, t, svc, ownerID, chatID, channelTestKeyInput(2, ownerID)); err != nil {
+		t.Fatal(err)
+	}
+	chat, _ = svc.repos.Chats.GetChat(ctx, chatID)
+	if chat.KeyRotationRequired {
+		t.Fatal("publishing a new key version must clear the rotation flag")
+	}
+}

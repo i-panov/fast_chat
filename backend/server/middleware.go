@@ -57,7 +57,7 @@ func addVaryOrigin(w http.ResponseWriter) {
 func rateLimitMiddleware(rl *ratelimit.RateLimiter, ipExtractor *ratelimit.ClientIPExtractor) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := ipExtractor.ClientIP(r)
+			ip := ratelimit.StableKey(ipExtractor.ClientIP(r))
 			if !rl.Allow(ip) {
 				httputil.WriteRateLimited(w, rl.Window())
 
@@ -87,6 +87,40 @@ func writeDeadlineMiddleware(timeout time.Duration) func(http.Handler) http.Hand
 				}
 			}
 
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// defaultReadTimeout bounds reading a normal JSON request body. Large upload
+// routes get the upload-scaled budget instead; the SSE stream reads no body.
+const defaultReadTimeout = 2 * time.Minute
+
+// isLargeUploadPath reports whether the request body scales with uploads.max_file_bytes.
+func isLargeUploadPath(path string) bool {
+	return path == "/api/files/upload" || path == "/api/bot-api/uploadFile"
+}
+
+// readDeadlineMiddleware bounds how long a request body may take to arrive.
+// Server.ReadTimeout is zero because the upload budget (tens of minutes) is
+// too generous for ordinary JSON routes; this sets the right deadline per
+// request. The SSE stream is skipped: it carries no body and its long-lived
+// connection must not get a stray read deadline.
+func readDeadlineMiddleware(defaultTimeout, uploadTimeout time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, sseStreamPath) {
+				next.ServeHTTP(w, r)
+
+				return
+			}
+			timeout := defaultTimeout
+			if isLargeUploadPath(r.URL.Path) {
+				timeout = uploadTimeout
+			}
+			if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout)); err != nil {
+				slog.Debug("cannot set request read deadline", "path", r.URL.Path, "err", err)
+			}
 			next.ServeHTTP(w, r)
 		})
 	}

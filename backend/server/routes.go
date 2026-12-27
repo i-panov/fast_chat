@@ -54,6 +54,7 @@ func newTransport(
 			VerifyCode:   rl.verifyCode,
 			Register:     rl.register,
 			SSEAuth:      rl.sseAuth,
+			SSEOpen:      rl.sseOpen,
 			BotAPI:       rl.botAPI,
 			BotManage:    rl.botManage,
 			Profile:      rl.profile,

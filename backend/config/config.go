@@ -82,6 +82,9 @@ const (
 	// account that are not attached to a message yet (4 GiB, always at least
 	// the per-file limit).
 	DefaultMaxUnattachedFileBytes int64 = 4 << 30
+	// DefaultMaxUserStorageBytes is the default total storage quota per
+	// account (attached or not); it bounds filling the disk through chats.
+	DefaultMaxUserStorageBytes int64 = 8 << 30
 	// MaxUploadLimitBytes bounds configured upload limits (1 TiB) so adding
 	// multipart/encryption/federation overheads and limit+1 in the staging
 	// reader can never overflow int64.
@@ -489,6 +492,9 @@ func applyDefaults(cfg *Config) {
 	if cfg.Uploads.MaxUnattachedFileBytes == 0 {
 		cfg.Uploads.MaxUnattachedFileBytes = max(DefaultMaxUnattachedFileBytes, cfg.Uploads.MaxFileBytes)
 	}
+	if cfg.Uploads.MaxUserStorageBytes == 0 {
+		cfg.Uploads.MaxUserStorageBytes = max(DefaultMaxUserStorageBytes, cfg.Uploads.MaxUnattachedFileBytes)
+	}
 
 	if cfg.Auth.TokenExpiry == 0 {
 		cfg.Auth.TokenExpiry = 24 * time.Hour
@@ -575,6 +581,18 @@ func validateConfig(cfg *Config) error {
 			ErrInvalidUploadQuota,
 			cfg.Uploads.MaxUnattachedFileBytes,
 			cfg.Uploads.MaxFileBytes,
+			MaxUploadLimitBytes,
+		)
+	}
+
+	if cfg.Uploads.MaxUserStorageBytes < cfg.Uploads.MaxUnattachedFileBytes ||
+		cfg.Uploads.MaxUserStorageBytes > MaxUploadLimitBytes {
+
+		return fmt.Errorf(
+			"%w: got %d (< %d or > %d)",
+			ErrInvalidUploadQuota,
+			cfg.Uploads.MaxUserStorageBytes,
+			cfg.Uploads.MaxUnattachedFileBytes,
 			MaxUploadLimitBytes,
 		)
 	}

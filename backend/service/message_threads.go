@@ -45,7 +45,7 @@ func (s *Service) GetThreadMessages(ctx context.Context, threadID, userID string
 
 // CreateThread validates the parent message and creates a thread, broadcasting
 // thread_created to every chat member.
-func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, messageID string) (*model.Thread, error) {
+func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, messageID, viewerID string) (*model.Thread, error) {
 	msg, err := s.repos.Messages.GetMessage(ctx, chatID, messageID)
 	if err != nil {
 		return nil, ErrMessageNotFound
@@ -75,7 +75,7 @@ func (s *Service) CreateThread(ctx context.Context, chat *model.Chat, chatID, me
 	}
 	s.RelayThreadCreated(ctx, chat, thread, "")
 
-	return thread, nil
+	return maskChannelThreadForViewer(chat, viewerID, thread), nil
 }
 
 // GetThreads returns all threads for a chat, with the parent author masked
@@ -141,7 +141,8 @@ func (s *Service) ApplyFederatedThread(ctx context.Context, chat *model.Chat, in
 	}
 	if created {
 		for _, memberID := range chat.Members {
-			s.sendEvent(memberID, sse.Event{Event: eventThreadCreated, Data: thread})
+			masked := maskChannelThreadForViewer(chat, memberID, thread)
+			s.sendEvent(memberID, sse.Event{Event: eventThreadCreated, Data: masked})
 		}
 	}
 
@@ -220,7 +221,8 @@ func (s *Service) ensureFederatedThread(ctx context.Context, chat *model.Chat, t
 	}
 	if created {
 		for _, memberID := range chat.Members {
-			s.sendEvent(memberID, sse.Event{Event: eventThreadCreated, Data: thread})
+			masked := maskChannelThreadForViewer(chat, memberID, thread)
+			s.sendEvent(memberID, sse.Event{Event: eventThreadCreated, Data: masked})
 		}
 	}
 

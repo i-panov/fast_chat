@@ -271,8 +271,10 @@ func newHTTPServer(
 				securityHeadersMiddleware(ipExtractor, cspSources...)(
 					corsMiddleware(cfg.CORS.Origin)(
 						rateLimitMiddleware(generalLimiter, ipExtractor)(
-							writeDeadlineMiddleware(transferTimeout)(
-								spaFallbackMiddleware(staticDir)(handler),
+							readDeadlineMiddleware(defaultReadTimeout, transferTimeout)(
+								writeDeadlineMiddleware(transferTimeout)(
+									spaFallbackMiddleware(staticDir)(handler),
+								),
 							),
 						),
 					),
@@ -280,10 +282,11 @@ func newHTTPServer(
 			),
 		),
 		ReadHeaderTimeout: 10 * time.Second,
-		// Large uploads (1 GiB+) over a slow link need a budget scaled to
-		// uploads.max_file_bytes. A body deadline still matters (slowloris),
-		// hence a generous finite value rather than zero.
-		ReadTimeout: transferTimeout,
+		// Per-request body deadlines are set by readDeadlineMiddleware: a
+		// normal JSON route gets two minutes, while a large upload gets the
+		// upload-scaled budget. A global ReadTimeout at the upload budget let
+		// any client dribble a tiny JSON body for half an hour.
+		ReadTimeout: 0,
 		// Zero on purpose: the SSE stream must not be cut after a fixed
 		// interval. Every other response gets its deadline from
 		// writeDeadlineMiddleware instead.
@@ -370,6 +373,10 @@ func startWorkers(
 
 	workers.Go(func() {
 		svc.RunFileGC(ctx, 24*time.Hour)
+	})
+
+	workers.Go(func() {
+		svc.RunSecretExpiry(ctx, 30*time.Second)
 	})
 
 	// Reconcile is cheap and no-ops when LiveKit is disabled; a lost webhook

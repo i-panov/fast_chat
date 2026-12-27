@@ -94,12 +94,15 @@ func (s *Service) VerifyCode(ctx context.Context, input, code string, device Dev
 	email := normalizeEmail(input)
 	code = strings.TrimSpace(code)
 
+	user, lookupErr := s.repos.Users.GetUserByEmailE(ctx, email)
+	if lookupErr != nil {
+		return nil, lookupErr
+	}
 	if !s.repos.Auth.VerifyCode(email, code) {
 		return nil, ErrInvalidCode
 	}
 
-	user, exists := s.repos.Users.GetUserByEmail(ctx, email)
-	if exists {
+	if user != nil {
 		// A banned account must not obtain a new session: deleting the old
 		// sessions alone would let it log straight back in.
 		if user.Banned {
@@ -211,8 +214,10 @@ func (s *Service) CompleteRegistration(
 	_, _ = s.repos.Auth.VerifySetupToken(setupToken)
 
 	if _, err := s.repos.Chats.EnsureSelfChat(ctx, user.ID); err != nil {
+		// The account and session are already committed; failing the whole
+		// login would strand a registered user with no token. Repair is retried
+		// on the next sync/startup path instead.
 		log().Error("failed to ensure self-chat", "err", err)
-		return nil, err
 	}
 
 	// The e-mail was proven by the verification code before the account
@@ -224,9 +229,7 @@ func (s *Service) CompleteRegistration(
 		granted, err := s.grantConfiguredAdmin(ctx, user.ID, email)
 		if err != nil {
 			log().Error("failed to grant the configured administrator role", "err", err)
-			return nil, err
-		}
-		if granted {
+		} else if granted {
 			user.IsAdmin = true
 		}
 	}

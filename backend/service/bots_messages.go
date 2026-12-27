@@ -364,12 +364,29 @@ func validateInlineKeyboard(markup *model.InlineKeyboardMarkup) error {
 			if button.CallbackData != "" && button.URL != "" {
 				return ErrBotMarkupInvalid
 			}
-			if button.URL != "" && !strings.HasPrefix(button.URL, "http://") && !strings.HasPrefix(button.URL, "https://") {
+			if button.URL != "" && !validInlineButtonURL(button.URL) {
 				return ErrBotMarkupInvalid
 			}
 		}
 	}
 	return nil
+}
+
+// validInlineButtonURL bounds a button target and rejects control characters
+// and spaces that would break URL parsing on the client.
+func validInlineButtonURL(target string) bool {
+	if len(target) > 2048 ||
+		(!strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://")) ||
+		strings.ContainsAny(target, " \t\r\n") {
+
+		return false
+	}
+	for _, r := range target {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 //nolint:gocyclo,cyclop // mode, markup, reply markup and federation share one edit path.
@@ -390,6 +407,9 @@ func (s *Service) EditBotMessage(
 		}
 		if chat.Roles[botID] != store.RoleAdmin && chat.Roles[botID] != store.RoleOwner {
 			return nil, ErrChatNotFound
+		}
+		if chat.RemoteServer != "" {
+			return nil, ErrBotAttachmentRemote
 		}
 		channelMode = true
 	}
@@ -477,6 +497,9 @@ func (s *Service) DeleteBotMessage(ctx context.Context, botID, chatID, messageID
 		}
 		if chat.Roles[botID] != store.RoleAdmin && chat.Roles[botID] != store.RoleOwner {
 			return ErrChatNotFound
+		}
+		if chat.RemoteServer != "" {
+			return ErrBotAttachmentRemote
 		}
 		channelMode = true
 	}

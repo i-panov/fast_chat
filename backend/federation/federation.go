@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"fast_chat/internal/feddomain"
 	"fast_chat/internal/httputil"
 )
 
@@ -194,6 +195,10 @@ func (m *Manager) LoadPinnedKeys(keys map[string]string) {
 	defer m.mu.Unlock()
 
 	for domain, pub := range keys {
+		domain = feddomain.Normalize(domain)
+		if domain == "" {
+			continue
+		}
 		if key, err := parsePublicKeyPEM(pub); err == nil {
 			m.pinnedKeys[domain] = key
 		}
@@ -376,7 +381,8 @@ func (m *Manager) Sign(audience, method, requestURI string, body []byte, timesta
 // signature was minted for. The expected recipient is this manager's own
 // domain: a signature minted for another server does not verify here.
 func (m *Manager) Verify(ctx context.Context, serverDomain, signature, method, requestURI string, body []byte, timestamp int64, nonce string) bool {
-	if !m.timestampFresh(timestamp) {
+	serverDomain = feddomain.Normalize(serverDomain)
+	if serverDomain == "" || !m.timestampFresh(timestamp) {
 		return false
 	}
 
@@ -453,6 +459,7 @@ func (m *Manager) PublicKeyPEM() (string, error) {
 // treated as incompatible; the request then fails instead of shipping a
 // payload the peer cannot decrypt.
 func (m *Manager) ProtocolVersion(ctx context.Context, serverDomain string) (int, error) {
+	serverDomain = feddomain.Normalize(serverDomain)
 	if serverDomain == m.serverDomain {
 		return CurrentProtocolVersion, nil
 	}
@@ -510,7 +517,8 @@ func (m *Manager) publicKeyPEM() (string, error) {
 }
 
 func (m *Manager) getPublicKey(ctx context.Context, serverDomain string) *rsa.PublicKey {
-	if !m.peerAllowed(serverDomain) {
+	serverDomain = feddomain.Normalize(serverDomain)
+	if serverDomain == "" || !m.peerAllowed(serverDomain) {
 		return nil
 	}
 	if serverDomain == m.serverDomain {
@@ -823,6 +831,7 @@ func (m *Manager) redirectSafeClient() *http.Client {
 }
 
 func (m *Manager) fetchWellKnown(ctx context.Context, serverDomain string) (*rsa.PublicKey, []int, error) {
+	serverDomain = feddomain.Normalize(serverDomain)
 	if !isValidFederationDomain(serverDomain) {
 		return nil, nil, fmt.Errorf("%w %q", ErrInvalidFederationDomain, serverDomain)
 	}
@@ -870,7 +879,7 @@ func (m *Manager) fetchWellKnown(ctx context.Context, serverDomain string) (*rsa
 	// The field is not part of the trust decision (the key is), but a peer
 	// that declares a different name is worth a warning: it is either a
 	// misconfigured mirror or a sign of a hijacked host.
-	if data.ServerDomain != "" && data.ServerDomain != serverDomain {
+	if declared := feddomain.Normalize(data.ServerDomain); declared != "" && declared != serverDomain {
 		slog.Warn("well-known serverDomain does not match the requested host",
 			"requested", serverDomain, "declared", data.ServerDomain)
 	}
@@ -1011,6 +1020,12 @@ func encodePublicKeyPEM(key *rsa.PublicKey) (string, error) {
 	})
 
 	return string(pemData), nil
+}
+
+// ValidPublicKeyPEM reports whether pemStr is a parseable RSA PKIX public key.
+func ValidPublicKeyPEM(pemStr string) bool {
+	_, err := parsePublicKeyPEM(pemStr)
+	return err == nil
 }
 
 func parsePublicKeyPEM(pemStr string) (*rsa.PublicKey, error) {
