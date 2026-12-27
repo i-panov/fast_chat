@@ -398,8 +398,11 @@ test("reload of the federated callee does not ring it again", async ({
 		// fresh document and covers the chat list again.
 		await dismissKeyPrompt(callee.page);
 
+		// Scope to the chat list row: the header identity button carries the
+		// same peer title as its accessible name while the chat is active.
 		await callee.page
-			.getByRole("button", { name: `${alice.user.nick}` })
+			.locator("[data-chat-id]")
+			.filter({ hasText: alice.user.nick })
 			.click();
 		await expect(
 			callee.page.getByRole("button", { name: "Call", exact: true }),
