@@ -92,6 +92,13 @@ type Service struct {
 	// appended, replacing the 100 ms SELECT loop.
 	botUpdateMu   sync.Mutex
 	botUpdateWake map[string]chan struct{}
+	// fedUserSearchRate bounds remote peer user-catalog enumeration.
+	fedUserSearchMu   sync.Mutex
+	fedUserSearchRate map[string][]time.Time
+	// groupCallReservations holds short-lived join reservations so concurrent
+	// joins cannot all pass the participant cap before clients connect.
+	groupCallReserveMu sync.Mutex
+	groupCallReserved  map[string]map[string]time.Time
 	// masterBotOnce makes the legacy identity migration a startup concern
 	// instead of an immediate write transaction on every root bot message.
 	masterBotOnce sync.Once

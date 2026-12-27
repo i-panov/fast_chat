@@ -48,7 +48,7 @@ func registerFederatedUsers(api huma.API, st *store.Store, svc *service.Service,
 		Security:    fedSecurity,
 	}, func(ctx context.Context, input *federatedSearchInput) (*federatedUsersOutput, error) {
 		var out federatedUsersOutput
-		out.Body.Users = svc.SearchFederatedUsers(ctx, input.Q)
+		out.Body.Users = svc.SearchFederatedUsersForPeer(ctx, federatedServerFromContext(ctx), input.Q)
 
 		return &out, nil
 	})

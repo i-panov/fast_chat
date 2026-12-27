@@ -207,7 +207,7 @@ func (s *Service) joinGroupCall(ctx context.Context, chat *model.Chat, userID, d
 	alreadyConnected := slices.ContainsFunc(participants, func(p calls.LiveKitParticipant) bool {
 		return p.Identity == userID
 	})
-	if limit := s.groupCallCap(); !alreadyConnected && len(participants) >= limit {
+	if !s.reserveGroupCallSeat(room, userID, len(participants), !alreadyConnected) {
 		return GroupCallJoin{}, ErrGroupCallFull
 	}
 
@@ -248,6 +248,45 @@ func (s *Service) joinGroupCall(ctx context.Context, chat *model.Chat, userID, d
 		Token:      token,
 		LiveKitURL: s.cfg.LiveKit.URL,
 	}, nil
+}
+
+// reserveGroupCallSeat counts live participants plus pending joins (tokens
+// issued but the SFU connection not reported yet). Reservations expire quickly
+// and are dropped once the participant appears in the SFU list.
+func (s *Service) reserveGroupCallSeat(room, userID string, liveParticipants int, newSeat bool) bool {
+	const reservationTTL = 90 * time.Second
+	now := time.Now()
+	s.groupCallReserveMu.Lock()
+	defer s.groupCallReserveMu.Unlock()
+	if s.groupCallReserved == nil {
+		s.groupCallReserved = make(map[string]map[string]time.Time)
+	}
+	pending := s.groupCallReserved[room]
+	if pending == nil {
+		pending = make(map[string]time.Time)
+		s.groupCallReserved[room] = pending
+	}
+	for id, expiry := range pending {
+		if !expiry.After(now) {
+			delete(pending, id)
+		}
+	}
+	_, alreadyReserved := pending[userID]
+	limit := s.groupCallCap()
+	if newSeat && !alreadyReserved && liveParticipants+len(pending) >= limit {
+		return false
+	}
+	pending[userID] = now.Add(reservationTTL)
+	return true
+}
+
+// clearGroupCallSeat drops the reservation once the participant is live.
+func (s *Service) clearGroupCallSeat(room, userID string) {
+	s.groupCallReserveMu.Lock()
+	defer s.groupCallReserveMu.Unlock()
+	if pending := s.groupCallReserved[room]; pending != nil {
+		delete(pending, userID)
+	}
 }
 
 // checkGroupCallCallerBusy enforces one media session per user. The current

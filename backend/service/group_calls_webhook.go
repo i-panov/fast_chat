@@ -105,6 +105,9 @@ func (s *Service) groupCallParticipantsChanged(ctx context.Context, call *model.
 		return 0, true
 	}
 
+	for _, participant := range participants {
+		s.clearGroupCallSeat(call.Room, participant.Identity)
+	}
 	view := groupCallView(updated)
 	view.ParticipantCount = len(participants)
 	view.ParticipantIDs = groupCallParticipantIDs(participants, "", true)

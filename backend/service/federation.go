@@ -368,6 +368,43 @@ func (s *Service) federatedBotChatMode(ctx context.Context, botID, localServer s
 // SearchFederatedUsers returns the public users matching query for a remote
 // server, enforcing the minimum query length. Returns a non-nil slice.
 func (s *Service) SearchFederatedUsers(ctx context.Context, query string) []model.PublicUser {
+	return s.searchFederatedUsers(ctx, query)
+}
+
+// SearchFederatedUsersForPeer applies a per-peer budget to catalog searches
+// so one peer cannot scrape the whole local user directory at wire speed.
+func (s *Service) SearchFederatedUsersForPeer(ctx context.Context, peer, query string) []model.PublicUser {
+	if peer == "" || !s.allowFederatedUserSearch(peer) {
+		return []model.PublicUser{}
+	}
+	return s.searchFederatedUsers(ctx, query)
+}
+
+func (s *Service) allowFederatedUserSearch(peer string) bool {
+	const maxPerMinute = 120
+	now := time.Now()
+	cutoff := now.Add(-time.Minute)
+	s.fedUserSearchMu.Lock()
+	defer s.fedUserSearchMu.Unlock()
+	if s.fedUserSearchRate == nil {
+		s.fedUserSearchRate = make(map[string][]time.Time)
+	}
+	hits := s.fedUserSearchRate[peer]
+	kept := hits[:0]
+	for _, at := range hits {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= maxPerMinute {
+		s.fedUserSearchRate[peer] = kept
+		return false
+	}
+	s.fedUserSearchRate[peer] = append(kept, now)
+	return true
+}
+
+func (s *Service) searchFederatedUsers(ctx context.Context, query string) []model.PublicUser {
 	if utf8.RuneCountInString(strings.TrimSpace(query)) < MinSearchRunes {
 		return []model.PublicUser{}
 	}
