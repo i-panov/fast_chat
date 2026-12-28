@@ -1,16 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import type { FileInfo } from "@fastchat/shared/types/api";
-import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
-import { useEffect, useRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useMobileAudioWaveform } from "../../../app/hooks/media/useMobileAudioWaveform.ts";
+import { useAudioPlayback } from "../../../components/AudioPlayerProvider.tsx";
 import { useI18n } from "../../../i18n/store.ts";
-import {
-	clearActiveAudioPlayback,
-	pauseOtherAudioPlayback,
-	setActiveAudioPlayback,
-	updateActiveAudioPlayback,
-} from "../../../platform/audioPlayback.ts";
 import { colors, fontSizes, radii, spacing } from "../../../platform/theme.ts";
 
 interface AudioAttachmentProps {
@@ -63,68 +56,25 @@ function WaveformBars({
 
 export function AudioAttachment({ uri, file }: AudioAttachmentProps) {
 	const { t } = useI18n();
-	const player = useAudioPlayer(uri);
-	const status = useAudioPlayerStatus(player);
+	const { current, toggle } = useAudioPlayback();
 	const peaks = useMobileAudioWaveform(uri, WAVEFORM_BARS);
-	const restartedRef = useRef(false);
-
-	useEffect(() => {
-		// A finished track rewinds before the next play so the second tap
-		// starts from the beginning instead of doing nothing.
-		if (status.didJustFinish && !restartedRef.current) {
-			restartedRef.current = true;
-			void player.seekTo(0);
-		} else if (!status.didJustFinish && status.playing) {
-			restartedRef.current = false;
-		}
-	}, [player, status.didJustFinish, status.playing]);
-
 	const voiceMatch = VOICE_NAME_RE.exec(file.originalName);
 	const voiceSeconds = voiceMatch?.[1];
 	const label =
 		voiceSeconds === undefined
 			? file.originalName
 			: `${t("input.recordVoice")} · ${voiceSeconds}s`;
+	const isCurrent = current?.id === file.id;
+	const playing = isCurrent && current.playing;
+	const currentTime = isCurrent ? current.currentTime : 0;
 	const duration =
-		status.duration > 0
-			? status.duration
+		isCurrent && current.duration > 0
+			? current.duration
 			: voiceSeconds === undefined
 				? 0
 				: Number(voiceSeconds);
-
 	const progress =
-		duration > 0 ? Math.min(1, Math.max(0, status.currentTime / duration)) : 0;
-
-	useEffect(() => {
-		if (status.playing) {
-			setActiveAudioPlayback({
-				id: file.id,
-				name: label,
-				playing: true,
-				play: () => player.play(),
-				pause: () => player.pause(),
-				stop: () => {
-					player.pause();
-					clearActiveAudioPlayback(file.id);
-				},
-			});
-			return;
-		}
-		updateActiveAudioPlayback(file.id, { playing: false });
-	}, [file.id, label, player, status.playing]);
-
-	useEffect(() => {
-		return () => clearActiveAudioPlayback(file.id);
-	}, [file.id]);
-
-	const toggle = (): void => {
-		if (status.playing) {
-			player.pause();
-		} else {
-			pauseOtherAudioPlayback(file.id);
-			player.play();
-		}
-	};
+		duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
 
 	return (
 		<Pressable
@@ -132,12 +82,20 @@ export function AudioAttachment({ uri, file }: AudioAttachmentProps) {
 			style={styles.row}
 			accessibilityRole="button"
 			accessibilityLabel={label}
-			accessibilityState={{ selected: status.playing }}
-			onPress={toggle}
+			accessibilityState={{ selected: playing }}
+			onPress={() =>
+				toggle({
+					id: file.id,
+					uri,
+					name: label,
+					fallbackDuration:
+						voiceSeconds === undefined ? undefined : Number(voiceSeconds),
+				})
+			}
 		>
 			<View style={styles.playButton}>
 				<Ionicons
-					name={status.playing ? "pause" : "play"}
+					name={playing ? "pause" : "play"}
 					size={16}
 					color={colors.text}
 				/>
@@ -162,8 +120,8 @@ export function AudioAttachment({ uri, file }: AudioAttachmentProps) {
 					)}
 					{duration > 0 ? (
 						<Text style={styles.time}>
-							{status.playing || status.currentTime > 0
-								? `${formatSeconds(status.currentTime)} / ${formatSeconds(duration)}`
+							{playing || currentTime > 0
+								? `${formatSeconds(currentTime)} / ${formatSeconds(duration)}`
 								: formatSeconds(duration)}
 						</Text>
 					) : null}

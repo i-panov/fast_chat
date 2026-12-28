@@ -1,5 +1,6 @@
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AudioPlayerProvider } from "../../../components/AudioPlayerProvider.tsx";
 import {
 	findAllByText,
 	findByTestId,
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 	player: {
 		play: vi.fn(),
 		pause: vi.fn(),
+		replace: vi.fn(),
 		seekTo: vi.fn(async (_seconds: number) => undefined),
 	},
 	status: {
@@ -48,17 +50,19 @@ beforeEach(() => {
 describe("AudioAttachment", () => {
 	it("renders a voice message label and toggles playback", async () => {
 		const rendered = await renderScreen(
-			<AudioAttachment
-				uri="file:///cache/voice-7s.m4a"
-				file={{
-					id: "f1",
-					originalName: "voice-7s.m4a",
-					fileType: "audio",
-					mimeType: "audio/mp4",
-					size: 1000,
-					url: "/api/files/f1",
-				}}
-			/>,
+			<AudioPlayerProvider>
+				<AudioAttachment
+					uri="file:///cache/voice-7s.m4a"
+					file={{
+						id: "f1",
+						originalName: "voice-7s.m4a",
+						fileType: "audio",
+						mimeType: "audio/mp4",
+						size: 1000,
+						url: "/api/files/f1",
+					}}
+				/>
+			</AudioPlayerProvider>,
 		);
 		try {
 			expect(
@@ -85,22 +89,25 @@ describe("AudioAttachment", () => {
 		mocks.status.playing = true;
 		mocks.status.currentTime = 3;
 		const rendered = await renderScreen(
-			<AudioAttachment
-				uri="file:///cache/track.mp3"
-				file={{
-					id: "f2",
-					originalName: "track.mp3",
-					fileType: "audio",
-					mimeType: "audio/mpeg",
-					size: 1000,
-					url: "/api/files/f2",
-				}}
-			/>,
+			<AudioPlayerProvider>
+				<AudioAttachment
+					uri="file:///cache/track.mp3"
+					file={{
+						id: "f2",
+						originalName: "track.mp3",
+						fileType: "audio",
+						mimeType: "audio/mpeg",
+						size: 1000,
+						url: "/api/files/f2",
+					}}
+				/>
+			</AudioPlayerProvider>,
 		);
 		try {
 			expect(
 				findAllByText(rendered.container, "track.mp3").length,
 			).toBeGreaterThan(0);
+			await pressByTestId(rendered.container, "audio-attachment-f2");
 			expect(
 				findAllByText(rendered.container, "0:03 / 0:07").length,
 			).toBeGreaterThan(0);
@@ -114,17 +121,19 @@ describe("AudioAttachment", () => {
 	it("rewinds a finished track", async () => {
 		mocks.status.didJustFinish = true;
 		const rendered = await renderScreen(
-			<AudioAttachment
-				uri="file:///cache/track.mp3"
-				file={{
-					id: "f3",
-					originalName: "track.mp3",
-					fileType: "audio",
-					mimeType: "audio/mpeg",
-					size: 1000,
-					url: "/api/files/f3",
-				}}
-			/>,
+			<AudioPlayerProvider>
+				<AudioAttachment
+					uri="file:///cache/track.mp3"
+					file={{
+						id: "f3",
+						originalName: "track.mp3",
+						fileType: "audio",
+						mimeType: "audio/mpeg",
+						size: 1000,
+						url: "/api/files/f3",
+					}}
+				/>
+			</AudioPlayerProvider>,
 		);
 		try {
 			await act(async () => {
@@ -139,17 +148,19 @@ describe("AudioAttachment", () => {
 	it("falls back to the audio icon when decoding fails", async () => {
 		mocks.computeWaveformPeaks.mockResolvedValueOnce(null);
 		const rendered = await renderScreen(
-			<AudioAttachment
-				uri="file:///cache/voice-9s.m4a"
-				file={{
-					id: "f9",
-					originalName: "voice-9s.m4a",
-					fileType: "audio",
-					mimeType: "audio/mp4",
-					size: 1000,
-					url: "/api/files/f9",
-				}}
-			/>,
+			<AudioPlayerProvider>
+				<AudioAttachment
+					uri="file:///cache/voice-9s.m4a"
+					file={{
+						id: "f9",
+						originalName: "voice-9s.m4a",
+						fileType: "audio",
+						mimeType: "audio/mp4",
+						size: 1000,
+						url: "/api/files/f9",
+					}}
+				/>
+			</AudioPlayerProvider>,
 		);
 		try {
 			await act(async () => {

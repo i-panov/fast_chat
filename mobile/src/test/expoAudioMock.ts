@@ -26,6 +26,7 @@ export function useAudioPlayer(_source?: unknown) {
 	return {
 		play: () => undefined,
 		pause: () => undefined,
+		replace: (_source: unknown) => undefined,
 		seekTo: async (_seconds: number) => undefined,
 	};
 }

@@ -107,6 +107,35 @@ function previewOf(
 	return prefix === "" ? body : `${prefix}: ${body}`;
 }
 
+function previewKind(
+	item: Chat,
+	preview: { text?: string; kind?: string } | undefined,
+): string | undefined {
+	const last = item.lastMessage;
+	if (last === undefined) return undefined;
+	if (last.encrypted) return preview?.kind;
+	return last.kind;
+}
+
+function previewIconName(
+	kind: string | undefined,
+): React.ComponentProps<typeof Ionicons>["name"] | null {
+	switch (kind) {
+		case "photo":
+			return "image-outline";
+		case "video":
+			return "videocam-outline";
+		case "audio":
+			return "musical-notes-outline";
+		case "file":
+			return "document-text-outline";
+		case "location":
+			return "location-outline";
+		default:
+			return null;
+	}
+}
+
 function HeaderAction({
 	icon,
 	label,
@@ -166,6 +195,7 @@ function ChatRow({
 	const displayTitle = duplicateDomain
 		? `${title} · ${duplicateDomain}`
 		: title;
+	const mediaIcon = previewIconName(previewKind(item, preview));
 	const pinned = item.pinnedAt !== undefined && item.pinnedAt !== null;
 	const otherMember =
 		item.type === "private"
@@ -197,11 +227,27 @@ function ChatRow({
 					<Text style={styles.chatName} numberOfLines={1}>
 						{displayTitle}
 					</Text>
+					{item.type === "channel" ? (
+						<Ionicons
+							name="megaphone-outline"
+							size={13}
+							color={colors.muted}
+							style={styles.channelIcon}
+						/>
+					) : null}
 					<Text style={styles.time}>
 						{formatChatTime(item.lastMessage?.createdAt ?? item.createdAt)}
 					</Text>
 				</View>
 				<View style={styles.rowTop}>
+					{mediaIcon !== null ? (
+						<Ionicons
+							name={mediaIcon}
+							size={14}
+							color={colors.muted}
+							style={styles.previewIcon}
+						/>
+					) : null}
 					<Text style={styles.preview} numberOfLines={1}>
 						{previewOf(item, preview, userId)}
 					</Text>
@@ -538,6 +584,8 @@ const styles = StyleSheet.create({
 	},
 	time: { color: colors.mutedSoft, fontSize: fontSizes.xs },
 	preview: { color: colors.muted, fontSize: fontSizes.sm, flex: 1 },
+	previewIcon: { flexShrink: 0 },
+	channelIcon: { flexShrink: 0 },
 	pinMark: { fontSize: 12 },
 	callBadge: {
 		color: colors.success,

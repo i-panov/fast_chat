@@ -136,6 +136,7 @@ export function RecipientKeyChangeModal({
 					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
 					<View style={styles.actions}>
 						<Pressable
+							testID="recipient-key-cancel"
 							style={styles.secondaryButton}
 							disabled={busy}
 							onPress={() => setChange(null)}
@@ -145,6 +146,7 @@ export function RecipientKeyChangeModal({
 							</Text>
 						</Pressable>
 						<Pressable
+							testID="recipient-key-confirm"
 							style={styles.primaryButton}
 							disabled={busy}
 							onPress={() => {

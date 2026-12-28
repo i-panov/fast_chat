@@ -17,6 +17,11 @@ import { RecipientKeyChangeModal } from "./src/app/settings/RecipientKeyChangeMo
 import { useKeyRecovery } from "./src/app/useKeyRecovery.ts";
 import { useMobileClient } from "./src/app/useMobileClient.ts";
 import { useNotificationDeepLinks } from "./src/app/useNotificationDeepLinks.ts";
+import {
+	AudioPlaybackBar,
+	AudioPlayerProvider,
+	useAudioPlayback,
+} from "./src/components/AudioPlayerProvider.tsx";
 import { ErrorBoundary } from "./src/components/ErrorBoundary.tsx";
 import { loadLocalePreference } from "./src/i18n/persistence.ts";
 import { useI18n } from "./src/i18n/store.ts";
@@ -32,7 +37,6 @@ import { activeCallScreen } from "./src/screens/call/activeCallScreen.tsx";
 import { CallBar } from "./src/screens/call/CallBar.tsx";
 import { GroupCallBanner } from "./src/screens/call/GroupCallBanner.tsx";
 import { GroupCallScreen } from "./src/screens/call/GroupCallScreen.tsx";
-import { AudioPlaybackBar } from "./src/screens/chat/media/AudioPlaybackBar.tsx";
 import {
 	openStoredChat,
 	type ProfilePanel,
@@ -204,6 +208,7 @@ function useCallPresentationReset(
 // eslint-disable-next-line max-lines-per-function -- top-level mobile router owns all screen switches; splitting would duplicate navigation state.
 function MobileApp({ platform }: { platform: MobilePlatform }) {
 	const { t } = useI18n();
+	const { stop: stopAudio } = useAudioPlayback();
 	const {
 		session,
 		snapshot,
@@ -264,6 +269,10 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		setIncomingSnoozedCallId,
 	);
 	const activeUserScope = activeAccount?.user.id ?? null;
+	useEffect(() => {
+		void activeUserScope;
+		stopAudio();
+	}, [activeUserScope, stopAudio]);
 	useEffect(() => {
 		if (activeUserScope === null) return;
 		return onLocalLockRemoved((scope) => {
@@ -570,7 +579,9 @@ export default function App() {
 				) : null}
 				{state.kind === "ready" ? (
 					<ErrorBoundary onReset={() => setShellRevision((value) => value + 1)}>
-						<MobileApp key={shellRevision} platform={state.platform} />
+						<AudioPlayerProvider key={shellRevision}>
+							<MobileApp platform={state.platform} />
+						</AudioPlayerProvider>
 					</ErrorBoundary>
 				) : null}
 			</SafeAreaView>
