@@ -321,3 +321,10 @@ updated: 2026-12-27
 - deep-link действия звонка требуют native nonce и подтверждения в приложении; push-payload валидируется; SQLite/ключи исключены из ОС-бэкапов.
 
 Источник: `frontend/src/db/{schema,init,messagesRepo,chatsRepo}.ts`, `mobile/src/platform/{sqliteStorage,attachmentStore}.ts`, `mobile/src/app/useNotificationDeepLinks.ts`.
+
+
+## Разделители дат и кнопка «к последним сообщениям»
+
+- Веб: `frontend/src/components/chat/MessageList.tsx` — дата-разделители по дням (`formatDateLabel`), плюс плавающая кнопка `chat.scrollToLatest` (Mantine `ActionIcon` с `ArrowDown`), появляющаяся когда Virtuoso `atBottomStateChange` сообщает, что пользователь прокрутил вверх; нажатие скроллит к последней записи.
+- Mobile: `mobile/src/screens/chat/parts/ChatTimeline.tsx` — общий `buildDatedTimeline` (один разделитель на день, реверс для inverted `FlatList`), `ChatDateSeparator` и `ScrollToLatestButton`; используется в `ChatMessageList` и `ThreadScreen`. Кнопка появляется при прокрутке вверх (`contentOffset.y > 80`) и возвращает список к offset 0; в переводах добавлен `chat.scrollToLatest`.
+- Тесты: `mobile/.../ChatTimeline.test.ts`, `mobile/.../ChatMessageList.test.tsx`, `frontend/.../MessageListInteractions.test.tsx`.

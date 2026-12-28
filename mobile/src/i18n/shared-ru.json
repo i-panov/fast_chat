@@ -161,6 +161,7 @@
 	"sync.error": "Ошибка синхронизации",
 	"date.today": "Сегодня",
 	"date.yesterday": "Вчера",
+	"chat.scrollToLatest": "Прокрутить к последним сообщениям",
 	"error.loadChats": "Не удалось загрузить чаты",
 	"error.send": "Не удалось отправить сообщение",
 	"error.loadMessages": "Не удалось загрузить сообщения",

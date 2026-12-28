@@ -1,5 +1,11 @@
 import { MantineProvider } from "@mantine/core";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import type * as React from "react";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +23,7 @@ const virtuosoPropsHolder: {
 	current: {
 		rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
 		startReached?: () => void;
+		atBottomStateChange?: (bottom: boolean) => void;
 		firstItemIndex?: number;
 	};
 } = { current: {} };
@@ -29,6 +36,7 @@ vi.mock("react-virtuoso", () => ({
 			components?: { Header?: React.ReactNode };
 			rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
 			startReached?: () => void;
+			atBottomStateChange?: (bottom: boolean) => void;
 		},
 		ref: React.Ref<{
 			scrollToIndex: (opts: { index: number; align: string }) => void;
@@ -208,6 +216,22 @@ describe("message list paging and read receipts", () => {
 });
 
 describe("message list scrolling", () => {
+	it("shows the scroll-to-latest button away from the bottom", () => {
+		renderList({ messages: [msg("m1"), msg("m2")] });
+		expect(
+			screen.queryByRole("button", { name: "chat.scrollToLatest" }),
+		).toBeNull();
+
+		act(() => {
+			virtuosoPropsHolder.current.atBottomStateChange?.(false);
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: "chat.scrollToLatest" }),
+		);
+
+		expect(scrollToIndex).toHaveBeenCalledWith({ index: 2, align: "end" });
+	});
+
 	it("scrolls to a message in range", async () => {
 		await messagesRepo.upsertMany([msg("m1"), msg("m2")]);
 		renderList({ messages: [msg("m1"), msg("m2")], scrollToMessageId: "m2" });

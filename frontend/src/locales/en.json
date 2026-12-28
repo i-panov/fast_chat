@@ -29,6 +29,7 @@
 	"chat.historyOfflineHint": "You are offline. Older messages will load when you reconnect.",
 	"chat.noChats": "No chats yet. Search for a user above to start one.",
 	"chat.loading": "Loading...",
+	"chat.scrollToLatest": "Scroll to latest messages",
 	"chat.unknownUser": "Unknown",
 	"chat.typing": "{{nick}} is typing...",
 	"chat.typingPrivate": "typing...",

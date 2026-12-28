@@ -29,6 +29,7 @@
 	"chat.historyOfflineHint": "Нет соединения. Старые сообщения подгрузятся при подключении.",
 	"chat.noChats": "Чатов пока нет. Найдите пользователя выше, чтобы начать.",
 	"chat.loading": "Загрузка...",
+	"chat.scrollToLatest": "Прокрутить к последним сообщениям",
 	"chat.unknownUser": "Неизвестный",
 	"chat.typing": "{{nick}} печатает...",
 	"chat.typingPrivate": "печатает...",

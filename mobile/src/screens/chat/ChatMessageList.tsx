@@ -1,10 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import { formatTime } from "@fastchat/shared/utils/chat";
 import { collectIdentityChangeEvents } from "@fastchat/shared/utils/identityTimeline";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
+	type NativeScrollEvent,
+	type NativeSyntheticEvent,
 	Pressable,
 	StyleSheet,
 	Text,
@@ -15,6 +17,13 @@ import { ErrorBoundary } from "../../components/ErrorBoundary.tsx";
 import { useI18n } from "../../i18n/store.ts";
 import { colors, radii, spacing } from "../../platform/theme.ts";
 import { MessageBubble } from "./MessageBubble.tsx";
+import {
+	buildDatedTimeline,
+	ChatDateSeparator,
+	type ChatTimelineItem,
+	SCROLL_TO_LATEST_THRESHOLD,
+	ScrollToLatestButton,
+} from "./parts/ChatTimeline.tsx";
 import {
 	collectIdentityChanges,
 	IdentityChangeBanner,
@@ -71,13 +80,17 @@ export function ChatMessageList({
 	selectedIds,
 	onToggleSelect,
 }: ChatMessageListProps) {
-	const { t } = useI18n();
-	const listRef = useRef<FlatList<ChatMessage>>(null);
+	const { t, locale } = useI18n();
+	const listRef = useRef<FlatList<ChatTimelineItem<ChatMessage>>>(null);
 	const [highlightId, setHighlightId] = useState<string | null>(null);
+	const [showScrollToLatest, setShowScrollToLatest] = useState(false);
 	const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	// Inverted list renders index 0 at the bottom, so feed it newest first;
-	// the hook keeps messages in chronological ascending order.
-	const ordered = useMemo(() => [...messages].reverse(), [messages]);
+	// Inverted list renders index 0 at the bottom, so feed it newest first
+	// with a date separator before the first message of every day.
+	const timeline = useMemo(
+		() => buildDatedTimeline(messages, locale),
+		[messages, locale],
+	);
 	const identityEvents = useMemo(
 		() => collectIdentityChangeEvents(messages),
 		[messages],
@@ -86,9 +99,26 @@ export function ChatMessageList({
 		() => collectIdentityChanges(messages),
 		[messages],
 	);
+	const handleScroll = useCallback(
+		(event: NativeSyntheticEvent<NativeScrollEvent>) => {
+			const away =
+				event.nativeEvent.contentOffset.y > SCROLL_TO_LATEST_THRESHOLD;
+			setShowScrollToLatest((previous) =>
+				previous === away ? previous : away,
+			);
+		},
+		[],
+	);
+	const scrollToLatest = useCallback(() => {
+		listRef.current?.scrollToOffset({ offset: 0, animated: true });
+		setShowScrollToLatest(false);
+	}, []);
 	useEffect(() => {
 		if (focusMessageId === null) return;
-		const index = ordered.findIndex((message) => message.id === focusMessageId);
+		const index = timeline.findIndex(
+			(entry) =>
+				entry.kind === "message" && entry.message.id === focusMessageId,
+		);
 		if (index === -1) return;
 		const timer = setTimeout(() => {
 			listRef.current?.scrollToIndex({
@@ -104,7 +134,7 @@ export function ChatMessageList({
 			highlightTimerRef.current = setTimeout(() => setHighlightId(null), 2500);
 		}, 60);
 		return () => clearTimeout(timer);
-	}, [focusMessageId, onFocusConsumed, ordered]);
+	}, [focusMessageId, onFocusConsumed, timeline]);
 
 	useEffect(() => {
 		return () => {
@@ -132,10 +162,11 @@ export function ChatMessageList({
 			) : null}
 			<FlatList
 				ref={listRef}
+				testID="chat-message-list"
 				inverted
 				nestedScrollEnabled
-				data={ordered}
-				keyExtractor={(message) => message.id}
+				data={timeline}
+				keyExtractor={(entry) => entry.key}
 				contentContainerStyle={styles.list}
 				ListEmptyComponent={
 					<View style={styles.emptyState}>
@@ -168,6 +199,8 @@ export function ChatMessageList({
 					if (hasMore && !loadingOlder) void loadOlder();
 				}}
 				onEndReachedThreshold={0.1}
+				onScroll={handleScroll}
+				scrollEventThrottle={16}
 				onScrollToIndexFailed={(info) => {
 					setTimeout(() => {
 						listRef.current?.scrollToIndex({
@@ -177,7 +210,11 @@ export function ChatMessageList({
 						});
 					}, 150);
 				}}
-				renderItem={({ item }) => {
+				renderItem={({ item: entry }) => {
+					if (entry.kind === "separator") {
+						return <ChatDateSeparator label={entry.label} />;
+					}
+					const item = entry.message;
 					const change = identityEvents.get(item.id);
 					return (
 						<View>
@@ -219,6 +256,11 @@ export function ChatMessageList({
 						</View>
 					);
 				}}
+			/>
+			<ScrollToLatestButton
+				visible={showScrollToLatest}
+				onPress={scrollToLatest}
+				label={t("chat.scrollToLatest")}
 			/>
 		</View>
 	);

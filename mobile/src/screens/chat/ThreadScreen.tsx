@@ -1,8 +1,10 @@
 import { formatTime } from "@fastchat/shared/utils/chat";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
 	ActivityIndicator,
 	FlatList,
+	type NativeScrollEvent,
+	type NativeSyntheticEvent,
 	Pressable,
 	StyleSheet,
 	Text,
@@ -23,6 +25,13 @@ import { ChatComposer } from "./ChatComposer.tsx";
 import { ForwardModal } from "./ForwardModal.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 import { CameraCaptureModal } from "./media/CameraCaptureModal.tsx";
+import {
+	buildDatedTimeline,
+	ChatDateSeparator,
+	type ChatTimelineItem,
+	SCROLL_TO_LATEST_THRESHOLD,
+	ScrollToLatestButton,
+} from "./parts/ChatTimeline.tsx";
 import { SelectedMessageActions } from "./SelectedMessageActions.tsx";
 
 interface ThreadScreenProps {
@@ -36,6 +45,7 @@ interface ThreadScreenProps {
 	onBack: () => void;
 }
 
+// eslint-disable-next-line max-lines-per-function -- screen composes header, parent, timeline and composer.
 export function ThreadScreen({
 	platform,
 	chatId,
@@ -46,7 +56,7 @@ export function ThreadScreen({
 	userNick,
 	onBack,
 }: ThreadScreenProps) {
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const { messages, loading, hasMore, loadingOlder, loadOlder } =
 		useThreadMessages({
 			platform,
@@ -73,8 +83,26 @@ export function ThreadScreen({
 	const composer = useChatComposerState({ platform, actions, chatId });
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [cameraOpen, setCameraOpen] = useState(false);
-	const listRef = useRef<FlatList<ChatMessage>>(null);
-	const ordered = useMemo(() => [...messages].reverse(), [messages]);
+	const [showScrollToLatest, setShowScrollToLatest] = useState(false);
+	const listRef = useRef<FlatList<ChatTimelineItem<ChatMessage>>>(null);
+	const timeline = useMemo(
+		() => buildDatedTimeline(messages, locale),
+		[messages, locale],
+	);
+	const handleScroll = useCallback(
+		(event: NativeSyntheticEvent<NativeScrollEvent>) => {
+			const away =
+				event.nativeEvent.contentOffset.y > SCROLL_TO_LATEST_THRESHOLD;
+			setShowScrollToLatest((previous) =>
+				previous === away ? previous : away,
+			);
+		},
+		[],
+	);
+	const scrollToLatest = useCallback(() => {
+		listRef.current?.scrollToOffset({ offset: 0, animated: true });
+		setShowScrollToLatest(false);
+	}, []);
 	const selectedMessage =
 		selectedId === null
 			? null
@@ -97,58 +125,74 @@ export function ThreadScreen({
 				</Text>
 				<Text style={styles.time}>{formatTime(parent.createdAt)}</Text>
 			</View>
-			{loading && messages.length === 0 ? (
-				<ActivityIndicator style={styles.loader} color="#7aa2ff" />
-			) : (
-				<FlatList
-					ref={listRef}
-					inverted
-					data={ordered}
-					keyExtractor={(message) => message.id}
-					contentContainerStyle={styles.list}
-					ListEmptyComponent={
-						<Text style={styles.empty}>{t("No replies yet")}</Text>
-					}
-					ListFooterComponent={
-						hasMore ? (
-							<Pressable
-								style={styles.loadOlder}
-								disabled={loadingOlder}
-								onPress={() => {
-									void loadOlder();
-								}}
-							>
-								<Text style={styles.loadOlderText}>
-									{loadingOlder ? t("Loading…") : t("Load older replies")}
-								</Text>
-							</Pressable>
-						) : undefined
-					}
-					onEndReached={() => {
-						if (hasMore && !loadingOlder) void loadOlder();
-					}}
-					onEndReachedThreshold={0.1}
-					renderItem={({ item }) => (
-						<MessageBubble
-							item={item}
-							own={item.fromId === userId}
-							token={token}
-							chatId={chatId}
-							userId={userId}
-							selected={selectedId === item.id}
-							pinned={false}
-							onPress={() =>
-								setSelectedId((current) =>
-									current === item.id ? null : item.id,
-								)
+			<View style={styles.listWrap}>
+				{loading && messages.length === 0 ? (
+					<ActivityIndicator style={styles.loader} color="#7aa2ff" />
+				) : (
+					<FlatList
+						ref={listRef}
+						testID="thread-message-list"
+						inverted
+						data={timeline}
+						keyExtractor={(entry) => entry.key}
+						contentContainerStyle={styles.list}
+						ListEmptyComponent={
+							<Text style={styles.empty}>{t("No replies yet")}</Text>
+						}
+						ListFooterComponent={
+							hasMore ? (
+								<Pressable
+									style={styles.loadOlder}
+									disabled={loadingOlder}
+									onPress={() => {
+										void loadOlder();
+									}}
+								>
+									<Text style={styles.loadOlderText}>
+										{loadingOlder ? t("Loading…") : t("Load older replies")}
+									</Text>
+								</Pressable>
+							) : undefined
+						}
+						onEndReached={() => {
+							if (hasMore && !loadingOlder) void loadOlder();
+						}}
+						onEndReachedThreshold={0.1}
+						onScroll={handleScroll}
+						scrollEventThrottle={16}
+						renderItem={({ item: entry }) => {
+							if (entry.kind === "separator") {
+								return <ChatDateSeparator label={entry.label} />;
 							}
-							onToggleReaction={(emoji) => {
-								void actions.toggleReaction(item, emoji);
-							}}
-						/>
-					)}
+							const item = entry.message;
+							return (
+								<MessageBubble
+									item={item}
+									own={item.fromId === userId}
+									token={token}
+									chatId={chatId}
+									userId={userId}
+									selected={selectedId === item.id}
+									pinned={false}
+									onPress={() =>
+										setSelectedId((current) =>
+											current === item.id ? null : item.id,
+										)
+									}
+									onToggleReaction={(emoji) => {
+										void actions.toggleReaction(item, emoji);
+									}}
+								/>
+							);
+						}}
+					/>
+				)}
+				<ScrollToLatestButton
+					visible={showScrollToLatest && messages.length > 0}
+					onPress={scrollToLatest}
+					label={t("chat.scrollToLatest")}
 				/>
-			)}
+			</View>
 			<SelectedMessageActions
 				message={selectedMessage}
 				chat={
@@ -243,6 +287,7 @@ const styles = StyleSheet.create({
 	},
 	author: { color: "#9fc0ff", fontSize: 12, fontWeight: "600" },
 	parentText: { color: "#d6dce8", fontSize: 14 },
+	listWrap: { flex: 1 },
 	loader: { marginTop: 30 },
 	list: { paddingHorizontal: 12, paddingBottom: 12, gap: 8 },
 	empty: { color: "#8f98ab", textAlign: "center", marginTop: 30 },

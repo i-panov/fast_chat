@@ -1,6 +1,6 @@
 /* eslint-disable max-lines -- the timeline owns rows, separators, virtual scrolling and the group-call card branch. */
-import { Loader, Text } from "@mantine/core";
-import { MessageSquareText } from "lucide-react";
+import { ActionIcon, Loader, Text } from "@mantine/core";
+import { ArrowDown, MessageSquareText } from "lucide-react";
 import {
 	memo,
 	useCallback,
@@ -454,6 +454,7 @@ const MessageEntry = memo(function MessageEntry(props: {
 	);
 });
 
+// eslint-disable-next-line max-lines-per-function -- timeline composes rows, separators, loading and scroll controls.
 export function MessageList({
 	messages,
 	userId,
@@ -488,9 +489,11 @@ export function MessageList({
 	isOffline,
 	suppressInlineKeyboardId,
 }: Props) {
+	const { t } = useTranslation();
 	const locale = getCurrentLocale();
 	const virtuosoRef = useRef<VirtuosoHandle>(null);
 	const onLoadMoreRef = useRef(onLoadMore);
+	const [atBottom, setAtBottom] = useState(true);
 	useEffect(() => {
 		onLoadMoreRef.current = onLoadMore;
 	}, [onLoadMore]);
@@ -624,34 +627,73 @@ export function MessageList({
 		],
 	);
 
+	const scrollToLatest = useCallback(() => {
+		if (datedMessages.length === 0) return;
+		virtuosoRef.current?.scrollToIndex({
+			index: datedMessages.length - 1,
+			align: "end",
+		});
+	}, [datedMessages.length]);
+
 	if (messages.length === 0) {
 		return <EmptyState isOffline={isOffline} />;
 	}
 
 	return (
-		<Virtuoso
-			ref={virtuosoRef}
-			style={{ flex: 1, minHeight: 0 }}
-			data={datedMessages}
-			itemContent={itemContent}
-			followOutput="auto"
-			firstItemIndex={firstItemIndex}
-			initialTopMostItemIndex={firstItemIndex + datedMessages.length - 1}
-			startReached={() => {
-				if (hasMore && !isLoadingMore) {
-					onLoadMoreRef.current?.();
-				}
+		<div
+			style={{
+				position: "relative",
+				display: "flex",
+				flexDirection: "column",
+				flex: 1,
+				minHeight: 0,
 			}}
-			components={{
-				Header: isLoadingMore === true ? LoadingHeader : undefined,
-			}}
-			rangeChanged={(range) => {
-				setVisibleRange({
-					startIndex: range.startIndex,
-					endIndex: range.endIndex,
-				});
-				tryScrollToRequest();
-			}}
-		/>
+		>
+			<Virtuoso
+				ref={virtuosoRef}
+				style={{ flex: 1, minHeight: 0 }}
+				data={datedMessages}
+				itemContent={itemContent}
+				followOutput="auto"
+				atBottomStateChange={setAtBottom}
+				firstItemIndex={firstItemIndex}
+				initialTopMostItemIndex={firstItemIndex + datedMessages.length - 1}
+				startReached={() => {
+					if (hasMore && !isLoadingMore) {
+						onLoadMoreRef.current?.();
+					}
+				}}
+				components={{
+					Header: isLoadingMore === true ? LoadingHeader : undefined,
+				}}
+				rangeChanged={(range) => {
+					setVisibleRange({
+						startIndex: range.startIndex,
+						endIndex: range.endIndex,
+					});
+					tryScrollToRequest();
+				}}
+			/>
+			{!atBottom && (
+				<ActionIcon
+					aria-label={t("chat.scrollToLatest")}
+					title={t("chat.scrollToLatest")}
+					variant="filled"
+					color="blue"
+					radius="xl"
+					size="lg"
+					onClick={scrollToLatest}
+					style={{
+						position: "absolute",
+						right: 16,
+						bottom: 16,
+						zIndex: 2,
+						boxShadow: "0 4px 14px rgba(0, 0, 0, 0.35)",
+					}}
+				>
+					<ArrowDown size={18} />
+				</ActionIcon>
+			)}
+		</div>
 	);
 }
