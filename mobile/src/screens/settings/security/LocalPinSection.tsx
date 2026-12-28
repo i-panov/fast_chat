@@ -243,6 +243,7 @@ export function LocalPinSection({
 			) : (
 				<>
 					<TextInput
+						testID="local-pin-new"
 						style={styles.input}
 						placeholder={t("New 6-digit PIN")}
 						placeholderTextColor="#6b7280"
@@ -256,6 +257,7 @@ export function LocalPinSection({
 						editable={!busy && backupReady}
 					/>
 					<TextInput
+						testID="local-pin-confirm"
 						style={styles.input}
 						placeholder={t("Confirm PIN")}
 						placeholderTextColor="#6b7280"
@@ -269,9 +271,11 @@ export function LocalPinSection({
 						editable={!busy && backupReady}
 					/>
 					<Pressable
+						testID="local-pin-enable"
 						style={[styles.primaryButton, !canEnable ? styles.disabled : null]}
 						disabled={!canEnable || busy}
 						onPress={() => {
+							if (!canEnable) return;
 							void run(async () => {
 								await enableLocalPin(pin);
 								setPinEnabled(true);

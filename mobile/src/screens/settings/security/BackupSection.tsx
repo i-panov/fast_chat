@@ -312,7 +312,7 @@ export function BackupSection({
 					</Text>
 				</Pressable>
 			) : null}
-			{canRecover ? (
+			{canRecover || stale ? (
 				<Pressable
 					style={styles.secondaryButton}
 					disabled={busy !== null}

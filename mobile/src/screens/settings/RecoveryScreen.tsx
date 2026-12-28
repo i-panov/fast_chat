@@ -189,6 +189,7 @@ export function RecoveryScreen({
 						editable={busy === null}
 					/>
 					<Pressable
+						testID="recovery-restore"
 						style={styles.primaryButton}
 						disabled={busy !== null || password === "" || !hasBackup}
 						onPress={() => {
@@ -204,6 +205,7 @@ export function RecoveryScreen({
 						)}
 					</Pressable>
 					<Pressable
+						testID="recovery-fresh"
 						style={styles.dangerButton}
 						disabled={busy !== null}
 						onPress={() => {
@@ -214,7 +216,11 @@ export function RecoveryScreen({
 							{busy === "fresh" ? t("Starting fresh…") : t("Start fresh")}
 						</Text>
 					</Pressable>
-					<Pressable disabled={busy !== null} onPress={onBack}>
+					<Pressable
+						testID="recovery-back"
+						disabled={busy !== null}
+						onPress={onBack}
+					>
 						<Text style={styles.link}>{backLabel ?? t("Back")}</Text>
 					</Pressable>
 					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
