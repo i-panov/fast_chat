@@ -1,7 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { VideoTrack } from "@livekit/react-native";
 import { ScreenCapturePickerView } from "@livekit/react-native-webrtc";
-import { type Participant, Track } from "livekit-client";
 import { useRef, useState } from "react";
 import {
 	findNodeHandle,
@@ -15,82 +13,15 @@ import {
 } from "react-native";
 import type { MobileGroupCall } from "../../app/hooks/call/useMobileGroupCall.ts";
 import { useI18n } from "../../i18n/store.ts";
+import {
+	GroupCallParticipantTile as ParticipantTile,
+	participantName,
+} from "./GroupCallParticipantTile.tsx";
 
 interface GroupCallScreenProps {
 	groupCall: MobileGroupCall;
 	title: string;
 	onMinimize: () => void;
-}
-
-function participantName(participant: Participant): string {
-	if (participant.name !== undefined && participant.name !== "") {
-		return participant.name;
-	}
-	const nick = participant.identity.split(":")[0];
-	return nick !== undefined && nick !== "" ? nick : participant.identity;
-}
-
-function ParticipantTile({
-	participant,
-	mirror,
-	speaking,
-}: {
-	participant: Participant;
-	mirror: boolean;
-	speaking: boolean;
-}) {
-	const screenPublication = participant.getTrackPublication(
-		Track.Source.ScreenShare,
-	);
-	const isScreen = screenPublication?.track !== undefined;
-	const publication = isScreen
-		? screenPublication
-		: participant.getTrackPublication(Track.Source.Camera);
-	const source = isScreen ? Track.Source.ScreenShare : Track.Source.Camera;
-	const track = publication?.track;
-	const subscribed =
-		(publication as { isSubscribed?: boolean } | undefined)?.isSubscribed !==
-		false;
-	const showVideo =
-		track !== undefined &&
-		subscribed &&
-		(isScreen || participant.isCameraEnabled !== false);
-	const name = participantName(participant);
-
-	return (
-		<View
-			style={[
-				styles.tile,
-				isScreen ? styles.screenTile : null,
-				speaking ? styles.speakingTile : null,
-			]}
-		>
-			{showVideo && publication !== undefined ? (
-				<VideoTrack
-					trackRef={{ participant, publication, source }}
-					style={styles.video}
-					objectFit={isScreen ? "contain" : "cover"}
-					mirror={!isScreen && mirror}
-				/>
-			) : (
-				<View style={styles.placeholder}>
-					<View style={styles.avatar}>
-						<Text style={styles.avatarText}>
-							{name.charAt(0).toUpperCase()}
-						</Text>
-					</View>
-					<Ionicons
-						name={participant.isMicrophoneEnabled === false ? "mic-off" : "mic"}
-						size={14}
-						color="#9aa5b8"
-					/>
-				</View>
-			)}
-			<Text style={styles.name} numberOfLines={1}>
-				{name}
-			</Text>
-		</View>
-	);
 }
 
 // eslint-disable-next-line max-lines-per-function -- screen composes multiple sections and callbacks.
@@ -102,11 +33,39 @@ export function GroupCallScreen({
 	const { t } = useI18n();
 	const screenCaptureRef = useRef<unknown>(null);
 	const [participantsOpen, setParticipantsOpen] = useState(false);
+	const [focusedId, setFocusedId] = useState<string | null>(null);
 	const participants = groupCall.participants;
 	const participantCount = Math.max(
 		participants.length,
 		groupCall.call?.participantCount ?? 0,
 	);
+	const activeSpeakerIds = new Set(groupCall.activeSpeakerIds);
+	const videoParticipantIds = new Set(groupCall.videoParticipantIds);
+	const focused =
+		participants.find((participant) => participant.identity === focusedId) ??
+		participants.find(
+			(participant) =>
+				!participant.isLocal && videoParticipantIds.has(participant.identity),
+		) ??
+		participants.find((participant) => !participant.isLocal) ??
+		participants[0];
+	const pipParticipant =
+		participants.length === 2 && focused !== undefined
+			? participants.find(
+					(participant) => participant.identity !== focused.identity,
+				)
+			: undefined;
+	const orderedParticipants = [...participants].sort((a, b) => {
+		const preferredRank =
+			(videoParticipantIds.has(a.identity) ? 0 : 1) -
+			(videoParticipantIds.has(b.identity) ? 0 : 1);
+		if (preferredRank !== 0) return preferredRank;
+		const speakingRank =
+			(activeSpeakerIds.has(a.identity) ? 0 : 1) -
+			(activeSpeakerIds.has(b.identity) ? 0 : 1);
+		if (speakingRank !== 0) return speakingRank;
+		return Number(b.isLocal) - Number(a.isLocal);
+	});
 
 	const toggleScreenShare = () => {
 		if (groupCall.screenShareEnabled) {
@@ -175,17 +134,49 @@ export function GroupCallScreen({
 					{t(`call.mediaWarning.${groupCall.mediaWarning}`)}
 				</Text>
 			) : null}
-			<View style={styles.grid}>
-				{participants.map((participant) => (
+			<View testID="group-call-stage" style={styles.stage}>
+				{focused !== undefined ? (
 					<ParticipantTile
-						key={participant.identity}
-						participant={participant}
-						mirror={
-							participant.isLocal && groupCall.facingMode !== "environment"
-						}
-						speaking={groupCall.activeSpeakerIds.includes(participant.identity)}
+						key={`full-${focused.identity}`}
+						testID={`group-call-full-${focused.identity}`}
+						participant={focused}
+						variant="full"
+						fit={participants.length > 2 ? "contain" : "cover"}
+						mirror={focused.isLocal && groupCall.facingMode !== "environment"}
+						speaking={activeSpeakerIds.has(focused.identity)}
 					/>
-				))}
+				) : null}
+				{pipParticipant !== undefined ? (
+					<ParticipantTile
+						key={`pip-${pipParticipant.identity}`}
+						testID={`group-call-pip-${pipParticipant.identity}`}
+						participant={pipParticipant}
+						variant="pip"
+						mirror={
+							pipParticipant.isLocal && groupCall.facingMode !== "environment"
+						}
+						speaking={activeSpeakerIds.has(pipParticipant.identity)}
+						onPress={() => setFocusedId(pipParticipant.identity)}
+					/>
+				) : null}
+				{participants.length > 2 ? (
+					<View style={styles.filmstrip}>
+						{orderedParticipants.map((participant) => (
+							<ParticipantTile
+								key={`card-${participant.identity}`}
+								testID={`group-call-card-${participant.identity}`}
+								participant={participant}
+								variant="card"
+								selected={participant.identity === focused?.identity}
+								mirror={
+									participant.isLocal && groupCall.facingMode !== "environment"
+								}
+								speaking={activeSpeakerIds.has(participant.identity)}
+								onPress={() => setFocusedId(participant.identity)}
+							/>
+						))}
+					</View>
+				) : null}
 			</View>
 			<Modal
 				visible={participantsOpen}
@@ -212,7 +203,7 @@ export function GroupCallScreen({
 							style={styles.modalClose}
 							onPress={() => setParticipantsOpen(false)}
 						>
-							<Text style={styles.name}>{t("Close")}</Text>
+							<Text style={styles.modalCloseText}>{t("Close")}</Text>
 						</Pressable>
 					</View>
 				</View>
@@ -353,27 +344,20 @@ const styles = StyleSheet.create({
 		paddingHorizontal: 14,
 		paddingVertical: 6,
 	},
-	grid: {
+	stage: {
 		flex: 1,
-		flexDirection: "row",
-		flexWrap: "wrap",
-		alignContent: "center",
-		gap: 6,
-		padding: 6,
-	},
-	tile: {
-		width: "49%",
-		flexGrow: 1,
-		height: 220,
-		borderRadius: 12,
 		overflow: "hidden",
-		backgroundColor: "#15171c",
+		backgroundColor: "#000",
 	},
-	screenTile: {
-		width: "100%",
-		flexGrow: 0,
+	filmstrip: {
+		position: "absolute",
+		left: 0,
+		right: 0,
+		bottom: 8,
+		flexDirection: "row",
+		gap: 8,
+		paddingHorizontal: 12,
 	},
-	speakingTile: { borderWidth: 2, borderColor: "#51cf66" },
 	modalBackdrop: {
 		flex: 1,
 		backgroundColor: "rgba(0,0,0,0.65)",
@@ -395,6 +379,7 @@ const styles = StyleSheet.create({
 	participantName: { color: "#f4f6fb", fontSize: 14 },
 	participantMeta: { color: "#9aa5b8", fontSize: 12 },
 	modalClose: { alignItems: "center", paddingVertical: 8 },
+	modalCloseText: { color: "#f4f6fb", fontSize: 14 },
 	screenPicker: {
 		position: "absolute",
 		width: 1,
@@ -402,34 +387,6 @@ const styles = StyleSheet.create({
 		opacity: 0,
 		top: 0,
 		left: 0,
-	},
-	video: { flex: 1, backgroundColor: "#000" },
-	placeholder: {
-		flex: 1,
-		alignItems: "center",
-		justifyContent: "center",
-		gap: 8,
-	},
-	avatar: {
-		width: 64,
-		height: 64,
-		borderRadius: 32,
-		backgroundColor: "#2b4f8b",
-		alignItems: "center",
-		justifyContent: "center",
-	},
-	avatarText: { color: "#f4f6fb", fontSize: 26, fontWeight: "700" },
-	name: {
-		position: "absolute",
-		left: 8,
-		bottom: 8,
-		color: "#f4f6fb",
-		fontSize: 12,
-		backgroundColor: "rgba(0,0,0,0.55)",
-		paddingHorizontal: 6,
-		paddingVertical: 2,
-		borderRadius: 6,
-		overflow: "hidden",
 	},
 	controls: {
 		flexDirection: "row",

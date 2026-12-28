@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Pressable, Text } from "react-native";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -11,6 +12,7 @@ import {
 	AudioPlaybackBar,
 	AudioPlayerProvider,
 	useAudioPlayback,
+	useResetAudioOnKey,
 } from "./AudioPlayerProvider.tsx";
 
 const mocks = vi.hoisted(() => ({
@@ -55,6 +57,29 @@ function Harness() {
 	);
 }
 
+function ScopeHarness() {
+	const [scopeKey, setScopeKey] = useState("u1:active");
+	useResetAudioOnKey(scopeKey);
+	const { current, toggle } = useAudioPlayback();
+	return (
+		<>
+			<Pressable
+				testID="play-scoped"
+				onPress={() => toggle({ id: "a", uri: "file:///a", name: "Track A" })}
+			>
+				<Text>Play</Text>
+			</Pressable>
+			<Pressable testID="lock-scope" onPress={() => setScopeKey("u1:locked")}>
+				<Text>Lock</Text>
+			</Pressable>
+			<Text>{current?.name ?? "none"}</Text>
+			<AudioPlaybackBar />
+		</>
+	);
+}
+
+const PLAYBACK_BAR = "audio-playback-bar";
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.status.playing = false;
@@ -81,14 +106,29 @@ describe("AudioPlayerProvider", () => {
 			expect(mocks.player.pause).toHaveBeenCalledTimes(1);
 			expect(mocks.player.replace).toHaveBeenLastCalledWith("file:///b");
 			expect(mocks.player.play).toHaveBeenCalledTimes(2);
-			expect(
-				findByTestId(rendered.container, "audio-playback-bar"),
-			).toBeDefined();
+			expect(findByTestId(rendered.container, PLAYBACK_BAR)).toBeDefined();
 			await pressByTestId(rendered.container, "audio-playback-close");
 			expect(mocks.player.pause).toHaveBeenCalledTimes(2);
-			expect(
-				findAllByTestId(rendered.container, "audio-playback-bar").length,
-			).toBe(0);
+			expect(findAllByTestId(rendered.container, PLAYBACK_BAR).length).toBe(0);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("stops playback when the account or lock scope changes", async () => {
+		const rendered = await renderScreen(
+			<AudioPlayerProvider>
+				<ScopeHarness />
+			</AudioPlayerProvider>,
+		);
+		try {
+			await pressByTestId(rendered.container, "play-scoped");
+			expect(mocks.player.play).toHaveBeenCalledTimes(1);
+			expect(findByTestId(rendered.container, PLAYBACK_BAR)).toBeDefined();
+			await pressByTestId(rendered.container, "lock-scope");
+			expect(mocks.player.pause).toHaveBeenCalledTimes(1);
+			expect(mocks.player.seekTo).toHaveBeenCalledWith(0);
+			expect(findAllByTestId(rendered.container, PLAYBACK_BAR).length).toBe(0);
 		} finally {
 			await rendered.unmount();
 		}

@@ -1,6 +1,7 @@
 import type { Chat, Message } from "@fastchat/shared/types/api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	findAllByTestId,
 	findAllByText,
 	pressByTestId,
 	renderScreen,
@@ -57,6 +58,27 @@ describe("PinnedMessagesModal", () => {
 			).toBeGreaterThan(0);
 			await pressByTestId(rendered.container, "pinned-unpin-m1");
 			expect(onUnpin).toHaveBeenCalledWith("m1");
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("hides unpin when the user cannot pin in this chat", async () => {
+		const rendered = await renderScreen(
+			<PinnedMessagesModal
+				visible
+				onClose={vi.fn()}
+				token="tok"
+				chat={chat}
+				canUnpin={false}
+				onUnpin={vi.fn()}
+			/>,
+		);
+		try {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(
+				findAllByTestId(rendered.container, "pinned-unpin-m1").length,
+			).toBe(0);
 		} finally {
 			await rendered.unmount();
 		}

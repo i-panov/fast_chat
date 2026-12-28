@@ -1,9 +1,14 @@
 import { blockUser } from "@fastchat/shared/api";
+import type { Chat } from "@fastchat/shared/types/api";
 import * as Clipboard from "expo-clipboard";
 import { Alert } from "react-native";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../../../../app/hooks/useLiveData.ts";
-import { findAllByText, renderScreen } from "../../../../test/renderScreen.tsx";
+import {
+	findAllByText,
+	renderScreen,
+	textContent,
+} from "../../../../test/renderScreen.tsx";
 import { SelectedMessageActions } from "../../SelectedMessageActions.tsx";
 
 vi.mock("@fastchat/shared/api", async (importOriginal) => {
@@ -48,11 +53,15 @@ function renderActions(
 		onClose?: () => void;
 		onStartSelection?: (id: string) => void;
 		setError?: (message: string) => void;
+		chat?: Chat;
+		canPin?: boolean;
 	},
 ) {
 	return renderScreen(
 		<SelectedMessageActions
 			message={msg}
+			chat={handlers.chat}
+			canPin={handlers.canPin}
 			userId="u1"
 			token="tok"
 			composer={{ setError: handlers.setError ?? vi.fn() } as never}
@@ -104,6 +113,38 @@ describe("SelectedMessageActions parity actions", () => {
 			expect(onStartSelection).toHaveBeenCalledWith("m1");
 		} finally {
 			await rendered.unmount();
+		}
+	});
+
+	it("hides pin and unpin actions when the chat role cannot pin", async () => {
+		const memberChat = {
+			id: "c1",
+			type: "channel",
+			name: "News",
+			ownerId: "owner:test",
+			myRole: "subscriber",
+			members: [],
+			createdAt: "2026-01-01T00:00:00Z",
+		} as Chat;
+		const hidden = await renderActions(message, {
+			chat: memberChat,
+			canPin: false,
+		});
+		try {
+			const content = textContent(hidden.container);
+			expect(content).not.toContain("Pin");
+			expect(content).not.toContain("Unpin");
+		} finally {
+			await hidden.unmount();
+		}
+		const visible = await renderActions(message, {
+			chat: memberChat,
+			canPin: true,
+		});
+		try {
+			expect(textContent(visible.container)).toContain("Pin");
+		} finally {
+			await visible.unmount();
 		}
 	});
 });

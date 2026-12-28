@@ -20,7 +20,7 @@ import { useNotificationDeepLinks } from "./src/app/useNotificationDeepLinks.ts"
 import {
 	AudioPlaybackBar,
 	AudioPlayerProvider,
-	useAudioPlayback,
+	useResetAudioOnKey,
 } from "./src/components/AudioPlayerProvider.tsx";
 import { ErrorBoundary } from "./src/components/ErrorBoundary.tsx";
 import { loadLocalePreference } from "./src/i18n/persistence.ts";
@@ -208,7 +208,6 @@ function useCallPresentationReset(
 // eslint-disable-next-line max-lines-per-function -- top-level mobile router owns all screen switches; splitting would duplicate navigation state.
 function MobileApp({ platform }: { platform: MobilePlatform }) {
 	const { t } = useI18n();
-	const { stop: stopAudio } = useAudioPlayback();
 	const {
 		session,
 		snapshot,
@@ -269,10 +268,11 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		setIncomingSnoozedCallId,
 	);
 	const activeUserScope = activeAccount?.user.id ?? null;
-	useEffect(() => {
-		void activeUserScope;
-		stopAudio();
-	}, [activeUserScope, stopAudio]);
+	useResetAudioOnKey(
+		activeUserScope === null
+			? null
+			: `${activeUserScope}:${localLock.enabled && localLock.locked ? "locked" : "active"}`,
+	);
 	useEffect(() => {
 		if (activeUserScope === null) return;
 		return onLocalLockRemoved((scope) => {

@@ -279,13 +279,16 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 - `MessageAttachment` выбирает компонент по `fileType`/mime: изображения —
   как раньше; видео — `VideoAttachment` (`useVideoPlayer` + `VideoView` с
   `nativeControls`, автозагрузка до 20 МБ, крупные — по «Load preview»);
-  аудио — `AudioAttachment` (`useAudioPlayer`/`useAudioPlayerStatus`): кнопка
-  ▶/⏸, время `m:ss / m:ss`, waveform из 28 реальных RMS-пиков (нативный
-  Android-декодер `FastChatWaveform.kt` в `modules/fastchat-unified-push`:
-  `MediaExtractor` + `MediaCodec` → `computeWaveform(uri, bars)`,
-  `platform/waveform.ts` + `useMobileAudioWaveform` с кэшем на 100 треков,
-  fallback-иконка при ошибке декодирования), для `voice-<N>s.m4a` подпись
-  «Voice message · Ns», после окончания перематывает на 0.
+  аудио — `AudioAttachment` через app-level `AudioPlayerProvider`
+  (`useAudioPlayer`/`useAudioPlayerStatus` в `mobile/src/components/AudioPlayerProvider.tsx`):
+  один активный трек и глобальный `AudioPlaybackBar` переживают уход из чата,
+  сбрасываются при смене account scope/локе; кнопка ▶/⏸, время `m:ss / m:ss`,
+  waveform из 28 реальных RMS-пиков (нативный Android-декодер
+  `FastChatWaveform.kt` в `modules/fastchat-unified-push`: `MediaExtractor` +
+  `MediaCodec` → `computeWaveform(uri, bars)`, `platform/waveform.ts` +
+  `useMobileAudioWaveform` с кэшем на 100 треков, fallback-иконка при ошибке
+  декодирования), для `voice-<N>s.m4a` подпись «Voice message · Ns», после
+  окончания перематывает на 0.
 - Голосовые: `useVoiceRecorder` (`useAudioRecorder` +
   `RecordingPresets.HIGH_QUALITY`, разрешение через
   `requestRecordingPermissionsAsync`, `setAudioModeAsync`), лимит 300 с,

@@ -3,11 +3,16 @@ import { NativeModules, Platform } from "react-native";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MobileGroupCall } from "../../app/hooks/call/useMobileGroupCall.ts";
 import {
+	findAllByTestId,
 	findAllByText,
+	findByTestId,
 	pressByTestId,
 	renderScreen,
 } from "../../test/renderScreen.tsx";
 import { GroupCallScreen } from "./GroupCallScreen.tsx";
+
+const ALICE = "alice:test";
+const FULL_ALICE = "group-call-full-alice:test";
 
 function makeParticipant(
 	identity: string,
@@ -36,7 +41,7 @@ function makeGroupCall(
 			chatId: "chat-1",
 			room: "room-1",
 			status: "active",
-			startedBy: "alice:test",
+			startedBy: ALICE,
 			startedAt: "2026-12-20T00:00:00Z",
 			participantCount: 2,
 			peakParticipants: 2,
@@ -44,7 +49,7 @@ function makeGroupCall(
 		activeCall: null,
 		error: null,
 		participants: [
-			makeParticipant("alice:test", "alice", true),
+			makeParticipant(ALICE, "alice", true),
 			makeParticipant("bob:test", "bob", false),
 		],
 		micEnabled: true,
@@ -163,6 +168,98 @@ describe("GroupCallScreen", () => {
 					"Camera access was denied; the call continues audio-only.",
 				).length,
 			).toBeGreaterThan(0);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("fills the stage for a solo participant", async () => {
+		const groupCall = makeGroupCall({
+			participants: [makeParticipant(ALICE, "alice", true)],
+		});
+		const rendered = await renderScreen(
+			<GroupCallScreen
+				groupCall={groupCall}
+				title="Team"
+				onMinimize={vi.fn()}
+			/>,
+		);
+		try {
+			expect(findAllByTestId(rendered.container, FULL_ALICE).length).toBe(1);
+			expect(
+				findAllByTestId(rendered.container, "group-call-pip-bob:test").length,
+			).toBe(0);
+			expect(
+				findAllByTestId(rendered.container, "group-call-card-alice:test")
+					.length,
+			).toBe(0);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("uses a remote full screen and local PiP for two participants", async () => {
+		const rendered = await renderScreen(
+			<GroupCallScreen
+				groupCall={makeGroupCall()}
+				title="Team"
+				onMinimize={vi.fn()}
+			/>,
+		);
+		try {
+			expect(
+				findAllByTestId(rendered.container, "group-call-full-bob:test").length,
+			).toBe(1);
+			expect(
+				findAllByTestId(rendered.container, "group-call-pip-alice:test").length,
+			).toBe(1);
+
+			await pressByTestId(rendered.container, "group-call-pip-alice:test");
+			expect(findAllByTestId(rendered.container, FULL_ALICE).length).toBe(1);
+			expect(
+				findAllByTestId(rendered.container, "group-call-pip-bob:test").length,
+			).toBe(1);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("focuses a preferred video participant and switches focus from the filmstrip", async () => {
+		const groupCall = makeGroupCall({
+			participants: [
+				makeParticipant(ALICE, "alice", true),
+				makeParticipant("bob:test", "bob", false),
+				makeParticipant("carol:test", "carol", false),
+			],
+			videoParticipantIds: ["carol:test"],
+			activeSpeakerIds: ["bob:test"],
+		});
+		const rendered = await renderScreen(
+			<GroupCallScreen
+				groupCall={groupCall}
+				title="Team"
+				onMinimize={vi.fn()}
+			/>,
+		);
+		try {
+			expect(
+				findAllByTestId(rendered.container, "group-call-full-carol:test")
+					.length,
+			).toBe(1);
+			const bobCard = findByTestId(
+				rendered.container,
+				"group-call-card-bob:test",
+			);
+			const bobStyle = bobCard.props.style as Array<Record<
+				string,
+				unknown
+			> | null>;
+			expect(bobStyle.some((entry) => entry?.borderColor === "#51cf66")).toBe(
+				true,
+			);
+
+			await pressByTestId(rendered.container, "group-call-card-alice:test");
+			expect(findAllByTestId(rendered.container, FULL_ALICE).length).toBe(1);
 		} finally {
 			await rendered.unmount();
 		}

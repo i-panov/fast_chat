@@ -222,6 +222,7 @@ export function AdminChats({ token }: { token: string }) {
 				ListFooterComponent={
 					chats.length < total ? (
 						<Pressable
+							testID="admin-chats-more"
 							style={styles.button}
 							disabled={loadingMoreChats}
 							onPress={() => {
@@ -237,6 +238,7 @@ export function AdminChats({ token }: { token: string }) {
 				renderItem={({ item }) => (
 					<View style={styles.row}>
 						<Pressable
+							testID={`admin-chat-${item.id}`}
 							onPress={() => {
 								void openChat(item);
 							}}

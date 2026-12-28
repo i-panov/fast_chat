@@ -1,8 +1,10 @@
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	changeTextByTestId,
 	findAllByTestId,
 	findByTestId,
+	pressByTestId,
 	renderScreen,
 } from "../../test/renderScreen.tsx";
 import { BackupSetupGate } from "./BackupSetupGate.tsx";
@@ -14,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 	})),
 	getServerBackupState: vi.fn(async () => "none"),
 	requestRecoveryAfterForgotPin: vi.fn(),
+	uploadKeyBackup: vi.fn(async () => undefined),
 }));
 
 vi.mock("@fastchat/shared/e2ee/keys", async (importOriginal) => {
@@ -25,7 +28,7 @@ vi.mock("@fastchat/shared/e2ee/keys", async (importOriginal) => {
 		getServerBackupState: mocks.getServerBackupState,
 		requestRecoveryAfterForgotPin: mocks.requestRecoveryAfterForgotPin,
 		onServerBackupChanged: () => () => undefined,
-		uploadKeyBackup: vi.fn(async () => undefined),
+		uploadKeyBackup: mocks.uploadKeyBackup,
 		clearServerKeyBackup: vi.fn(async () => undefined),
 		notifyServerBackupChanged: vi.fn(),
 	};
@@ -48,9 +51,11 @@ beforeEach(() => {
 		privateKey: "priv",
 	});
 	mocks.getServerBackupState.mockResolvedValue("none");
+	mocks.uploadKeyBackup.mockResolvedValue(undefined);
 });
 
 const PASSWORD_INPUT = "backup-password";
+const STRONG_PASSWORD = "Correct-Horse-9!";
 
 describe("BackupSetupGate", () => {
 	it("blocks a new key without a server backup", async () => {
@@ -63,6 +68,21 @@ describe("BackupSetupGate", () => {
 			expect(findByTestId(rendered.container, "backup-save")).toBeDefined();
 		} finally {
 			await rendered.unmount();
+		}
+	});
+
+	it("blocks legacy and stale backups that cannot restore this device", async () => {
+		for (const state of ["legacy", "stale"] as const) {
+			mocks.getServerBackupState.mockResolvedValueOnce(state);
+			const rendered = await renderScreen(
+				<BackupSetupGate token="tok" scope={`scope-${state}`} />,
+			);
+			try {
+				await flush();
+				expect(findByTestId(rendered.container, PASSWORD_INPUT)).toBeDefined();
+			} finally {
+				await rendered.unmount();
+			}
 		}
 	});
 
@@ -94,6 +114,54 @@ describe("BackupSetupGate", () => {
 			);
 		} finally {
 			await rendered.unmount();
+		}
+	});
+
+	it("offers an escape after a failed save and stays dismissed for that scope", async () => {
+		mocks.uploadKeyBackup.mockRejectedValueOnce(new Error("network down"));
+		const scope = "dismissed-after-save:test";
+		const rendered = await renderScreen(
+			<BackupSetupGate token="tok" scope={scope} />,
+		);
+		try {
+			await flush();
+			await changeTextByTestId(
+				rendered.container,
+				PASSWORD_INPUT,
+				STRONG_PASSWORD,
+			);
+			await changeTextByTestId(
+				rendered.container,
+				"backup-confirm",
+				STRONG_PASSWORD,
+			);
+			await pressByTestId(rendered.container, "backup-save");
+			await flush();
+			expect(mocks.uploadKeyBackup).toHaveBeenCalledWith(
+				"tok",
+				STRONG_PASSWORD,
+			);
+			expect(
+				findByTestId(rendered.container, "backup-continue-without"),
+			).toBeDefined();
+			await pressByTestId(rendered.container, "backup-continue-without");
+			expect(findAllByTestId(rendered.container, PASSWORD_INPUT).length).toBe(
+				0,
+			);
+		} finally {
+			await rendered.unmount();
+		}
+
+		const remounted = await renderScreen(
+			<BackupSetupGate token="tok" scope={scope} />,
+		);
+		try {
+			await flush();
+			expect(findAllByTestId(remounted.container, PASSWORD_INPUT).length).toBe(
+				0,
+			);
+		} finally {
+			await remounted.unmount();
 		}
 	});
 });

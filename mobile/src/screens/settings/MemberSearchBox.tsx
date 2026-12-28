@@ -39,7 +39,7 @@ export function MemberSearchBox({
 			(allowBots || user.isBot !== true) && !existingIds.includes(user.id),
 	);
 	return (
-		<View style={styles.addBox}>
+		<View testID="member-search-box" style={styles.addBox}>
 			<TextInput
 				style={styles.input}
 				placeholder={placeholder}

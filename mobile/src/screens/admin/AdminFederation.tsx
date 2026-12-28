@@ -173,6 +173,7 @@ export function AdminFederation({ token }: { token: string }) {
 					</Text>
 					<View style={styles.keyActions}>
 						<Pressable
+							testID={`admin-peer-key-rotate-${key.domain}`}
 							style={styles.smallButton}
 							disabled={busy}
 							onPress={() => {
@@ -211,6 +212,7 @@ export function AdminFederation({ token }: { token: string }) {
 					{rotateDomain === key.domain ? (
 						<View style={styles.rotateBox}>
 							<TextInput
+								testID="admin-peer-key-input"
 								style={styles.input}
 								multiline
 								placeholder={t("admin.peerKeyRotatePrompt")}
@@ -221,6 +223,7 @@ export function AdminFederation({ token }: { token: string }) {
 							/>
 							<View style={styles.keyActions}>
 								<Pressable
+									testID="admin-peer-key-save"
 									style={styles.primarySmall}
 									disabled={busy || rotateKey.trim() === ""}
 									onPress={() => {

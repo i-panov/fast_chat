@@ -104,6 +104,7 @@ export function AdminUsers({
 				ListFooterComponent={
 					users.length < total ? (
 						<Pressable
+							testID="admin-users-more"
 							style={styles.button}
 							disabled={loadingMore}
 							onPress={() => {

@@ -83,6 +83,47 @@ export const Dimensions = {
 };
 export const Easing = { linear: (x: number) => x, ease: (x: number) => x };
 export const FlatList = host("FlatList");
+
+interface TestFlatListProps {
+	testID?: string;
+	data?: unknown[];
+	keyExtractor?: (item: unknown, index: number) => string;
+	renderItem?: (info: { item: unknown; index: number }) => React.ReactNode;
+	ListEmptyComponent?: React.ReactNode;
+	ListFooterComponent?: React.ReactNode;
+	ListHeaderComponent?: React.ReactNode;
+}
+
+function renderFlatListSlot(
+	slot: React.ReactNode | (() => React.ReactNode) | undefined,
+) {
+	return typeof slot === "function" ? slot() : slot;
+}
+
+// Screens that need to assert list rows, empty states or footers swap this in
+// instead of the default inert host above.
+export function TestFlatList(props: TestFlatListProps) {
+	const data = props.data ?? [];
+	const rows =
+		data.length === 0
+			? renderFlatListSlot(props.ListEmptyComponent)
+			: data.map((item, index) =>
+					React.createElement(
+						React.Fragment,
+						{
+							key: props.keyExtractor?.(item, index) ?? String(index),
+						},
+						props.renderItem?.({ item, index }),
+					),
+				);
+	return React.createElement(
+		"FlatList",
+		{ testID: props.testID },
+		renderFlatListSlot(props.ListHeaderComponent),
+		rows,
+		renderFlatListSlot(props.ListFooterComponent),
+	);
+}
 export function findNodeHandle(): number {
 	return 1;
 }

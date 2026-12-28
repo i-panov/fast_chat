@@ -111,6 +111,21 @@ export function useAudioPlayback(): AudioPlaybackContextValue {
 	return context;
 }
 
+// Resets the single app-level player when the account scope changes or the
+// local lock engages, so audio from a previous/locked session never continues.
+export function useResetAudioOnKey(key: string | null): void {
+	const { stop } = useAudioPlayback();
+	const mountedRef = useRef(false);
+	useEffect(() => {
+		void key;
+		if (!mountedRef.current) {
+			mountedRef.current = true;
+			return;
+		}
+		stop();
+	}, [key, stop]);
+}
+
 export function AudioPlaybackBar() {
 	const { t } = useI18n();
 	const { current, toggle, stop } = useAudioPlayback();

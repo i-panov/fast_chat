@@ -1,8 +1,8 @@
 import { act } from "react";
 import { Alert } from "react-native";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { pressByTestId, renderScreen } from "../../test/renderScreen.tsx";
-import { RecoveryScreen } from "./RecoveryScreen.tsx";
+import { pressByTestId, renderScreen } from "../../../test/renderScreen.tsx";
+import { RecoveryScreen } from "../RecoveryScreen.tsx";
 
 const mocks = vi.hoisted(() => ({
 	discardRecoveryAndGenerate: vi.fn(async () => undefined),

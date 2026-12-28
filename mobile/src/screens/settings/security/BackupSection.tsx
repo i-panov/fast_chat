@@ -325,6 +325,7 @@ export function BackupSection({
 			{notice !== null ? <Text style={styles.notice}>{notice}</Text> : null}
 			{required && saveFailed && onClose !== undefined ? (
 				<Pressable
+					testID="backup-continue-without"
 					style={styles.quietButton}
 					disabled={busy !== null}
 					onPress={onClose}

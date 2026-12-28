@@ -117,6 +117,7 @@ export function GroupSettingsScreen({
 						/>
 						{isOwner ? (
 							<Pressable
+								testID="group-upload-avatar"
 								style={styles.secondaryButton}
 								disabled={settings.busy !== null}
 								onPress={() => {
@@ -145,6 +146,7 @@ export function GroupSettingsScreen({
 								editable={settings.busy === null}
 							/>
 							<Pressable
+								testID="group-save-name"
 								style={styles.primaryButton}
 								disabled={
 									settings.busy !== null || validateGroupName(name) !== null
@@ -247,6 +249,7 @@ export function GroupSettingsScreen({
 				{isOwner ? (
 					<View style={styles.card}>
 						<Pressable
+							testID="group-delete"
 							style={styles.dangerButton}
 							disabled={settings.busy !== null}
 							onPress={() => {

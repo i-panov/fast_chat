@@ -5,8 +5,8 @@ import {
 	findByTestId,
 	pressByTestId,
 	renderScreen,
-} from "../../test/renderScreen.tsx";
-import { NotificationsCard } from "./NotificationsCard.tsx";
+} from "../../../test/renderScreen.tsx";
+import { NotificationsCard } from "../NotificationsCard.tsx";
 
 const NTFY = "io.heckel.ntfy";
 const NTFY_ENDPOINT = "https://ntfy.sh/topic?up=1";
@@ -60,7 +60,7 @@ const mocks = vi.hoisted(() => {
 	};
 });
 
-vi.mock("../../platform/push.ts", () => ({
+vi.mock("../../../platform/push.ts", () => ({
 	createUnifiedPushPort: () => ({
 		mode: "unifiedpush",
 		isAvailable: () => true,

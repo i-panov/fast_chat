@@ -106,25 +106,22 @@ export function useMobileLocalLock(
 		const onActivity = () => {
 			armInactivity();
 		};
-		const checkAfterBackground = () => {
+		const checkAfterBackground = (now: number): boolean => {
 			const hiddenAt = hiddenAtRef.current;
 			hiddenAtRef.current = null;
-			if (hiddenAt === null || !stateRef.current.enabled) return;
-			if (stateRef.current.locked) return;
-			const elapsed = Date.now() - hiddenAt;
+			if (hiddenAt === null || !stateRef.current.enabled) return false;
+			if (stateRef.current.locked) return true;
+			const elapsed = now - hiddenAt;
 			const settings = settingsRef.current;
-			if (settings.backgroundMs !== null && elapsed >= settings.backgroundMs) {
-				requestLocalLock(false);
-				return;
-			}
 			if (
-				settings.inactivityMs !== null &&
-				Date.now() - lastActivityAt >= settings.inactivityMs
+				(settings.backgroundMs !== null && elapsed >= settings.backgroundMs) ||
+				(settings.inactivityMs !== null &&
+					now - lastActivityAt >= settings.inactivityMs)
 			) {
 				requestLocalLock(false);
-				return;
+				return true;
 			}
-			armInactivity();
+			return false;
 		};
 
 		refresh();
@@ -141,13 +138,17 @@ export function useMobileLocalLock(
 					!stateRef.current.locked &&
 					settingsRef.current.backgroundMs === 0
 				) {
+					hiddenAtRef.current = null;
 					requestLocalLock(false);
 				}
 				return;
 			}
 			if (next !== "active") return;
-			lastActivityAt = Date.now();
-			checkAfterBackground();
+			const now = Date.now();
+			if (!checkAfterBackground(now)) {
+				lastActivityAt = now;
+				armInactivity();
+			}
 		});
 		return () => {
 			alive = false;

@@ -1,6 +1,7 @@
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	findAllByTestId,
 	findAllByText,
 	pressByTestId,
 	renderScreen,
@@ -55,6 +56,8 @@ async function emit(event: Parameters<Listener>[0]): Promise<void> {
 	});
 }
 
+const MODAL = "recipient-key-modal";
+
 describe("RecipientKeyChangeModal", () => {
 	it("shows both fingerprints and confirms the new recipient key", async () => {
 		const rendered = await renderScreen(
@@ -77,6 +80,44 @@ describe("RecipientKeyChangeModal", () => {
 				"bob:test",
 				"new",
 			);
+			expect(findAllByTestId(rendered.container, MODAL).length).toBe(0);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("can be cancelled without trusting the new key", async () => {
+		const rendered = await renderScreen(
+			<RecipientKeyChangeModal activeToken="tok" activeScope="u1" />,
+		);
+		try {
+			await emit({
+				userId: "bob:test",
+				previousKey: "old",
+				receivedKey: "new",
+			});
+			expect(findAllByTestId(rendered.container, MODAL).length).toBe(1);
+			await pressByTestId(rendered.container, "recipient-key-cancel");
+			expect(findAllByTestId(rendered.container, MODAL).length).toBe(0);
+			expect(mocks.confirmRecipientKeyChange).not.toHaveBeenCalled();
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("closes when the change was confirmed elsewhere", async () => {
+		const rendered = await renderScreen(
+			<RecipientKeyChangeModal activeToken="tok" activeScope="u1" />,
+		);
+		try {
+			await emit({
+				userId: "bob:test",
+				previousKey: "old",
+				receivedKey: "new",
+			});
+			expect(findAllByTestId(rendered.container, MODAL).length).toBe(1);
+			await emit({ userId: "bob:test", confirmed: true });
+			expect(findAllByTestId(rendered.container, MODAL).length).toBe(0);
 		} finally {
 			await rendered.unmount();
 		}
