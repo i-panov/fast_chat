@@ -76,6 +76,8 @@
 	"Enter your server backup password to restore the master key.": "Введите пароль серверного бэкапа для восстановления мастер-ключа.",
 	"No usable backup found. You can start fresh with a new key.": "Подходящий бэкап не найден. Можно начать заново с новым ключом.",
 	"Backup password": "Пароль бэкапа",
+	"Load more": "Загрузить ещё",
+	"Pull to refresh chats or create a new chat.": "Потяните вниз, чтобы обновить чаты, или создайте новый чат.",
 	"Restore from backup": "Восстановить из бэкапа",
 	"Starting fresh…": "Начинаем заново…",
 	"Start fresh": "Начать заново",

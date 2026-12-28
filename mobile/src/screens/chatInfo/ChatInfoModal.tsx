@@ -295,6 +295,15 @@ export function ChatInfoModal({
 						) : null}
 						{tab === "people" ? (
 							<ScrollView style={styles.list}>
+								{!isGroupLike && chat.isBotChat === true ? (
+									<Text style={styles.botWarning}>
+										{t(
+											chat.botEncryptionMode === "e2ee"
+												? "chat.botE2EE"
+												: "chat.botPlaintext",
+										)}
+									</Text>
+								) : null}
 								{peer !== undefined && token !== undefined ? (
 									<AliasEditor
 										label={t("chatInfo.alias")}
@@ -356,6 +365,7 @@ export function ChatInfoModal({
 }
 
 const styles = StyleSheet.create({
+	botWarning: { color: colors.warning, fontSize: 12, marginBottom: 8 },
 	backdrop: {
 		flex: 1,
 		backgroundColor: "rgba(0,0,0,0.55)",

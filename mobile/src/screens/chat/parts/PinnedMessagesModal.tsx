@@ -20,6 +20,7 @@ interface PinnedMessagesModalProps {
 	token: string;
 	chat: Chat;
 	canUnpin?: boolean;
+	aliases?: Record<string, string>;
 	onUnpin?: (messageId: string) => Promise<void> | void;
 }
 
@@ -47,6 +48,7 @@ export function PinnedMessagesModal({
 	token,
 	chat,
 	canUnpin = true,
+	aliases,
 	onUnpin,
 }: PinnedMessagesModalProps) {
 	const { t } = useI18n();
@@ -110,7 +112,8 @@ export function PinnedMessagesModal({
 								<View key={message.id} style={styles.row}>
 									<View style={styles.rowBody}>
 										<Text style={styles.meta} numberOfLines={1}>
-											{message.fromNick} · {formatWhen(message.createdAt)}
+											{aliases?.[message.fromId] ?? message.fromNick} ·{" "}
+											{formatWhen(message.createdAt)}
 										</Text>
 										<Text style={styles.preview} numberOfLines={2}>
 											{preview(

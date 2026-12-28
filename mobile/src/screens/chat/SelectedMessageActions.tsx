@@ -21,6 +21,7 @@ interface SelectedMessageActionsProps {
 	token: string;
 	actions: ReturnType<typeof useMobileMessageActions>;
 	canCreateThread?: boolean;
+	canPin?: boolean;
 	onCreateThread?: () => void;
 	onStartSelection?: (messageId: string) => void;
 	onClose: () => void;
@@ -63,6 +64,7 @@ export function SelectedMessageActions({
 	composer,
 	actions,
 	canCreateThread = false,
+	canPin = false,
 	onCreateThread,
 	onStartSelection,
 	onClose,
@@ -142,7 +144,7 @@ export function SelectedMessageActions({
 			message={message}
 			own={own === true}
 			pinned={pinned}
-			canPin={chat !== undefined}
+			canPin={canPin && chat !== undefined}
 			canCreateThread={canCreateThread}
 			onCreateThread={onCreateThread}
 			canCopy={

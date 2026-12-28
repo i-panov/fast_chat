@@ -24,6 +24,7 @@ import {
 	SCROLL_TO_LATEST_THRESHOLD,
 	ScrollToLatestButton,
 } from "./parts/ChatTimeline.tsx";
+import { GroupCallCard } from "./parts/GroupCallCard.tsx";
 import {
 	collectIdentityChanges,
 	IdentityChangeBanner,
@@ -46,6 +47,8 @@ interface ChatMessageListProps {
 	onSelect: (id: string | null) => void;
 	onToggleReaction: (message: ChatMessage, emoji: string) => void;
 	onOpenThread: (message: ChatMessage) => void;
+	onJoinGroupCall?: () => void;
+	canJoinGroupCall?: boolean;
 	threadsByParent?: Map<
 		string,
 		{ id: string; parentMessageId: string; messageCount: number }
@@ -55,8 +58,10 @@ interface ChatMessageListProps {
 	selectionMode?: boolean;
 	selectedIds?: Set<string>;
 	onToggleSelect?: (message: ChatMessage) => void;
+	suppressInlineKeyboardId?: string | null;
 }
 
+// eslint-disable-next-line max-lines-per-function -- screen composes multiple sections and callbacks.
 export function ChatMessageList({
 	chatId,
 	messages,
@@ -73,12 +78,15 @@ export function ChatMessageList({
 	onSelect,
 	onToggleReaction,
 	onOpenThread,
+	onJoinGroupCall,
+	canJoinGroupCall = true,
 	threadsByParent,
 	focusMessageId = null,
 	onFocusConsumed,
 	selectionMode = false,
 	selectedIds,
 	onToggleSelect,
+	suppressInlineKeyboardId = null,
 }: ChatMessageListProps) {
 	const { t, locale } = useI18n();
 	const listRef = useRef<FlatList<ChatTimelineItem<ChatMessage>>>(null);
@@ -215,6 +223,16 @@ export function ChatMessageList({
 						return <ChatDateSeparator label={entry.label} />;
 					}
 					const item = entry.message;
+					if (item.kind === "group_call" && item.groupCall !== undefined) {
+						return (
+							<GroupCallCard
+								call={item.groupCall}
+								starterNick={contactAliases?.[item.fromId] ?? item.fromNick}
+								canJoin={canJoinGroupCall}
+								onJoin={onJoinGroupCall}
+							/>
+						);
+					}
 					const change = identityEvents.get(item.id);
 					return (
 						<View>
@@ -241,6 +259,7 @@ export function ChatMessageList({
 									focused={highlightId === item.id}
 									authorAvatarUrl={authorAvatarById?.get(item.fromId)}
 									contactAliases={contactAliases}
+									hideInlineKeyboard={item.id === suppressInlineKeyboardId}
 									onPress={() => {
 										if (selectionMode) onToggleSelect?.(item);
 										else onSelect(selectedId === item.id ? null : item.id);

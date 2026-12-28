@@ -16,6 +16,7 @@ export function MemberSearchBox({
 	existingIds,
 	busy,
 	placeholder,
+	allowBots = true,
 	onPick,
 }: {
 	token: string;
@@ -23,6 +24,7 @@ export function MemberSearchBox({
 	existingIds: string[];
 	busy: boolean;
 	placeholder: string;
+	allowBots?: boolean;
 	onPick: (id: string) => void;
 }) {
 	const { t } = useI18n();
@@ -32,7 +34,10 @@ export function MemberSearchBox({
 		query,
 		excludeUserId: userId,
 	});
-	const candidates = users.filter((user) => !existingIds.includes(user.id));
+	const candidates = users.filter(
+		(user) =>
+			(allowBots || user.isBot !== true) && !existingIds.includes(user.id),
+	);
 	return (
 		<View style={styles.addBox}>
 			<TextInput

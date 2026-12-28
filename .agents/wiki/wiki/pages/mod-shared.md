@@ -5,7 +5,7 @@ summary: Платформенно-нейтральная библиотека д
 tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox, session, realtime, chat, calls, push]
 sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, packages/shared/src/realtime/sseEvents.ts, packages/shared/src/session/activeToken.ts, packages/shared/src/session/controller.ts, packages/shared/src/chat/, packages/shared/src/search/messageSearch.ts, packages/shared/src/utils/chat.ts, packages/shared/src/calls/callAvailability.ts, packages/shared/src/calls/callSwitch.ts, packages/shared/src/calls/callSignaling.ts, packages/shared/src/calls/groupCallKeyExchange.ts, packages/shared/src/realtime/sseTransport.ts, packages/shared/src/notifications/pushSetup.ts, packages/shared/src/e2ee/file-crypto.ts, packages/shared/src/e2ee/fileMaps.ts, packages/shared/src/chat/forward.ts, packages/shared/src/ports/crypto.ts, frontend/src/platform/runtime.ts, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts]
 created: 2026-12-15
-updated: 2026-12-25
+updated: 2026-12-28
 ---
 
 # Shared core (`@fastchat/shared`)
@@ -213,6 +213,10 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 [^9]: packages/shared/src/chat/messageSender.ts; packages/shared/src/chat/groupSettingsActions.ts; packages/shared/src/chat/threadActions.ts; packages/shared/src/chat/threads.ts; packages/shared/src/chat/messages.ts; packages/shared/src/chat/readStatuses.ts; packages/shared/src/chat/pin.ts; packages/shared/src/chat/pins.ts; packages/shared/src/chat/list.ts; packages/shared/src/chat/editor.ts; packages/shared/src/chat/submit.ts; packages/shared/src/chat/composerState.ts; packages/shared/src/chat/forward.ts; packages/shared/src/chat/chatPageActions.ts; packages/shared/src/chat/lifecycle.ts; packages/shared/src/search/messageSearch.ts; packages/shared/src/utils/chat.ts; packages/shared/src/calls/callAvailability.ts; packages/shared/src/calls/callSwitch.ts; packages/shared/src/ports/platform.ts; frontend/src/platform/runtime.ts; frontend/src/platform/files.ts; frontend/src/platform/notifications.ts; frontend/src/i18nBridge.ts; frontend/src/hooks/useMessages.ts; frontend/src/hooks/useThreads.ts; frontend/src/hooks/useChatPageState.ts; frontend/src/hooks/useChatLifecycle.ts; frontend/src/hooks/useChatInteraction.ts — доменные контроллеры чатов, расширенные порты и тонкие веб-обёртки.
 
 [^10]: packages/shared/src/e2ee/file-crypto.ts §FILE_MAGIC/FILE_CHUNK_SIZE, §hashAndEncryptFileBlob, §encryptFileBlob, §decryptFileBlob; packages/shared/src/e2ee/chat-encrypt.ts §prepareFilePayloads; packages/shared/src/e2ee/fileMaps.ts §buildFileMaps, §dropPreparedBlobs; packages/shared/src/ports/crypto.ts §CryptoPort; packages/shared/src/chat/forward.ts; packages/shared/src/chat/forward.test.ts; frontend/src/platform/cryptoOffload.ts; frontend/src/platform/cryptoWorker.ts — потоковый файловый AEAD, worker-offload порт, дедупликация по режиму и лимит пересылки.
+
+## Общие права чатов (2026-12-28)
+
+`packages/shared/src/chat/permissions.ts` экспортирует `canPinChat` и `canDeleteChat`; веб (`ActiveChatView`, `ChatList`) и mobile используют одни и те же правила для видимости pin/unpin и удаления чата. Источник: `packages/shared/src/chat/permissions.ts`, `packages/shared/src/chat/permissions.test.ts`.
 
 ## Mobile UI (профиль, новые чаты, группы)
 

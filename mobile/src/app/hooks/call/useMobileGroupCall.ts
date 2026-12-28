@@ -1,4 +1,4 @@
-import { getChatGroupCall, joinGroupCall } from "@fastchat/shared/api";
+import { joinGroupCall } from "@fastchat/shared/api";
 import {
 	ensureGroupCallKey,
 	publishNextGroupCallKey,
@@ -51,8 +51,9 @@ export interface MobileGroupCall {
 	facingMode: "user" | "environment";
 	livekitEnabled: boolean;
 	configLoaded: boolean;
+	callTitle: string;
 	toggleAudioOnly: () => Promise<void>;
-	join: () => Promise<void>;
+	join: (chatId: string, memberIds: string[], title?: string) => Promise<void>;
 	leave: () => Promise<void>;
 	setMicEnabled: (enabled: boolean) => Promise<void>;
 	setCameraEnabled: (enabled: boolean) => Promise<void>;
@@ -62,9 +63,7 @@ export interface MobileGroupCall {
 
 export interface UseMobileGroupCallOptions {
 	token: string | undefined;
-	chatId: string | null;
 	userId: string | undefined;
-	memberIds: string[];
 	bus: GroupCallBus;
 	managerFactory?: () => GroupCallManager;
 	supported?: boolean;
@@ -73,9 +72,7 @@ export interface UseMobileGroupCallOptions {
 // eslint-disable-next-line max-lines-per-function -- one hook owns joining, key distribution, rekey and room lifecycle; splitting it would leak the state.
 export function useMobileGroupCall({
 	token,
-	chatId,
 	userId,
-	memberIds,
 	bus,
 	managerFactory,
 	supported,
@@ -98,6 +95,7 @@ export function useMobileGroupCall({
 	const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
 	const [livekitEnabled, setLivekitEnabled] = useState(false);
 	const [configLoaded, setConfigLoaded] = useState(false);
+	const [callTitle, setCallTitle] = useState("");
 	const managerRef = useRef<GroupCallManager | null>(null);
 	const unsubscribeRef = useRef<(() => void) | null>(null);
 	const phaseRef = useRef<GroupCallPhaseState>("idle");
@@ -112,16 +110,7 @@ export function useMobileGroupCall({
 	} | null>(null);
 	const keyVersionRef = useRef(0);
 	const rekeyChainRef = useRef<Promise<void>>(Promise.resolve());
-	const memberIdsRef = useRef(memberIds);
-	useEffect(() => {
-		memberIdsRef.current = memberIds;
-	}, [memberIds]);
-
-	// A failed join in one chat must not keep an error banner in the next one.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: chatId is the reset trigger, not a value read inside the effect
-	useEffect(() => {
-		setError(null);
-	}, [chatId]);
+	const memberIdsRef = useRef<string[]>([]);
 
 	useEffect(() => {
 		phaseRef.current = phase;
@@ -140,25 +129,6 @@ export function useMobileGroupCall({
 			cancelled = true;
 		};
 	}, []);
-
-	// The chat may already have an active group call (started before this
-	// screen opened, or synced from SSE while the chat stays open).
-	useEffect(() => {
-		if (token === undefined || chatId === null) {
-			setActiveCall(null);
-			return;
-		}
-		let cancelled = false;
-		void getChatGroupCall(token, chatId)
-			.then((result) => {
-				if (cancelled) return;
-				setActiveCall(result.call?.status === "active" ? result.call : null);
-			})
-			.catch(() => undefined);
-		return () => {
-			cancelled = true;
-		};
-	}, [token, chatId]);
 
 	const detachManager = useCallback(async () => {
 		unsubscribeRef.current?.();
@@ -234,124 +204,121 @@ export function useMobileGroupCall({
 		setPhase("idle");
 	}, [userId, detachManager]);
 
-	const join = useCallback(async () => {
-		if (token === undefined || chatId === null || userId === undefined) return;
-		if (joinInFlightRef.current || phaseRef.current === "joining") return;
-		const currentCall = callRef.current;
-		if (
-			currentCall !== null &&
-			currentCall.chatId !== chatId &&
-			phaseRef.current === "active"
-		) {
-			setError("selfBusy");
-			return;
-		}
-		if (supported === false || GroupCallManager.isSupported() === false) {
-			setError("e2eeUnsupported");
-			setPhase("error");
-			return;
-		}
-
-		const generation = joinGenerationRef.current + 1;
-		joinGenerationRef.current = generation;
-		joinInFlightRef.current = true;
-		setPhase("joining");
-		setError(null);
-
-		try {
-			const joined = await joinGroupCall(token, chatId);
-			if (generation !== joinGenerationRef.current) return;
-			joiningCallIdRef.current = joined.call.id;
-			const { key, version } = await ensureGroupCallKey({
-				token,
-				userId,
-				callId: joined.call.id,
-				chatId: joined.call.chatId,
-				fallbackMemberIds: memberIdsRef.current,
-			});
-			if (generation !== joinGenerationRef.current) return;
-
-			const openRoom = async (): Promise<{
-				manager: GroupCallManager;
-				media: GroupCallMediaState;
-			}> => {
-				await detachManager();
-				const manager = managerFactory?.() ?? new GroupCallManager();
-				attachManager(manager);
-				try {
-					const media = await manager.connect(
-						joined.livekitUrl,
-						joined.token,
-						key,
-						version,
-					);
-					return { manager, media };
-				} catch (err) {
-					await detachManager();
-					throw err;
-				}
-			};
-
-			let room: { manager: GroupCallManager; media: GroupCallMediaState };
-			try {
-				room = await openRoom();
-			} catch (err) {
-				if (generation !== joinGenerationRef.current) return;
-				if (err instanceof Error && err.message === "e2eeUnsupported") {
-					throw err;
-				}
-				room = await openRoom();
-			}
-			const { manager, media } = room;
-			if (generation !== joinGenerationRef.current) {
-				await detachManager();
+	const join = useCallback(
+		async (chatId: string, memberIds: string[], title?: string) => {
+			if (token === undefined || userId === undefined) return;
+			if (joinInFlightRef.current || phaseRef.current === "joining") return;
+			memberIdsRef.current = memberIds;
+			setCallTitle(title ?? "");
+			const currentCall = callRef.current;
+			if (
+				currentCall !== null &&
+				currentCall.chatId !== chatId &&
+				phaseRef.current === "active"
+			) {
+				setError("selfBusy");
 				return;
 			}
-			keyVersionRef.current = version;
-
-			const pending = pendingKeyRef.current;
-			if (pending !== null && pending.callId === joined.call.id) {
-				await manager.setKey(pending.version, pending.key);
-				pendingKeyRef.current = null;
+			if (supported === false || GroupCallManager.isSupported() === false) {
+				setError("e2eeUnsupported");
+				setPhase("error");
+				return;
 			}
 
-			callRef.current = joined.call;
-			joiningCallIdRef.current = null;
-			setCall(joined.call);
-			setActiveCall(joined.call);
-			setPhase("active");
-			setParticipants(manager.participants());
-			setMicEnabled(media.micEnabled);
-			setCameraEnabled(media.cameraEnabled);
-			setScreenShareEnabled(manager.isScreenShareEnabled());
-			setMediaWarning(media.warning);
-			setEncrypted(manager.isE2EEEnabled());
-			setAudioOnly(manager.isAudioOnly());
-			setActiveSpeakerIds(manager.getActiveSpeakerIds());
-			setVideoCap(manager.getVideoCap());
-			setVideoParticipantIds(manager.getVideoParticipantIds());
-			setCanSwitchCamera(manager.getCanSwitchCamera());
-			setFacingMode(manager.getFacingMode());
-		} catch (err) {
-			if (generation !== joinGenerationRef.current) return;
-			console.error("group call join failed", err);
-			setError(errorCode(err));
-			setPhase("error");
-			await detachManager();
-		} finally {
-			if (generation === joinGenerationRef.current) {
-				joinInFlightRef.current = false;
+			const generation = joinGenerationRef.current + 1;
+			joinGenerationRef.current = generation;
+			joinInFlightRef.current = true;
+			setPhase("joining");
+			setError(null);
+
+			try {
+				const joined = await joinGroupCall(token, chatId);
+				if (generation !== joinGenerationRef.current) return;
+				joiningCallIdRef.current = joined.call.id;
+				const { key, version } = await ensureGroupCallKey({
+					token,
+					userId,
+					callId: joined.call.id,
+					chatId: joined.call.chatId,
+					fallbackMemberIds: memberIdsRef.current,
+				});
+				if (generation !== joinGenerationRef.current) return;
+
+				const openRoom = async (): Promise<{
+					manager: GroupCallManager;
+					media: GroupCallMediaState;
+				}> => {
+					await detachManager();
+					const manager = managerFactory?.() ?? new GroupCallManager();
+					attachManager(manager);
+					try {
+						const media = await manager.connect(
+							joined.livekitUrl,
+							joined.token,
+							key,
+							version,
+						);
+						return { manager, media };
+					} catch (err) {
+						await detachManager();
+						throw err;
+					}
+				};
+
+				let room: { manager: GroupCallManager; media: GroupCallMediaState };
+				try {
+					room = await openRoom();
+				} catch (err) {
+					if (generation !== joinGenerationRef.current) return;
+					if (err instanceof Error && err.message === "e2eeUnsupported") {
+						throw err;
+					}
+					room = await openRoom();
+				}
+				const { manager, media } = room;
+				if (generation !== joinGenerationRef.current) {
+					await detachManager();
+					return;
+				}
+				keyVersionRef.current = version;
+
+				const pending = pendingKeyRef.current;
+				if (pending !== null && pending.callId === joined.call.id) {
+					await manager.setKey(pending.version, pending.key);
+					pendingKeyRef.current = null;
+				}
+
+				callRef.current = joined.call;
+				joiningCallIdRef.current = null;
+				setCall(joined.call);
+				setActiveCall(joined.call);
+				setPhase("active");
+				setParticipants(manager.participants());
+				setMicEnabled(media.micEnabled);
+				setCameraEnabled(media.cameraEnabled);
+				setScreenShareEnabled(manager.isScreenShareEnabled());
+				setMediaWarning(media.warning);
+				setEncrypted(manager.isE2EEEnabled());
+				setAudioOnly(manager.isAudioOnly());
+				setActiveSpeakerIds(manager.getActiveSpeakerIds());
+				setVideoCap(manager.getVideoCap());
+				setVideoParticipantIds(manager.getVideoParticipantIds());
+				setCanSwitchCamera(manager.getCanSwitchCamera());
+				setFacingMode(manager.getFacingMode());
+			} catch (err) {
+				if (generation !== joinGenerationRef.current) return;
+				console.error("group call join failed", err);
+				setError(errorCode(err));
+				setPhase("error");
+				await detachManager();
+			} finally {
+				if (generation === joinGenerationRef.current) {
+					joinInFlightRef.current = false;
+				}
 			}
-		}
-	}, [
-		token,
-		chatId,
-		userId,
-		supported,
-		managerFactory,
-		attachManager,
-		detachManager,
-	]);
+		},
+		[token, userId, supported, managerFactory, attachManager, detachManager],
+	);
 
 	const leave = useCallback(async () => {
 		joinGenerationRef.current += 1;
@@ -362,6 +329,8 @@ export function useMobileGroupCall({
 		await detachManager();
 		setParticipants([]);
 		setCall(null);
+		setActiveCall(null);
+		setCallTitle("");
 		setPhase("ended");
 	}, [detachManager]);
 
@@ -392,9 +361,6 @@ export function useMobileGroupCall({
 
 	const handleCallUpdate = useCallback(
 		async (updated: GroupCall, event: string) => {
-			if (updated.chatId === chatId) {
-				setActiveCall(updated.status === "active" ? updated : null);
-			}
 			if (callRef.current === null || updated.id !== callRef.current.id) {
 				return;
 			}
@@ -411,7 +377,7 @@ export function useMobileGroupCall({
 				await publishNextKey(updated);
 			}
 		},
-		[chatId, userId, leave, publishNextKey],
+		[userId, leave, publishNextKey],
 	);
 
 	const handleKeyEvent = useCallback(
@@ -502,6 +468,7 @@ export function useMobileGroupCall({
 		facingMode,
 		livekitEnabled,
 		configLoaded,
+		callTitle,
 		toggleAudioOnly,
 		join,
 		leave,

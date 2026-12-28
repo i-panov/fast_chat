@@ -64,6 +64,7 @@ function MemberRow({
 	);
 }
 
+// eslint-disable-next-line max-lines-per-function -- screen composes multiple sections and callbacks.
 export function GroupSettingsScreen({
 	platform,
 	chat,
@@ -84,10 +85,6 @@ export function GroupSettingsScreen({
 	});
 	const { chatData } = settings;
 	const name = settings.nameDraft ?? chatData.name;
-	const canManage =
-		chatData.myRole === "owner" ||
-		chatData.myRole === "admin" ||
-		chatData.ownerId === userId;
 	const isOwner = chatData.ownerId === userId || chatData.myRole === "owner";
 
 	function saveName(): void {
@@ -118,7 +115,7 @@ export function GroupSettingsScreen({
 							label={chatData.name}
 							size={64}
 						/>
-						{canManage ? (
+						{isOwner ? (
 							<Pressable
 								style={styles.secondaryButton}
 								disabled={settings.busy !== null}
@@ -135,29 +132,35 @@ export function GroupSettingsScreen({
 						) : null}
 					</View>
 					<Text style={styles.cardTitle}>{t("Name")}</Text>
-					<TextInput
-						style={styles.input}
-						placeholder={t("Group name")}
-						placeholderTextColor="#6b7280"
-						value={name}
-						onChangeText={(next) =>
-							settings.setNameDraft(stripControlChars(next))
-						}
-						editable={settings.busy === null}
-					/>
-					<Pressable
-						style={styles.primaryButton}
-						disabled={
-							settings.busy !== null || validateGroupName(name) !== null
-						}
-						onPress={saveName}
-					>
-						{settings.busy === "rename" ? (
-							<ActivityIndicator color="#fff" />
-						) : (
-							<Text style={styles.primaryButtonText}>{t("Save name")}</Text>
-						)}
-					</Pressable>
+					{isOwner ? (
+						<>
+							<TextInput
+								style={styles.input}
+								placeholder={t("Group name")}
+								placeholderTextColor="#6b7280"
+								value={name}
+								onChangeText={(next) =>
+									settings.setNameDraft(stripControlChars(next))
+								}
+								editable={settings.busy === null}
+							/>
+							<Pressable
+								style={styles.primaryButton}
+								disabled={
+									settings.busy !== null || validateGroupName(name) !== null
+								}
+								onPress={saveName}
+							>
+								{settings.busy === "rename" ? (
+									<ActivityIndicator color="#fff" />
+								) : (
+									<Text style={styles.primaryButtonText}>{t("Save name")}</Text>
+								)}
+							</Pressable>
+						</>
+					) : (
+						<Text style={styles.cardTitle}>{chatData.name}</Text>
+					)}
 				</View>
 
 				<View style={styles.card}>
@@ -170,7 +173,7 @@ export function GroupSettingsScreen({
 							member={member}
 							canRemove={
 								member.id !== userId &&
-								canManage &&
+								isOwner &&
 								member.id !== chatData.ownerId
 							}
 							busy={settings.busy !== null}
@@ -192,16 +195,19 @@ export function GroupSettingsScreen({
 							}}
 						/>
 					))}
-					<MemberSearchBox
-						token={token}
-						userId={userId}
-						existingIds={chatData.members.map((member) => member.id)}
-						busy={settings.busy !== null}
-						placeholder={t("Add member by nick or email…")}
-						onPick={(id) => {
-							void settings.addMember(id);
-						}}
-					/>
+					{isOwner ? (
+						<MemberSearchBox
+							token={token}
+							userId={userId}
+							existingIds={chatData.members.map((member) => member.id)}
+							busy={settings.busy !== null}
+							placeholder={t("Add member by nick or email…")}
+							allowBots={false}
+							onPick={(id) => {
+								void settings.addMember(id);
+							}}
+						/>
+					) : null}
 				</View>
 
 				{settings.error !== null || settings.notice !== null ? (

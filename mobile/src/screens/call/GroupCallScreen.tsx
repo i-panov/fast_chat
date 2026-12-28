@@ -2,9 +2,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { VideoTrack } from "@livekit/react-native";
 import { ScreenCapturePickerView } from "@livekit/react-native-webrtc";
 import { type Participant, Track } from "livekit-client";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import {
 	findNodeHandle,
+	Modal,
 	NativeModules,
 	Platform,
 	Pressable,
@@ -32,9 +33,11 @@ function participantName(participant: Participant): string {
 function ParticipantTile({
 	participant,
 	mirror,
+	speaking,
 }: {
 	participant: Participant;
 	mirror: boolean;
+	speaking: boolean;
 }) {
 	const screenPublication = participant.getTrackPublication(
 		Track.Source.ScreenShare,
@@ -55,7 +58,13 @@ function ParticipantTile({
 	const name = participantName(participant);
 
 	return (
-		<View style={[styles.tile, isScreen ? styles.screenTile : null]}>
+		<View
+			style={[
+				styles.tile,
+				isScreen ? styles.screenTile : null,
+				speaking ? styles.speakingTile : null,
+			]}
+		>
 			{showVideo && publication !== undefined ? (
 				<VideoTrack
 					trackRef={{ participant, publication, source }}
@@ -84,6 +93,7 @@ function ParticipantTile({
 	);
 }
 
+// eslint-disable-next-line max-lines-per-function -- screen composes multiple sections and callbacks.
 export function GroupCallScreen({
 	groupCall,
 	title,
@@ -91,6 +101,7 @@ export function GroupCallScreen({
 }: GroupCallScreenProps) {
 	const { t } = useI18n();
 	const screenCaptureRef = useRef<unknown>(null);
+	const [participantsOpen, setParticipantsOpen] = useState(false);
 	const participants = groupCall.participants;
 	const participantCount = Math.max(
 		participants.length,
@@ -143,6 +154,14 @@ export function GroupCallScreen({
 					</Text>
 				</View>
 				<Pressable
+					testID="group-call-participants"
+					style={styles.minimizeButton}
+					accessibilityLabel={t("call.participantsList")}
+					onPress={() => setParticipantsOpen(true)}
+				>
+					<Ionicons name="people-outline" size={22} color="#f1f3f5" />
+				</Pressable>
+				<Pressable
 					testID="group-call-minimize"
 					style={styles.minimizeButton}
 					accessibilityLabel={t("call.minimize")}
@@ -164,9 +183,40 @@ export function GroupCallScreen({
 						mirror={
 							participant.isLocal && groupCall.facingMode !== "environment"
 						}
+						speaking={groupCall.activeSpeakerIds.includes(participant.identity)}
 					/>
 				))}
 			</View>
+			<Modal
+				visible={participantsOpen}
+				transparent
+				animationType="fade"
+				onRequestClose={() => setParticipantsOpen(false)}
+			>
+				<View style={styles.modalBackdrop}>
+					<View style={styles.modalCard}>
+						<Text style={styles.modalTitle}>{t("call.participantsList")}</Text>
+						{participants.map((participant) => (
+							<View key={participant.identity} style={styles.participantRow}>
+								<Text style={styles.participantName}>
+									{participantName(participant)}
+								</Text>
+								<Text style={styles.participantMeta}>
+									{participant.isMicrophoneEnabled === false
+										? t("call.micOff")
+										: t("call.micOn")}
+								</Text>
+							</View>
+						))}
+						<Pressable
+							style={styles.modalClose}
+							onPress={() => setParticipantsOpen(false)}
+						>
+							<Text style={styles.name}>{t("Close")}</Text>
+						</Pressable>
+					</View>
+				</View>
+			</Modal>
 			<View style={styles.controls}>
 				<Pressable
 					testID="group-call-mute"
@@ -323,6 +373,28 @@ const styles = StyleSheet.create({
 		width: "100%",
 		flexGrow: 0,
 	},
+	speakingTile: { borderWidth: 2, borderColor: "#51cf66" },
+	modalBackdrop: {
+		flex: 1,
+		backgroundColor: "rgba(0,0,0,0.65)",
+		justifyContent: "center",
+		padding: 24,
+	},
+	modalCard: {
+		backgroundColor: "#15171c",
+		borderRadius: 14,
+		padding: 16,
+		gap: 10,
+	},
+	modalTitle: { color: "#f4f6fb", fontSize: 17, fontWeight: "700" },
+	participantRow: {
+		flexDirection: "row",
+		justifyContent: "space-between",
+		gap: 12,
+	},
+	participantName: { color: "#f4f6fb", fontSize: 14 },
+	participantMeta: { color: "#9aa5b8", fontSize: 12 },
+	modalClose: { alignItems: "center", paddingVertical: 8 },
 	screenPicker: {
 		position: "absolute",
 		width: 1,

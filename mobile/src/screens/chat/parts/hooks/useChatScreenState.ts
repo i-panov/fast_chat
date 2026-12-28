@@ -1,7 +1,5 @@
 import type { Chat } from "@fastchat/shared/types/api";
 import { useState } from "react";
-import type { GroupCallBus } from "../../../../app/hooks/call/groupCallBus.ts";
-import { useMobileGroupCall } from "../../../../app/hooks/call/useMobileGroupCall.ts";
 import { useChatComposerState } from "../../../../app/hooks/useChatComposerState.ts";
 import { useChatMessages } from "../../../../app/hooks/useLiveData.ts";
 import { useMobileMessageActions } from "../../../../app/hooks/useMobileMessageActions.ts";
@@ -10,6 +8,7 @@ import {
 	useMobileReadStatuses,
 } from "../../../../app/hooks/useMobileReadStatuses.ts";
 import { useMobileThreadOpener } from "../../../../app/hooks/useMobileThreadOpener.ts";
+import { conversationDraftKey } from "../../../../platform/chatDrafts.ts";
 import type { MobilePlatform } from "../../../../platform/runtime.ts";
 import { useMessageSelection } from "./useMessageSelection.ts";
 
@@ -20,10 +19,8 @@ export function useChatScreenState(params: {
 	userId: string;
 	userNick: string;
 	onTyping?: (chatId: string, active: boolean) => void;
-	groupCallBus: GroupCallBus;
 }) {
-	const { platform, chat, token, userId, userNick, onTyping, groupCallBus } =
-		params;
+	const { platform, chat, token, userId, userNick, onTyping } = params;
 	const { messages, loading, hasMore, loadingOlder, loadOlder } =
 		useChatMessages({ platform, token, chatId: chat.id, userId });
 	const actions = useMobileMessageActions({
@@ -43,6 +40,7 @@ export function useChatScreenState(params: {
 		platform,
 		actions,
 		chatId: chat.id,
+		draftKey: conversationDraftKey(userId, chat.id),
 		onTyping,
 	});
 	const selection = useMessageSelection({
@@ -58,16 +56,8 @@ export function useChatScreenState(params: {
 			token,
 			onError: composer.setError,
 		});
-	const groupCall = useMobileGroupCall({
-		token,
-		chatId: chat.id,
-		userId,
-		memberIds: chat.members.map((member) => member.id),
-		bus: groupCallBus,
-	});
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [settingsOpen, setSettingsOpen] = useState(false);
-	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
 	const [pinsOpen, setPinsOpen] = useState(false);
 	const [infoOpen, setInfoOpen] = useState(false);
 	return {
@@ -83,13 +73,10 @@ export function useChatScreenState(params: {
 		threadsByParent,
 		openThread,
 		clearThread,
-		groupCall,
 		selectedId,
 		setSelectedId,
 		settingsOpen,
 		setSettingsOpen,
-		groupCallMinimized,
-		setGroupCallMinimized,
 		pinsOpen,
 		setPinsOpen,
 		infoOpen,

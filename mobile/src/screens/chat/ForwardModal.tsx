@@ -16,12 +16,14 @@ import {
 import { useChats } from "../../app/hooks/useLiveData.ts";
 import { useI18n } from "../../i18n/store.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
+import { colors } from "../../platform/theme.ts";
 
 interface ForwardModalProps {
 	visible: boolean;
 	platform: MobilePlatform;
 	userId: string;
 	sourceEncrypted: boolean;
+	sourceText?: string;
 	onClose: () => void;
 	onForward: (targetChatId: string) => Promise<boolean>;
 }
@@ -31,6 +33,7 @@ export function ForwardModal({
 	platform,
 	userId,
 	sourceEncrypted,
+	sourceText,
 	onClose,
 	onForward,
 }: ForwardModalProps) {
@@ -99,6 +102,11 @@ export function ForwardModal({
 						<Text style={styles.closeText}>{t("Close")}</Text>
 					</Pressable>
 				</View>
+				{sourceText !== undefined && sourceText !== "" ? (
+					<Text style={styles.preview} numberOfLines={2}>
+						{sourceText}
+					</Text>
+				) : null}
 				<View style={styles.searchRow}>
 					<TextInput
 						style={styles.input}
@@ -153,6 +161,12 @@ const styles = StyleSheet.create({
 	},
 	title: { color: "#f4f6fb", fontSize: 18, fontWeight: "700" },
 	closeText: { color: "#7aa2ff", fontSize: 15 },
+	preview: {
+		color: colors.muted,
+		fontSize: 13,
+		paddingHorizontal: 14,
+		paddingTop: 10,
+	},
 	searchRow: { padding: 12 },
 	input: {
 		backgroundColor: "#1a1d24",

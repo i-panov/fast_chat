@@ -89,10 +89,8 @@ export function GroupCallBanner({
 					onPress={() => {
 						if (inCall) {
 							void state.leave();
-						} else if (onJoin !== undefined) {
-							onJoin();
 						} else {
-							void state.join();
+							onJoin?.();
 						}
 					}}
 				>

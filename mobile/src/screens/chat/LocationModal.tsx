@@ -1,3 +1,4 @@
+import { getAccountScope } from "@fastchat/shared/e2ee/keys";
 import * as Location from "expo-location";
 import { useEffect, useState } from "react";
 import {
@@ -20,6 +21,35 @@ interface LocationModalProps {
 
 const FALLBACK = { lat: 55.7558, lng: 37.6173 };
 
+interface CachedLocation {
+	scope: string;
+	location: { lat: number; lng: number };
+}
+
+// Kept in memory only and bound to the active account, mirroring the web
+// geolocationCache: coordinates are sensitive and must not survive logout or
+// leak across an account switch.
+let cachedLocation: CachedLocation | null = null;
+
+function currentScope(): string {
+	try {
+		return getAccountScope();
+	} catch {
+		return "";
+	}
+}
+
+function getCachedLocation(): { lat: number; lng: number } | null {
+	const scope = currentScope();
+	return cachedLocation !== null && cachedLocation.scope === scope
+		? cachedLocation.location
+		: null;
+}
+
+function cacheLocation(location: { lat: number; lng: number }): void {
+	cachedLocation = { scope: currentScope(), location };
+}
+
 export function LocationModal({
 	visible,
 	onClose,
@@ -35,6 +65,12 @@ export function LocationModal({
 	useEffect(() => {
 		if (!visible) return;
 		let cancelled = false;
+		const cached = getCachedLocation();
+		if (cached !== null) {
+			setCenter(cached);
+			setLat(`${cached.lat}`);
+			setLng(`${cached.lng}`);
+		}
 		void (async () => {
 			try {
 				const permission = await Location.requestForegroundPermissionsAsync();
@@ -44,11 +80,12 @@ export function LocationModal({
 				});
 				if (cancelled) return;
 				const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+				cacheLocation(loc);
 				setCenter(loc);
 				setLat(`${loc.lat}`);
 				setLng(`${loc.lng}`);
 			} catch {
-				// Stay on the fallback center; the user can tap the map.
+				// Stay on the cached or fallback center; the user can tap the map.
 			}
 		})();
 		return () => {
@@ -70,6 +107,7 @@ export function LocationModal({
 				accuracy: Location.Accuracy.High,
 			});
 			const loc = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+			cacheLocation(loc);
 			setCenter(loc);
 			setLat(`${loc.lat}`);
 			setLng(`${loc.lng}`);

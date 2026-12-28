@@ -1,4 +1,5 @@
 /* eslint-disable max-lines -- the chat list owns rows, previews, context menus and pin actions. */
+import { canDeleteChat as canDeleteChatPermissions } from "@fastchat/shared/chat/permissions";
 import { chatTitleWithAliases } from "@fastchat/shared/utils/aliases";
 import { markdownPreview } from "@fastchat/shared/utils/markdownPreview";
 import {
@@ -259,12 +260,7 @@ function canDeleteChat(
 	userId: string,
 	onDeleteChat: ((chat: Chat) => void) | undefined,
 ): boolean {
-	if (onDeleteChat === undefined || chat.type === "self") return false;
-	if (chat.type === "group" || chat.type === "channel") {
-		return chat.ownerId === userId;
-	}
-
-	return true;
+	return onDeleteChat !== undefined && canDeleteChatPermissions(chat, userId);
 }
 
 // eslint-disable-next-line complexity -- preview, badges, pins and author labels share one memoized row.

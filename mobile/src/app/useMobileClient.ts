@@ -21,6 +21,7 @@ import type { MobilePlatform } from "../platform/runtime.ts";
 import { applyAppStateToSse } from "../platform/sse.ts";
 import { GroupCallBus } from "./hooks/call/groupCallBus.ts";
 import { useMobileCall } from "./hooks/call/useMobileCall.ts";
+import { useMobileGroupCall } from "./hooks/call/useMobileGroupCall.ts";
 import { useMobilePushNotifications } from "./hooks/useMobilePushNotifications.ts";
 import { useMobileTyping } from "./hooks/useMobileTyping.ts";
 import { MobileSessionController } from "./MobileSession.ts";
@@ -33,6 +34,7 @@ export function useMobileClient(platform: MobilePlatform): {
 	typingUsers: ReturnType<typeof useMobileTyping>["typingUsers"];
 	handleTyping: ReturnType<typeof useMobileTyping>["handleTyping"];
 	call: ReturnType<typeof useMobileCall>;
+	groupCall: ReturnType<typeof useMobileGroupCall>;
 	groupCallBus: GroupCallBus;
 } {
 	const [session] = useState(() => new MobileSessionController(platform));
@@ -57,6 +59,11 @@ export function useMobileClient(platform: MobilePlatform): {
 	const typing = useMobileTyping(activeToken);
 	const call = useMobileCall(activeToken, activeUserId);
 	const [groupCallBus] = useState(() => new GroupCallBus());
+	const groupCall = useMobileGroupCall({
+		token: activeToken,
+		userId: activeUserId,
+		bus: groupCallBus,
+	});
 	useMobilePushNotifications(activeToken);
 
 	useEffect(() => {
@@ -71,19 +78,25 @@ export function useMobileClient(platform: MobilePlatform): {
 			accountKey: activeUserId,
 		});
 		setTokenProvider(() => activeToken);
-		// Refresh the stored profile (nick/avatar) from the server so a
-		// web-set avatar shows on first launch without re-login.
-		void getMyProfile(activeToken)
-			.then(({ user }) => {
-				session.updateAccountUser({
-					id: activeUserId,
-					nick: user.displayName ?? user.nick,
-					...(user.avatarUrl === undefined
-						? {}
-						: { avatarUrl: user.avatarUrl }),
-				});
-			})
-			.catch(() => undefined);
+		// Refresh the stored profile (nick/avatar/role) from the server so a
+		// web-set avatar or a grant/revoke in the admin panel reaches the UI
+		// without re-login.
+		const refreshProfile = () => {
+			void getMyProfile(activeToken)
+				.then(({ user }) => {
+					session.updateAccountUser({
+						id: activeUserId,
+						nick: user.displayName ?? user.nick,
+						isAdmin: user.isAdmin === true,
+						isBot: user.isBot === true,
+						...(user.avatarUrl === undefined
+							? {}
+							: { avatarUrl: user.avatarUrl }),
+					});
+				})
+				.catch(() => undefined);
+		};
+		refreshProfile();
 		void ensureAccountKeys(activeToken).catch((error: unknown) => {
 			if (error instanceof RecoveryRequiredError) {
 				// Shared already emitted recovery-needed; useKeyRecovery in
@@ -134,6 +147,7 @@ export function useMobileClient(platform: MobilePlatform): {
 
 		const onAppState = (next: string) => {
 			applyAppStateToSse(next, transport, activeToken, scheduleSync);
+			if (next === "active") refreshProfile();
 		};
 		const appStateSub = AppState.addEventListener("change", onAppState);
 		return () => {
@@ -160,6 +174,7 @@ export function useMobileClient(platform: MobilePlatform): {
 		typingUsers: typing.typingUsers,
 		handleTyping: typing.handleTyping,
 		call,
+		groupCall,
 		groupCallBus,
 	};
 }

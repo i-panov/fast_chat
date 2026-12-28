@@ -12,9 +12,11 @@ const TABS: Tab[] = ["users", "chats", "bots", "federation", "audit"];
 
 export function AdminScreen({
 	token,
+	userId,
 	onBack,
 }: {
 	token: string;
+	userId: string;
 	onBack: () => void;
 }) {
 	const { t } = useI18n();
@@ -39,7 +41,7 @@ export function AdminScreen({
 				))}
 			</View>
 			<View style={styles.body}>
-				{tab === "users" ? <AdminUsers token={token} /> : null}
+				{tab === "users" ? <AdminUsers token={token} userId={userId} /> : null}
 				{tab === "chats" ? <AdminChats token={token} /> : null}
 				{tab === "bots" ? <AdminBots token={token} /> : null}
 				{tab === "federation" ? <AdminFederation token={token} /> : null}

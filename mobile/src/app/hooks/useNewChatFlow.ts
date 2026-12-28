@@ -57,7 +57,10 @@ export function useNewChatFlow(params: {
 	});
 	const visibleUsers =
 		mode === "group"
-			? users.filter((user) => !picked.some((item) => item.id === user.id))
+			? users.filter(
+					(user) =>
+						user.isBot !== true && !picked.some((item) => item.id === user.id),
+				)
 			: users;
 
 	function setMode(next: NewChatMode): void {

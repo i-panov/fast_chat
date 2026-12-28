@@ -2,13 +2,10 @@ import { Ionicons } from "@expo/vector-icons";
 import type { groupCallAvailability } from "@fastchat/shared/calls/groupCallAvailability";
 import type { Chat } from "@fastchat/shared/types/api";
 import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
-import type { MobileCall } from "../../../app/hooks/call/useMobileCall.ts";
-import type { useMobileGroupCall } from "../../../app/hooks/call/useMobileGroupCall.ts";
 import type { useMobileThreadOpener } from "../../../app/hooks/useMobileThreadOpener.ts";
 import { useI18n } from "../../../i18n/store.ts";
 import type { MobilePlatform } from "../../../platform/runtime.ts";
 import { colors, fontSizes, radii, spacing } from "../../../platform/theme.ts";
-import { GroupCallScreen } from "../../call/GroupCallScreen.tsx";
 import { ChannelSettingsScreen } from "../../settings/ChannelSettingsScreen.tsx";
 import { GroupSettingsScreen } from "../../settings/GroupSettingsScreen.tsx";
 import { ThreadScreen } from "../ThreadScreen.tsx";
@@ -27,13 +24,16 @@ export function groupCallButtonLabel(
 
 export function ChatHeaderBar({
 	title,
+	subtitle,
 	chat,
-	call,
 	callPeer,
 	callBusy,
+	online,
 	groupAvailable,
 	groupInCall,
 	pinnedCount,
+	canPin,
+	onDirectCall,
 	onGroupCall,
 	onOpenPins,
 	onOpenInfo,
@@ -43,13 +43,16 @@ export function ChatHeaderBar({
 	t,
 }: {
 	title: string;
+	subtitle?: string;
 	chat: Chat;
-	call: MobileCall;
 	callPeer: { id: string } | undefined;
 	callBusy: boolean;
+	online: boolean;
 	groupAvailable: ReturnType<typeof groupCallAvailability>;
 	groupInCall: boolean;
 	pinnedCount: number;
+	canPin: boolean;
+	onDirectCall: () => void;
 	onGroupCall: () => void;
 	onOpenPins: () => void;
 	onOpenInfo: () => void;
@@ -79,21 +82,24 @@ export function ChatHeaderBar({
 				<Text style={styles.title} numberOfLines={1}>
 					{title}
 				</Text>
+				{subtitle !== undefined && subtitle !== "" ? (
+					<Text style={styles.subtitle} numberOfLines={1}>
+						{subtitle}
+					</Text>
+				) : null}
 			</Pressable>
-			{callPeer !== undefined ? (
+			{callPeer !== undefined && chat.isBotChat !== true ? (
 				<Pressable
 					testID="call-start"
 					style={styles.headerButton}
-					disabled={callBusy || groupInCall}
+					disabled={callBusy || !online}
 					accessibilityLabel={t("call.start")}
-					onPress={() => {
-						void call.start(chat.id);
-					}}
+					onPress={onDirectCall}
 				>
 					<Ionicons
 						name="call-outline"
 						size={20}
-						color={callBusy || groupInCall ? colors.mutedSoft : colors.accent}
+						color={callBusy || !online ? colors.mutedSoft : colors.accent}
 					/>
 				</Pressable>
 			) : null}
@@ -101,7 +107,7 @@ export function ChatHeaderBar({
 				<Pressable
 					testID="group-call-start"
 					style={styles.headerButton}
-					disabled={callBusy}
+					disabled={!online}
 					accessibilityLabel={groupCallButtonLabel(
 						t,
 						groupInCall,
@@ -130,7 +136,7 @@ export function ChatHeaderBar({
 						color={
 							groupInCall
 								? colors.success
-								: callBusy || !groupAvailable.available
+								: !online || !groupAvailable.available
 									? colors.mutedSoft
 									: colors.accent
 						}
@@ -151,21 +157,23 @@ export function ChatHeaderBar({
 					/>
 				</Pressable>
 			) : null}
-			<Pressable
-				testID="pinned-open"
-				style={styles.headerButton}
-				accessibilityLabel={t("pins.open")}
-				onPress={onOpenPins}
-			>
-				<Text
-					style={[
-						styles.pinnedEmoji,
-						pinnedCount > 0 ? styles.pinnedEmojiActive : null,
-					]}
+			{canPin ? (
+				<Pressable
+					testID="pinned-open"
+					style={styles.headerButton}
+					accessibilityLabel={t("pins.open")}
+					onPress={onOpenPins}
 				>
-					📌{pinnedCount > 0 ? ` ${pinnedCount}` : ""}
-				</Text>
-			</Pressable>
+					<Text
+						style={[
+							styles.pinnedEmoji,
+							pinnedCount > 0 ? styles.pinnedEmojiActive : null,
+						]}
+					>
+						📌{pinnedCount > 0 ? ` ${pinnedCount}` : ""}
+					</Text>
+				</Pressable>
+			) : null}
 			{chat.type === "group" || chat.type === "channel" ? (
 				<Pressable
 					style={styles.headerButton}
@@ -255,9 +263,6 @@ export function ChatSelectionBar({
 }
 
 export function renderChatSubscreen(props: {
-	groupCall: ReturnType<typeof useMobileGroupCall>;
-	groupCallMinimized: boolean;
-	onMinimizeGroupCall: () => void;
 	title: string;
 	settingsOpen: boolean;
 	chat: Chat;
@@ -271,15 +276,6 @@ export function renderChatSubscreen(props: {
 	onChatUpdated?: (chat: Chat) => void;
 	onCloseThread: () => void;
 }) {
-	if (props.groupCall.phase === "active" && !props.groupCallMinimized) {
-		return (
-			<GroupCallScreen
-				groupCall={props.groupCall}
-				title={props.title}
-				onMinimize={props.onMinimizeGroupCall}
-			/>
-		);
-	}
 	if (
 		props.settingsOpen &&
 		(props.chat.type === "group" || props.chat.type === "channel")
@@ -335,6 +331,7 @@ const styles = StyleSheet.create({
 		paddingHorizontal: 6,
 	},
 	titleButton: { flex: 1, minWidth: 0 },
+	subtitle: { color: colors.muted, fontSize: fontSizes.xs, marginTop: 1 },
 	title: {
 		color: colors.text,
 		fontSize: fontSizes.lg,

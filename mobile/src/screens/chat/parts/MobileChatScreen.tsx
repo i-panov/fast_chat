@@ -12,13 +12,13 @@ export function MobileChatScreen(props: {
 		ReturnType<typeof useMobileClient>["snapshot"]["activeAccount"]
 	>;
 	call: ReturnType<typeof useMobileClient>["call"];
-	groupCallBus: ReturnType<typeof useMobileClient>["groupCallBus"];
+	groupCall: ReturnType<typeof useMobileClient>["groupCall"];
+	online: boolean;
 	typingUsers: ReturnType<typeof useMobileClient>["typingUsers"];
 	handleTyping: ReturnType<typeof useMobileClient>["handleTyping"];
 	onBack: () => void;
 	onChatUpdated: (chat: Chat) => void;
-	callMinimized: boolean;
-	onRestoreCall: () => void;
+	onRestoreGroupCall?: () => void;
 	incomingSnoozed: boolean;
 	onRestoreIncoming: () => void;
 	groupJoinChatId: string | null;
@@ -40,8 +40,9 @@ export function MobileChatScreen(props: {
 			onChatUpdated={props.onChatUpdated}
 			typingUsers={props.typingUsers}
 			onTyping={props.handleTyping}
+			online={props.online}
 			call={props.call}
-			groupCallBus={props.groupCallBus}
+			groupCall={props.groupCall}
 			groupJoinRequest={props.groupJoinChatId}
 			onGroupJoinRequestDone={props.onGroupJoinDone}
 			focusMessageId={
@@ -50,8 +51,7 @@ export function MobileChatScreen(props: {
 					: null
 			}
 			onFocusConsumed={props.onFocusConsumed}
-			callMinimized={props.callMinimized}
-			onRestoreCall={props.onRestoreCall}
+			onRestoreGroupCall={props.onRestoreGroupCall}
 			incomingSnoozed={props.incomingSnoozed}
 			onRestoreIncoming={props.onRestoreIncoming}
 		/>

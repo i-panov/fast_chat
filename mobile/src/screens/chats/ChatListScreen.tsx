@@ -1,13 +1,17 @@
+/* eslint-disable max-lines -- chat list owns rows, previews and actions. */
 import { Ionicons } from "@expo/vector-icons";
+import { deleteChatAction } from "@fastchat/shared/chat/chatPageActions";
+import { canDeleteChat } from "@fastchat/shared/chat/permissions";
 import { toggleChatPin } from "@fastchat/shared/chat/pin";
 import { runSync } from "@fastchat/shared/sync/syncEngine";
 import type { Chat } from "@fastchat/shared/types/api";
 import { chatTitleWithAliases } from "@fastchat/shared/utils/aliases";
 import { formatChatTime } from "@fastchat/shared/utils/chat";
 import { markdownPreview } from "@fastchat/shared/utils/markdownPreview";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
 	ActivityIndicator,
+	Alert,
 	FlatList,
 	Pressable,
 	RefreshControl,
@@ -24,7 +28,6 @@ import type { MobilePlatform } from "../../platform/runtime.ts";
 import { colors, fontSizes, radii, spacing } from "../../platform/theme.ts";
 import { IncomingCallBanner } from "../call/IncomingCallBanner.tsx";
 import { MobileAvatar } from "../common/MobileAvatar.tsx";
-import { KeySetupModal } from "../settings/KeySetupModal.tsx";
 import { ChatListActionSheet } from "./ChatListActionSheet.tsx";
 
 interface ChatListScreenProps {
@@ -42,12 +45,10 @@ interface ChatListScreenProps {
 	onRestoreIncoming?: () => void;
 }
 
-function previewOf(
-	chat: Chat,
+function previewBody(
+	last: NonNullable<Chat["lastMessage"]>,
 	preview: { text?: string; kind?: string } | undefined,
 ): string {
-	const last = chat.lastMessage;
-	if (last === undefined) return translate("No messages yet");
 	if (last.encrypted) {
 		if (preview?.text !== undefined) return markdownPreview(preview.text);
 		if (preview?.kind !== undefined) {
@@ -86,6 +87,26 @@ function previewOf(
 	}
 }
 
+function previewOf(
+	chat: Chat,
+	preview: { text?: string; kind?: string } | undefined,
+	userId: string,
+): string {
+	const last = chat.lastMessage;
+	if (last === undefined) return translate("No messages yet");
+	const body = previewBody(last, preview);
+	const prefix =
+		last.fromId === userId
+			? translate("chat.you")
+			: chat.type === "group" || chat.type === "channel"
+				? (() => {
+						const member = chat.members.find((item) => item.id === last.fromId);
+						return member?.displayName ?? member?.nick ?? "";
+					})()
+				: "";
+	return prefix === "" ? body : `${prefix}: ${body}`;
+}
+
 function HeaderAction({
 	icon,
 	label,
@@ -119,6 +140,7 @@ function ChatRow({
 	preview,
 	userId,
 	aliases,
+	titleCounts,
 	token,
 	onOpen,
 	onLongPress,
@@ -127,12 +149,29 @@ function ChatRow({
 	preview: { text?: string; kind?: string } | undefined;
 	userId: string;
 	aliases: Record<string, string>;
+	titleCounts: Map<string, number>;
 	token: string | undefined;
 	onOpen: () => void;
 	onLongPress: () => void;
 }) {
 	const title = chatTitleWithAliases(item, userId, aliases);
+	const duplicateDomain =
+		item.type === "private" && (titleCounts.get(title) ?? 0) > 1
+			? (item.members
+					.find((member) => member.id !== userId)
+					?.id.split(":")
+					.slice(1)
+					.join(":") ?? "")
+			: "";
+	const displayTitle = duplicateDomain
+		? `${title} · ${duplicateDomain}`
+		: title;
 	const pinned = item.pinnedAt !== undefined && item.pinnedAt !== null;
+	const otherMember =
+		item.type === "private"
+			? item.members.find((member) => member.id !== userId)
+			: undefined;
+	const online = otherMember?.online === true;
 	return (
 		<Pressable
 			style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
@@ -142,20 +181,21 @@ function ChatRow({
 			onLongPress={onLongPress}
 			delayLongPress={350}
 		>
-			<MobileAvatar
-				avatarUrl={
-					item.type === "private"
-						? item.members.find((member) => member.id !== userId)?.avatarUrl
-						: item.avatarUrl
-				}
-				token={token}
-				label={title}
-				size={48}
-			/>
+			<View style={styles.avatarWrap}>
+				<MobileAvatar
+					avatarUrl={
+						item.type === "private" ? otherMember?.avatarUrl : item.avatarUrl
+					}
+					token={token}
+					label={title}
+					size={48}
+				/>
+				{online ? <View style={styles.onlineDot} /> : null}
+			</View>
 			<View style={styles.rowBody}>
 				<View style={styles.rowTop}>
 					<Text style={styles.chatName} numberOfLines={1}>
-						{title}
+						{displayTitle}
 					</Text>
 					<Text style={styles.time}>
 						{formatChatTime(item.lastMessage?.createdAt ?? item.createdAt)}
@@ -163,8 +203,11 @@ function ChatRow({
 				</View>
 				<View style={styles.rowTop}>
 					<Text style={styles.preview} numberOfLines={1}>
-						{previewOf(item, preview)}
+						{previewOf(item, preview, userId)}
 					</Text>
+					{item.activeGroupCall !== undefined ? (
+						<Text style={styles.callBadge}>{translate("call.inProgress")}</Text>
+					) : null}
 					{pinned ? <Text style={styles.pinMark}>📌</Text> : null}
 					{(item.mentionCount ?? 0) > 0 ? (
 						<View style={styles.mentionBadge}>
@@ -182,6 +225,7 @@ function ChatRow({
 	);
 }
 
+// eslint-disable-next-line max-lines-per-function -- screen composes multiple sections and callbacks.
 export function ChatListScreen({
 	platform,
 	session,
@@ -201,6 +245,14 @@ export function ChatListScreen({
 	const previews = useChatPreviews(platform, chats, userId);
 	const token = session.getSnapshot().activeAccount?.token;
 	const { aliases } = useContactAliases(token);
+	const titleCounts = useMemo(() => {
+		const counts = new Map<string, number>();
+		for (const chat of chats) {
+			const title = chatTitleWithAliases(chat, userId, aliases);
+			counts.set(title, (counts.get(title) ?? 0) + 1);
+		}
+		return counts;
+	}, [aliases, chats, userId]);
 	const [pinningId, setPinningId] = useState<string | null>(null);
 	const [pinError, setPinError] = useState<string | null>(null);
 	const [menuChat, setMenuChat] = useState<Chat | null>(null);
@@ -325,7 +377,7 @@ export function ChatListScreen({
 							</View>
 							<Text style={styles.emptyTitle}>{t("No chats yet")}</Text>
 							<Text style={styles.emptyHint}>
-								{t("Tap Sync to refresh from the server.")}
+								{t("Pull to refresh chats or create a new chat.")}
 							</Text>
 						</View>
 					}
@@ -339,6 +391,7 @@ export function ChatListScreen({
 							}
 							userId={userId}
 							aliases={aliases}
+							titleCounts={titleCounts}
 							token={token}
 							onOpen={() => onOpenChat(item)}
 							onLongPress={() => setMenuChat(item)}
@@ -346,17 +399,45 @@ export function ChatListScreen({
 					)}
 				/>
 			)}
-			<KeySetupModal activeToken={token ?? null} activeScope={userId} />
 			<ChatListActionSheet
 				chat={menuChat}
 				userId={userId}
 				pinned={menuChat?.pinnedAt !== undefined && menuChat.pinnedAt !== null}
 				pinning={pinningId !== null}
+				canDelete={menuChat !== null && canDeleteChat(menuChat, userId)}
 				onPin={() => {
 					if (menuChat === null) return;
 					const target = menuChat;
 					setMenuChat(null);
 					void togglePin(target);
+				}}
+				onDelete={() => {
+					if (menuChat === null || token === undefined) return;
+					const target = menuChat;
+					setMenuChat(null);
+					Alert.alert(
+						t("chat.deleteChatTitle"),
+						t("chat.deleteChatConfirm", {
+							title: chatTitleWithAliases(target, userId, aliases),
+						}),
+						[
+							{ text: t("Cancel"), style: "cancel" },
+							{
+								text: t("chat.deleteChat"),
+								style: "destructive",
+								onPress: () => {
+									setPinError(null);
+									void deleteChatAction(token, target).catch((err: unknown) => {
+										setPinError(
+											err instanceof Error
+												? err.message
+												: t("chat.deleteChatFailed"),
+										);
+									});
+								},
+							},
+						],
+					);
 				}}
 				onClose={() => setMenuChat(null)}
 			/>
@@ -434,6 +515,18 @@ const styles = StyleSheet.create({
 		borderBottomWidth: 1,
 		borderBottomColor: colors.borderSoft,
 	},
+	avatarWrap: { position: "relative", width: 48, height: 48 },
+	onlineDot: {
+		position: "absolute",
+		right: 0,
+		bottom: 0,
+		width: 12,
+		height: 12,
+		borderRadius: 6,
+		backgroundColor: colors.success,
+		borderWidth: 2,
+		borderColor: colors.bg,
+	},
 	rowPressed: { backgroundColor: colors.surface },
 	rowBody: { flex: 1, gap: 3, minWidth: 0 },
 	rowTop: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
@@ -446,6 +539,11 @@ const styles = StyleSheet.create({
 	time: { color: colors.mutedSoft, fontSize: fontSizes.xs },
 	preview: { color: colors.muted, fontSize: fontSizes.sm, flex: 1 },
 	pinMark: { fontSize: 12 },
+	callBadge: {
+		color: colors.success,
+		fontSize: fontSizes.xs,
+		fontWeight: "700",
+	},
 	mentionBadge: {
 		backgroundColor: "#6d4aff",
 		borderRadius: radii.pill,

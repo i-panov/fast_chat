@@ -1,6 +1,7 @@
 export * from "./api/index.ts";
 export * from "./calls/groupCallAvailability.ts";
 export * from "./chat/contactAliases.ts";
+export * from "./chat/permissions.ts";
 export * from "./e2ee/aliasCrypto.ts";
 export * from "./e2ee/backup.ts";
 export * from "./e2ee/chat-encrypt.ts";

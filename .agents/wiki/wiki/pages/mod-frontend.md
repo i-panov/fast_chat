@@ -5,7 +5,7 @@ summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очер
 tags: [module, frontend, react, pwa, indexeddb]
 sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx, raw/frontend-identity-change-banner-2026-12-06.tsx, raw/frontend-thread-view-2026-12-06.tsx, raw/frontend-identity-fingerprint-2026-12-06.tsx, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts, frontend/src/hooks/chatPageAssembly.ts, packages/shared/src/chat/forward.ts]
 created: 2026-11-30
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Frontend (React SPA)
@@ -321,6 +321,16 @@ updated: 2026-12-27
 - deep-link действия звонка требуют native nonce и подтверждения в приложении; push-payload валидируется; SQLite/ключи исключены из ОС-бэкапов.
 
 Источник: `frontend/src/db/{schema,init,messagesRepo,chatsRepo}.ts`, `mobile/src/platform/{sqliteStorage,attachmentStore}.ts`, `mobile/src/app/useNotificationDeepLinks.ts`.
+
+## Паритет mobile ↔ web (2026-12-28)
+
+- Ключевой цикл mobile: `BackupSetupGate` и `RecipientKeyChangeModal` на уровне `MobileApp`, backup-пароль через `evaluateBackupPassword`, PIN только при наличии server backup, inactivity-таймер в `useMobileLocalLock`, recovery с проверкой `checkIdentityForDiscard`.
+- Звонки: `useMobileGroupCall` поднят в `useMobileClient`/`MobileApp`, групповой экран и бар живут глобально, добавлены переключение звонков через shared `callSwitch`, `GroupCallCard` в таймлайне, список участников и подсветка говорящего.
+- Чаты: общие `canPinChat`/`canDeleteChat` в `@fastchat/shared/chat/permissions`, удаление чата из `ChatListActionSheet`, presence/bot-индикаторы в заголовке и списке, active inline keyboard panel, `channelAuthorUnverified`, identity/location в тредах, черновики `chatDrafts`, приватная загрузка карты и кэш геолокации, единый аудиоплеер.
+- Логин/профиль/админка: resend code, displayName и язык на входе; очистка данных и refresh cache, обновление роли администратора из `/me`, rotate peer key и пагинация в админке.
+- Осознанные платформенные отличия (passkey/biometric, обновление APK, iOS APNs) зафиксированы в `mobile/README.md`.
+
+Источник: `mobile/App.tsx`, `mobile/src/app/settings/{BackupSetupGate,RecipientKeyChangeModal}.tsx`, `mobile/src/screens/chat/{ChatScreen,ThreadScreen}.tsx`, `mobile/src/screens/call/GroupCallScreen.tsx`, `packages/shared/src/chat/permissions.ts`, `mobile/README.md`.
 
 
 ## Разделители дат и кнопка «к последним сообщениям»

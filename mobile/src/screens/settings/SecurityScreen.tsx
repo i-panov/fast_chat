@@ -64,7 +64,7 @@ export function SecurityScreen({ token, onBack }: SecurityScreenProps) {
 				</Text>
 			</Pressable>
 			<IdentitySection />
-			<LocalPinSection locked={lock.locked} />
+			<LocalPinSection locked={lock.locked} token={token} />
 			<BackupSection token={token} />
 			<RotationSection token={token} lockEnabled={pinEnabled} />
 		</ScrollView>

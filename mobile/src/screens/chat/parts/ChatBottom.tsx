@@ -1,8 +1,8 @@
-import { Ionicons } from "@expo/vector-icons";
 import type { groupCallAvailability } from "@fastchat/shared/calls/groupCallAvailability";
+import { canPinChat } from "@fastchat/shared/chat/permissions";
 import type { Location as ApiLocation, Chat } from "@fastchat/shared/types/api";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text } from "react-native";
 import type { MobileCall } from "../../../app/hooks/call/useMobileCall.ts";
 import type { useMobileGroupCall } from "../../../app/hooks/call/useMobileGroupCall.ts";
 import type { ChatComposerState } from "../../../app/hooks/useChatComposerState.ts";
@@ -10,7 +10,7 @@ import type { ChatMessage } from "../../../app/hooks/useLiveData.ts";
 import type { useMobileMessageActions } from "../../../app/hooks/useMobileMessageActions.ts";
 import { useI18n } from "../../../i18n/store.ts";
 import type { MobilePlatform } from "../../../platform/runtime.ts";
-import { colors, fontSizes, radii, spacing } from "../../../platform/theme.ts";
+import { colors, fontSizes, spacing } from "../../../platform/theme.ts";
 import { GroupCallBanner } from "../../call/GroupCallBanner.tsx";
 import { IncomingCallBanner } from "../../call/IncomingCallBanner.tsx";
 import { ChatComposer } from "../ChatComposer.tsx";
@@ -33,6 +33,7 @@ function ChatModals(props: {
 	userId: string;
 	forwarding: ChatMessage | null;
 	sourceEncrypted: boolean;
+	sourceText?: string;
 	onCloseForward: () => void;
 	onForward: (targetChatId: string) => Promise<boolean>;
 }) {
@@ -53,6 +54,7 @@ function ChatModals(props: {
 				platform={props.platform}
 				userId={props.userId}
 				sourceEncrypted={props.sourceEncrypted}
+				sourceText={props.sourceText}
 				onClose={props.onCloseForward}
 				onForward={props.onForward}
 			/>
@@ -70,8 +72,8 @@ export interface ChatBottomProps {
 	groupCall: ReturnType<typeof useMobileGroupCall>;
 	groupAvailable: ReturnType<typeof groupCallAvailability>;
 	groupInCall: boolean;
-	groupCallMinimized: boolean;
-	onRestoreGroupCall: () => void;
+	title: string;
+	onJoinGroupCall: () => void;
 	canPost: boolean;
 	typingText: string | null;
 	onTyping?: (chatId: string, active: boolean) => void;
@@ -86,8 +88,6 @@ export interface ChatBottomProps {
 	onCloseSelected: () => void;
 	onChatUpdated?: (chat: Chat) => void;
 	call?: MobileCall;
-	callMinimized?: boolean;
-	onRestoreCall?: () => void;
 	incomingSnoozed?: boolean;
 	onRestoreIncoming?: () => void;
 }
@@ -117,6 +117,7 @@ export function ChatBottom(props: ChatBottomProps) {
 				composer={composer}
 				actions={actions}
 				canCreateThread={canCreateThread}
+				canPin={canPinChat(chat, props.userId)}
 				onCreateThread={() => {
 					if (selectedMessage === null) return;
 					props.onCloseSelected();
@@ -137,69 +138,15 @@ export function ChatBottom(props: ChatBottomProps) {
 					onRestore={props.onRestoreIncoming}
 				/>
 			) : null}
-			{props.call !== undefined &&
-			props.callMinimized === true &&
-			(props.call.state.phase === "active" ||
-				props.call.state.phase === "outgoing") ? (
-				<View testID="call-bar" style={styles.callBar}>
-					<View style={styles.callBarIcon}>
-						<Ionicons name="call" size={16} color={colors.accent} />
-					</View>
-					<View style={styles.callBarInfo}>
-						<Text style={styles.callBarTitle} numberOfLines={1}>
-							{props.call.state.peerNick ?? t("call.inProgress")}
-						</Text>
-						<Text style={styles.callBarMeta} numberOfLines={1}>
-							{t("call.inProgress")}
-						</Text>
-					</View>
-					{props.onRestoreCall !== undefined ? (
-						<Pressable
-							testID="call-restore"
-							style={({ pressed }) => [
-								styles.callBarButton,
-								pressed && styles.callBarPressed,
-							]}
-							accessibilityRole="button"
-							accessibilityLabel={t("call.return")}
-							onPress={props.onRestoreCall}
-						>
-							<Ionicons name="expand-outline" size={15} color={colors.text} />
-							<Text style={styles.callBarButtonText}>{t("call.return")}</Text>
-						</Pressable>
-					) : null}
-					<Pressable
-						testID="call-bar-hangup"
-						style={({ pressed }) => [
-							styles.callBarButton,
-							styles.callBarHangup,
-							pressed && styles.callBarPressed,
-						]}
-						accessibilityRole="button"
-						accessibilityLabel={t("call.hangup")}
-						onPress={() => {
-							void props.call?.hangup();
-						}}
-					>
-						<Ionicons
-							name="call"
-							size={15}
-							color="#fff"
-							style={styles.hangupIcon}
-						/>
-						<Text style={styles.callBarButtonText}>{t("call.hangup")}</Text>
-					</Pressable>
-				</View>
-			) : null}
 			{chat.type === "group" &&
 			(groupCall.call === null || groupCall.call.chatId === chat.id) &&
-			(groupCall.phase !== "active" || props.groupCallMinimized) ? (
+			groupCall.phase !== "active" ? (
 				<GroupCallBanner
 					state={groupCall}
-					activeCall={groupCall.activeCall ?? chat.activeGroupCall}
+					activeCall={chat.activeGroupCall}
 					enabled={props.groupAvailable.available || props.groupInCall}
 					configReady={groupCall.configLoaded}
-					onRestore={props.onRestoreGroupCall}
+					onJoin={props.onJoinGroupCall}
 				/>
 			) : null}
 			{props.canPost ? (
@@ -250,6 +197,7 @@ export function ChatBottom(props: ChatBottomProps) {
 				userId={props.userId}
 				forwarding={composer.forwarding}
 				sourceEncrypted={composer.forwarding?.encrypted === true}
+				sourceText={composer.forwarding?.text}
 				onCloseForward={() => composer.setForwarding(null)}
 				onForward={async (targetChatId) => {
 					const target = composer.forwarding;
@@ -262,48 +210,6 @@ export function ChatBottom(props: ChatBottomProps) {
 }
 
 const styles = StyleSheet.create({
-	callBar: {
-		flexDirection: "row",
-		alignItems: "center",
-		gap: spacing.sm,
-		backgroundColor: colors.surfaceRaised,
-		borderTopWidth: 1,
-		borderTopColor: colors.border,
-		paddingHorizontal: spacing.md,
-		paddingVertical: spacing.sm,
-	},
-	callBarIcon: {
-		width: 36,
-		height: 36,
-		borderRadius: radii.pill,
-		backgroundColor: "rgba(122,162,255,0.14)",
-		alignItems: "center",
-		justifyContent: "center",
-	},
-	callBarInfo: { flex: 1, minWidth: 0 },
-	callBarTitle: {
-		color: colors.text,
-		fontSize: fontSizes.sm,
-		fontWeight: "700",
-	},
-	callBarMeta: { color: colors.muted, fontSize: fontSizes.xs },
-	callBarButton: {
-		flexDirection: "row",
-		alignItems: "center",
-		gap: 6,
-		minHeight: 40,
-		backgroundColor: colors.input,
-		borderRadius: radii.pill,
-		paddingHorizontal: spacing.md,
-	},
-	callBarPressed: { opacity: 0.75 },
-	callBarHangup: { backgroundColor: colors.danger },
-	callBarButtonText: {
-		color: "#fff",
-		fontSize: fontSizes.xs,
-		fontWeight: "700",
-	},
-	hangupIcon: { transform: [{ rotate: "135deg" }] },
 	error: {
 		color: colors.dangerSoft,
 		fontSize: fontSizes.sm,

@@ -1,3 +1,4 @@
+import { canPinChat } from "@fastchat/shared/chat/permissions";
 import { activeInlineKeyboard } from "@fastchat/shared/utils/inlineKeyboard";
 import {
 	ActionIcon,
@@ -110,13 +111,7 @@ export function ActiveChatView({
 	} = useActiveChatViewState(s);
 	const groupCallStatus = groupCallAvailability(chat, groupCallsEnabled);
 	const pinnedIds = new Set(chat?.pinnedMessageIds ?? []);
-	const canPin =
-		chat !== undefined &&
-		(chat.type === "group"
-			? chat.ownerId === userId
-			: chat.type === "channel"
-				? chat.myRole === "owner" || chat.myRole === "admin"
-				: true);
+	const canPin = chat !== undefined && canPinChat(chat, userId);
 	const authorNames = useMemo(() => {
 		const names = buildAuthorNames(s.activeChat?.members);
 		for (const [id, alias] of Object.entries(aliases)) {

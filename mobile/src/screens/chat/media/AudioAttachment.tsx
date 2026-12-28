@@ -5,6 +5,12 @@ import { useEffect, useRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useMobileAudioWaveform } from "../../../app/hooks/media/useMobileAudioWaveform.ts";
 import { useI18n } from "../../../i18n/store.ts";
+import {
+	clearActiveAudioPlayback,
+	pauseOtherAudioPlayback,
+	setActiveAudioPlayback,
+	updateActiveAudioPlayback,
+} from "../../../platform/audioPlayback.ts";
 import { colors, fontSizes, radii, spacing } from "../../../platform/theme.ts";
 
 interface AudioAttachmentProps {
@@ -89,10 +95,33 @@ export function AudioAttachment({ uri, file }: AudioAttachmentProps) {
 	const progress =
 		duration > 0 ? Math.min(1, Math.max(0, status.currentTime / duration)) : 0;
 
+	useEffect(() => {
+		if (status.playing) {
+			setActiveAudioPlayback({
+				id: file.id,
+				name: label,
+				playing: true,
+				play: () => player.play(),
+				pause: () => player.pause(),
+				stop: () => {
+					player.pause();
+					clearActiveAudioPlayback(file.id);
+				},
+			});
+			return;
+		}
+		updateActiveAudioPlayback(file.id, { playing: false });
+	}, [file.id, label, player, status.playing]);
+
+	useEffect(() => {
+		return () => clearActiveAudioPlayback(file.id);
+	}, [file.id]);
+
 	const toggle = (): void => {
 		if (status.playing) {
 			player.pause();
 		} else {
+			pauseOtherAudioPlayback(file.id);
 			player.play();
 		}
 	};

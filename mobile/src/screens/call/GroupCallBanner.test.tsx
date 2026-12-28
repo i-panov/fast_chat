@@ -29,6 +29,7 @@ function makeGroupCall(
 		facingMode: "user",
 		livekitEnabled: true,
 		configLoaded: true,
+		callTitle: "Team",
 		toggleAudioOnly: vi.fn(async () => undefined),
 		join: vi.fn(async () => undefined),
 		leave: vi.fn(async () => undefined),

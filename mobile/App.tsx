@@ -1,12 +1,19 @@
-import { useEffect, useState } from "react";
-import { StatusBar, StyleSheet, Text, View } from "react-native";
+/* eslint-disable max-lines -- top-level mobile router owns screens, call overlays and key lifecycle modals. */
+import { onLocalLockRemoved } from "@fastchat/shared/e2ee/keys";
+import { type ReactNode, useEffect, useState } from "react";
+import { Alert, StatusBar, StyleSheet, Text, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { useMobileLocalLock } from "./src/app/hooks/useMobileLocalLock.ts";
+import {
+	noteMobileUserActivity,
+	useMobileLocalLock,
+} from "./src/app/hooks/useMobileLocalLock.ts";
 import type {
 	MobileSessionController,
 	MobileSessionSnapshot,
 } from "./src/app/MobileSession.ts";
 import { installSystemBackHandler } from "./src/app/navigation/useSystemBack.ts";
+import { BackupSetupGate } from "./src/app/settings/BackupSetupGate.tsx";
+import { RecipientKeyChangeModal } from "./src/app/settings/RecipientKeyChangeModal.tsx";
 import { useKeyRecovery } from "./src/app/useKeyRecovery.ts";
 import { useMobileClient } from "./src/app/useMobileClient.ts";
 import { useNotificationDeepLinks } from "./src/app/useNotificationDeepLinks.ts";
@@ -22,6 +29,10 @@ import {
 import { loadServerAddress } from "./src/platform/serverAddress.ts";
 import { AdminScreen } from "./src/screens/admin/AdminScreen.tsx";
 import { activeCallScreen } from "./src/screens/call/activeCallScreen.tsx";
+import { CallBar } from "./src/screens/call/CallBar.tsx";
+import { GroupCallBanner } from "./src/screens/call/GroupCallBanner.tsx";
+import { GroupCallScreen } from "./src/screens/call/GroupCallScreen.tsx";
+import { AudioPlaybackBar } from "./src/screens/chat/media/AudioPlaybackBar.tsx";
 import {
 	openStoredChat,
 	type ProfilePanel,
@@ -36,6 +47,7 @@ import { LockScreen } from "./src/screens/LockScreen.tsx";
 import { LoginScreen } from "./src/screens/LoginScreen.tsx";
 import { ServerAddressScreen } from "./src/screens/ServerAddressScreen.tsx";
 import { BlockedUsersScreen } from "./src/screens/settings/BlockedUsersScreen.tsx";
+import { KeySetupModal } from "./src/screens/settings/KeySetupModal.tsx";
 import { NotificationsScreen } from "./src/screens/settings/profile/NotificationsScreen.tsx";
 import { ProfileScreen } from "./src/screens/settings/profile/ProfileScreen.tsx";
 import { RecoveryScreen } from "./src/screens/settings/RecoveryScreen.tsx";
@@ -84,7 +96,7 @@ function ProfilePanelView({
 		);
 	}
 	if (panel === "admin") {
-		return <AdminScreen token={token} onBack={backToProfile} />;
+		return <AdminScreen token={token} userId={userId} onBack={backToProfile} />;
 	}
 	if (panel === "blocked") {
 		return (
@@ -119,7 +131,15 @@ function KeyRecoveryGate({
 	token: string;
 	onDone: () => void;
 }) {
-	return <RecoveryScreen token={token} onBack={onDone} onDone={onDone} />;
+	const { t } = useI18n();
+	return (
+		<RecoveryScreen
+			token={token}
+			onBack={onDone}
+			onDone={onDone}
+			backLabel={t("backup.recoveryLater")}
+		/>
+	);
 }
 
 function ProfilePanelGate(props: {
@@ -183,6 +203,7 @@ function useCallPresentationReset(
 
 // eslint-disable-next-line max-lines-per-function -- top-level mobile router owns all screen switches; splitting would duplicate navigation state.
 function MobileApp({ platform }: { platform: MobilePlatform }) {
+	const { t } = useI18n();
 	const {
 		session,
 		snapshot,
@@ -191,11 +212,20 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		typingUsers,
 		handleTyping,
 		call,
-		groupCallBus,
+		groupCall,
 	} = useMobileClient(platform);
 	const activeAccount = snapshot.activeAccount;
 	const recovery = useKeyRecovery(activeAccount?.token);
 	const localLock = useMobileLocalLock(activeAccount?.token ?? null);
+	const [groupCallMinimized, setGroupCallMinimized] = useState(false);
+	const groupCallId = groupCall.call?.id ?? null;
+	useEffect(() => {
+		void groupCallId;
+		setGroupCallMinimized(false);
+	}, [groupCallId]);
+	useEffect(() => {
+		if (groupCall.phase !== "active") setGroupCallMinimized(false);
+	}, [groupCall.phase]);
 	const {
 		activeChat,
 		setActiveChat,
@@ -233,165 +263,240 @@ function MobileApp({ platform }: { platform: MobilePlatform }) {
 		setCallMinimized,
 		setIncomingSnoozedCallId,
 	);
+	const activeUserScope = activeAccount?.user.id ?? null;
+	useEffect(() => {
+		if (activeUserScope === null) return;
+		return onLocalLockRemoved((scope) => {
+			if (scope === activeUserScope) {
+				Alert.alert(t("Local PIN lock"), t("localLock.lockRemovedByRestore"));
+			}
+		});
+	}, [activeUserScope, t]);
 
-	if (activeAccount === null || addAccountOpen) {
-		return (
-			<LoginScreen
-				session={session}
-				onAccount={(params) => {
-					session.addAccount(params);
-					if (addAccountOpen) setAddAccountOpen(false);
-				}}
-				onBack={
-					activeAccount !== null ? () => setAddAccountOpen(false) : undefined
-				}
-			/>
-		);
-	}
-
-	if (recovery.recoveryNeeded && activeAccount !== null) {
-		return (
-			<KeyRecoveryGate
-				token={activeAccount.token}
-				onDone={recovery.markRecoveryHandled}
-			/>
-		);
-	}
-
-	if (localLock.enabled && localLock.locked) {
-		if (recoveryOpen) {
+	const renderScreen = (): ReactNode => {
+		if (activeAccount === null || addAccountOpen) {
 			return (
-				<RecoveryScreen
-					token={activeAccount.token}
-					onBack={() => setRecoveryOpen(false)}
-					onDone={() => setRecoveryOpen(false)}
+				<LoginScreen
+					session={session}
+					onAccount={(params) => {
+						session.addAccount(params);
+						if (addAccountOpen) setAddAccountOpen(false);
+					}}
+					onBack={
+						activeAccount !== null ? () => setAddAccountOpen(false) : undefined
+					}
 				/>
 			);
 		}
-		return <LockScreen onForgot={() => setRecoveryOpen(true)} />;
-	}
 
-	const callScreen = activeCallScreen(
-		call,
-		activeChat,
-		activeAccount.user.id,
-		callMinimized,
-		incomingSnoozedCallId,
-		() => setCallMinimized(true),
-		() => setIncomingSnoozedCallId(call.state.callId ?? null),
-	);
-	if (callScreen !== null) return callScreen;
+		if (recovery.recoveryNeeded && activeAccount !== null) {
+			return (
+				<KeyRecoveryGate
+					token={activeAccount.token}
+					onDone={recovery.markRecoveryHandled}
+				/>
+			);
+		}
 
-	if (panel !== null) {
+		if (localLock.enabled && localLock.locked) {
+			if (recoveryOpen) {
+				return (
+					<RecoveryScreen
+						token={activeAccount.token}
+						onBack={() => setRecoveryOpen(false)}
+						onDone={() => setRecoveryOpen(false)}
+					/>
+				);
+			}
+			return <LockScreen onForgot={() => setRecoveryOpen(true)} />;
+		}
+
+		const callScreen = activeCallScreen(
+			call,
+			activeChat,
+			activeAccount.user.id,
+			callMinimized,
+			incomingSnoozedCallId,
+			() => setCallMinimized(true),
+			() => setIncomingSnoozedCallId(call.state.callId ?? null),
+		);
+		if (callScreen !== null) return callScreen;
+
+		if (panel !== null) {
+			return (
+				<ProfilePanelGate
+					panel={panel}
+					platform={platform}
+					session={session}
+					snapshot={snapshot}
+					onAddAccount={() => setAddAccountOpen(true)}
+					onPanel={setPanel}
+				/>
+			);
+		}
+
+		if (newChatOpen) {
+			return (
+				<NewChatScreen
+					platform={platform}
+					token={activeAccount.token}
+					userId={activeAccount.user.id}
+					onBack={() => setNewChatOpen(false)}
+					onOpenChat={(chat) => {
+						setActiveChat(chat);
+						setNewChatOpen(false);
+					}}
+				/>
+			);
+		}
+
+		if (inviteToken !== null) {
+			return (
+				<InviteJoinScreen
+					platform={platform}
+					authToken={activeAccount.token}
+					inviteToken={inviteToken}
+					onCancel={() => setInviteToken(null)}
+					onJoined={(chatId) => {
+						setInviteToken(null);
+						openStoredChat(platform, chatId, setActiveChat);
+					}}
+				/>
+			);
+		}
+
+		if (searchOpen && activeAccount !== null) {
+			return (
+				<SearchScreen
+					platform={platform}
+					token={activeAccount.token}
+					userId={activeAccount.user.id}
+					onBack={() => setSearchOpen(false)}
+					onOpenChat={(chatId, messageId) => {
+						openStoredChat(platform, chatId, (chat) => {
+							setActiveChat(chat);
+							setSearchOpen(false);
+							setFocusMessage(
+								messageId !== undefined ? { chatId, messageId } : null,
+							);
+						});
+					}}
+				/>
+			);
+		}
+
+		if (activeChat !== null) {
+			return (
+				<MobileChatScreen
+					platform={platform}
+					chat={activeChat}
+					account={activeAccount}
+					call={call}
+					groupCall={groupCall}
+					online={online}
+					typingUsers={typingUsers}
+					handleTyping={handleTyping}
+					onBack={() => setActiveChat(null)}
+					onChatUpdated={setActiveChat}
+					onRestoreGroupCall={() => setGroupCallMinimized(false)}
+					incomingSnoozed={
+						call.state.phase === "incoming" &&
+						incomingSnoozedCallId === call.state.callId
+					}
+					onRestoreIncoming={() => setIncomingSnoozedCallId(null)}
+					groupJoinChatId={groupJoinChatId}
+					onGroupJoinDone={() => setGroupJoinChatId(null)}
+					focusMessage={focusMessage}
+					onFocusConsumed={() => setFocusMessage(null)}
+				/>
+			);
+		}
+
 		return (
-			<ProfilePanelGate
-				panel={panel}
+			<ChatListScreen
 				platform={platform}
 				session={session}
-				snapshot={snapshot}
-				onAddAccount={() => setAddAccountOpen(true)}
-				onPanel={setPanel}
-			/>
-		);
-	}
-
-	if (newChatOpen) {
-		return (
-			<NewChatScreen
-				platform={platform}
-				token={activeAccount.token}
 				userId={activeAccount.user.id}
-				onBack={() => setNewChatOpen(false)}
-				onOpenChat={(chat) => {
-					setActiveChat(chat);
-					setNewChatOpen(false);
-				}}
-			/>
-		);
-	}
-
-	if (inviteToken !== null) {
-		return (
-			<InviteJoinScreen
-				platform={platform}
-				authToken={activeAccount.token}
-				inviteToken={inviteToken}
-				onCancel={() => setInviteToken(null)}
-				onJoined={(chatId) => {
-					setInviteToken(null);
-					openStoredChat(platform, chatId, setActiveChat);
-				}}
-			/>
-		);
-	}
-
-	if (searchOpen && activeAccount !== null) {
-		return (
-			<SearchScreen
-				platform={platform}
-				token={activeAccount.token}
-				userId={activeAccount.user.id}
-				onBack={() => setSearchOpen(false)}
-				onOpenChat={(chatId, messageId) => {
-					openStoredChat(platform, chatId, (chat) => {
-						setActiveChat(chat);
-						setSearchOpen(false);
-						setFocusMessage(
-							messageId !== undefined ? { chatId, messageId } : null,
-						);
-					});
-				}}
-			/>
-		);
-	}
-
-	if (activeChat !== null) {
-		return (
-			<MobileChatScreen
-				platform={platform}
-				chat={activeChat}
-				account={activeAccount}
-				call={call}
-				groupCallBus={groupCallBus}
-				typingUsers={typingUsers}
-				handleTyping={handleTyping}
-				onBack={() => setActiveChat(null)}
-				onChatUpdated={setActiveChat}
-				callMinimized={callMinimized}
-				onRestoreCall={() => setCallMinimized(false)}
-				incomingSnoozed={
+				nick={activeAccount.user.nick}
+				syncState={syncState}
+				online={online}
+				onOpenChat={setActiveChat}
+				onSearch={() => setSearchOpen(true)}
+				onNewChat={() => setNewChatOpen(true)}
+				onProfile={() => setPanel("profile")}
+				incomingCall={
 					call.state.phase === "incoming" &&
 					incomingSnoozedCallId === call.state.callId
+						? call
+						: undefined
 				}
 				onRestoreIncoming={() => setIncomingSnoozedCallId(null)}
-				groupJoinChatId={groupJoinChatId}
-				onGroupJoinDone={() => setGroupJoinChatId(null)}
-				focusMessage={focusMessage}
-				onFocusConsumed={() => setFocusMessage(null)}
 			/>
 		);
-	}
+	};
 
+	const overlaysAllowed =
+		activeAccount !== null &&
+		!recovery.recoveryNeeded &&
+		!(localLock.enabled && localLock.locked);
+	const groupCallFullscreen =
+		groupCall.phase === "active" &&
+		groupCall.call !== null &&
+		!groupCallMinimized;
+	const directCallMinimized =
+		callMinimized &&
+		(call.state.phase === "active" || call.state.phase === "outgoing");
+	const groupCallBarVisible =
+		!groupCallFullscreen &&
+		groupCall.phase === "active" &&
+		groupCall.call !== null &&
+		groupCallMinimized;
 	return (
-		<ChatListScreen
-			platform={platform}
-			session={session}
-			userId={activeAccount.user.id}
-			nick={activeAccount.user.nick}
-			syncState={syncState}
-			online={online}
-			onOpenChat={setActiveChat}
-			onSearch={() => setSearchOpen(true)}
-			onNewChat={() => setNewChatOpen(true)}
-			onProfile={() => setPanel("profile")}
-			incomingCall={
-				call.state.phase === "incoming" &&
-				incomingSnoozedCallId === call.state.callId
-					? call
-					: undefined
-			}
-			onRestoreIncoming={() => setIncomingSnoozedCallId(null)}
-		/>
+		<View style={styles.screen}>
+			<View style={styles.screenContent}>
+				{groupCallFullscreen ? (
+					<GroupCallScreen
+						groupCall={groupCall}
+						title={groupCall.callTitle || t("call.inProgress")}
+						onMinimize={() => setGroupCallMinimized(true)}
+					/>
+				) : (
+					renderScreen()
+				)}
+			</View>
+			{groupCallBarVisible && groupCall.call !== null ? (
+				<GroupCallBanner
+					state={groupCall}
+					activeCall={undefined}
+					onRestore={() => {
+						setGroupCallMinimized(false);
+						if (activeChat?.id !== groupCall.call?.chatId) {
+							openChatById(groupCall.call?.chatId ?? "");
+						}
+					}}
+				/>
+			) : null}
+			{directCallMinimized && !groupCallFullscreen ? (
+				<CallBar call={call} onRestore={() => setCallMinimized(false)} />
+			) : null}
+			{!groupCallFullscreen ? <AudioPlaybackBar /> : null}
+			{overlaysAllowed ? (
+				<>
+					<KeySetupModal
+						activeToken={activeAccount.token}
+						activeScope={activeAccount.user.id}
+					/>
+					<RecipientKeyChangeModal
+						activeToken={activeAccount.token}
+						activeScope={activeAccount.user.id}
+					/>
+					<BackupSetupGate
+						token={activeAccount.token}
+						scope={activeAccount.user.id}
+					/>
+				</>
+			) : null}
+		</View>
 	);
 }
 
@@ -441,7 +546,7 @@ export default function App() {
 
 	return (
 		<SafeAreaProvider>
-			<SafeAreaView style={styles.root}>
+			<SafeAreaView style={styles.root} onTouchStart={noteMobileUserActivity}>
 				<StatusBar barStyle="light-content" />
 				{state.kind === "loading" ? (
 					<View style={styles.center}>
@@ -475,6 +580,8 @@ export default function App() {
 
 const styles = StyleSheet.create({
 	root: { flex: 1, backgroundColor: "#0f1115" },
+	screen: { flex: 1 },
+	screenContent: { flex: 1 },
 	center: { flex: 1, justifyContent: "center", padding: 24, gap: 10 },
 	title: { color: "#f4f6fb", fontSize: 28, fontWeight: "700" },
 	detail: { color: "#d6dce8", fontSize: 14 },

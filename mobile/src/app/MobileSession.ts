@@ -138,8 +138,36 @@ export class MobileSessionController {
 		);
 	}
 
+	private async forgetAccount(account: StoredAccount): Promise<void> {
+		await clearLocalKeys(account.user.id).catch(() => undefined);
+		await this.platform.storage
+			.deleteAccountDatabase(account.user.id)
+			.catch(() => undefined);
+	}
+
 	removeAccount(token: string): void {
+		const account = this.accounts.find((item) => item.token === token);
 		removeAccountSession(token, this.snapshot.activeToken, this.effects());
+		if (account !== undefined) {
+			void this.forgetAccount(account);
+		}
+	}
+
+	async clearAllData(): Promise<void> {
+		const accounts = [...this.accounts];
+		for (const account of accounts) {
+			removeAccountSession(
+				account.token,
+				this.snapshot.activeToken,
+				this.effects(),
+			);
+		}
+		await Promise.all(accounts.map((account) => this.forgetAccount(account)));
+		await this.platform.fileCache
+			.clearDecryptedFileCache(null)
+			.catch(() => undefined);
+		this.activeToken = null;
+		this.emit();
 	}
 
 	updateAccountUser(user: StoredUserPatch): void {

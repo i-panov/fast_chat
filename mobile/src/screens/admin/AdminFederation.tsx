@@ -3,6 +3,7 @@ import {
 	adminGetFederationPolicy,
 	adminListFederationPeers,
 	adminListPeerKeys,
+	adminRotatePeerKey,
 	adminSetFederationPolicy,
 	type FederationPolicy,
 	type PeerKey,
@@ -23,6 +24,7 @@ import { useI18n } from "../../i18n/store.ts";
 const MODES: FederationPolicy["mode"][] = ["open", "allowlist", "blocklist"];
 const DELETE_KEY_LABEL = "Delete key";
 
+// eslint-disable-next-line max-lines-per-function -- screen composes multiple sections and callbacks.
 export function AdminFederation({ token }: { token: string }) {
 	const { t } = useI18n();
 	const [policy, setPolicy] = useState<FederationPolicy>({
@@ -36,6 +38,8 @@ export function AdminFederation({ token }: { token: string }) {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
+	const [rotateDomain, setRotateDomain] = useState<string | null>(null);
+	const [rotateKey, setRotateKey] = useState("");
 
 	const load = useCallback(async () => {
 		setLoading(true);
@@ -86,6 +90,24 @@ export function AdminFederation({ token }: { token: string }) {
 			);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : t("Delete failed"));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function rotatePeerKey(domain: string): Promise<void> {
+		const nextKey = rotateKey.trim();
+		if (nextKey === "") return;
+		setBusy(true);
+		setError(null);
+		try {
+			await adminRotatePeerKey(token, domain, nextKey);
+			setRotateDomain(null);
+			setRotateKey("");
+			await load();
+			setNotice(t("Federation policy saved"));
+		} catch (err) {
+			setError(err instanceof Error ? err.message : t("Save failed"));
 		} finally {
 			setBusy(false);
 		}
@@ -149,30 +171,74 @@ export function AdminFederation({ token }: { token: string }) {
 					<Text style={styles.mono} numberOfLines={1}>
 						{key.publicKey}
 					</Text>
-					<Pressable
-						style={styles.smallButton}
-						disabled={busy}
-						onPress={() => {
-							Alert.alert(
-								t(DELETE_KEY_LABEL),
-								t("Delete pinned key for {{domain}}?", {
-									domain: key.domain,
-								}),
-								[
-									{ text: t("Cancel"), style: "cancel" },
-									{
-										text: t(DELETE_KEY_LABEL),
-										style: "destructive",
-										onPress: () => {
-											void deleteKey(key);
+					<View style={styles.keyActions}>
+						<Pressable
+							style={styles.smallButton}
+							disabled={busy}
+							onPress={() => {
+								setRotateDomain(key.domain);
+								setRotateKey("");
+								setError(null);
+							}}
+						>
+							<Text style={styles.link}>{t("admin.peerKeyRotate")}</Text>
+						</Pressable>
+						<Pressable
+							style={styles.smallButton}
+							disabled={busy}
+							onPress={() => {
+								Alert.alert(
+									t(DELETE_KEY_LABEL),
+									t("Delete pinned key for {{domain}}?", {
+										domain: key.domain,
+									}),
+									[
+										{ text: t("Cancel"), style: "cancel" },
+										{
+											text: t(DELETE_KEY_LABEL),
+											style: "destructive",
+											onPress: () => {
+												void deleteKey(key);
+											},
 										},
-									},
-								],
-							);
-						}}
-					>
-						<Text style={styles.removeText}>{t(DELETE_KEY_LABEL)}</Text>
-					</Pressable>
+									],
+								);
+							}}
+						>
+							<Text style={styles.removeText}>{t(DELETE_KEY_LABEL)}</Text>
+						</Pressable>
+					</View>
+					{rotateDomain === key.domain ? (
+						<View style={styles.rotateBox}>
+							<TextInput
+								style={styles.input}
+								multiline
+								placeholder={t("admin.peerKeyRotatePrompt")}
+								placeholderTextColor="#6b7280"
+								value={rotateKey}
+								onChangeText={setRotateKey}
+								editable={!busy}
+							/>
+							<View style={styles.keyActions}>
+								<Pressable
+									style={styles.primarySmall}
+									disabled={busy || rotateKey.trim() === ""}
+									onPress={() => {
+										void rotatePeerKey(key.domain);
+									}}
+								>
+									<Text style={styles.primaryButtonText}>{t("Save")}</Text>
+								</Pressable>
+								<Pressable
+									style={styles.smallButton}
+									disabled={busy}
+									onPress={() => setRotateDomain(null)}
+								>
+									<Text style={styles.buttonText}>{t("Cancel")}</Text>
+								</Pressable>
+							</View>
+						</View>
+					) : null}
 				</View>
 			))}
 			{error !== null ? <Text style={styles.error}>{error}</Text> : null}
@@ -220,6 +286,15 @@ const styles = StyleSheet.create({
 	meta: { color: "#8f98ab", fontSize: 12 },
 	mono: { color: "#b9c6de", fontSize: 11, fontFamily: "monospace" },
 	smallButton: { alignSelf: "flex-start", paddingVertical: 4 },
+	keyActions: { flexDirection: "row", gap: 12, alignItems: "center" },
+	rotateBox: { gap: 6, marginTop: 6 },
+	primarySmall: {
+		backgroundColor: "#3b82f6",
+		borderRadius: 8,
+		paddingHorizontal: 10,
+		paddingVertical: 6,
+	},
+	link: { color: "#9fc0ff", fontSize: 12, fontWeight: "600" },
 	removeText: { color: "#ff8a8a", fontSize: 12, fontWeight: "600" },
 	error: { color: "#ff8a8a", fontSize: 12 },
 	notice: { color: "#8fd19e", fontSize: 12 },

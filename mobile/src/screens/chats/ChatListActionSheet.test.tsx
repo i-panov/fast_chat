@@ -54,6 +54,27 @@ describe("ChatListActionSheet", () => {
 		}
 	});
 
+	it("shows Delete only when deletion is allowed", async () => {
+		const onDelete = vi.fn();
+		const rendered = await renderScreen(
+			<ChatListActionSheet
+				chat={chat}
+				userId="u1"
+				pinned={false}
+				canDelete
+				onPin={vi.fn()}
+				onDelete={onDelete}
+				onClose={vi.fn()}
+			/>,
+		);
+		try {
+			await pressByTestId(rendered.container, "chat-list-action-delete");
+			expect(onDelete).toHaveBeenCalledTimes(1);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
 	it("shows Unpin for a pinned chat", async () => {
 		const rendered = await renderScreen(
 			<ChatListActionSheet

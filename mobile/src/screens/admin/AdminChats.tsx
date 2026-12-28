@@ -24,6 +24,8 @@ export function AdminChats({ token }: { token: string }) {
 	const { t } = useI18n();
 	const [query, setQuery] = useState("");
 	const [chats, setChats] = useState<AdminChat[]>([]);
+	const [total, setTotal] = useState(0);
+	const [loadingMoreChats, setLoadingMoreChats] = useState(false);
 	const [selected, setSelected] = useState<AdminChat | null>(null);
 	const [messages, setMessages] = useState<Message[]>([]);
 	const [cursor, setCursor] = useState<string | undefined>(undefined);
@@ -38,6 +40,7 @@ export function AdminChats({ token }: { token: string }) {
 		try {
 			const page = await adminListChats(token, query.trim(), 0);
 			setChats(page.chats);
+			setTotal(page.total);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : t("Could not load chats"));
 		} finally {
@@ -51,6 +54,21 @@ export function AdminChats({ token }: { token: string }) {
 		}, 250);
 		return () => clearTimeout(timer);
 	}, [loadChats]);
+
+	async function loadMoreChats(): Promise<void> {
+		if (loadingMoreChats || chats.length >= total) return;
+		setLoadingMoreChats(true);
+		setError(null);
+		try {
+			const page = await adminListChats(token, query.trim(), chats.length);
+			setChats((current) => [...current, ...page.chats]);
+			setTotal(page.total);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : t("Could not load chats"));
+		} finally {
+			setLoadingMoreChats(false);
+		}
+	}
 
 	async function openChat(chat: AdminChat): Promise<void> {
 		setSelected(chat);
@@ -201,6 +219,21 @@ export function AdminChats({ token }: { token: string }) {
 				data={chats}
 				keyExtractor={(item) => item.id}
 				contentContainerStyle={styles.list}
+				ListFooterComponent={
+					chats.length < total ? (
+						<Pressable
+							style={styles.button}
+							disabled={loadingMoreChats}
+							onPress={() => {
+								void loadMoreChats();
+							}}
+						>
+							<Text style={styles.link}>
+								{loadingMoreChats ? t("Loading…") : t("Load more")}
+							</Text>
+						</Pressable>
+					) : undefined
+				}
 				renderItem={({ item }) => (
 					<View style={styles.row}>
 						<Pressable

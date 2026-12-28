@@ -49,6 +49,8 @@ export function useProfileController(
 				session.updateAccountUser({
 					id: userId,
 					nick: user.displayName ?? user.nick,
+					isAdmin: user.isAdmin === true,
+					isBot: user.isBot === true,
 					...(user.avatarUrl === undefined
 						? {}
 						: { avatarUrl: user.avatarUrl }),

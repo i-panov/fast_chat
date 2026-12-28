@@ -16,18 +16,22 @@ interface ChatListActionSheetProps {
 	userId: string;
 	pinned: boolean;
 	pinning?: boolean;
+	canDelete?: boolean;
 	onPin: () => void;
+	onDelete?: () => void;
 	onClose: () => void;
 }
 
-// Long-press chat menu. Kept as its own bottom sheet so future per-chat
-// actions (mute, delete, mark read) can be added as rows here.
+// Long-press chat menu: pin/unpin and, when the user is allowed to remove the
+// chat, delete it.
 export function ChatListActionSheet({
 	chat,
 	userId,
 	pinned,
 	pinning = false,
+	canDelete = false,
 	onPin,
+	onDelete,
 	onClose,
 }: ChatListActionSheetProps) {
 	const { t } = useI18n();
@@ -90,6 +94,25 @@ export function ChatListActionSheet({
 							</View>
 							<Text style={styles.actionLabel}>{label}</Text>
 						</Pressable>
+						{canDelete && onDelete !== undefined ? (
+							<Pressable
+								testID="chat-list-action-delete"
+								style={({ pressed }) => [
+									styles.actionRow,
+									pressed && styles.actionPressed,
+								]}
+								accessibilityRole="button"
+								accessibilityLabel={t("chat.deleteChat")}
+								onPress={onDelete}
+							>
+								<View style={styles.actionIcon}>
+									<Text style={styles.actionEmoji}>🗑️</Text>
+								</View>
+								<Text style={[styles.actionLabel, styles.dangerText]}>
+									{t("chat.deleteChat")}
+								</Text>
+							</Pressable>
+						) : null}
 					</View>
 				</View>
 			</View>
@@ -167,4 +190,5 @@ const styles = StyleSheet.create({
 		fontSize: fontSizes.sm,
 		fontWeight: "500",
 	},
+	dangerText: { color: colors.dangerSoft },
 });

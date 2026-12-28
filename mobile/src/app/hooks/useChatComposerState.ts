@@ -10,6 +10,7 @@ import type {
 import type { EditingMessage } from "@fastchat/shared/types/chat";
 import { useCallback, useState } from "react";
 import { translate } from "../../i18n/store.ts";
+import { readChatDraft, writeChatDraft } from "../../platform/chatDrafts.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 import { useMobilePendingFiles } from "./media/useMobilePendingFiles.ts";
 import type { ChatMessage } from "./useLiveData.ts";
@@ -29,12 +30,13 @@ export function useChatComposerState(params: {
 	platform: MobilePlatform;
 	actions: ReturnType<typeof useMobileMessageActions>;
 	chatId: string;
+	draftKey?: string;
 	onTyping?: (chatId: string, active: boolean) => void;
 }) {
-	const { platform, actions, chatId, onTyping } = params;
+	const { platform, actions, chatId, draftKey, onTyping } = params;
 	const [error, setError] = useState<string | null>(null);
 	const pendingFiles = useMobilePendingFiles(platform, setError);
-	const [text, setText] = useState("");
+	const [text, setText] = useState(() => readChatDraft(draftKey));
 	const [sending, setSending] = useState(false);
 	const [replyTo, setReplyTo] = useState<ReplyTo | null>(null);
 	const [editing, setEditing] = useState<Editing | null>(null);
@@ -62,6 +64,7 @@ export function useChatComposerState(params: {
 				if (ok) {
 					setEditing(null);
 					setText("");
+					writeChatDraft(draftKey, "");
 					pendingFiles.clearPendingFiles();
 				} else {
 					setError(translate("Message was not saved"));
@@ -75,6 +78,7 @@ export function useChatComposerState(params: {
 				);
 				if (ok) {
 					setText("");
+					writeChatDraft(draftKey, "");
 					setReplyTo(null);
 					setPendingLocation(null);
 					pendingFiles.clearPendingFiles();
@@ -91,6 +95,7 @@ export function useChatComposerState(params: {
 	}, [
 		actions,
 		chatId,
+		draftKey,
 		editing,
 		onTyping,
 		pendingFiles,
@@ -103,9 +108,12 @@ export function useChatComposerState(params: {
 	const handleTextChange = useCallback(
 		(next: string) => {
 			setText(next);
-			if (editing === null) onTyping?.(chatId, next.trim().length > 0);
+			if (editing === null) {
+				writeChatDraft(draftKey, next);
+				onTyping?.(chatId, next.trim().length > 0);
+			}
 		},
-		[chatId, editing, onTyping],
+		[chatId, draftKey, editing, onTyping],
 	);
 
 	const startReply = useCallback((message: ChatMessage) => {

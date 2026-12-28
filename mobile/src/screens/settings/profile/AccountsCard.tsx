@@ -83,6 +83,7 @@ export function AccountsCard({
 	onAddAccount,
 	onLogout,
 	onLogoutAll,
+	onClearAllData,
 }: {
 	snapshot: MobileSessionSnapshot;
 	activeToken: string;
@@ -91,6 +92,7 @@ export function AccountsCard({
 	onAddAccount: () => void;
 	onLogout: () => void;
 	onLogoutAll: () => void;
+	onClearAllData: () => void;
 }) {
 	const { t } = useI18n();
 
@@ -139,6 +141,17 @@ export function AccountsCard({
 		);
 	}
 
+	function confirmClearAll(): void {
+		Alert.alert(t("accounts.clearDataTitle"), t("accounts.clearDataConfirm"), [
+			{ text: t("Cancel"), style: "cancel" },
+			{
+				text: t("accounts.clearData"),
+				style: "destructive",
+				onPress: onClearAllData,
+			},
+		]);
+	}
+
 	return (
 		<>
 			<SettingsSection title={t("Accounts")}>
@@ -178,9 +191,18 @@ export function AccountsCard({
 						destructive
 						showChevron={false}
 						onPress={confirmLogoutAll}
-						last
+						last={false}
 					/>
 				) : null}
+				<SettingsRow
+					testID="profile-clear-data"
+					icon="warning-outline"
+					label={t("accounts.clearData")}
+					destructive
+					showChevron={false}
+					onPress={confirmClearAll}
+					last
+				/>
 			</SettingsSection>
 		</>
 	);

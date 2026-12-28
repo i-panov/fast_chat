@@ -5,7 +5,7 @@ summary: Сквозное шифрование v3 — мастер-ключ ак
 tags: [module, e2ee, crypto, x25519, ed25519, webauthn]
 sources: [raw/readme-2026-11-30.md, raw/session-state-2026-11-30b.md, raw/frontend-e2ee-message-2026-12-06.ts, raw/frontend-identity-trust-2026-12-06.ts, raw/frontend-e2ee-crypto-2026-12-06.ts, raw/frontend-identity-fingerprint-2026-12-06.tsx]
 created: 2026-11-30
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # E2EE layer (client-side crypto)
@@ -175,6 +175,7 @@ v3-клиент их не использует.[^22]
 ## Ревью-2026-12-26 (MOB-1.1, MOB-3a.2, WEB-3a.5)
 
 - Mobile SQLite: `meta`, `chats/messages/thread_messages/threads/outbox.data` и `pending_blobs.{meta,bytes}` шифруются XChaCha20-Poly1305 ключом из SecureStore (`enc:v1:` / `FCENC1`), legacy plaintext читается лениво и перешифровывается при записи; `sqliteStorage.ts` больше не полагается на SQLCipher.
+- Mobile lifecycle ключей (2026-12-28): backup setup gate после появления ключа, подтверждение смены ключа получателя с fingerprint, PIN только при наличии server backup, inactivity-таймер и предупреждение при снятии lock restore, recovery с проверкой `checkIdentityForDiscard`; passkey/биометрия оставлены платформенным исключением (`mobile/README.md`).
 - Push: сервер подписывает payload HMAC-SHA256 секретом подписки (`payloadSecret` в `/api/push/subscribe`, миграция `00030`), web SW и Android `FastChatUnifiedPushModule.onMessage` отвергают неподписанный payload; клиент без ntfy больше не выбирает молча случайного дистрибьютора.
 - Direct-call SDP подписывается identity и проверяется по пину (см. `flow-call-setup`), включая федеративные invite/accept и восстановление ringing-звонка через `/api/calls/current`.
 

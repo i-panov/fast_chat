@@ -6,6 +6,7 @@ import type { MobileCall } from "../../app/hooks/call/useMobileCall.ts";
 import { useI18n } from "../../i18n/store.ts";
 
 const MINIMIZE_LABEL_KEY = "call.minimize";
+const TRANSPORT_ENCRYPTED_KEY = "call.transportEncrypted";
 
 interface CallScreenProps {
 	call: MobileCall;
@@ -55,7 +56,7 @@ function IncomingCallView({
 				<Text style={styles.title}>
 					{t("call.incomingFrom", { nick: name })}
 				</Text>
-				<Text style={styles.subtitle}>{t("call.transportEncrypted")}</Text>
+				<Text style={styles.subtitle}>{t(TRANSPORT_ENCRYPTED_KEY)}</Text>
 			</View>
 			<View style={styles.incomingActions}>
 				<Pressable
@@ -199,6 +200,7 @@ export function CallScreen({
 
 	return (
 		<View testID="call-active" style={styles.root}>
+			<Text style={styles.encryptionBadge}>{t(TRANSPORT_ENCRYPTED_KEY)}</Text>
 			{onMinimize !== undefined ? (
 				<Pressable
 					testID="call-minimize"
@@ -224,7 +226,7 @@ export function CallScreen({
 							</Text>
 						</View>
 						<Text style={styles.title}>{name}</Text>
-						<Text style={styles.subtitle}>{t("call.transportEncrypted")}</Text>
+						<Text style={styles.subtitle}>{t(TRANSPORT_ENCRYPTED_KEY)}</Text>
 					</View>
 				)}
 				{localVideo && state.localStream !== undefined ? (
@@ -304,6 +306,15 @@ export function CallScreen({
 
 const styles = StyleSheet.create({
 	root: { flex: 1, backgroundColor: "#0b0d10", padding: 16 },
+	encryptionBadge: {
+		position: "absolute",
+		top: 18,
+		left: 16,
+		color: "#8fd19e",
+		fontSize: 11,
+		fontWeight: "600",
+		zIndex: 2,
+	},
 	minimizeButton: {
 		position: "absolute",
 		top: 14,

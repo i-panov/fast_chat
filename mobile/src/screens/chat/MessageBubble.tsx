@@ -26,6 +26,7 @@ interface MessageBubbleProps {
 	threadMessageCount?: number;
 	authorAvatarUrl?: string;
 	contactAliases?: Record<string, string>;
+	hideInlineKeyboard?: boolean;
 	onPress: () => void;
 	onToggleReaction: (emoji: string) => void;
 	onOpenThread?: () => void;
@@ -151,22 +152,36 @@ function MessageLocation({
 	location: NonNullable<ChatMessage["location"]>;
 	t: ReturnType<typeof useI18n>["t"];
 }) {
+	const [showMap, setShowMap] = useState(false);
+	const coords = t("Location: {{lat}}, {{lng}}", {
+		lat: location.lat.toFixed(5),
+		lng: location.lng.toFixed(5),
+	});
 	return (
-		<Pressable
-			onPress={() => {
-				void Linking.openURL(
-					`https://www.openstreetmap.org/?mlat=${location.lat}&mlon=${location.lng}#map=14/${location.lat}/${location.lng}`,
-				);
-			}}
-		>
-			<OsmMiniMap location={location} />
-			<Text style={styles.attachment}>
-				{t("Location: {{lat}}, {{lng}}", {
-					lat: location.lat.toFixed(5),
-					lng: location.lng.toFixed(5),
-				})}
-			</Text>
-		</Pressable>
+		<View style={styles.locationBox}>
+			{showMap ? (
+				<OsmMiniMap location={location} />
+			) : (
+				<Pressable
+					testID="location-map-placeholder"
+					style={styles.locationPlaceholder}
+					onPress={() => setShowMap(true)}
+				>
+					<Ionicons name="map-outline" size={22} color={colors.accent} />
+					<Text style={styles.attachment}>{t("message.location")}</Text>
+				</Pressable>
+			)}
+			<Pressable
+				onPress={() => {
+					void Linking.openURL(
+						`https://www.openstreetmap.org/?mlat=${location.lat}&mlon=${location.lng}#map=14/${location.lat}/${location.lng}`,
+					);
+				}}
+			>
+				<Text style={styles.attachment}>{coords}</Text>
+				<Text style={styles.locationLink}>{t("message.openInMap")}</Text>
+			</Pressable>
+		</View>
 	);
 }
 
@@ -185,6 +200,7 @@ function bubbleAppearance(
 	];
 }
 
+// eslint-disable-next-line complexity -- screen composes multiple sections and callbacks.
 export function MessageBubble({
 	item,
 	own,
@@ -199,6 +215,7 @@ export function MessageBubble({
 	threadMessageCount,
 	authorAvatarUrl,
 	contactAliases,
+	hideInlineKeyboard = false,
 	onPress,
 	onToggleReaction,
 	onOpenThread,
@@ -274,13 +291,18 @@ export function MessageBubble({
 						onToggleReaction={onToggleReaction}
 					/>
 				) : null}
-				{item.replyMarkup !== undefined ? (
+				{item.replyMarkup !== undefined && !hideInlineKeyboard ? (
 					<InlineKeyboard
 						token={token}
 						chatId={chatId}
 						messageId={item.id}
 						markup={item.replyMarkup}
 					/>
+				) : null}
+				{item.channelAuthorUnverified === true ? (
+					<Text style={styles.authorWarning}>
+						{t("message.channelAuthorUnverified")}
+					</Text>
 				) : null}
 				{pinned ? <Text style={styles.pinned}>📌 {t("Pinned")}</Text> : null}
 				{threadId !== undefined && onOpenThread !== undefined ? (
@@ -355,6 +377,7 @@ const styles = StyleSheet.create({
 	selected: { borderColor: colors.accent },
 	focused: { borderColor: colors.warning },
 	author: { color: "#9fc0ff", fontSize: 12, fontWeight: "600" },
+	authorWarning: { color: colors.warning, fontSize: 10, marginTop: 2 },
 	selectionMark: { marginBottom: 2 },
 	reply: {
 		borderLeftWidth: 2,
@@ -389,6 +412,16 @@ const styles = StyleSheet.create({
 	},
 	edited: { color: colors.muted, fontSize: 10 },
 	attachment: { color: "#b9c6de", fontSize: 12, marginTop: 2 },
+	locationBox: { gap: 4 },
+	locationPlaceholder: {
+		height: 140,
+		borderRadius: 12,
+		backgroundColor: colors.surfaceRaised,
+		alignItems: "center",
+		justifyContent: "center",
+		gap: 6,
+	},
+	locationLink: { color: colors.accent, fontSize: 12, fontWeight: "600" },
 	reactions: {
 		flexDirection: "row",
 		flexWrap: "wrap",

@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 import {
 	ActivityIndicator,
 	Pressable,
@@ -13,8 +13,10 @@ import type {
 	AddMobileAccountParams,
 	MobileSessionController,
 } from "../app/MobileSession.ts";
+import { persistLocalePreference } from "../i18n/persistence.ts";
 import { useI18n } from "../i18n/store.ts";
 import { getMobileDeviceInfo } from "../platform/device.ts";
+import { expoSecureValueStore } from "../platform/expoSecureStore.ts";
 import { colors, fontSizes, radii, spacing } from "../platform/theme.ts";
 import { KeyboardScreen } from "./common/KeyboardScreen.tsx";
 
@@ -134,8 +136,11 @@ function AuthButton({
 	);
 }
 
+const RESEND_COOLDOWN_SECONDS = 30;
+
+// eslint-disable-next-line max-lines-per-function -- screen composes multiple sections and callbacks.
 export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
-	const { t } = useI18n();
+	const { t, locale, setLocale } = useI18n();
 	const fail = (err: unknown) => {
 		setError(err instanceof Error ? t(err.message) : t(REQUEST_FAILED_KEY));
 	};
@@ -143,25 +148,42 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 	const [email, setEmail] = useState("");
 	const [code, setCode] = useState("");
 	const [nick, setNick] = useState("");
+	const [displayName, setDisplayName] = useState("");
 	const [setupToken, setSetupToken] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [debugCode, setDebugCode] = useState<string | null>(null);
+	const [resendIn, setResendIn] = useState(0);
 
-	async function requestCode() {
+	useEffect(() => {
+		if (resendIn === 0) return;
+		const timer = setTimeout(() => setResendIn((value) => value - 1), 1000);
+		return () => clearTimeout(timer);
+	}, [resendIn]);
+
+	async function requestCode(resend = false) {
 		const trimmed = email.trim().toLowerCase();
 		if (trimmed === "" || busy) return;
 		setBusy(true);
 		setError(null);
 		try {
 			const { debugCode: debug } = await session.loginRequest(trimmed);
-			if (debug !== undefined) setDebugCode(debug);
-			setStep("code");
+			const showDebugCode =
+				(typeof __DEV__ !== "undefined" && __DEV__) ||
+				process.env.NODE_ENV === "test";
+			setDebugCode(showDebugCode && debug !== undefined ? debug : null);
+			setResendIn(RESEND_COOLDOWN_SECONDS);
+			if (!resend) setStep("code");
 		} catch (err) {
 			fail(err);
 		} finally {
 			setBusy(false);
 		}
+	}
+
+	function chooseLanguage(next: "en" | "ru"): void {
+		setLocale(next);
+		void persistLocalePreference(next, expoSecureValueStore);
 	}
 
 	async function submitCode() {
@@ -197,7 +219,7 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 			const result = await session.completeLogin(
 				setupToken,
 				trimmed,
-				trimmed,
+				displayName.trim() || trimmed,
 				device,
 			);
 			onAccount(accountParams(result, email, device));
@@ -282,17 +304,36 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 									void submitCode();
 								}}
 							/>
-							<Pressable
-								disabled={busy}
-								style={styles.secondaryLink}
-								onPress={() => {
-									setStep("email");
-									setCode("");
-									setError(null);
-								}}
-							>
-								<Text style={styles.link}>{t("Change email")}</Text>
-							</Pressable>
+							<View style={styles.linkRow}>
+								<Pressable
+									disabled={busy}
+									style={styles.secondaryLink}
+									onPress={() => {
+										setStep("email");
+										setCode("");
+										setError(null);
+									}}
+								>
+									<Text style={styles.link}>{t("Change email")}</Text>
+								</Pressable>
+								<Pressable
+									testID="login-resend"
+									disabled={busy || resendIn > 0}
+									style={[
+										styles.secondaryLink,
+										resendIn > 0 ? styles.linkDisabled : null,
+									]}
+									onPress={() => {
+										void requestCode(true);
+									}}
+								>
+									<Text style={styles.link}>
+										{resendIn > 0
+											? `${t("Send code")} (${resendIn})`
+											: t("Send code")}
+									</Text>
+								</Pressable>
+							</View>
 						</>
 					) : null}
 					{step === "nick" ? (
@@ -308,6 +349,17 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 								onChangeText={setNick}
 								editable={!busy}
 							/>
+							<AuthInput
+								icon="id-card-outline"
+								label={t("login.displayName")}
+								testID="login-display-name"
+								placeholder={t("login.displayName")}
+								keyboardType="default"
+								maxLength={64}
+								value={displayName}
+								onChangeText={setDisplayName}
+								editable={!busy}
+							/>
 							<AuthButton
 								testID="login-create-account"
 								label={t("Create account")}
@@ -320,6 +372,26 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 						</>
 					) : null}
 					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
+					<View style={styles.languageRow}>
+						<Pressable
+							style={[
+								styles.languageChip,
+								locale === "en" ? styles.languageChipActive : null,
+							]}
+							onPress={() => chooseLanguage("en")}
+						>
+							<Text style={styles.languageText}>English</Text>
+						</Pressable>
+						<Pressable
+							style={[
+								styles.languageChip,
+								locale === "ru" ? styles.languageChipActive : null,
+							]}
+							onPress={() => chooseLanguage("ru")}
+						>
+							<Text style={styles.languageText}>Русский</Text>
+						</Pressable>
+					</View>
 				</View>
 			</ScrollView>
 		</KeyboardScreen>
@@ -400,8 +472,28 @@ const styles = StyleSheet.create({
 	buttonDisabled: { opacity: 0.45 },
 	pressed: { opacity: 0.8 },
 	buttonText: { color: "#fff", fontSize: fontSizes.md, fontWeight: "700" },
+	linkRow: { flexDirection: "row", justifyContent: "space-between" },
 	secondaryLink: { alignItems: "center", paddingVertical: 6 },
+	linkDisabled: { opacity: 0.45 },
 	link: { color: colors.accent, textAlign: "center", paddingVertical: 4 },
+	languageRow: {
+		flexDirection: "row",
+		justifyContent: "center",
+		gap: spacing.sm,
+		marginTop: spacing.md,
+	},
+	languageChip: {
+		backgroundColor: colors.surface,
+		borderRadius: radii.md,
+		paddingHorizontal: spacing.md,
+		paddingVertical: spacing.sm,
+	},
+	languageChipActive: { backgroundColor: colors.accentStrong },
+	languageText: {
+		color: colors.text,
+		fontSize: fontSizes.sm,
+		fontWeight: "600",
+	},
 	error: {
 		color: colors.dangerSoft,
 		fontSize: fontSizes.sm,

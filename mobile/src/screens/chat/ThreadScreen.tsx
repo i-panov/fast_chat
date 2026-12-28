@@ -19,10 +19,12 @@ import {
 } from "../../app/hooks/useMobileReadStatuses.ts";
 import { useThreadMessages } from "../../app/hooks/useThreadMessages.ts";
 import { useI18n } from "../../i18n/store.ts";
+import { conversationDraftKey } from "../../platform/chatDrafts.ts";
 import type { MobilePlatform } from "../../platform/runtime.ts";
 import { KeyboardScreen } from "../common/KeyboardScreen.tsx";
 import { ChatComposer } from "./ChatComposer.tsx";
 import { ForwardModal } from "./ForwardModal.tsx";
+import { LocationModal } from "./LocationModal.tsx";
 import { MessageBubble } from "./MessageBubble.tsx";
 import { CameraCaptureModal } from "./media/CameraCaptureModal.tsx";
 import {
@@ -32,6 +34,10 @@ import {
 	SCROLL_TO_LATEST_THRESHOLD,
 	ScrollToLatestButton,
 } from "./parts/ChatTimeline.tsx";
+import {
+	collectIdentityChanges,
+	IdentityChangeBanner,
+} from "./parts/IdentityChange.tsx";
 import { SelectedMessageActions } from "./SelectedMessageActions.tsx";
 
 interface ThreadScreenProps {
@@ -80,10 +86,20 @@ export function ThreadScreen({
 		isInThread: true,
 	});
 	useMarkLoadedAsRead(messages, userId, markVisibleAsRead);
-	const composer = useChatComposerState({ platform, actions, chatId });
+	const composer = useChatComposerState({
+		platform,
+		actions,
+		chatId,
+		draftKey: conversationDraftKey(userId, chatId, threadId),
+	});
 	const [selectedId, setSelectedId] = useState<string | null>(null);
 	const [cameraOpen, setCameraOpen] = useState(false);
+	const [locationOpen, setLocationOpen] = useState(false);
 	const [showScrollToLatest, setShowScrollToLatest] = useState(false);
+	const identityChanges = useMemo(
+		() => collectIdentityChanges(messages),
+		[messages],
+	);
 	const listRef = useRef<FlatList<ChatTimelineItem<ChatMessage>>>(null);
 	const timeline = useMemo(
 		() => buildDatedTimeline(messages, locale),
@@ -125,6 +141,7 @@ export function ThreadScreen({
 				</Text>
 				<Text style={styles.time}>{formatTime(parent.createdAt)}</Text>
 			</View>
+			<IdentityChangeBanner changes={identityChanges} />
 			<View style={styles.listWrap}>
 				{loading && messages.length === 0 ? (
 					<ActivityIndicator style={styles.loader} color="#7aa2ff" />
@@ -195,17 +212,6 @@ export function ThreadScreen({
 			</View>
 			<SelectedMessageActions
 				message={selectedMessage}
-				chat={
-					{
-						id: chatId,
-						chatId,
-						type: "group",
-						name: "",
-						ownerId: "",
-						members: [],
-						createdAt: "",
-					} as never
-				}
 				userId={userId}
 				token={token}
 				composer={composer}
@@ -227,6 +233,9 @@ export function ThreadScreen({
 				onCancelEdit={composer.cancelEdit}
 				replyTo={composer.replyTo}
 				onCancelReply={composer.cancelReply}
+				onAttachLocation={() => setLocationOpen(true)}
+				pendingLocation={composer.pendingLocation}
+				onClearLocation={() => composer.setPendingLocation(null)}
 				pendingFiles={composer.pendingFiles}
 				onPickFiles={(kind) => {
 					void composer.pickFiles(kind);
@@ -246,11 +255,17 @@ export function ThreadScreen({
 				onClose={() => setCameraOpen(false)}
 				onCapture={(media) => composer.addLocalFiles([media])}
 			/>
+			<LocationModal
+				visible={locationOpen}
+				onClose={() => setLocationOpen(false)}
+				onPick={(location) => composer.setPendingLocation(location)}
+			/>
 			<ForwardModal
 				visible={composer.forwarding !== null}
 				platform={platform}
 				userId={userId}
 				sourceEncrypted={composer.forwarding?.encrypted === true}
+				sourceText={composer.forwarding?.text}
 				onClose={() => composer.setForwarding(null)}
 				onForward={async (targetChatId) => {
 					const target = composer.forwarding;

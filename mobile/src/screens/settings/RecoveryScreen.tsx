@@ -1,5 +1,6 @@
 import { E2EBackupError } from "@fastchat/shared/e2ee/backup";
 import {
+	checkIdentityForDiscard,
 	discardRecoveryAndGenerate,
 	ensureAccountKeys,
 	getServerBackupState,
@@ -28,6 +29,7 @@ interface RecoveryScreenProps {
 	token: string;
 	onBack: () => void;
 	onDone: () => void;
+	backLabel?: string;
 }
 
 function errorMessage(error: unknown): string {
@@ -40,7 +42,12 @@ function errorMessage(error: unknown): string {
 	return translate("Recovery failed");
 }
 
-export function RecoveryScreen({ token, onBack, onDone }: RecoveryScreenProps) {
+export function RecoveryScreen({
+	token,
+	onBack,
+	onDone,
+	backLabel,
+}: RecoveryScreenProps) {
 	const { t } = useI18n();
 	const [backupState, setBackupState] = useState<string>("loading");
 	const [password, setPassword] = useState("");
@@ -107,42 +114,46 @@ export function RecoveryScreen({ token, onBack, onDone }: RecoveryScreenProps) {
 		}
 	}
 
-	function startFresh(): void {
+	async function startFresh(): Promise<void> {
 		if (busy !== null) return;
-		Alert.alert(
-			t("Start fresh?"),
-			t(
-				"The old local key and server backup will be discarded. Contacts may need to verify your new identity.",
-			),
-			[
-				{ text: t("Cancel"), style: "cancel" },
-				{
-					text: t("Start fresh"),
-					style: "destructive",
-					onPress: () => {
-						void (async () => {
-							setBusy("fresh");
-							setError(null);
-							try {
-								// Shared publishes the replacement key before removing the
-								// old server backup, so a failure keeps the old backup.
-								await discardRecoveryAndGenerate(token, {
-									resetLocalLock: true,
-									allowIdentityRollback: true,
-								});
-								await ensureAccountKeys(token);
-								scheduleSync();
-								onDone();
-							} catch (err) {
-								setError(errorMessage(err));
-							} finally {
-								setBusy(null);
-							}
-						})();
-					},
+		const [identityCheck, locked] = await Promise.all([
+			checkIdentityForDiscard(token).catch(() => "unknown" as const),
+			hasLocalLock().catch(() => false),
+		]);
+		const warning =
+			identityCheck !== "ok"
+				? t("backup.recoveryDeclineIdentity")
+				: locked
+					? t("backup.recoveryDeclineLock")
+					: t("backup.recoveryDeclineConfirm");
+		Alert.alert(t("Start fresh?"), warning, [
+			{ text: t("Cancel"), style: "cancel" },
+			{
+				text: t("Start fresh"),
+				style: "destructive",
+				onPress: () => {
+					void (async () => {
+						setBusy("fresh");
+						setError(null);
+						try {
+							// Shared publishes the replacement key before removing the
+							// old server backup, so a failure keeps the old backup.
+							await discardRecoveryAndGenerate(token, {
+								resetLocalLock: true,
+								allowIdentityRollback: identityCheck !== "ok",
+							});
+							await ensureAccountKeys(token);
+							scheduleSync();
+							onDone();
+						} catch (err) {
+							setError(errorMessage(err));
+						} finally {
+							setBusy(null);
+						}
+					})();
 				},
-			],
-		);
+			},
+		]);
 	}
 
 	const hasBackup = backupState === "backup" || backupState === "local-stale";
@@ -195,14 +206,16 @@ export function RecoveryScreen({ token, onBack, onDone }: RecoveryScreenProps) {
 					<Pressable
 						style={styles.dangerButton}
 						disabled={busy !== null}
-						onPress={startFresh}
+						onPress={() => {
+							void startFresh();
+						}}
 					>
 						<Text style={styles.dangerButtonText}>
 							{busy === "fresh" ? t("Starting fresh…") : t("Start fresh")}
 						</Text>
 					</Pressable>
 					<Pressable disabled={busy !== null} onPress={onBack}>
-						<Text style={styles.link}>{t("Back to lock screen")}</Text>
+						<Text style={styles.link}>{backLabel ?? t("Back")}</Text>
 					</Pressable>
 					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
 				</View>
