@@ -1,4 +1,4 @@
-import { authHeadersForUrl } from "@fastchat/shared/utils/url";
+import { authHeadersForUrl } from "@fastchat/shared/api/url";
 import { useEffect, useRef, useState } from "react";
 
 const CHUNK_SIZE = 1024 * 1024; // 1MB

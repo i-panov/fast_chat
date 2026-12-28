@@ -1,4 +1,4 @@
-import { authHeadersForUrl } from "@fastchat/shared/utils/url";
+import { authHeadersForUrl } from "@fastchat/shared/api/url";
 import type { FileKey } from "../e2ee/file-crypto.ts";
 import { decryptFileBlob } from "../e2ee/file-crypto.ts";
 

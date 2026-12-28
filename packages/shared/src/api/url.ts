@@ -1,4 +1,4 @@
-import { getApiConfig } from "../api/runtime.ts";
+import { getApiConfig } from "./runtime.ts";
 
 // trustedOrigin returns the origin that is allowed to receive the session
 // bearer token. On the web it is the page origin (relative URLs and same-origin

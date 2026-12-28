@@ -1,7 +1,7 @@
+import { authHeadersForUrl } from "../api/url.ts";
 import { decryptFileBlob } from "../e2ee/file-crypto.ts";
 import { getCrypto, getFiles, getNotifications } from "../runtime.ts";
 import type { Message } from "../types/api.ts";
-import { authHeadersForUrl } from "../utils/url.ts";
 import type { PendingFileForSend, SendMessageParams } from "./messageSender.ts";
 
 class ForwardFileTooLargeError extends Error {
