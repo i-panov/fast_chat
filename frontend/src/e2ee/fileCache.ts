@@ -1,4 +1,4 @@
-import { authHeadersForUrl } from "@fastchat/shared/utils/url";
+import { authHeadersForUrl } from "@fastchat/shared/api/url";
 import {
 	decryptedFilesRepo,
 	MAX_DECRYPTED_BYTES,

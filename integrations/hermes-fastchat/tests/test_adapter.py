@@ -7,6 +7,7 @@ import mimetypes
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -1022,7 +1023,7 @@ class AdapterHelpersTest(unittest.TestCase):
             "https://chat.example",
             "bot",
             "user",
-            0.0,
+            time.monotonic() - storage._CHAT_CREDENTIALS_TTL_SECONDS - 1,
         )
         self.assertEqual(storage._only_known_chat(), "")
 
