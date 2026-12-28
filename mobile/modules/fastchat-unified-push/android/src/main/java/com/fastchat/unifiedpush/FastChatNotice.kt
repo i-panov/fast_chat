@@ -182,9 +182,7 @@ internal object FastChatNotice {
     return prefs.getString(fromId, null)?.trim()?.takeIf { it.isNotEmpty() }
   }
 
-  companion object {
-    private val SAFE_ID = Regex("[A-Za-z0-9_-]{1,128}")
-  }
+  private val SAFE_ID = Regex("[A-Za-z0-9_-]{1,128}")
 
   private fun localizedMessageBody(chatName: String, title: String): String {
     val russian = java.util.Locale.getDefault().language == "ru"

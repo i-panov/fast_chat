@@ -282,7 +282,7 @@ class FastChatUnifiedPushService : PushService() {
     val secret = applicationContext
       .getSharedPreferences(FastChatUnifiedPushModule.PREFS, Context.MODE_PRIVATE)
       .getString(FastChatUnifiedPushModule.KEY_PAYLOAD_SECRET, null)
-    val payload = FastChatUnifiedPushModule.parsePayload(text, secret)
+    val payload = parsePayload(text, secret)
     if (payload != null) {
       FastChatNotice.show(applicationContext, payload)
     }
