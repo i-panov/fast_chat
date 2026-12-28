@@ -123,7 +123,9 @@ function ProfilePanelView({
 			onSessions={() => onPanel("sessions")}
 			onBlocked={() => onPanel("blocked")}
 			onAdmin={isAdmin ? () => onPanel("admin") : undefined}
-			onLogout={() => session.logout()}
+			onLogout={() => {
+				void session.logout();
+			}}
 		/>
 	);
 }

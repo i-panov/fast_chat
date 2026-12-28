@@ -1,4 +1,3 @@
-import { runSync } from "@fastchat/shared/sync/syncEngine";
 import { useState } from "react";
 import { ScrollView, StyleSheet } from "react-native";
 import type {
@@ -193,16 +192,6 @@ export function ProfileScreen(props: ProfileScreenProps) {
 						label={t("Language")}
 						value={locale === "en" ? "English" : "Русский"}
 						onPress={() => setLanguageSheetOpen(true)}
-						last={false}
-					/>
-					<SettingsRow
-						testID="profile-refresh-cache"
-						icon="refresh-outline"
-						label={t("accounts.refreshCache")}
-						onPress={() => {
-							void platform.fileCache.clearDecryptedFileCache(null);
-							void runSync();
-						}}
 						last
 					/>
 				</SettingsSection>
@@ -216,9 +205,6 @@ export function ProfileScreen(props: ProfileScreenProps) {
 					onLogout={onLogout}
 					onLogoutAll={() => {
 						void session.logoutAll();
-					}}
-					onClearAllData={() => {
-						void session.clearAllData();
 					}}
 				/>
 				<ServerInfoCard />

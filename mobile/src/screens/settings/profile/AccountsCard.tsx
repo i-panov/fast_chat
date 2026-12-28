@@ -83,7 +83,6 @@ export function AccountsCard({
 	onAddAccount,
 	onLogout,
 	onLogoutAll,
-	onClearAllData,
 }: {
 	snapshot: MobileSessionSnapshot;
 	activeToken: string;
@@ -92,7 +91,6 @@ export function AccountsCard({
 	onAddAccount: () => void;
 	onLogout: () => void;
 	onLogoutAll: () => void;
-	onClearAllData: () => void;
 }) {
 	const { t } = useI18n();
 
@@ -114,7 +112,9 @@ export function AccountsCard({
 	function confirmLogout(): void {
 		Alert.alert(
 			t("Log out?"),
-			t("You will need to sign in again on this device."),
+			t(
+				"This account's local keys, history and cached files will be removed from this device.",
+			),
 			[
 				{ text: t("Cancel"), style: "cancel" },
 				{
@@ -129,7 +129,7 @@ export function AccountsCard({
 	function confirmLogoutAll(): void {
 		Alert.alert(
 			t("Log out all accounts?"),
-			t("All accounts on this device will be signed out."),
+			t("All accounts and their local data will be removed from this device."),
 			[
 				{ text: t("Cancel"), style: "cancel" },
 				{
@@ -139,17 +139,6 @@ export function AccountsCard({
 				},
 			],
 		);
-	}
-
-	function confirmClearAll(): void {
-		Alert.alert(t("accounts.clearDataTitle"), t("accounts.clearDataConfirm"), [
-			{ text: t("Cancel"), style: "cancel" },
-			{
-				text: t("accounts.clearData"),
-				style: "destructive",
-				onPress: onClearAllData,
-			},
-		]);
 	}
 
 	return (
@@ -191,18 +180,9 @@ export function AccountsCard({
 						destructive
 						showChevron={false}
 						onPress={confirmLogoutAll}
-						last={false}
+						last
 					/>
 				) : null}
-				<SettingsRow
-					testID="profile-clear-data"
-					icon="warning-outline"
-					label={t("accounts.clearData")}
-					destructive
-					showChevron={false}
-					onPress={confirmClearAll}
-					last
-				/>
 			</SettingsSection>
 		</>
 	);

@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MobileSessionController } from "../app/MobileSession.ts";
+import { setLocale } from "../i18n/store.ts";
 import {
 	changeTextByTestId,
+	findAllByTestId,
 	findAllByText,
 	pressByTestId,
 	renderScreen,
@@ -50,6 +52,10 @@ function fakeSession(
 	} as unknown as MobileSessionController;
 }
 
+beforeEach(() => {
+	setLocale("en");
+});
+
 describe("LoginScreen", () => {
 	it("renders the email step", async () => {
 		const rendered = await renderScreen(
@@ -61,6 +67,29 @@ describe("LoginScreen", () => {
 			).toBeGreaterThan(0);
 			expect(rendered.container).toBeTruthy();
 		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("switches language from a compact auth-screen button", async () => {
+		const rendered = await renderScreen(
+			<LoginScreen session={fakeSession()} onAccount={vi.fn()} />,
+		);
+		try {
+			expect(findAllByTestId(rendered.container, "auth-language").length).toBe(
+				1,
+			);
+			expect(findAllByText(rendered.container, "English").length).toBe(0);
+			await pressByTestId(rendered.container, "auth-language");
+			expect(
+				findAllByTestId(rendered.container, "settings-action-sheet").length,
+			).toBe(1);
+			await pressByTestId(rendered.container, "settings-action-language-ru");
+			expect(
+				findAllByText(rendered.container, "Войдите по email").length,
+			).toBeGreaterThan(0);
+		} finally {
+			setLocale("en");
 			await rendered.unmount();
 		}
 	});

@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "../i18n/store.ts";
 import {
 	changeTextByTestId,
+	findAllByTestId,
 	findAllByText,
 	pressByTestId,
 	renderScreen,
@@ -22,7 +24,34 @@ function memoryStore() {
 	};
 }
 
+beforeEach(() => {
+	setLocale("en");
+});
+
 describe("ServerAddressScreen", () => {
+	it("switches language before a server is configured", async () => {
+		const rendered = await renderScreen(
+			<ServerAddressScreen
+				store={memoryStore()}
+				onSaved={vi.fn()}
+				verify={async () => true}
+			/>,
+		);
+		try {
+			await pressByTestId(rendered.container, "auth-language");
+			await pressByTestId(rendered.container, "settings-action-language-ru");
+			expect(
+				findAllByText(rendered.container, "Адрес сервера").length,
+			).toBeGreaterThan(0);
+			expect(findAllByTestId(rendered.container, "auth-language").length).toBe(
+				1,
+			);
+		} finally {
+			setLocale("en");
+			await rendered.unmount();
+		}
+	});
+
 	it("saves a reachable server address", async () => {
 		const onSaved = vi.fn();
 		const rendered = await renderScreen(

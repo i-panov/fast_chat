@@ -13,11 +13,10 @@ import type {
 	AddMobileAccountParams,
 	MobileSessionController,
 } from "../app/MobileSession.ts";
-import { persistLocalePreference } from "../i18n/persistence.ts";
 import { useI18n } from "../i18n/store.ts";
 import { getMobileDeviceInfo } from "../platform/device.ts";
-import { expoSecureValueStore } from "../platform/expoSecureStore.ts";
 import { colors, fontSizes, radii, spacing } from "../platform/theme.ts";
+import { AuthLanguageButton } from "./common/AuthLanguageButton.tsx";
 import { KeyboardScreen } from "./common/KeyboardScreen.tsx";
 
 type Step = "email" | "code" | "nick";
@@ -140,7 +139,7 @@ const RESEND_COOLDOWN_SECONDS = 30;
 
 // eslint-disable-next-line max-lines-per-function -- screen composes multiple sections and callbacks.
 export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
-	const { t, locale, setLocale } = useI18n();
+	const { t } = useI18n();
 	const fail = (err: unknown) => {
 		setError(err instanceof Error ? t(err.message) : t(REQUEST_FAILED_KEY));
 	};
@@ -179,11 +178,6 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 		} finally {
 			setBusy(false);
 		}
-	}
-
-	function chooseLanguage(next: "en" | "ru"): void {
-		setLocale(next);
-		void persistLocalePreference(next, expoSecureValueStore);
 	}
 
 	async function submitCode() {
@@ -237,12 +231,17 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 				contentContainerStyle={styles.scroll}
 				keyboardShouldPersistTaps="handled"
 			>
-				{onBack !== undefined ? (
-					<Pressable style={styles.backButton} onPress={onBack}>
-						<Ionicons name="chevron-back" size={18} color={colors.accent} />
-						<Text style={styles.link}>{t("Back to profile")}</Text>
-					</Pressable>
-				) : null}
+				<View style={styles.topRow}>
+					{onBack !== undefined ? (
+						<Pressable style={styles.backButton} onPress={onBack}>
+							<Ionicons name="chevron-back" size={18} color={colors.accent} />
+							<Text style={styles.link}>{t("Back to profile")}</Text>
+						</Pressable>
+					) : (
+						<View />
+					)}
+					<AuthLanguageButton />
+				</View>
 				<View style={styles.brand}>
 					<View style={styles.logoBadge}>
 						<Ionicons name="chatbubbles" size={30} color={colors.accent} />
@@ -372,26 +371,6 @@ export function LoginScreen({ session, onAccount, onBack }: LoginScreenProps) {
 						</>
 					) : null}
 					{error !== null ? <Text style={styles.error}>{error}</Text> : null}
-					<View style={styles.languageRow}>
-						<Pressable
-							style={[
-								styles.languageChip,
-								locale === "en" ? styles.languageChipActive : null,
-							]}
-							onPress={() => chooseLanguage("en")}
-						>
-							<Text style={styles.languageText}>English</Text>
-						</Pressable>
-						<Pressable
-							style={[
-								styles.languageChip,
-								locale === "ru" ? styles.languageChipActive : null,
-							]}
-							onPress={() => chooseLanguage("ru")}
-						>
-							<Text style={styles.languageText}>Русский</Text>
-						</Pressable>
-					</View>
 				</View>
 			</ScrollView>
 		</KeyboardScreen>
@@ -406,6 +385,11 @@ const styles = StyleSheet.create({
 		paddingHorizontal: spacing.xl,
 		paddingVertical: spacing.xl,
 		gap: spacing.xl,
+	},
+	topRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
 	},
 	backButton: {
 		flexDirection: "row",
@@ -476,24 +460,6 @@ const styles = StyleSheet.create({
 	secondaryLink: { alignItems: "center", paddingVertical: 6 },
 	linkDisabled: { opacity: 0.45 },
 	link: { color: colors.accent, textAlign: "center", paddingVertical: 4 },
-	languageRow: {
-		flexDirection: "row",
-		justifyContent: "center",
-		gap: spacing.sm,
-		marginTop: spacing.md,
-	},
-	languageChip: {
-		backgroundColor: colors.surface,
-		borderRadius: radii.md,
-		paddingHorizontal: spacing.md,
-		paddingVertical: spacing.sm,
-	},
-	languageChipActive: { backgroundColor: colors.accentStrong },
-	languageText: {
-		color: colors.text,
-		fontSize: fontSizes.sm,
-		fontWeight: "600",
-	},
 	error: {
 		color: colors.dangerSoft,
 		fontSize: fontSizes.sm,

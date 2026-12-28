@@ -14,8 +14,6 @@ import {
 import {
 	addAccountSession,
 	handleUnauthorizedSession,
-	logoutAllSession,
-	logoutSession,
 	removeAccountSession,
 	sessionExpiredSession,
 	switchAccountSession,
@@ -143,6 +141,9 @@ export class MobileSessionController {
 		await this.platform.storage
 			.deleteAccountDatabase(account.user.id)
 			.catch(() => undefined);
+		await this.platform.fileCache
+			.clearDecryptedFileCache(account.user.id)
+			.catch(() => undefined);
 	}
 
 	removeAccount(token: string): void {
@@ -153,8 +154,25 @@ export class MobileSessionController {
 		}
 	}
 
-	async clearAllData(): Promise<void> {
+	updateAccountUser(user: StoredUserPatch): void {
+		updateAccountUserSession(user, this.effects());
+	}
+
+	async logout(): Promise<void> {
+		const leaving = this.snapshot.activeAccount;
+		const token = this.snapshot.activeToken;
+		removeAccountSession(token ?? "", token, this.effects());
+		if (token !== null) void revokeSession(token);
+		if (leaving !== null) await this.forgetAccount(leaving);
+		if (this.snapshot.activeToken === null) {
+			this.platform.storage.setBackgroundSession(null);
+		}
+		await this.platform.authStorage.flush();
+	}
+
+	async logoutAll(): Promise<void> {
 		const accounts = [...this.accounts];
+		const tokens = accounts.map((account) => account.token);
 		for (const account of accounts) {
 			removeAccountSession(
 				account.token,
@@ -162,36 +180,10 @@ export class MobileSessionController {
 				this.effects(),
 			);
 		}
+		for (const token of tokens) void revokeSession(token);
 		await Promise.all(accounts.map((account) => this.forgetAccount(account)));
-		await this.platform.fileCache
-			.clearDecryptedFileCache(null)
-			.catch(() => undefined);
-		this.activeToken = null;
-		this.emit();
-	}
-
-	updateAccountUser(user: StoredUserPatch): void {
-		updateAccountUserSession(user, this.effects());
-	}
-
-	logout(): void {
-		logoutSession(
-			this.snapshot.activeToken,
-			this.accounts,
-			this.effects(),
-			(token) => {
-				void revokeSession(token);
-			},
-		);
-	}
-
-	async logoutAll(): Promise<void> {
-		await logoutAllSession(
-			this.snapshot.activeToken,
-			this.accounts,
-			this.effects(),
-			(token) => revokeSession(token),
-		);
+		this.platform.storage.setBackgroundSession(null);
+		await this.platform.authStorage.flush();
 	}
 
 	sessionExpired(): void {

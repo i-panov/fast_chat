@@ -20,6 +20,7 @@ import {
 	saveServerAddress,
 } from "../platform/serverAddress.ts";
 import { colors, fontSizes, radii, spacing } from "../platform/theme.ts";
+import { AuthLanguageButton } from "./common/AuthLanguageButton.tsx";
 import { KeyboardScreen } from "./common/KeyboardScreen.tsx";
 
 interface ServerAddressScreenProps {
@@ -91,6 +92,10 @@ export function ServerAddressScreen({
 				contentContainerStyle={styles.scroll}
 				keyboardShouldPersistTaps="handled"
 			>
+				<View style={styles.topRow}>
+					<View />
+					<AuthLanguageButton />
+				</View>
 				<View style={styles.brand}>
 					<View style={styles.logoBadge}>
 						<Ionicons name="chatbubbles" size={30} color={colors.accent} />
@@ -157,6 +162,11 @@ const styles = StyleSheet.create({
 		paddingHorizontal: spacing.xl,
 		paddingVertical: spacing.xl,
 		gap: spacing.xl,
+	},
+	topRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		justifyContent: "space-between",
 	},
 	brand: { alignItems: "center", gap: spacing.xs },
 	logoBadge: {

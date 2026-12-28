@@ -235,6 +235,15 @@ describe("ProfileScreen", () => {
 			expect(
 				findAllByText(rendered.container, "Push notifications").length,
 			).toBeGreaterThan(0);
+			expect(
+				findAllByTestId(rendered.container, "profile-refresh-cache").length,
+			).toBe(0);
+			expect(
+				findAllByTestId(rendered.container, "profile-clear-data").length,
+			).toBe(0);
+			expect(
+				findAllByTestId(rendered.container, "profile-logout-all").length,
+			).toBe(0);
 
 			await pressByTestId(rendered.container, "profile-security");
 			await pressByTestId(rendered.container, "profile-sessions");
