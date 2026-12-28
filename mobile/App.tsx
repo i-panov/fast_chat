@@ -22,12 +22,12 @@ import {
 import { loadServerAddress } from "./src/platform/serverAddress.ts";
 import { AdminScreen } from "./src/screens/admin/AdminScreen.tsx";
 import { activeCallScreen } from "./src/screens/call/activeCallScreen.tsx";
-import { MobileChatScreen } from "./src/screens/chat/parts/MobileChatScreen.tsx";
 import {
 	openStoredChat,
 	type ProfilePanel,
 	useMobileNavigation,
-} from "./src/screens/chat/parts/useMobileNavigation.ts";
+} from "./src/screens/chat/parts/hooks/useMobileNavigation.ts";
+import { MobileChatScreen } from "./src/screens/chat/parts/MobileChatScreen.tsx";
 import { ChatListScreen } from "./src/screens/chats/ChatListScreen.tsx";
 import { NewChatScreen } from "./src/screens/chats/NewChatScreen.tsx";
 import { SearchScreen } from "./src/screens/chats/SearchScreen.tsx";

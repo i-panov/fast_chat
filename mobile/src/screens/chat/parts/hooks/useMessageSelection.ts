@@ -1,8 +1,8 @@
 import { deleteSelectedMessages } from "@fastchat/shared/chat/chatPageActions";
 import { useCallback, useState } from "react";
 import { Alert } from "react-native";
-import type { ChatMessage } from "../../../app/hooks/useLiveData.ts";
-import { translate } from "../../../i18n/store.ts";
+import type { ChatMessage } from "../../../../app/hooks/useLiveData.ts";
+import { translate } from "../../../../i18n/store.ts";
 
 export function useMessageSelection(params: {
 	chatId: string;

@@ -7,7 +7,7 @@ import type {
 	SqliteDatabaseProvider,
 	SqliteExecutor,
 	SqliteValue,
-} from "./sqliteStorage.ts";
+} from "./sqliteTypes.ts";
 
 function bind(params: SqliteValue[] | undefined): SQLiteBindValue[] {
 	return params ?? [];

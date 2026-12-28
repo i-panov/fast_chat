@@ -4,7 +4,7 @@ import type {
 	SqliteExecutor,
 	SqliteRunResult,
 	SqliteValue,
-} from "./sqliteStorage.ts";
+} from "./sqliteTypes.ts";
 
 type BindValue = string | number | null | Uint8Array;
 

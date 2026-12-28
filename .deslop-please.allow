@@ -85,3 +85,8 @@ wide-directory mobile/src/platform/
 # Mobile app hooks are a deliberate surface of React hooks (one per concern);
 # splitting them further would only move the same exported functions around.
 shallow-module @fastchat/mobile/src/app/hooks
+
+# FastChatUnifiedPush is a thin Expo bridge to the native module: the exported
+# functions are the module contract, not leaked implementation details.
+shallow-module @fastchat/mobile/modules
+shallow-module @fastchat/mobile/modules/fastchat-unified-push

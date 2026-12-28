@@ -3,13 +3,13 @@ import { Alert } from "react-native";
 import {
 	ensureAttachment,
 	useAttachmentSnapshot,
-} from "../../app/hooks/media/useMobileAttachment.ts";
-import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
-import { useI18n } from "../../i18n/store.ts";
+} from "../../../../app/hooks/media/useMobileAttachment.ts";
+import type { ChatMessage } from "../../../../app/hooks/useLiveData.ts";
+import { useI18n } from "../../../../i18n/store.ts";
 import {
 	openLocalFile,
 	shareLocalFiles,
-} from "../../platform/localFileIntents.ts";
+} from "../../../../platform/localFileIntents.ts";
 
 const DOWNLOAD_FAILED_KEY = "media.downloadFailed";
 

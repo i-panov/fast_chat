@@ -1,4 +1,4 @@
-import { useSystemBack } from "../../../app/navigation/useSystemBack.ts";
+import { useSystemBack } from "../../../../app/navigation/useSystemBack.ts";
 import type { useMessageSelection } from "./useMessageSelection.ts";
 
 export function useChatLocalBack(params: {

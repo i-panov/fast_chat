@@ -18,10 +18,10 @@ import {
 	ChatSelectionBar,
 	renderChatSubscreen,
 } from "./parts/ChatScreenChrome.tsx";
+import { useChatLocalBack } from "./parts/hooks/useChatLocalBack.ts";
+import { useChatScreenState } from "./parts/hooks/useChatScreenState.ts";
+import type { useMessageSelection } from "./parts/hooks/useMessageSelection.ts";
 import { PinnedMessagesModal } from "./parts/PinnedMessagesModal.tsx";
-import { useChatLocalBack } from "./parts/useChatLocalBack.ts";
-import { useChatScreenState } from "./parts/useChatScreenState.ts";
-import type { useMessageSelection } from "./parts/useMessageSelection.ts";
 
 interface ChatScreenProps {
 	platform: MobilePlatform;

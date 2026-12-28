@@ -1,6 +1,6 @@
 import type { Chat } from "@fastchat/shared/types/api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MobilePlatform } from "../../../platform/runtime.ts";
+import type { MobilePlatform } from "../../../../platform/runtime.ts";
 import { openStoredChat } from "./useMobileNavigation.ts";
 
 const syncMocks = vi.hoisted(() => ({

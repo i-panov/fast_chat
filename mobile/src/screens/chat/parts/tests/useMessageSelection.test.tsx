@@ -3,7 +3,7 @@ import { Alert, Pressable, Text } from "react-native";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../../../../app/hooks/useLiveData.ts";
 import { pressByTestId, renderScreen } from "../../../../test/renderScreen.tsx";
-import { useMessageSelection } from "../useMessageSelection.ts";
+import { useMessageSelection } from "../hooks/useMessageSelection.ts";
 
 const messages = [
 	{

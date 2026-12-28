@@ -11,7 +11,7 @@ import type { ChatMessage } from "../../app/hooks/useLiveData.ts";
 import type { useMobileMessageActions } from "../../app/hooks/useMobileMessageActions.ts";
 import { useI18n } from "../../i18n/store.ts";
 import { MessageActionSheet } from "./MessageActionSheet.tsx";
-import { useMessageFileActions } from "./useMessageFileActions.ts";
+import { useMessageFileActions } from "./parts/hooks/useMessageFileActions.ts";
 
 interface SelectedMessageActionsProps {
 	message: ChatMessage | null;

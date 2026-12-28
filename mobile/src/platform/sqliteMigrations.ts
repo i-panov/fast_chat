@@ -1,6 +1,6 @@
 // Legacy SQLite schema migrations for databases created before composite
 // message keys, outbox chat_id or the SecureStore-backed background session.
-import type { SqliteExecutor } from "./sqliteStorage.ts";
+import type { SqliteExecutor } from "./sqliteTypes.ts";
 
 export const BACKGROUND_SCHEMA_SQL =
 	"CREATE TABLE IF NOT EXISTS background_session (slot TEXT PRIMARY KEY NOT NULL, account_key TEXT NOT NULL);";
