@@ -56,7 +56,7 @@ class FastChatDownloadsModule : Module() {
     }
 
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
-      val context = appContext.reactContext?.applicationContext
+      val context = appContext.currentActivity ?: appContext.reactContext?.applicationContext
       if (context == null) {
         promise.resolve(false)
         return@AsyncFunction
@@ -65,7 +65,7 @@ class FastChatDownloadsModule : Module() {
     }
 
     AsyncFunction("shareFiles") { uris: List<String>, mimeTypes: List<String>, title: String, promise: Promise ->
-      val context = appContext.reactContext?.applicationContext
+      val context = appContext.currentActivity ?: appContext.reactContext?.applicationContext
       if (context == null) {
         promise.resolve(false)
         return@AsyncFunction

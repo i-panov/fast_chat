@@ -276,6 +276,12 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 
 Источник: `mobile/src/screens/chat/parts/image/{ImageLightbox,ZoomablePhoto,imageZoom}.tsx`, `mobile/src/screens/chat/parts/tests/ImageLightbox.test.tsx`.
 
+## Открытие APK-вложений на Android (2026-12-29)
+
+`FastChatFileIntents` больше не отклоняет намерение открыть файл, если `queryIntentActivities` вернул пустой список: на Android 11+ package visibility может скрывать системный установщик пакетов, хотя `startActivity` его разрешает. URI всё равно выдаётся через `FastChatFileProvider` с `FLAG_GRANT_READ_URI_PERMISSION` и `ClipData`; при ошибке `ACTION_VIEW` для APK делается fallback на `ACTION_INSTALL_PACKAGE`. В манифест модуля добавлены явные `<queries>` для `VIEW`/`INSTALL_PACKAGE` с MIME `application/vnd.android.package-archive` (и `*/*`), а `openFile`/`shareFiles` используют текущую Activity вместо одного application-контекста.
+
+Источник: `mobile/modules/fastchat-unified-push/android/src/main/java/com/fastchat/unifiedpush/{FastChatFileIntents,FastChatDownloadsModule}.kt`, `mobile/modules/fastchat-unified-push/android/src/main/AndroidManifest.xml`.
+
 ## Мобильные вложения-медиа, камера и голосовые
 
 - Новые нативные зависимости Expo SDK 58: `expo-video`, `expo-audio`,

@@ -22,7 +22,30 @@ object FastChatFileIntents {
       context.startActivity(intent)
       true
     } catch (_: Exception) {
-      false
+      // Package visibility can hide the package installer from
+      // queryIntentActivities even though startActivity resolves it. If the
+      // generic VIEW route still fails for an APK, try the dedicated install
+      // action before reporting that no handler exists.
+      val installIntent = buildInstallIntent(context, uriString)
+      if (installIntent == null) {
+        false
+      } else {
+        try {
+          context.startActivity(installIntent)
+          true
+        } catch (_: Exception) {
+          false
+        }
+      }
+    }
+  }
+
+  private fun buildInstallIntent(context: Context, uriString: String): Intent? {
+    val contentUri = toContentUri(context, uriString) ?: return null
+    return Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+      data = contentUri
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      clipData = ClipData.newRawUri("Fast Chat", contentUri)
     }
   }
 
@@ -85,8 +108,11 @@ object FastChatFileIntents {
       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
       clipData = ClipData.newRawUri(title, contentUri)
     }
+    // Do not reject the intent when queryIntentActivities is empty: Android
+    // package visibility can hide a valid handler (notably the package
+    // installer) from the query while startActivity still resolves it. The
+    // explicit intent flag and ClipData already grant the URI permission.
     val handlers = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
-    if (handlers.isEmpty()) return null
     handlers.forEach { handler ->
       try {
         context.grantUriPermission(

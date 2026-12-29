@@ -83,6 +83,8 @@ make test    # go test -race + vitest
 
 | Зум фото в лайтбоксе (web + mobile): pinch двумя пальцами 1..5×, панорамирование увеличенного изображения, сброс масштаба при смене фото; web дополнительно поддерживает wheel/ctrl+wheel и double-click 1×/2.5×, mobile использует единый responder-слой (pinch/pan/swipe без FlatList) и свайп фото при 1×; тесты `ImageLightbox.test.tsx` | готово (shared 102, frontend 1383, mobile 179; web build проверен; APK 63 931 277 B, SHA-256 `6d20430b114d5cea011efa54fa65556fb70ef736a332e1739151b425121a6889`, `message_id` `8dd43697b18f4791b03d3c5a74aebceb`) | `mod-frontend`, `mod-shared`, `mobile/README.md` |
 
+| Исправление открытия APK-вложений на Android: `FastChatFileIntents` не отбрасывает intent при пустом `queryIntentActivities` (package visibility), грантит URI через `FileProvider` + `ClipData`, для APK есть fallback `ACTION_INSTALL_PACKAGE`; явные `<queries>` для `application/vnd.android.package-archive`; open/share используют текущую Activity | готово | `mod-shared`, `mobile/README.md` |
+
 ## Что осталось сделать
 
 - Мобильный клиент (`mobile/`): осталось для полного паритета с вебом:
