@@ -83,7 +83,7 @@ make test    # go test -race + vitest
 
 | Зум фото в лайтбоксе (web + mobile): pinch двумя пальцами 1..5×, панорамирование увеличенного изображения, сброс масштаба при смене фото; web дополнительно поддерживает wheel/ctrl+wheel и double-click 1×/2.5×, mobile использует единый responder-слой (pinch/pan/swipe без FlatList) и свайп фото при 1×; тесты `ImageLightbox.test.tsx` | готово (shared 102, frontend 1383, mobile 179; web build проверен; APK 63 931 277 B, SHA-256 `6d20430b114d5cea011efa54fa65556fb70ef736a332e1739151b425121a6889`, `message_id` `8dd43697b18f4791b03d3c5a74aebceb`) | `mod-frontend`, `mod-shared`, `mobile/README.md` |
 
-| Исправление открытия APK-вложений на Android: `FastChatFileIntents` не отбрасывает intent при пустом `queryIntentActivities` (package visibility), грантит URI через `FileProvider` + `ClipData`, для APK есть fallback `ACTION_INSTALL_PACKAGE`; явные `<queries>` для `application/vnd.android.package-archive`; open/share используют текущую Activity | готово (shared 102, frontend 1383, mobile 179; APK 63 931 365 B, SHA-256 `40f2bc44b10e99fc2d6fb7063ac17a519277d1ca527c3a662c140d88de87e997`, `message_id` `4b3c4892184741f2a4b043e1746bf759`) | `mod-shared`, `mobile/README.md` |
+| Исправление открытия APK-вложений на Android: `FastChatFileIntents` не отбрасывает intent при пустом `queryIntentActivities` (package visibility), грантит URI через `FileProvider` + `ClipData`, для APK есть fallback `ACTION_INSTALL_PACKAGE`; явные `<queries>` для `application/vnd.android.package-archive`; open/share используют текущую Activity, а JS при отказе нативного моста падает в `expo-file-system` preview / системный share | готово (shared 102, frontend 1383, mobile 181) | `mod-shared`, `mobile/README.md` |
 
 ## Что осталось сделать
 

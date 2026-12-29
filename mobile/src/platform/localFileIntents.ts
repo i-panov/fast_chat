@@ -55,9 +55,9 @@ export async function openLocalFile(
 	const mime = inferredMime(uri, mimeHint);
 	if (FastChatDownloadsNative !== null) {
 		try {
-			return await FastChatDownloadsNative.openFile(uri, mime);
+			if (await FastChatDownloadsNative.openFile(uri, mime)) return true;
 		} catch {
-			return false;
+			// Fall through to expo-file-system's own FileProvider below.
 		}
 	}
 	try {
@@ -78,13 +78,14 @@ export async function shareLocalFiles(
 	if (uris.length === 0) return false;
 	if (FastChatDownloadsNative !== null) {
 		try {
-			return await FastChatDownloadsNative.shareFiles(
+			const shared = await FastChatDownloadsNative.shareFiles(
 				uris,
 				uris.map((uri, index) => inferredMime(uri, mimeHints[index])),
 				title,
 			);
+			if (shared) return true;
 		} catch {
-			return false;
+			// Fall through to the React Native share sheet below.
 		}
 	}
 	try {
