@@ -22,20 +22,39 @@ object FastChatDownloadNotice {
   private const val CHANNEL_ID = "fastchat_downloads"
   private const val CHANNEL_NAME = "Downloads"
   private const val NOTIFICATION_ID = 1
+  const val FOREGROUND_NOTIFICATION_ID = 2
   private const val TAG_PREFIX = "fastchat-download-"
 
   fun showProgress(
     context: Context,
-    key: String,
     title: String,
     text: String,
     progress: Double,
     indeterminate: Boolean,
   ): Boolean {
     if (!canNotify(context)) return false
+    val notification = buildProgressNotification(
+      context,
+      title,
+      text,
+      progress,
+      indeterminate,
+    )
+    NotificationManagerCompat.from(context)
+      .notify(FOREGROUND_NOTIFICATION_ID, notification)
+    return true
+  }
+
+  fun buildProgressNotification(
+    context: Context,
+    title: String,
+    text: String,
+    progress: Double,
+    indeterminate: Boolean,
+  ): android.app.Notification {
     ensureChannel(context)
     val percent = (progress.coerceIn(0.0, 1.0) * 100).roundToInt()
-    val builder = baseBuilder(context, title)
+    return baseBuilder(context, title)
       .setContentText(text)
       .setProgress(100, percent, indeterminate)
       .setOngoing(true)
@@ -43,8 +62,11 @@ object FastChatDownloadNotice {
       .setSilent(true)
       .setShowWhen(false)
       .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-    notify(context, key, builder.build())
-    return true
+      .build()
+  }
+
+  fun hideProgress(context: Context) {
+    NotificationManagerCompat.from(context).cancel(FOREGROUND_NOTIFICATION_ID)
   }
 
   fun complete(

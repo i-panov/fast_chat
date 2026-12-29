@@ -183,24 +183,62 @@ function cleanupFile(file: ExpoFile): void {
 	}
 }
 
+const MAX_DOWNLOAD_ATTEMPTS = 3;
+const DOWNLOAD_RETRY_DELAY_MS = 200;
+const DOWNLOAD_FAILED_KEY = "media.downloadFailed";
+
+function isRetryableDownloadError(error: unknown): boolean {
+	const message = error instanceof Error ? error.message : String(error);
+	if (
+		/No space left|ENOSPC|Permission denied|EACCES|DestinationAlreadyExists/i.test(
+			message,
+		)
+	) {
+		return false;
+	}
+	const status = /(?:response has status:|HTTP)\s*(\d{3})/i.exec(message);
+	if (status !== null) {
+		const code = Number(status[1]);
+		return code === 408 || code === 429 || code >= 500;
+	}
+	return true;
+}
+
 async function downloadToTemp(
 	absolute: string,
 	temp: ExpoFile,
 	token: string,
 	onRatio: (ratio: number, indeterminate: boolean) => void,
 ): Promise<void> {
-	cleanupFile(temp);
-	await ExpoFile.downloadFileAsync(absolute, temp, {
-		headers: { Authorization: `Bearer ${token}` },
-		idempotent: true,
-		onProgress: (data) => {
-			if (data.totalBytes > 0) {
-				onRatio(data.bytesWritten / data.totalBytes, false);
-			} else {
-				onRatio(0, true);
+	let lastError: unknown = new Error(translate(DOWNLOAD_FAILED_KEY));
+	for (let attempt = 1; attempt <= MAX_DOWNLOAD_ATTEMPTS; attempt += 1) {
+		cleanupFile(temp);
+		onRatio(0, false);
+		try {
+			await ExpoFile.downloadFileAsync(absolute, temp, {
+				headers: { Authorization: `Bearer ${token}` },
+				idempotent: true,
+				onProgress: (data) => {
+					if (data.totalBytes > 0) {
+						onRatio(data.bytesWritten / data.totalBytes, false);
+					} else {
+						onRatio(0, true);
+					}
+				},
+			});
+			return;
+		} catch (err) {
+			lastError = err;
+			if (attempt >= MAX_DOWNLOAD_ATTEMPTS || !isRetryableDownloadError(err)) {
+				break;
 			}
-		},
-	});
+			await new Promise((resolve) => {
+				setTimeout(resolve, DOWNLOAD_RETRY_DELAY_MS * attempt);
+			});
+		}
+	}
+	console.warn("attachment download failed", lastError);
+	throw new Error(translate(DOWNLOAD_FAILED_KEY));
 }
 
 function validateDownloaded(temp: ExpoFile, file: FileInfo): void {
@@ -368,7 +406,7 @@ async function materializeNow(
 		const errorMessage =
 			err instanceof Error && err.message !== ""
 				? err.message
-				: translate("media.downloadFailed");
+				: translate(DOWNLOAD_FAILED_KEY);
 		updateSnapshot(key, {
 			status: "error",
 			uri: null,

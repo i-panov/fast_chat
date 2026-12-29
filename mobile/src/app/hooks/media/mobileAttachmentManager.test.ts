@@ -1,6 +1,7 @@
 import type { FileInfo, Message } from "@fastchat/shared/types/api";
 import { Directory, File as ExpoFile, Paths } from "expo-file-system";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { translate } from "../../../i18n/store.ts";
 import {
 	putMockFile,
 	resetMockFiles,
@@ -172,22 +173,45 @@ describe("mobile attachment manager", () => {
 		);
 	});
 
-	it("cleans partial files and stores the error when download fails", async () => {
+	it("retries a transient background socket abort and completes the download", async () => {
+		let attempts = 0;
+		const download = vi
+			.spyOn(ExpoFile, "downloadFileAsync")
+			.mockImplementation(async (_url, destination) => {
+				attempts += 1;
+				if (attempts === 1) {
+					throw new Error(
+						"Call to function 'FileSystem.downloadFileAsync' has been rejected. Caused by: java.net.SocketException: Software caused connection abort",
+					);
+				}
+				putMockFile(destination.uri, new Uint8Array([1, 2, 3, 4]));
+				return destination as ExpoFile;
+			});
+
+		const uri = await ensureAttachment(params, { notify: true });
+
+		expect(uri).toBe(attachmentFile(params).uri);
+		expect(download).toHaveBeenCalledTimes(2);
+		expect(getStoredSnapshot(attachmentCacheKey(params)).status).toBe("ready");
+	});
+
+	it("cleans partial files and stores a localized error when download fails", async () => {
 		const key = attachmentCacheKey(params);
-		vi.spyOn(ExpoFile, "downloadFileAsync").mockImplementation(
-			async (_url, destination) => {
+		const download = vi
+			.spyOn(ExpoFile, "downloadFileAsync")
+			.mockImplementation(async (_url, destination) => {
 				putMockFile(destination.uri, new Uint8Array([1]));
 				throw new Error("network down");
-			},
-		);
+			});
 
 		await expect(ensureAttachment(params, { notify: true })).rejects.toThrow(
-			"network down",
+			translate("media.downloadFailed"),
 		);
+		expect(download).toHaveBeenCalledTimes(3);
 
 		expect(getStoredSnapshot(key)).toMatchObject({
 			status: "error",
-			error: "network down",
+			error: translate("media.downloadFailed"),
 			uri: null,
 		});
 		expect(fileMocks.hide).toHaveBeenCalledWith(key);
