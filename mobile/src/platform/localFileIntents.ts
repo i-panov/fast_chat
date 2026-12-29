@@ -53,21 +53,27 @@ export async function openLocalFile(
 	mimeHint?: string,
 ): Promise<boolean> {
 	const mime = inferredMime(uri, mimeHint);
-	if (FastChatDownloadsNative !== null) {
-		try {
-			if (await FastChatDownloadsNative.openFile(uri, mime)) return true;
-		} catch {
-			// Fall through to expo-file-system's own FileProvider below.
-		}
-	}
+	// Prefer expo-file-system's own provider: it exposes the whole cache root
+	// and was the path that worked before the custom FastChatFileProvider got
+	// restricted to fastchat-attachments/. Fall back to the native bridge when
+	// expo's preview cannot resolve a handler.
 	try {
 		const local = new ExpoFile(uri);
-		if (!local.exists) return false;
-		await local.preview({ mimeType: mime === "*/*" ? undefined : mime });
-		return true;
+		if (local.exists) {
+			await local.preview({ mimeType: mime === "*/*" ? undefined : mime });
+			return true;
+		}
 	} catch {
-		return false;
+		// Try the native intent bridge below.
 	}
+	if (FastChatDownloadsNative !== null) {
+		try {
+			return await FastChatDownloadsNative.openFile(uri, mime);
+		} catch {
+			return false;
+		}
+	}
+	return false;
 }
 
 export async function shareLocalFiles(

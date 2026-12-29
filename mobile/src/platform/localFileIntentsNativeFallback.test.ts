@@ -24,7 +24,25 @@ beforeEach(() => {
 });
 
 describe("local file fallback after native refusal", () => {
-	it("falls back to expo preview when the native intent bridge returns false", async () => {
+	it("uses expo preview first and falls back to native when preview fails", async () => {
+		const uri = new ExpoFile("file:///tmp/cache/fast-chat.apk").uri;
+		putMockFile(uri, new Uint8Array([1, 2, 3]));
+		const preview = vi
+			.spyOn(ExpoFile.prototype, "preview")
+			.mockRejectedValueOnce(new Error("no preview handler"));
+		nativeMock.openFile.mockResolvedValueOnce(true);
+
+		await expect(openLocalFile(uri, "application/zip")).resolves.toBe(true);
+		expect(preview).toHaveBeenCalledWith({
+			mimeType: "application/vnd.android.package-archive",
+		});
+		expect(nativeMock.openFile).toHaveBeenCalledWith(
+			uri,
+			"application/vnd.android.package-archive",
+		);
+	});
+
+	it("uses expo preview directly for APK when it succeeds", async () => {
 		const uri = new ExpoFile("file:///tmp/cache/fast-chat.apk").uri;
 		putMockFile(uri, new Uint8Array([1, 2, 3]));
 		const preview = vi
@@ -32,13 +50,10 @@ describe("local file fallback after native refusal", () => {
 			.mockResolvedValue(undefined);
 
 		await expect(openLocalFile(uri, "application/zip")).resolves.toBe(true);
-		expect(nativeMock.openFile).toHaveBeenCalledWith(
-			uri,
-			"application/vnd.android.package-archive",
-		);
 		expect(preview).toHaveBeenCalledWith({
 			mimeType: "application/vnd.android.package-archive",
 		});
+		expect(nativeMock.openFile).not.toHaveBeenCalled();
 	});
 
 	it("falls back to the RN share sheet when native sharing returns false", async () => {
