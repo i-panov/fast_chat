@@ -4,7 +4,7 @@
 (на любом компьютере) поднимается по нему за один ход: здесь состояние, планы,
 точки входа и грабли. Историю сессий и отчёты ревью не храним — они отработаны.
 
-- Обновлено: 2026-12-28 (паритет mobile ↔ web по плану `/home/ilya/.opencode/plan/fastchat-mobile-web-parity.md`).
+- Обновлено: 2026-12-29 (настройки TTL сообщений в админке, web-only админка, удаление админки из mobile).
 - Ветка: `master` (последний коммит — `git log -1`).
 - Счётчики сборок: актуальные значения — в `backend/VERSION` и `frontend/VERSION`;
   оба файла принадлежат pre-commit хуку — руками не править.
@@ -50,7 +50,7 @@ make test    # go test -race + vitest
 | Backend push transport ntfy/Unified Push: `push.ntfy_url` в конфиге (по умолчанию стандартный `https://ntfy.sh`), allowlist endpoint'ов под этим URL, HTTP POST payload'а на topic-endpoint, API подписки без WebPush-ключей для ntfy; shared `PushPort` поддерживает режим `unifiedpush` | готово | `mod-shared`, `mod-build-deploy` |
 | SSE-транспорт, логика звонков и мелкие контроллеры в `@fastchat/shared`: `SseTransportController` за `SseTransportPort`, `PushNotificationController` за `PushPort`, `TypingController`, `PendingFileUrlTracker`/создание вложений, `locationPicker` reducer, загрузка `serverConfig`; call signaling/state/endings/UI/store, group-call keys/key-exchange/policy и `handleCallEvent` в `shared/calls` | готово | `mod-shared`, `mod-frontend` |
 | Каркас React Native `mobile/`: Expo dev builds, SQLite `StoragePort` (контрактные тесты на `node:sqlite`), SecureStore `AuthStoragePort`, JSI libsodium + quick-crypto `CryptoPort`, files/fileCache/fileLifecycle/events/locks/network/translator, fetch-SSE транспорт, `createMobilePlatform()`, `MobileSessionController`/`useMobileClient`, фоновая задача outbox (`expo-background-task`) | готово | `mod-shared`, `mobile/README.md` |
-| Мобильный паритет: чат с действиями над сообщениями (reply/edit с удалением существующих вложений/локации, delete, reactions, forward, pin, retry, cancel), inline-клавиатура ботов (callback/URL-кнопки), счётчик просмотров каналов, GFM-рендер (код-блоки/заголовки/списки/цитаты/таблицы/выделение/ссылки/картинки с загрузкой по тапу), Copy/Block user в меню сообщения, мультивыбор и массовое удаление, TTL для edit/delete, подтверждение identity и notice смены ключа, закреплённые (📌 модалка), поиск с переходом к сообщению, галерея фото, «Сохранить офлайн», настройка тредов (ссылка только при наличии, создание из меню), read-receipts, typing, пагинация сообщений/тредов, геолокация, отправка вложений через `File.pickFileAsync`, плееры/постеры видео (`expo-video`, `expo-image`), аудио и waveform (`expo-audio` + нативный MediaCodec-декодер в `fastchat-unified-push`), камера фото/видео (`expo-camera`), запись голосовых (`expo-audio`, до 300 с), прямые звонки 1-1 (сворачивание в CallBar, snooze входящего) и групповые E2EE звонки (`@livekit/react-native` + `@livekit/react-native-webrtc` вместо Web Worker, `RNKeyProvider`/`RNE2EEManager`, `AudioSession`, `GroupCallBanner`/`GroupCallScreen`, `GroupCallBus` из SSE, `LiveKitReactNative.setup` в `MainApplication.kt`; 1-1: исходящий/входящий/активный экран, mute/camera/switch camera/hangup, сверка `GET /api/calls/current`, SSE-события звонков), превью/Open/Share вложений, аватары профиля/групп/каналов; каналы (создание, поиск/подписка, настройки, роли, инвайты, deep links); группы; превью чатов; профиль, аккаунты, сессии, blocked users, админка; локальный PIN/авто-lock, key backup/recovery, key rotation, fingerprint; локализация ru/en с выбором языка; wiring `PushNotificationController`, уведомления через `Alert` | готово | `mod-shared`, `mobile/README.md` |
+| Мобильный паритет: чат с действиями над сообщениями (reply/edit с удалением существующих вложений/локации, delete, reactions, forward, pin, retry, cancel), inline-клавиатура ботов (callback/URL-кнопки), счётчик просмотров каналов, GFM-рендер (код-блоки/заголовки/списки/цитаты/таблицы/выделение/ссылки/картинки с загрузкой по тапу), Copy/Block user в меню сообщения, мультивыбор и массовое удаление, TTL для edit/delete, подтверждение identity и notice смены ключа, закреплённые (📌 модалка), поиск с переходом к сообщению, галерея фото, «Сохранить офлайн», настройка тредов (ссылка только при наличии, создание из меню), read-receipts, typing, пагинация сообщений/тредов, геолокация, отправка вложений через `File.pickFileAsync`, плееры/постеры видео (`expo-video`, `expo-image`), аудио и waveform (`expo-audio` + нативный MediaCodec-декодер в `fastchat-unified-push`), камера фото/видео (`expo-camera`), запись голосовых (`expo-audio`, до 300 с), прямые звонки 1-1 (сворачивание в CallBar, snooze входящего) и групповые E2EE звонки (`@livekit/react-native` + `@livekit/react-native-webrtc` вместо Web Worker, `RNKeyProvider`/`RNE2EEManager`, `AudioSession`, `GroupCallBanner`/`GroupCallScreen`, `GroupCallBus` из SSE, `LiveKitReactNative.setup` в `MainApplication.kt`; 1-1: исходящий/входящий/активный экран, mute/camera/switch camera/hangup, сверка `GET /api/calls/current`, SSE-события звонков), превью/Open/Share вложений, аватары профиля/групп/каналов; каналы (создание, поиск/подписка, настройки, роли, инвайты, deep links); группы; превью чатов; профиль, аккаунты, сессии, blocked users; локальный PIN/авто-lock, key backup/recovery, key rotation, fingerprint; локализация ru/en с выбором языка; wiring `PushNotificationController`, уведомления через `Alert` | готово | `mod-shared`, `mobile/README.md` |
 | Мобильный Android: `expo prebuild`, debug APK на эмуляторе Pixel_4 (API 31), синхронизация версий Expo SDK 58 (`react-native@0.88.2`, `react-native-safe-area-context`), экран подтверждения создания ключа E2EE, исправлены safe-area/edge-to-edge и AES AAD-строка для libsodium JSI, Maestro smoke `make e2e:maestro:android` (регистрация → ключ → «Избранное» → сообщение) | готово | `mod-build-deploy`, `mobile/README.md` |
 | Мобильный recovery ключей: shared pending-replay recovery-needed, мобильный RecoveryScreen при первом входе без локального ключа и вход из Security | готово |
 | Мобильный адрес сервера без хардкода: экран ввода адреса при первом запуске, адрес в SecureStore, проверка `/api/config`, смена адреса в профиле, версии клиент/сервер в UI | готово | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
@@ -79,6 +79,8 @@ make test    # go test -race + vitest
 | Hermes approval: карточка использует лимит Fast Chat 10000 рун (без `...`), длинные сообщения режутся на чанки, кнопки подтверждения заявлены явно; очистка `replyMarkup` после нажатия покрыта тестом | готово в репозитории; `[manual]` обновить плагин и перезапустить gateway на машине с Hermes | `mod-bots` |
 | Мобильные вложения и композер: `MobileFileBlob` (uri-backed вместо `new Blob`), потоковые hash/encrypt/decrypt и нативное скачивание без OOM, лимит 2 загрузок, lazy-превью, окна сообщений SQLite по `julianday` и инвертированный список, композер с Ionicons/меню вложений/галереей фото и видео/Mic-заглушкой | готово (проверено на эмуляторе: выбор и отправка фото, пузырь без ошибок расшифровки) | `mod-shared`, `mobile/README.md` |
 | Мобильный Unified Push + нативные уведомления: локальный Expo-модуль `modules/fastchat-unified-push` (Gradle-файл в `android/`, autolinking работает), `PushService`, авторегистрация у ntfy/дистрибьютора без Activity, endpoint-кэш и перерегистрация при старте/возврате, прием `?up=1` на бэкенде (нужен сервер ≥v40), `expo-notifications` канал/permission/handler, карточка в профиле (статус сервера отдельно от темы, Install/Open ntfy, Allow/Connect/Retry/Send test/Disconnect/Refresh, красные ошибки 400/таймаут/сеть, Refresh реально синхронизирует), реальный тестовый push `POST /api/push/test` (синхронная доставка по подпискам, карточка показывает ноль подписок/ошибку доставки), остановка SSE в фоне (`applyAppStateToSse`), тап по уведомлению → чат/invite, logout cleanup | готово (проверено на эмуляторах Pixel_4 API 31 и Pixel_7 API 37 с реальным ntfy 1.25.2 в release: тема, подписка, SSE закрывается в фоне (`online:false`), доставка push фоновому живому процессу и убитому процессу, гонка «Home → сообщение сразу», кнопка тестового push доставляет системное уведомление, тап открывает чат, возврат в foreground переподключает SSE, disconnect/reconnect, ошибка v38→Refresh после обновления сервера; реальное устройство и iOS — вручную) | `mod-shared`, `mod-build-deploy`, `mobile/README.md` |
+| Настройки TTL сообщений: `/api/admin/settings` (GET/PUT, audit `settings.update`), таблица `server_settings` (миграция `00032`), приоритет БД → `message_edit_ttl`/`message_delete_ttl` → дефолт 300; режимы `>0` секунды / `0` без ограничения / `-1` запрещено; `/api/config` и server/federation edit/delete берут эффективные значения; web-вкладка «Настройки» в `/admin` (отдельный lazy admin-chunk + admin-локали), mobile-админка удалена; mobile скрывает Edit/Delete по `canEdit`/`canDelete` (включая `-1`) | готово (shared 102, frontend 1382, mobile 177; APK собрать) | `mod-admin`, `mod-frontend`, `mod-shared`, `mod-store` |
+
 ## Что осталось сделать
 
 - Мобильный клиент (`mobile/`): осталось для полного паритета с вебом:
@@ -100,7 +102,7 @@ make test    # go test -race + vitest
     capability в provisioning;
   - проверка permissions UI и доставки push на реальном устройстве с
     дистрибьютором;
-  - компонентные/рендер-тесты экранов (сейчас 180 тестов в `mobile`: платформа,
+  - компонентные/рендер-тесты экранов (сейчас 177 тестов в `mobile`: платформа,
     SQLite+shared optimistic writes/reactions, валидация, deep-links, реакции,
     локализация и её полнота, персистентность языка, render-тесты
     Login/Lock/NotificationsCard/InlineKeyboard/MobileAvatar/ProfileScreen,
@@ -108,8 +110,8 @@ make test    # go test -race + vitest
   - сборка и проверка на реальном Android-устройстве и на iOS (`expo run:ios`,
     Xcode); iOS-часть и реальные устройства — ручной/внешний шаг.
   Остальные экраны и сценарии (чаты, сообщения, треды, вложения-просмотр,
-  каналы, группы, профиль/секьюрити/бэкап/ротация, сессии, блокировки, инвайты,
-  админка) реализованы.
+  каналы, группы, профиль/секьюрити/бэкап/ротация, сессии, блокировки, инвайты)
+  реализованы. Админка остаётся web-only: мобильные экраны и строки удалены.
 
 ### Продуктовые и технические приоритеты (2026-12-25)
 
@@ -142,9 +144,11 @@ store под PostgreSQL и федеративные бот-чаты.
   разрешения, порядок исправления замечаний ревью, границы хода.
 - Вики обновляется вместе с кодом (`wiki-update`), страница модуля — через
   `wiki-ingest`.
-- Миграции: следующая свободная — `00030` (`00025_federation_policy_singleton`,
+- Миграции: следующая свободная — `00033` (`00025_federation_policy_singleton`,
   `00026_chat_key_rotation`, `00027_message_secret_expiry`, `00028_chat_intents`,
-  `00029_account_key_signature`, `00030_push_payload_secret` уже заняты; следующая — `00031`).
+  `00029_account_key_signature`, `00030_push_payload_secret`,
+  `00031_restore_messages_chats_schema`, `00032_server_settings` уже заняты;
+  следующая — `00033`).
   Нумеруются монотонно, `LatestVersion` в
   `backend/store/migrations/migrations.go` поднимается вместе с файлом.
 - Проверки перед коммитом: `make lint`, `make test`, а перед ревью — ещё

@@ -115,10 +115,7 @@ function makeSession() {
 	};
 }
 
-async function renderProfile(options?: {
-	accounts?: StoredAccount[];
-	onAdmin?: () => void;
-}) {
+async function renderProfile(options?: { accounts?: StoredAccount[] }) {
 	const { controller, spies } = makeSession();
 	const callbacks = {
 		onBack: vi.fn(),
@@ -146,7 +143,6 @@ async function renderProfile(options?: {
 			onSecurity={callbacks.onSecurity}
 			onSessions={callbacks.onSessions}
 			onBlocked={callbacks.onBlocked}
-			onAdmin={options?.onAdmin}
 			onLogout={callbacks.onLogout}
 		/>,
 	);
@@ -219,8 +215,7 @@ beforeEach(() => {
 
 describe("ProfileScreen", () => {
 	it("renders grouped settings, navigates and switches language", async () => {
-		const onAdmin = vi.fn();
-		const { rendered, callbacks } = await renderProfile({ onAdmin });
+		const { rendered, callbacks } = await renderProfile();
 		try {
 			await flush();
 			expect(
@@ -247,13 +242,14 @@ describe("ProfileScreen", () => {
 
 			await pressByTestId(rendered.container, "profile-security");
 			await pressByTestId(rendered.container, "profile-sessions");
+			expect(findAllByTestId(rendered.container, "profile-admin").length).toBe(
+				0,
+			);
 			await pressByTestId(rendered.container, "profile-blocked");
-			await pressByTestId(rendered.container, "profile-admin");
 			await pressByTestId(rendered.container, "profile-notifications");
 			expect(callbacks.onSecurity).toHaveBeenCalled();
 			expect(callbacks.onSessions).toHaveBeenCalled();
 			expect(callbacks.onBlocked).toHaveBeenCalled();
-			expect(onAdmin).toHaveBeenCalled();
 			expect(callbacks.onNotifications).toHaveBeenCalled();
 
 			await pressByTestId(rendered.container, "profile-language");
@@ -267,18 +263,6 @@ describe("ProfileScreen", () => {
 			expect(
 				findAllByTestId(rendered.container, "settings-action-sheet").length,
 			).toBe(0);
-		} finally {
-			await rendered.unmount();
-		}
-	});
-
-	it("hides the admin row when the account is not an admin", async () => {
-		const { rendered } = await renderProfile();
-		try {
-			await flush();
-			expect(findAllByTestId(rendered.container, "profile-admin").length).toBe(
-				0,
-			);
 		} finally {
 			await rendered.unmount();
 		}

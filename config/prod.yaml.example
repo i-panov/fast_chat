@@ -50,6 +50,13 @@ server:
     # admins:
     #     - "alice@example.com"
 
+# Message edit/delete windows in seconds: -1 forbids the action, 0 means
+# unlimited, and a positive value is the window length. Defaults are 300 for
+# both. These values are the fallback; an administrator can override them at
+# runtime in /admin → Settings (stored in the database).
+# message_edit_ttl: 300
+# message_delete_ttl: 300
+
 database:
     # SQLite database file path. Use an absolute path on production.
     # Relative paths are resolved against the config file directory.

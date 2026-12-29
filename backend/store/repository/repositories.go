@@ -51,6 +51,8 @@ type AdminRepository interface {
 	AdminSetUserBanned(ctx context.Context, userID string, banned bool, audit *model.AdminAuditLog) error
 	DeleteChatAsAdmin(ctx context.Context, chatID string, audit *model.AdminAuditLog) error
 	DeleteMessageAsAdmin(ctx context.Context, chatID, messageID string, audit *model.AdminAuditLog) error
+	GetServerSettings(ctx context.Context) (*model.ServerSettings, error)
+	SetServerSettings(ctx context.Context, settings model.ServerSettings, audit *model.AdminAuditLog) error
 }
 
 type AliasRepository interface {

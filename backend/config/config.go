@@ -24,7 +24,7 @@ var (
 	ErrInvalidPublicDomain           = errors.New("server.public_domain must be host[:port] without scheme or path")
 	ErrPublicDomainRequired          = errors.New("server.public_domain is required when server.host is a wildcard address")
 	ErrInvalidPort                   = errors.New("server.port must be 1..65535")
-	ErrInvalidTTL                    = errors.New("message_edit_ttl/message_delete_ttl must be >= 0")
+	ErrInvalidTTL                    = errors.New("message edit/delete TTL must be -1 (forbidden), 0 (unlimited) or positive seconds")
 	ErrInvalidFedScheme              = errors.New("federation.scheme must be http or https")
 	ErrInvalidFedTimeout             = errors.New("federation.timeout must be 1..300 seconds")
 	ErrInvalidSMTPPort               = errors.New("email.smtp.port must be 1..65535")
@@ -76,6 +76,14 @@ const (
 const maxSecretFileBytes = 64 * 1024
 
 const (
+	// DefaultMessageEditTTL is used when the setting is present neither in
+	// the database nor in the config file (seconds).
+	DefaultMessageEditTTL = 300
+	// DefaultMessageDeleteTTL is the deletion-window fallback (seconds).
+	DefaultMessageDeleteTTL = 300
+	// MaxMessageTTLSeconds bounds the setting so time.Duration arithmetic
+	// and the JSON wire format stay safely representable (10 years).
+	MaxMessageTTLSeconds = 10 * 365 * 24 * 60 * 60
 	// DefaultMaxFileBytes is the default per-upload limit (2 GiB).
 	DefaultMaxFileBytes int64 = 2 << 30
 	// DefaultMaxUnattachedFileBytes is the default quota for files of one
@@ -115,6 +123,13 @@ func TransferTimeout(maxFileBytes int64) time.Duration {
 		return minTransferTimeout
 	}
 	return timeout
+}
+
+// ValidMessageTTL reports whether a configured or administrator-supplied TTL
+// is meaningful: -1 forbids the action, 0 means no time limit, and a
+// positive value is the window in seconds.
+func ValidMessageTTL(ttl int) bool {
+	return ttl == -1 || (ttl >= 0 && ttl <= MaxMessageTTLSeconds)
 }
 
 type Config struct {
@@ -396,6 +411,24 @@ func Load(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
 	}
 
+	// YAML cannot distinguish an omitted int from an explicit 0 after
+	// decoding into int fields. Inspect the keys separately so omitted TTLs
+	// get the built-in default while an explicit 0 keeps its meaning
+	// ("no limit").
+	var ttlPresence struct {
+		MessageEditTTL   *int `yaml:"message_edit_ttl"`
+		MessageDeleteTTL *int `yaml:"message_delete_ttl"`
+	}
+	if err := yaml.Unmarshal(data, &ttlPresence); err != nil {
+		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+	if ttlPresence.MessageEditTTL == nil {
+		cfg.MessageEditTTL = DefaultMessageEditTTL
+	}
+	if ttlPresence.MessageDeleteTTL == nil {
+		cfg.MessageDeleteTTL = DefaultMessageDeleteTTL
+	}
+
 	if cfg.Database.Path == "" {
 		return nil, ErrDatabasePathRequired
 	}
@@ -465,14 +498,6 @@ func Load(configPath string) (*Config, error) {
 // applyDefaults fills the zero values documented in prod.yaml.example so the
 // rest of the server can rely on them being set.
 func applyDefaults(cfg *Config) {
-	if cfg.MessageEditTTL == 0 {
-		cfg.MessageEditTTL = 300
-	}
-
-	if cfg.MessageDeleteTTL == 0 {
-		cfg.MessageDeleteTTL = 300
-	}
-
 	if cfg.Email.SMTP.From == "" {
 		cfg.Email.SMTP.From = "noreply@fastchat.local"
 	}
@@ -565,7 +590,7 @@ func validateConfig(cfg *Config) error {
 		return fmt.Errorf("%w: got %d", ErrInvalidPort, cfg.Server.Port)
 	}
 
-	if cfg.MessageEditTTL < 0 || cfg.MessageDeleteTTL < 0 {
+	if !ValidMessageTTL(cfg.MessageEditTTL) || !ValidMessageTTL(cfg.MessageDeleteTTL) {
 		return fmt.Errorf("%w: got %d/%d", ErrInvalidTTL, cfg.MessageEditTTL, cfg.MessageDeleteTTL)
 	}
 

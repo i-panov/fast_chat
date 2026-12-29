@@ -23,7 +23,7 @@ import (
 // RegisterUsers adds the config, user-search, public-key, and key-backup
 // operations. All routes except /api/config require a Bearer token.
 func RegisterUsers(api huma.API, st *store.Store, svc *service.Service, fed *federation.Client, cfg *config.Config, apiCfg *APIConfig) {
-	registerClientConfig(api, cfg, apiCfg)
+	registerClientConfig(api, svc, cfg, apiCfg)
 	registerUserProfile(api, st, svc)
 	registerUserSearch(api, st, fed, cfg)
 	registerUserKeys(api, st, fed, cfg)
@@ -116,16 +116,17 @@ func registerUserProfile(api huma.API, st *store.Store, svc *service.Service) {
 }
 
 // registerClientConfig registers a subset of the operations.
-func registerClientConfig(api huma.API, cfg *config.Config, apiCfg *APIConfig) {
+func registerClientConfig(api huma.API, svc *service.Service, cfg *config.Config, apiCfg *APIConfig) {
 	huma.Register(api, huma.Operation{
 		OperationID: "get-config",
 		Method:      http.MethodGet,
 		Path:        "/api/config",
 		Summary:     "Public client configuration",
-	}, func(_ context.Context, _ *struct{}) (*configOutput, error) {
+	}, func(ctx context.Context, _ *struct{}) (*configOutput, error) {
+		ttls := svc.EffectiveMessageTTLs(ctx)
 		var out configOutput
-		out.Body.MessageEditTTL = cfg.MessageEditTTL
-		out.Body.MessageDeleteTTL = cfg.MessageDeleteTTL
+		out.Body.MessageEditTTL = ttls.EditTTL
+		out.Body.MessageDeleteTTL = ttls.DeleteTTL
 		out.Body.LiveKitEnabled = cfg.LiveKit.Enabled
 		out.Body.MaxFileBytes = cfg.Uploads.MaxFileBytes
 		out.Body.Version = apiCfg.Version

@@ -26,7 +26,7 @@ import (
 // token.
 func RegisterFederated(api huma.API, st *store.Store, svc *service.Service, fm *federation.Manager, cfg *config.Config) {
 	registerFederatedUsers(api, st, svc, cfg)
-	registerFederatedChats(api, st, svc, fm, cfg)
+	registerFederatedChats(api, st, svc, fm)
 	registerFederatedCalls(api, st, svc)
 	registerFederatedGroupCalls(api, st, svc)
 	registerFederatedSync(api, svc)
@@ -82,18 +82,18 @@ func registerFederatedUsers(api huma.API, st *store.Store, svc *service.Service,
 }
 
 // registerFederatedChats registers a subset of the operations.
-func registerFederatedChats(api huma.API, st *store.Store, svc *service.Service, fm *federation.Manager, cfg *config.Config) {
-	registerFederatedChatMessages(api, st, svc, fm, cfg)
+func registerFederatedChats(api huma.API, st *store.Store, svc *service.Service, fm *federation.Manager) {
+	registerFederatedChatMessages(api, st, svc, fm)
 	registerFederatedThreadOps(api, st, svc)
 	registerFederatedGroupMemberOps(api, st, svc)
-	registerFederatedChatMutations(api, st, svc, cfg)
+	registerFederatedChatMutations(api, st, svc)
 	registerFederatedChannels(api, svc)
 }
 
 // registerFederatedChatMessages registers chat create/send operations.
 //
 //nolint:funlen,gocognit // one function registers the closely coupled chat operations.
-func registerFederatedChatMessages(api huma.API, st *store.Store, svc *service.Service, fm *federation.Manager, cfg *config.Config) {
+func registerFederatedChatMessages(api huma.API, st *store.Store, svc *service.Service, fm *federation.Manager) {
 	huma.Register(api, huma.Operation{
 		OperationID: "federated-create-chat",
 		Method:      http.MethodPost,
@@ -276,7 +276,7 @@ func registerFederatedChatMessages(api huma.API, st *store.Store, svc *service.S
 		Summary:     "Receive a message edit from a remote server",
 		Security:    fedSecurity,
 	}, func(ctx context.Context, input *federatedEditMessageInput) (*federatedMessageOutput, error) {
-		return federatedEdit(ctx, svc, st, cfg, input.ID, "", input.MessageID, &input.Body.DecodedEditRequest)
+		return federatedEdit(ctx, svc, st, input.ID, "", input.MessageID, &input.Body.DecodedEditRequest)
 	})
 }
 
@@ -377,7 +377,7 @@ func registerFederatedGroupMemberOps(api huma.API, st *store.Store, svc *service
 }
 
 // registerFederatedChatMutations registers edit/delete/typing operations.
-func registerFederatedChatMutations(api huma.API, st *store.Store, svc *service.Service, cfg *config.Config) {
+func registerFederatedChatMutations(api huma.API, st *store.Store, svc *service.Service) {
 	huma.Register(api, huma.Operation{
 		OperationID: "federated-edit-thread-message",
 		Method:      http.MethodPatch,
@@ -385,7 +385,7 @@ func registerFederatedChatMutations(api huma.API, st *store.Store, svc *service.
 		Summary:     "Receive a thread message edit from a remote server",
 		Security:    fedSecurity,
 	}, func(ctx context.Context, input *federatedEditThreadMessageInput) (*federatedMessageOutput, error) {
-		return federatedEdit(ctx, svc, st, cfg, input.ID, input.ThreadID, input.MessageID, &input.Body.DecodedEditRequest)
+		return federatedEdit(ctx, svc, st, input.ID, input.ThreadID, input.MessageID, &input.Body.DecodedEditRequest)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -400,7 +400,7 @@ func registerFederatedChatMutations(api huma.API, st *store.Store, svc *service.
 			return nil, err
 		}
 
-		if err := svc.DeleteFederatedMessage(ctx, chat, input.MessageID, cfg.MessageDeleteTTL); err != nil {
+		if err := svc.DeleteFederatedMessage(ctx, chat, input.MessageID, svc.EffectiveMessageTTLs(ctx).DeleteTTL); err != nil {
 			return nil, federatedOrInternalError(err)
 		}
 
@@ -641,7 +641,6 @@ func federatedEdit(
 	ctx context.Context,
 	svc *service.Service,
 	st *store.Store,
-	cfg *config.Config,
 	chatID, threadID, messageID string,
 	req *service.DecodedEditRequest,
 ) (*federatedMessageOutput, error) {
@@ -661,7 +660,7 @@ func federatedEdit(
 		}
 	}
 
-	updated, err := svc.EditFederatedMessage(ctx, chat, messageID, threadID, req, cfg.MessageEditTTL)
+	updated, err := svc.EditFederatedMessage(ctx, chat, messageID, threadID, req, svc.EffectiveMessageTTLs(ctx).EditTTL)
 	if err != nil {
 		return nil, federatedOrInternalError(err)
 	}

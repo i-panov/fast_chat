@@ -80,6 +80,11 @@ type Service struct {
 	fedPolicyMu sync.RWMutex
 	fedPolicy   *model.FederationPolicy
 	fedPolicyAt time.Time
+	// messageSettings caches the effective edit/delete windows for the same
+	// reason; admin writes invalidate it immediately.
+	messageSettingsMu sync.RWMutex
+	messageSettings   *messageTTLValues
+	messageSettingsAt time.Time
 	// channelSearchMu guards the federated channel-search cache and per-user
 	// search budget (each search fans out to up to 16 peers).
 	channelSearchMu    sync.Mutex

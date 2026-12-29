@@ -5,7 +5,7 @@ summary: React 19 SPA на Mantine/TanStack Router: PWA с офлайн-очер
 tags: [module, frontend, react, pwa, indexeddb]
 sources: [raw/readme-2026-11-30.md, raw/frontend-useAuth-2026-12-03.tsx, raw/backend-transport-users-2026-12-02.go, raw/backend-service-admin-2026-12-02.go, raw/frontend-useSseEvents-2026-12-02.ts, raw/frontend-useSessionRefresh-2026-12-03.ts, raw/frontend-inline-keyboard-2026-12-04.tsx, raw/frontend-recovery-modal-2026-12-05.tsx, raw/frontend-identity-change-banner-2026-12-06.tsx, raw/frontend-thread-view-2026-12-06.tsx, raw/frontend-identity-fingerprint-2026-12-06.tsx, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts, frontend/src/hooks/chatPageAssembly.ts, packages/shared/src/chat/forward.ts]
 created: 2026-11-30
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Frontend (React SPA)
@@ -158,6 +158,13 @@ updated: 2026-12-28
   вайпа. Нижние кнопки меню аккаунта, включая «Обновить кэш» и «Выйти»,
   лежат в одном `Stack gap="sm"`, поэтому отступы не зависят от условных
   кнопок вроде админской.[^29][^30][^33]
+
+## Web-only админка и настройки TTL (2026-12-29)
+
+- `/admin` (и любые будущие пути под `/admin`) остаётся единственной админкой: мобильные экраны удалены, а веб-компоненты и admin-only локали вынесены в отдельный lazy-чанк, подгружаемый при переходе на маршрут (`routes/admin.tsx`, `locales/admin-en.json`, `locales/admin-ru.json`). В основном бандле остаётся только ключ `admin.open` для пункта меню.
+- Вкладка «Настройки» (`components/admin/SettingsTab.tsx`) управляет окнами edit/delete через `/api/admin/settings`: режимы «Ограничение» (положительное число секунд), «Без ограничения» (`0`) и «Запрещено» (`-1`). Сохранение пишет audit `settings.update`; сервер применяет значения сразу.
+- Web `MessageBubble` уже различает `0` и `<0`; mobile `SelectedMessageActions` теперь тоже показывает Edit/Delete только при `isWithinTTL` и передаёт `canEdit`/`canDelete` в `MessageActionSheet` (раньше пункты оставались видимыми, но не работали).
+Источник: `frontend/src/routes/admin.tsx`, `frontend/src/components/admin/SettingsTab.tsx`, `frontend/src/pages/AdminPage.tsx`, `mobile/src/screens/chat/SelectedMessageActions.tsx`, `mobile/src/screens/chat/MessageActionSheet.tsx`, `backend/service/server_settings.go`.
 
 ## Визуальный слой и UX (дизайн-пасс)
 

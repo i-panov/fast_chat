@@ -21,6 +21,7 @@ const ACTION_KEYS: Record<string, string> = {
 	"chat.delete": "admin.actionChatDelete",
 	"message.delete": "admin.actionMessageDelete",
 	"bot.active": "admin.actionBotActive",
+	"settings.update": "admin.actionSettingsUpdate",
 };
 
 function actionLabel(action: string, t: TFunction): string {

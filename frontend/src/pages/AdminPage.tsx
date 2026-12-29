@@ -16,6 +16,7 @@ import { BotsTab } from "../components/admin/BotsTab.tsx";
 import { ChatsTab } from "../components/admin/ChatsTab.tsx";
 import { FederationTab } from "../components/admin/FederationTab.tsx";
 import { MessagesTab } from "../components/admin/MessagesTab.tsx";
+import { SettingsTab } from "../components/admin/SettingsTab.tsx";
 import {
 	ConfirmDialog,
 	type ConfirmState,
@@ -89,6 +90,7 @@ export function AdminPage() {
 					<Tabs.Tab value="bots">{t("admin.bots")}</Tabs.Tab>
 					<Tabs.Tab value="federation">{t("admin.federation")}</Tabs.Tab>
 					<Tabs.Tab value="audit">{t("admin.audit")}</Tabs.Tab>
+					<Tabs.Tab value="settings">{t("admin.settings")}</Tabs.Tab>
 				</Tabs.List>
 
 				<Tabs.Panel value="users" pt="md">
@@ -126,6 +128,9 @@ export function AdminPage() {
 				</Tabs.Panel>
 				<Tabs.Panel value="audit" pt="md">
 					<AuditTab token={token} t={t} />
+				</Tabs.Panel>
+				<Tabs.Panel value="settings" pt="md">
+					<SettingsTab token={token} t={t} />
 				</Tabs.Panel>
 			</Tabs>
 

@@ -178,6 +178,29 @@ export interface PeerKey {
 	rotatedAt?: string;
 }
 
+export interface ServerSettings {
+	messageEditTTL: number;
+	messageDeleteTTL: number;
+	updatedAt?: string;
+	updatedBy?: string;
+}
+
+export function adminGetServerSettings(
+	token: string,
+): Promise<{ settings: ServerSettings }> {
+	return request<{ settings: ServerSettings }>("/api/admin/settings", token);
+}
+
+export function adminSetServerSettings(
+	token: string,
+	settings: Pick<ServerSettings, "messageEditTTL" | "messageDeleteTTL">,
+): Promise<{ status: string }> {
+	return request<{ status: string }>("/api/admin/settings", token, {
+		method: "PUT",
+		body: JSON.stringify({ settings }),
+	});
+}
+
 export function adminGetFederationPolicy(
 	token: string,
 ): Promise<{ policy: FederationPolicy }> {

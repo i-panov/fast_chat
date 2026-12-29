@@ -10,12 +10,14 @@ export type {
 	AdminUserPage,
 	FederationPolicy,
 	PeerKey,
+	ServerSettings,
 } from "./admin.ts";
 export {
 	adminDeleteChat,
 	adminDeleteMessage,
 	adminDeletePeerKey,
 	adminGetFederationPolicy,
+	adminGetServerSettings,
 	adminListAudit,
 	adminListBots,
 	adminListChats,
@@ -27,6 +29,7 @@ export {
 	adminPatchUser,
 	adminRotatePeerKey,
 	adminSetFederationPolicy,
+	adminSetServerSettings,
 } from "./admin.ts";
 export type { DevicePayload } from "./auth.ts";
 export {

@@ -53,7 +53,6 @@ export type ProfilePanel =
 	| "notifications"
 	| "security"
 	| "sessions"
-	| "admin"
 	| "blocked";
 
 function useResetOnAccountChange(

@@ -313,7 +313,9 @@ export interface Thread {
 }
 
 export interface AppConfig {
+	/** -1 = forbidden, 0 = unlimited, positive = window in seconds. */
 	messageEditTTL: number;
+	/** -1 = forbidden, 0 = unlimited, positive = window in seconds. */
 	messageDeleteTTL: number;
 	maxFileBytes?: number;
 	// livekitEnabled is false when the server has no SFU: the UI disables

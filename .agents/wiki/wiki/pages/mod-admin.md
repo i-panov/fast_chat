@@ -1,11 +1,11 @@
 ---
 title: Admin and bans
 category: Modules
-summary: Админка fast_chat — server.admins с подтверждением e-mail, audit log в транзакции, /api/admin/*, UI /admin и семантика бана.
+summary: Админка fast_chat — server.admins с подтверждением e-mail, audit log в транзакции, /api/admin/*, UI /admin (ленивый web-чанк), настройки TTL сообщений в БД и семантика бана.
 tags: [module, admin, ban, audit]
 sources: [raw/session-state-2026-11-30b.md]
 created: 2026-11-30
-updated: 2026-12-12
+updated: 2026-12-29
 ---
 
 # Admin and bans
@@ -48,6 +48,10 @@ replay той же строки — 404. Повторная отправка —
 вставкой: локальной строки, в транзакции которой жил бы аудит, у этого действия
 нет.[^8]
 
+## Server settings (message TTL)
+
+Администратор меняет окна редактирования и удаления сообщений в `/admin` → «Настройки» (`GET/PUT /api/admin/settings`, audit `settings.update`). Значения хранятся в singleton-таблице `server_settings` (миграция `00032`): NULL-поля означают отсутствие override, тогда эффективное значение берётся из `message_edit_ttl`/`message_delete_ttl`, а если ключа нет в конфиге — дефолт 300 секунд. Семантика: `> 0` — окно в секундах, `0` — без ограничения, `-1` — действие запрещено. Сервис кеширует эффективные значения на 2 секунды и сбрасывает кеш при сохранении; `/api/config`, обычные и федеративные edit/delete используют их. UI админки web-only и подгружается отдельным lazy-чанком на `/admin` вместе с admin-локалями; в мобильном приложении админки нет.[^9]
+
 ## Hardening notes
 
 Первый круг ревью нашёл Critical именно в бан-пути: `verify-code`, `sse-auth` и
@@ -78,3 +82,4 @@ replay той же строки — 404. Повторная отправка —
 [^7]: raw/session-state-2026-11-30b.md §Текущая сессия: исправление findings L50 — "durable admin fan-out"
 
 [^8]: backend/transport/admin.go §admin-replay-federation-dead-letter; backend/service/admin.go §AdminReplayFederationDeadLetter; backend/store/federation.go §AddFederationDeadLetter; backend/store/admin.go §AddAdminAudit.
+[^9]: backend/service/server_settings.go §AdminSetServerSettings, §EffectiveMessageTTLs; backend/store/server_settings.go §GetServerSettings; backend/store/migrations/00032_server_settings.go; frontend/src/components/admin/SettingsTab.tsx; frontend/src/routes/admin.tsx §loadAdminTranslations; mobile/App.tsx (admin screens removed).

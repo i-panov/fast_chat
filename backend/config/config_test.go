@@ -155,6 +155,28 @@ message_delete_ttl: 120
 	}
 }
 
+func TestLoadExplicitUnlimitedAndForbiddenTTLs(t *testing.T) {
+	yaml := `
+server:
+  host: localhost
+  port: 8080
+database:
+  path: /tmp/test.db
+message_edit_ttl: 0
+message_delete_ttl: -1
+`
+	cfg, err := Load(writeTestConfig(t, yaml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MessageEditTTL != 0 {
+		t.Errorf("MessageEditTTL = %d, want 0 (unlimited)", cfg.MessageEditTTL)
+	}
+	if cfg.MessageDeleteTTL != -1 {
+		t.Errorf("MessageDeleteTTL = %d, want -1 (forbidden)", cfg.MessageDeleteTTL)
+	}
+}
+
 func TestLoadDefaultPort(t *testing.T) {
 	yaml := `
 server:
@@ -200,7 +222,8 @@ database:
 		"bad turn urls":           header + "ice:\n  turn:\n    - urls: []\n",
 		"bad vapid":               header + "push:\n  vapid_subject: not-a-url\n",
 		"bad ntfy url":            header + "push:\n  ntfy_url: ftp://ntfy.example.com\n",
-		"negative ttl":            header + "message_edit_ttl: -1\n",
+		"invalid ttl below -1":    header + "message_edit_ttl: -2\n",
+		"ttl above max":           header + "message_delete_ttl: 315360001\n",
 		"negative upload":         header + "uploads:\n  max_file_bytes: -1\n",
 		"upload quota below file": header + "uploads:\n  max_file_bytes: 1000\n  max_unattached_file_bytes: 500\n",
 	}

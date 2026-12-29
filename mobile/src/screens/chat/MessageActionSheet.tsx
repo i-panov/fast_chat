@@ -25,6 +25,8 @@ type IconName = ComponentProps<typeof Ionicons>["name"];
 interface MessageActionSheetProps {
 	message: ChatMessage | null;
 	own: boolean;
+	canEdit?: boolean;
+	canDelete?: boolean;
 	pinned: boolean;
 	canPin?: boolean;
 	canCreateThread?: boolean;
@@ -115,7 +117,7 @@ function makeActions(
 			onPress: props.onCreateThread,
 		});
 	}
-	if (props.own) {
+	if (props.own && props.canEdit !== false) {
 		actions.push({
 			key: "edit",
 			label: t("Edit"),
@@ -173,7 +175,7 @@ function makeActions(
 			danger: true,
 		});
 	}
-	if (props.own) {
+	if (props.own && props.canDelete !== false) {
 		actions.push({
 			key: "delete",
 			label: t("Delete"),

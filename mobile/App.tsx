@@ -32,7 +32,6 @@ import {
 	resetMobilePlatformForTests,
 } from "./src/platform/runtime.ts";
 import { loadServerAddress } from "./src/platform/serverAddress.ts";
-import { AdminScreen } from "./src/screens/admin/AdminScreen.tsx";
 import { activeCallScreen } from "./src/screens/call/activeCallScreen.tsx";
 import { CallBar } from "./src/screens/call/CallBar.tsx";
 import { GroupCallBanner } from "./src/screens/call/GroupCallBanner.tsx";
@@ -73,7 +72,6 @@ function ProfilePanelView({
 	snapshot,
 	token,
 	userId,
-	isAdmin,
 	onAddAccount,
 	onPanel,
 }: {
@@ -83,7 +81,6 @@ function ProfilePanelView({
 	snapshot: MobileSessionSnapshot;
 	token: string;
 	userId: string;
-	isAdmin: boolean;
 	onAddAccount: () => void;
 	onPanel: (panel: ProfilePanel | null) => void;
 }) {
@@ -98,9 +95,6 @@ function ProfilePanelView({
 		return (
 			<SessionsScreen session={session} token={token} onBack={backToProfile} />
 		);
-	}
-	if (panel === "admin") {
-		return <AdminScreen token={token} userId={userId} onBack={backToProfile} />;
 	}
 	if (panel === "blocked") {
 		return (
@@ -122,7 +116,6 @@ function ProfilePanelView({
 			onSecurity={() => onPanel("security")}
 			onSessions={() => onPanel("sessions")}
 			onBlocked={() => onPanel("blocked")}
-			onAdmin={isAdmin ? () => onPanel("admin") : undefined}
 			onLogout={() => {
 				void session.logout();
 			}}
@@ -166,7 +159,6 @@ function ProfilePanelGate(props: {
 			snapshot={props.snapshot}
 			token={account.token}
 			userId={account.user.id}
-			isAdmin={account.user.isAdmin === true}
 			onAddAccount={props.onAddAccount}
 			onPanel={props.onPanel}
 		/>

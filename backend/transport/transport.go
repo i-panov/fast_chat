@@ -129,7 +129,7 @@ func New(deps *Deps) *Transport {
 	RegisterGroupCalls(api, deps.Svc, cfg)
 	RegisterPush(api, deps.Store, deps.Svc, deps.PushPublicKey, cfg.Push.NtfyURL)
 	RegisterChats(api, deps.Svc, deps.FedClient, cfg)
-	RegisterMessages(api, deps.Svc, deps.Store, deps.FedClient, cfg)
+	RegisterMessages(api, deps.Svc, deps.Store, deps.FedClient)
 	RegisterFiles(api, deps.Store, deps.Svc, deps.FedClient, cfg)
 	registerBots(api, deps.Store, deps.Svc, deps.FedClient, cfg)
 	RegisterAdmin(api, deps.Svc)

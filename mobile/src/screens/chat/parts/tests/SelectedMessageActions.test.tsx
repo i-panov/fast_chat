@@ -1,8 +1,9 @@
 import { blockUser } from "@fastchat/shared/api";
 import type { Chat } from "@fastchat/shared/types/api";
 import * as Clipboard from "expo-clipboard";
+import { act } from "react";
 import { Alert } from "react-native";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../../../../app/hooks/useLiveData.ts";
 import {
 	findAllByText,
@@ -14,6 +15,19 @@ import { SelectedMessageActions } from "../../SelectedMessageActions.tsx";
 vi.mock("@fastchat/shared/api", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("@fastchat/shared/api")>();
 	return { ...actual, blockUser: vi.fn(async () => ({ users: [] })) };
+});
+
+const configMock = vi.hoisted(() => ({ fetchServerConfig: vi.fn() }));
+vi.mock("@fastchat/shared/config/serverConfig", () => ({
+	fetchServerConfig: configMock.fetchServerConfig,
+}));
+
+beforeEach(() => {
+	configMock.fetchServerConfig.mockReset();
+	configMock.fetchServerConfig.mockResolvedValue({
+		messageEditTTL: 300,
+		messageDeleteTTL: 300,
+	});
 });
 
 const message = {
@@ -80,7 +94,45 @@ function renderActions(
 	);
 }
 
+async function flushConfig(): Promise<void> {
+	await act(async () => {
+		await Promise.resolve();
+	});
+}
+
 describe("SelectedMessageActions parity actions", () => {
+	it("hides edit/delete for forbidden TTLs and shows them for unlimited", async () => {
+		const recent = { ...ownMessage, createdAt: new Date().toISOString() };
+
+		configMock.fetchServerConfig.mockResolvedValue({
+			messageEditTTL: -1,
+			messageDeleteTTL: -1,
+		});
+		const forbidden = await renderActions(recent, {});
+		try {
+			await flushConfig();
+			const content = textContent(forbidden.container);
+			expect(content).not.toContain("Edit");
+			expect(content).not.toContain("Delete");
+		} finally {
+			await forbidden.unmount();
+		}
+
+		configMock.fetchServerConfig.mockResolvedValue({
+			messageEditTTL: 0,
+			messageDeleteTTL: 0,
+		});
+		const unlimited = await renderActions(recent, {});
+		try {
+			await flushConfig();
+			const content = textContent(unlimited.container);
+			expect(content).toContain("Edit");
+			expect(content).toContain("Delete");
+		} finally {
+			await unlimited.unmount();
+		}
+	});
+
 	it("copies text and blocks the sender on someone else's message", async () => {
 		const copySpy = vi.spyOn(Clipboard, "setStringAsync");
 		const alertSpy = vi

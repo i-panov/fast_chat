@@ -355,6 +355,20 @@ type FederationPolicy struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// ServerSettingsID is the fixed primary key of the singleton settings row.
+const ServerSettingsID = 1
+
+// ServerSettings is the mutable, singleton server configuration edited in
+// the admin panel. Nil TTL fields mean "not overridden": the effective value
+// falls back to the YAML config and then to the built-in default.
+type ServerSettings struct {
+	ID               int       `gorm:"primaryKey;autoIncrement:false"`
+	MessageEditTTL   *int      `gorm:"column:message_edit_ttl"`
+	MessageDeleteTTL *int      `gorm:"column:message_delete_ttl"`
+	UpdatedAt        time.Time `gorm:"not null"`
+	UpdatedBy        string    `gorm:"not null;default:''"`
+}
+
 type PeerKey struct {
 	Domain    string    `gorm:"primaryKey"         json:"domain"`
 	PublicKey string    `gorm:"not null"           json:"publicKey"`

@@ -8,7 +8,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"fast_chat/config"
 	"fast_chat/federation"
 	"fast_chat/model"
 	"fast_chat/service"
@@ -17,11 +16,11 @@ import (
 
 // RegisterMessages adds the message, thread, read-status, and typing
 // operations.
-func RegisterMessages(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client, cfg *config.Config) {
+func RegisterMessages(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client) {
 	registerMessagePages(api, svc)
-	registerMessageMutations(api, svc, st, fed, cfg)
+	registerMessageMutations(api, svc, st, fed)
 	registerMessageReactions(api, svc)
-	registerThreads(api, svc, st, fed, cfg)
+	registerThreads(api, svc, st, fed)
 	registerTyping(api, svc, fed)
 }
 
@@ -98,7 +97,7 @@ func registerMessagePages(api huma.API, svc *service.Service) {
 }
 
 // registerMessageMutations registers a subset of the message-domain operations.
-func registerMessageMutations(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client, cfg *config.Config) {
+func registerMessageMutations(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client) {
 	huma.Register(api, huma.Operation{
 		OperationID: "send-message",
 		Method:      http.MethodPost,
@@ -154,7 +153,7 @@ func registerMessageMutations(api huma.API, svc *service.Service, st *store.Stor
 			return nil, errUnauthorized
 		}
 
-		return editMessage(ctx, svc, fed, st, input.ID, "", input.MessageID, user, cfg, &input.Body.DecodedEditRequest)
+		return editMessage(ctx, svc, fed, st, input.ID, "", input.MessageID, user, &input.Body.DecodedEditRequest)
 	})
 
 	huma.Register(api, huma.Operation{
@@ -174,7 +173,7 @@ func registerMessageMutations(api huma.API, svc *service.Service, st *store.Stor
 			return nil, err
 		}
 
-		if err := svc.DeleteMessage(ctx, chat, input.MessageID, user.ID, cfg.MessageDeleteTTL); err != nil {
+		if err := svc.DeleteMessage(ctx, chat, input.MessageID, user.ID, svc.EffectiveMessageTTLs(ctx).DeleteTTL); err != nil {
 			return nil, messageOrInternalError(err)
 		}
 
@@ -219,9 +218,9 @@ func registerMessageMutations(api huma.API, svc *service.Service, st *store.Stor
 }
 
 // registerThreads registers a subset of the message-domain operations.
-func registerThreads(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client, cfg *config.Config) {
+func registerThreads(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client) {
 	registerThreadLifecycle(api, svc)
-	registerThreadMessages(api, svc, st, fed, cfg)
+	registerThreadMessages(api, svc, st, fed)
 }
 
 // registerThreadLifecycle registers thread create/list operations.
@@ -279,7 +278,7 @@ func registerThreadLifecycle(api huma.API, svc *service.Service) {
 }
 
 // registerThreadMessages registers thread message list/send/edit operations.
-func registerThreadMessages(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client, cfg *config.Config) {
+func registerThreadMessages(api huma.API, svc *service.Service, st *store.Store, fed *federation.Client) {
 	huma.Register(api, huma.Operation{
 		OperationID: "list-thread-messages",
 		Method:      http.MethodGet,
@@ -371,7 +370,7 @@ func registerThreadMessages(api huma.API, svc *service.Service, st *store.Store,
 			return nil, errUnauthorized
 		}
 
-		return editMessage(ctx, svc, fed, st, input.ID, input.ThreadID, input.MessageID, user, cfg, &input.Body.DecodedEditRequest)
+		return editMessage(ctx, svc, fed, st, input.ID, input.ThreadID, input.MessageID, user, &input.Body.DecodedEditRequest)
 	})
 }
 
@@ -561,7 +560,6 @@ func editMessage(
 	st *store.Store,
 	chatID, threadID, messageID string,
 	user *authUser,
-	cfg *config.Config,
 	req *service.DecodedEditRequest,
 ) (*messageOutput, error) {
 
@@ -593,7 +591,7 @@ func editMessage(
 		return nil, &statusError{ErrorMessage: msgTooManyFiles, code: http.StatusBadRequest}
 	}
 
-	updated, edit, err := svc.EditMessage(ctx, chat.ID, threadID, messageID, user.ID, req, cfg.MessageEditTTL)
+	updated, edit, err := svc.EditMessage(ctx, chat.ID, threadID, messageID, user.ID, req, svc.EffectiveMessageTTLs(ctx).EditTTL)
 	if err != nil {
 		return nil, messageOrInternalError(err)
 	}

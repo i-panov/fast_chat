@@ -33,7 +33,8 @@ function isWithinTTL(
 	ttlSeconds: number,
 	nowMs: number,
 ): boolean {
-	if (ttlSeconds <= 0) return true;
+	if (ttlSeconds === 0) return true;
+	if (ttlSeconds < 0) return false;
 	const created = Date.parse(createdAt);
 	if (Number.isNaN(created)) return true;
 	return nowMs - created <= ttlSeconds * 1000;
@@ -143,6 +144,8 @@ export function SelectedMessageActions({
 		<MessageActionSheet
 			message={message}
 			own={own === true}
+			canEdit={canEdit}
+			canDelete={canDelete}
 			pinned={pinned}
 			canPin={canPin && chat !== undefined}
 			canCreateThread={canCreateThread}

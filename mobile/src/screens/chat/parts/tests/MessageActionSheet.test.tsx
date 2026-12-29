@@ -84,6 +84,20 @@ describe("MessageActionSheet actions", () => {
 		}
 	});
 
+	it("hides edit and delete when the server forbids them", async () => {
+		const props = { ...baseProps(), own: true };
+		const rendered = await renderScreen(
+			<MessageActionSheet {...props} canEdit={false} canDelete={false} />,
+		);
+		try {
+			const content = textContent(rendered.container);
+			expect(content).not.toContain("Edit");
+			expect(content).not.toContain("Delete");
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
 	it("hides copy, block and select by default", async () => {
 		const rendered = await renderScreen(
 			<MessageActionSheet {...baseProps()} />,

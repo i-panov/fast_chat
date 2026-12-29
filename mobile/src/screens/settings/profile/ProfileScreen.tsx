@@ -34,7 +34,6 @@ interface ProfileScreenProps {
 	onSecurity: () => void;
 	onSessions: () => void;
 	onBlocked: () => void;
-	onAdmin?: () => void;
 	onLogout: () => void;
 }
 
@@ -49,7 +48,6 @@ export function ProfileScreen(props: ProfileScreenProps) {
 		onSecurity,
 		onSessions,
 		onBlocked,
-		onAdmin,
 		onLogout,
 	} = props;
 	const { t } = useI18n();
@@ -164,17 +162,8 @@ export function ProfileScreen(props: ProfileScreenProps) {
 						iconColor={colors.warning}
 						label={t("Blocked users")}
 						onPress={onBlocked}
-						last={onAdmin === undefined}
+						last
 					/>
-					{onAdmin !== undefined ? (
-						<SettingsRow
-							testID="profile-admin"
-							icon="settings-outline"
-							label={t("Admin panel")}
-							onPress={onAdmin}
-							last
-						/>
-					) : null}
 				</SettingsSection>
 
 				<SettingsSection title={t("Notifications")}>

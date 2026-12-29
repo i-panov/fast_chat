@@ -21,6 +21,21 @@ vi.mock("@fastchat/shared/api", async (importOriginal) => {
 	};
 });
 
+vi.mock("@fastchat/shared/api/admin", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@fastchat/shared/api/admin")>();
+
+	return {
+		...actual,
+		adminGetServerSettings: vi.fn(() =>
+			Promise.resolve({
+				settings: { messageEditTTL: 300, messageDeleteTTL: 120 },
+			}),
+		),
+		adminSetServerSettings: vi.fn(() => Promise.resolve({ status: "ok" })),
+	};
+});
+
 const account = {
 	token: "tok",
 	user: { id: "alice:test", nick: "alice", isAdmin: true },
@@ -106,6 +121,21 @@ describe("AdminPage", () => {
 				isAdmin: true,
 			});
 		});
+	});
+
+	it("opens the server settings tab", async () => {
+		render(
+			<MantineProvider>
+				<AdminPage />
+			</MantineProvider>,
+		);
+
+		expect(await screen.findByText("bob@test")).toBeTruthy();
+		fireEvent.click(screen.getByText("admin.settings"));
+		expect(
+			await screen.findByText("admin.settingsMessageActions"),
+		).toBeTruthy();
+		expect(await screen.findByDisplayValue("120")).toBeTruthy();
 	});
 
 	it("shows a localized error when a role change is refused", async () => {

@@ -107,6 +107,7 @@ var gooseAppliedTables = []any{
 	&model.AdminAuditLog{},
 	&model.ChannelHandleReservation{},
 	&model.FederationPolicy{},
+	&model.ServerSettings{},
 }
 
 // TestGooseMigrationsApplyFreshAndIdempotent runs the versioned entry point

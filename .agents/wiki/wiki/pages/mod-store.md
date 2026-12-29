@@ -117,6 +117,12 @@ unread/last-message фильтруют `group_call` явно.
 `idx_messages_chat_updated` удалён миграцией 00014, а его обязанности делят
 `idx_messages_updated` (дельта) и `idx_messages_chat_created` (пагинация).[^18]
 
+## Настройки сервера (2026-12-29)
+
+Миграция `00032_server_settings` создаёт singleton-таблицу `server_settings` (`id = 1`) с nullable `message_edit_ttl`/`message_delete_ttl`, `updated_at` и `updated_by` (`LatestVersion = 32`). `Store.GetServerSettings` возвращает `nil` для отсутствующей строки (нет override), `Store.SetServerSettings` делает upsert и пишет audit `settings.update` в той же транзакции. Сервис разрешает эффективные значения по цепочке БД → конфиг → дефолт 300 секунд.
+
+Источник: `backend/store/server_settings.go`, `backend/store/migrations/00032_server_settings.go`, `backend/model/types.go` §ServerSettings, `backend/service/server_settings.go`.
+
 ## Planner statistics
 
 Некоторым запросам нужны счётчики строк, чтобы выбрать индекс: дельта

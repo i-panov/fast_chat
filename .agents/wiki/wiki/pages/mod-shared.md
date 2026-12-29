@@ -5,7 +5,7 @@ summary: Платформенно-нейтральная библиотека д
 tags: [module, shared, typescript, workspaces, ports, e2ee, api, storage, sync, outbox, session, realtime, chat, calls, push]
 sources: [packages/shared/package.json, packages/shared/src/runtime.ts, packages/shared/src/ports/storage.ts, packages/shared/src/repositories.ts, packages/shared/src/realtime/sseEvents.ts, packages/shared/src/session/activeToken.ts, packages/shared/src/session/controller.ts, packages/shared/src/chat/, packages/shared/src/search/messageSearch.ts, packages/shared/src/utils/chat.ts, packages/shared/src/calls/callAvailability.ts, packages/shared/src/calls/callSwitch.ts, packages/shared/src/calls/callSignaling.ts, packages/shared/src/calls/groupCallKeyExchange.ts, packages/shared/src/realtime/sseTransport.ts, packages/shared/src/notifications/pushSetup.ts, packages/shared/src/e2ee/file-crypto.ts, packages/shared/src/e2ee/fileMaps.ts, packages/shared/src/chat/forward.ts, packages/shared/src/ports/crypto.ts, frontend/src/platform/runtime.ts, frontend/src/platform/cryptoOffload.ts, frontend/src/platform/cryptoWorker.ts]
 created: 2026-12-15
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Shared core (`@fastchat/shared`)
@@ -268,8 +268,7 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
 - Безопасность (`settings/security/`): fingerprint, локальный PIN/авто-lock,
   серверный бэкап, восстановление, ротация ключей; сессии/устройства и
   blocked users; `PushNotificationController` подключён к сессии.
-- Админка (`screens/admin/`): пользователи, чаты/сообщения, боты,
-  федерация, audit.
+- Админка — web-only (`/admin`); в мобильном приложении её экранов нет, чтобы не раздувать бандл и не поддерживать неиспользуемый интерфейс.
 
 ## Мобильные вложения-медиа, камера и голосовые
 
@@ -496,7 +495,9 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   `message.copyTextFailed`), `Block user` (`blockUser` из shared API для
   не-своих sent-сообщений) и `Select` (старт мультивыбора с выделенного
   сообщения); `SelectedMessageActions` читает `messageEditTTL`/
-  `messageDeleteTTL` через `fetchServerConfig` и показывает Edit/Delete по TTL.
+  `messageDeleteTTL` через `fetchServerConfig` и передаёт `canEdit`/`canDelete`
+  в `MessageActionSheet`, который скрывает Edit/Delete при `-1` (запрещено) или
+  истёкшем окне и показывает их при `0` (без ограничения).
 - Мультивыбор и массовое удаление: `useMessageSelection` (режим выбора,
   переключение только своих сообщений, `deleteSelectedMessages` из shared,
   подтверждение через Alert) + `ChatSelectionBar` в заголовке чата, кнопка

@@ -131,6 +131,21 @@ type adminAuditOutput struct {
 	}
 }
 
+type adminSettingsOutput struct {
+	Body struct {
+		Settings service.AdminServerSettings `json:"settings"`
+	}
+}
+
+type adminSettingsInput struct {
+	Body struct {
+		Settings struct {
+			MessageEditTTL   int `json:"messageEditTTL"`   //nolint:tagliatelle // wire format fixed by the frontend
+			MessageDeleteTTL int `json:"messageDeleteTTL"` //nolint:tagliatelle // wire format fixed by the frontend
+		} `json:"settings"`
+	}
+}
+
 // RegisterAdmin adds the moderation endpoints. Every operation declares the
 // bearer scheme and re-checks the administrator role in the service.
 //
@@ -500,6 +515,47 @@ func RegisterAdmin(api huma.API, svc *service.Service) {
 
 		return out, nil
 	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-get-settings",
+		Method:      http.MethodGet,
+		Path:        "/api/admin/settings",
+		Summary:     "Get mutable server settings (administrators only)",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, _ *struct{}) (*adminSettingsOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		settings, err := svc.AdminGetServerSettings(ctx, user.ID)
+		if err != nil {
+			return nil, mapAdminError(err)
+		}
+		out := &adminSettingsOutput{}
+		out.Body.Settings = settings
+
+		return out, nil
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "admin-set-settings",
+		Method:      http.MethodPut,
+		Path:        "/api/admin/settings",
+		Summary:     "Update mutable server settings (administrators only)",
+		Security:    []map[string][]string{{bearerScheme: {}}},
+	}, func(ctx context.Context, input *adminSettingsInput) (*statusOutput, error) {
+		user, ok := adminFromContext(ctx)
+		if !ok {
+			return nil, errAdminForbidden
+		}
+		err := svc.AdminSetServerSettings(ctx, user.ID,
+			input.Body.Settings.MessageEditTTL, input.Body.Settings.MessageDeleteTTL)
+		if err != nil {
+			return nil, mapAdminError(err)
+		}
+
+		return adminStatusOK(), nil
+	})
 }
 
 func adminStatusOK() *statusOutput {
@@ -521,7 +577,8 @@ func mapAdminError(err error) huma.StatusError { //nolint:ireturn // huma.Status
 		return &statusError{ErrorMessage: err.Error(), code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrAdminLastAdmin):
 		return &statusError{ErrorMessage: err.Error(), code: http.StatusConflict}
-	case errors.Is(err, service.ErrAdminTargetInvalid), errors.Is(err, service.ErrMasterKeyVersionInvalid):
+	case errors.Is(err, service.ErrAdminTargetInvalid), errors.Is(err, service.ErrMasterKeyVersionInvalid),
+		errors.Is(err, service.ErrAdminSettingsInvalid):
 		return &statusError{ErrorMessage: err.Error(), code: http.StatusBadRequest}
 	case errors.Is(err, service.ErrUserNotFound):
 		return &statusError{ErrorMessage: msgUserNotFound, code: http.StatusNotFound}
