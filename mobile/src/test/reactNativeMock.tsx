@@ -133,9 +133,32 @@ export const I18nManager = {
 	forceRTL: () => undefined,
 };
 export const Image = host("Image");
+type KeyboardListener = (event: unknown) => void;
+const keyboardListeners = new Map<string, Set<KeyboardListener>>();
+
 export const Keyboard = {
 	dismiss: () => undefined,
-	addListener: () => ({ remove: () => undefined }),
+	addListener: (event: string, listener: KeyboardListener) => {
+		let listeners = keyboardListeners.get(event);
+		if (listeners === undefined) {
+			listeners = new Set();
+			keyboardListeners.set(event, listeners);
+		}
+		listeners.add(listener);
+		return {
+			remove: () => {
+				listeners.delete(listener);
+			},
+		};
+	},
+	emit: (event: string, payload: unknown) => {
+		for (const listener of [...(keyboardListeners.get(event) ?? [])]) {
+			listener(payload);
+		}
+	},
+	removeAllListeners: () => {
+		keyboardListeners.clear();
+	},
 };
 export const KeyboardAvoidingView = host("KeyboardAvoidingView");
 export const Linking = {
