@@ -44,14 +44,14 @@ describe("ImageLightbox", () => {
 		}
 	});
 
-	it("pinch-zooms and reports the zoom state", async () => {
-		const onZoomChange = vi.fn();
+	it("pinch-zooms the current photo and returns to 1x", async () => {
 		const rendered = await renderScreen(
 			<ZoomablePhoto
 				id="a"
 				uri="file:///a.jpg"
-				active
-				onZoomChange={onZoomChange}
+				canSwipePrev={false}
+				canSwipeNext
+				onNavigate={vi.fn()}
 			/>,
 		);
 		try {
@@ -70,12 +70,52 @@ describe("ImageLightbox", () => {
 				.flatMap((entry) => entry.transform ?? [])
 				.find((entry) => entry.scale !== undefined)?.scale;
 			expect(scale).toBeGreaterThan(1.5);
-			expect(onZoomChange).toHaveBeenLastCalledWith("a", true);
 
 			await act(async () => {
 				move(touchEvent([150, 300], [150, 300]));
 			});
-			expect(onZoomChange).toHaveBeenLastCalledWith("a", false);
+			const resetImage = findByTestId(
+				rendered.container,
+				"lightbox-photo-image-a",
+			);
+			const resetStyle = resetImage.props.style as Array<{
+				transform?: Array<{ scale?: number }>;
+			}>;
+			const resetScale = resetStyle
+				.flatMap((entry) => entry.transform ?? [])
+				.find((entry) => entry.scale !== undefined)?.scale;
+			expect(resetScale).toBe(1);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("swipes to the next photo at 1x", async () => {
+		const rendered = await renderScreen(
+			<ImageLightbox
+				photos={[
+					{ id: "a", uri: "file:///a.jpg" },
+					{ id: "b", uri: "file:///b.jpg" },
+				]}
+				startId="a"
+				onClose={vi.fn()}
+			/>,
+		);
+		try {
+			const stage = findByTestId(rendered.container, "lightbox-photo-a");
+			const grant = stage.props.onResponderGrant as (event: unknown) => void;
+			const move = stage.props.onResponderMove as (event: unknown) => void;
+			const release = stage.props.onResponderRelease as (
+				event: unknown,
+			) => void;
+			await act(async () => {
+				grant(touchEvent([300, 300]));
+				move(touchEvent([150, 300]));
+				release(touchEvent([150, 300]));
+			});
+			expect(findAllByText(rendered.container, "2 / 2").length).toBeGreaterThan(
+				0,
+			);
 		} finally {
 			await rendered.unmount();
 		}

@@ -1,14 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useCallback, useState } from "react";
-import {
-	Dimensions,
-	FlatList,
-	Modal,
-	Pressable,
-	StyleSheet,
-	Text,
-	View,
-} from "react-native";
+import { useState } from "react";
+import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useI18n } from "../../../../i18n/store.ts";
 import { ZoomablePhoto } from "./ZoomablePhoto.tsx";
 
@@ -23,8 +15,6 @@ interface ImageLightboxProps {
 	onClose: () => void;
 }
 
-const SCREEN_WIDTH = Dimensions.get("window").width;
-
 export function ImageLightbox({
 	photos,
 	startId,
@@ -36,48 +26,25 @@ export function ImageLightbox({
 		photos.findIndex((photo) => photo.id === startId),
 	);
 	const [current, setCurrent] = useState(initialIndex);
-	const [zoomedId, setZoomedId] = useState<string | null>(null);
-	const handleZoomChange = useCallback((id: string, zoomed: boolean) => {
-		setZoomedId((currentZoomed) => {
-			if (zoomed) return id;
-			return currentZoomed === id ? null : currentZoomed;
-		});
-	}, []);
 	if (startId === null || photos.length === 0) return null;
+	const photo = photos[current];
+	if (photo === undefined) return null;
+	const navigate = (direction: -1 | 1) => {
+		setCurrent((index) =>
+			Math.max(0, Math.min(photos.length - 1, index + direction)),
+		);
+	};
 
 	return (
 		<Modal visible transparent animationType="fade" onRequestClose={onClose}>
 			<View style={styles.root}>
-				<FlatList
-					data={photos}
-					keyExtractor={(photo) => photo.id}
-					horizontal
-					pagingEnabled
-					scrollEnabled={zoomedId === null}
-					extraData={current}
-					showsHorizontalScrollIndicator={false}
-					initialScrollIndex={initialIndex}
-					getItemLayout={(_, index) => ({
-						length: SCREEN_WIDTH,
-						offset: SCREEN_WIDTH * index,
-						index,
-					})}
-					onMomentumScrollEnd={(event) => {
-						const index = Math.round(
-							event.nativeEvent.contentOffset.x / SCREEN_WIDTH,
-						);
-						setCurrent(Math.max(0, Math.min(photos.length - 1, index)));
-					}}
-					renderItem={({ item, index }) => (
-						<View style={styles.page}>
-							<ZoomablePhoto
-								id={item.id}
-								uri={item.uri}
-								active={index === current}
-								onZoomChange={handleZoomChange}
-							/>
-						</View>
-					)}
+				<ZoomablePhoto
+					key={photo.id}
+					id={photo.id}
+					uri={photo.uri}
+					canSwipePrev={current > 0}
+					canSwipeNext={current < photos.length - 1}
+					onNavigate={navigate}
 				/>
 				<Pressable
 					testID="lightbox-close"
@@ -103,13 +70,6 @@ const styles = StyleSheet.create({
 	root: {
 		flex: 1,
 		backgroundColor: "rgba(0,0,0,0.94)",
-	},
-	page: {
-		width: SCREEN_WIDTH,
-		flex: 1,
-		justifyContent: "center",
-		alignItems: "center",
-		padding: 12,
 	},
 	closeButton: {
 		position: "absolute",

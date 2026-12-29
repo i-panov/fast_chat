@@ -100,7 +100,7 @@ export function anchoredZoom(
 }
 
 function useWheelZoom(
-	stageRef: RefObject<HTMLDivElement | null>,
+	stageRef: RefObject<HTMLButtonElement | null>,
 	applyZoom: (next: ZoomState) => void,
 	getZoom: () => ZoomState,
 	getBounds: () => Bounds,
@@ -134,7 +134,7 @@ function useWheelZoom(
 export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
 	const [zoom, setZoom] = useState<ZoomState>(IDENTITY);
 	const zoomRef = useRef<ZoomState>(IDENTITY);
-	const stageRef = useRef<HTMLDivElement>(null);
+	const stageRef = useRef<HTMLButtonElement>(null);
 	const pointersRef = useRef<Map<number, Point>>(new Map());
 	const gestureRef = useRef<Gesture | null>(null);
 
@@ -179,7 +179,7 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
 		};
 	}, [getBounds]);
 
-	const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+	const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
 		if (event.pointerType === "mouse" && event.button !== 0) return;
 		event.currentTarget.setPointerCapture?.(event.pointerId);
 		const point = { x: event.clientX, y: event.clientY };
@@ -195,7 +195,7 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
 		}
 	};
 
-	const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+	const handlePointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
 		if (!pointersRef.current.has(event.pointerId)) return;
 		const point = { x: event.clientX, y: event.clientY };
 		pointersRef.current.set(event.pointerId, point);
@@ -256,7 +256,7 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
 		}
 	};
 
-	const finishPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+	const finishPointer = (event: ReactPointerEvent<HTMLButtonElement>) => {
 		pointersRef.current.delete(event.pointerId);
 		const points = [...pointersRef.current.values()];
 		if (points.length >= 2) {
@@ -277,7 +277,7 @@ export function ZoomableImage({ src, alt }: { src: string; alt: string }) {
 		gestureRef.current = null;
 	};
 
-	const handleDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+	const handleDoubleClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
 		const bounds = getBounds();
 		const anchor = { x: event.clientX, y: event.clientY };
 		applyZoom(
