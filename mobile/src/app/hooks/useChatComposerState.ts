@@ -26,6 +26,10 @@ interface ReplyTo {
 
 type Editing = EditingMessage & { previousText: string };
 
+function normalizeOutgoingText(value: string): string {
+	return value.replace(/\r\n?/g, "\n").trim();
+}
+
 export function useChatComposerState(params: {
 	platform: MobilePlatform;
 	actions: ReturnType<typeof useMobileMessageActions>;
@@ -46,17 +50,17 @@ export function useChatComposerState(params: {
 	);
 
 	const send = useCallback(async () => {
-		const trimmed = text.trim();
+		const normalized = normalizeOutgoingText(text);
 		const hasContent =
 			pendingLocation !== null || pendingFiles.pendingFiles.length > 0;
-		if ((trimmed === "" && !hasContent) || sending) return;
+		if ((normalized === "" && !hasContent) || sending) return;
 		setSending(true);
 		setError(null);
 		try {
 			if (editing !== null) {
 				const ok = await actions.edit({
 					messageId: editing.messageId,
-					text: trimmed,
+					text: normalized,
 					pendingFiles: pendingFiles.pendingFiles,
 					filesToRemove: editing.filesToRemove,
 					clearLocation: editing.location === null,
@@ -71,7 +75,7 @@ export function useChatComposerState(params: {
 				}
 			} else {
 				const ok = await actions.send(
-					trimmed,
+					normalized,
 					replyTo?.messageId,
 					pendingLocation ?? undefined,
 					pendingFiles.pendingFiles,

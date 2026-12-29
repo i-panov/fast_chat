@@ -100,7 +100,7 @@ make test    # go test -race + vitest
     capability в provisioning;
   - проверка permissions UI и доставки push на реальном устройстве с
     дистрибьютором;
-  - компонентные/рендер-тесты экранов (сейчас 176 тестов в `mobile`: платформа,
+  - компонентные/рендер-тесты экранов (сейчас 180 тестов в `mobile`: платформа,
     SQLite+shared optimistic writes/reactions, валидация, deep-links, реакции,
     локализация и её полнота, персистентность языка, render-тесты
     Login/Lock/NotificationsCard/InlineKeyboard/MobileAvatar/ProfileScreen,

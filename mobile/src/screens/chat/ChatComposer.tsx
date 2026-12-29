@@ -6,6 +6,7 @@ import type {
 import { useState } from "react";
 import {
 	ActivityIndicator,
+	Platform,
 	Pressable,
 	StyleSheet,
 	Text,
@@ -195,6 +196,9 @@ export function ChatComposer({
 						}}
 						editable={!sending}
 						multiline
+						submitBehavior="newline"
+						blurOnSubmit={false}
+						returnKeyType={Platform.OS === "android" ? "none" : "default"}
 						textAlignVertical="center"
 					/>
 					{canSend ? (

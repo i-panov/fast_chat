@@ -32,6 +32,25 @@ describe("MessageText", () => {
 		}
 	});
 
+	it("keeps explicit line breaks inside a paragraph", async () => {
+		const rendered = await renderScreen(
+			<MessageText text={"first line\nsecond line"} />,
+		);
+		try {
+			expect(
+				findAllByText(rendered.container, "first line").length,
+			).toBeGreaterThan(0);
+			expect(
+				findAllByText(rendered.container, "second line").length,
+			).toBeGreaterThan(0);
+			expect(
+				findAllByText(rendered.container, "first line\nsecond line").length,
+			).toBe(0);
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
 	it("opens safe links and ignores unsafe ones", async () => {
 		const openSpy = vi.spyOn(Linking, "openURL").mockResolvedValue(undefined);
 		const rendered = await renderScreen(

@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- markdown block parser and inline renderer share one AST; splitting them would duplicate types and helpers. */
 import { useState } from "react";
 import {
 	Image,
@@ -354,6 +355,36 @@ function InlineLine({
 	);
 }
 
+function InlineLines({
+	text,
+	textKey,
+	style,
+	t,
+}: {
+	text: string;
+	textKey: string;
+	style?: object;
+	t: Translate;
+}) {
+	const lines = text.split("\n");
+	if (lines.length === 1) {
+		return <InlineLine text={text} textKey={textKey} style={style} t={t} />;
+	}
+	const seen = new Map<string, number>();
+	const keyedLines = lines.map((line) => {
+		const occurrence = seen.get(line) ?? 0;
+		seen.set(line, occurrence + 1);
+		return { line, key: `${textKey}-${line}-${occurrence}` };
+	});
+	return (
+		<View>
+			{keyedLines.map(({ line, key }) => (
+				<InlineLine key={key} text={line} textKey={key} style={style} t={t} />
+			))}
+		</View>
+	);
+}
+
 function MarkdownTable({
 	header,
 	rows,
@@ -451,7 +482,7 @@ function MarkdownBlock({
 	if (block.kind === "quote") {
 		return (
 			<View style={styles.quote}>
-				<InlineLine
+				<InlineLines
 					text={block.text}
 					textKey={`${blockKey}-q`}
 					style={styles.quoteText}
@@ -476,7 +507,7 @@ function MarkdownBlock({
 	if (block.kind === "rule") {
 		return <View style={styles.rule} />;
 	}
-	return <InlineLine text={block.text} textKey={`${blockKey}-p`} t={t} />;
+	return <InlineLines text={block.text} textKey={`${blockKey}-p`} t={t} />;
 }
 
 export function MarkdownChunk({
