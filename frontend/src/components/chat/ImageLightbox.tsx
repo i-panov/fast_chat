@@ -6,6 +6,7 @@ import type { FileKey } from "../../e2ee/file-crypto.ts";
 import { useAuth } from "../../hooks/useAuth.tsx";
 import { useDecryptedFileUrl } from "../../hooks/useDecryptedFileUrl.ts";
 import type { FileInfo } from "../../types/api.ts";
+import { ZoomableImage } from "./ZoomableImage.tsx";
 
 interface Props {
 	images: FileInfo[];
@@ -82,6 +83,7 @@ export function ImageLightbox({
 				size="xl"
 				onClick={onClose}
 				aria-label={t("common.close")}
+				data-testid="lightbox-close"
 				style={{
 					position: "absolute",
 					top: 16,
@@ -121,14 +123,10 @@ export function ImageLightbox({
 			) : error || !blobUrl ? (
 				<p style={{ color: "white" }}>{t("media.loadImageFailed")}</p>
 			) : (
-				<img
+				<ZoomableImage
+					key={current.id}
 					src={blobUrl}
 					alt={current.originalName}
-					style={{
-						maxWidth: "95vw",
-						maxHeight: "90vh",
-						objectFit: "contain",
-					}}
 				/>
 			)}
 

@@ -166,6 +166,12 @@ updated: 2026-12-29
 - Web `MessageBubble` уже различает `0` и `<0`; mobile `SelectedMessageActions` теперь тоже показывает Edit/Delete только при `isWithinTTL` и передаёт `canEdit`/`canDelete` в `MessageActionSheet` (раньше пункты оставались видимыми, но не работали).
 Источник: `frontend/src/routes/admin.tsx`, `frontend/src/components/admin/SettingsTab.tsx`, `frontend/src/pages/AdminPage.tsx`, `mobile/src/screens/chat/SelectedMessageActions.tsx`, `mobile/src/screens/chat/MessageActionSheet.tsx`, `backend/service/server_settings.go`.
 
+## Зум фото в лайтбоксе (2026-12-29)
+
+Веб-лайтбокс (`components/chat/ImageLightbox.tsx` → `ZoomableImage.tsx`) понимает pinch двумя пальцами через Pointer Events (1..5×), панорамирование увеличенного кадра, wheel/ctrl+wheel (включая трекпадный pinch) и double-click для переключения 1×/2.5×. Масштаб и сдвиг считаются относительно центра stage по формуле `anchoredZoom`, чтобы точка под пальцами/курсором оставалась на месте; при смене изображения компонент перемонтируется по `key` и сбрасывает зум. Тесты `ImageLightbox.test.tsx` проверяют pinch и double-click.
+
+Источник: `frontend/src/components/chat/ZoomableImage.tsx`, `frontend/src/components/chat/ImageLightbox.tsx`, `frontend/src/components/chat/ImageLightbox.test.tsx`.
+
 ## Визуальный слой и UX (дизайн-пасс)
 
 - `frontend/src/styles.css` вводит семантические CSS-переменные (`--fc-surface*`,

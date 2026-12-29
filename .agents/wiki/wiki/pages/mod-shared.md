@@ -270,6 +270,12 @@ base64/UTF-8/утилит, `sync/deltaApplier.test.ts`, `sync/messageStateMerges
   blocked users; `PushNotificationController` подключён к сессии.
 - Админка — web-only (`/admin`); в мобильном приложении её экранов нет, чтобы не раздувать бандл и не поддерживать неиспользуемый интерфейс.
 
+## Зум фото в мобильном лайтбоксе (2026-12-29)
+
+`parts/image/ImageLightbox.tsx` рендерит каждое фото через `ZoomablePhoto`: RN responder ловит две точки касания и масштабирует изображение в диапазоне 1..5×, при увеличении одна точка панорамирует кадр (с ограничением по границам экрана), а `imageZoom.ts` содержит чистую математику pinch/pan. На время зума `FlatList` получает `scrollEnabled=false`, чтобы свайп галереи не мешал панорамированию; при переходе на другое фото масштаб сбрасывается. Тест `parts/tests/ImageLightbox.test.tsx` проверяет pinch и возврат к 1×.
+
+Источник: `mobile/src/screens/chat/parts/image/{ImageLightbox,ZoomablePhoto,imageZoom}.tsx`, `mobile/src/screens/chat/parts/tests/ImageLightbox.test.tsx`.
+
 ## Мобильные вложения-медиа, камера и голосовые
 
 - Новые нативные зависимости Expo SDK 58: `expo-video`, `expo-audio`,

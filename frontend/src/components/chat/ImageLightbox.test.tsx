@@ -11,6 +11,7 @@ import type { FileInfo } from "../../types/api.ts";
 import { ImageLightbox } from "./ImageLightbox.tsx";
 
 const LOAD_FAILED = /Failed to load image|media\.loadImageFailed/;
+const SCALE_RE = /scale\(([^)]+)\)/;
 const createObjectURL = vi.fn((_blob: Blob): string => "blob:mock");
 
 function seedAccount() {
@@ -96,9 +97,7 @@ describe("image lightbox", () => {
 
 		await screen.findByAltText("a.png");
 
-		const buttons = [...document.querySelectorAll("button")];
-		// close, prev, next
-		fireEvent.click(buttons[2]);
+		fireEvent.click(screen.getByLabelText("Next image"));
 		expect(await screen.findByAltText("b.png")).toBeTruthy();
 		expect(screen.getByText("2 / 2")).toBeTruthy();
 
@@ -152,8 +151,7 @@ describe("image lightbox", () => {
 		renderLightbox({ images: [image("a", "a.png"), image("b", "b.png")] });
 
 		await screen.findByAltText("a.png");
-		const buttons = [...document.querySelectorAll("button")];
-		fireEvent.click(buttons[1]);
+		fireEvent.click(screen.getByLabelText("Previous image"));
 
 		expect(await screen.findByAltText("b.png")).toBeTruthy();
 		vi.unstubAllGlobals();
@@ -167,10 +165,44 @@ describe("image lightbox", () => {
 		});
 
 		await screen.findByAltText("a.png");
-		const buttons = [...document.querySelectorAll("button")];
-		fireEvent.click(buttons[0]);
+		fireEvent.click(screen.getByTestId("lightbox-close"));
 
 		expect(onClose).toHaveBeenCalledTimes(1);
+		vi.unstubAllGlobals();
+	});
+
+	it("pinch-zooms the image and resets on double click", async () => {
+		renderLightbox({ images: [image("a", "a.png")] });
+
+		const img = await screen.findByAltText("a.png");
+		const stage = screen.getByTestId("lightbox-zoom-stage");
+		fireEvent.pointerDown(stage, {
+			pointerId: 1,
+			pointerType: "touch",
+			clientX: 100,
+			clientY: 100,
+		});
+		fireEvent.pointerDown(stage, {
+			pointerId: 2,
+			pointerType: "touch",
+			clientX: 200,
+			clientY: 100,
+		});
+		fireEvent.pointerMove(stage, {
+			pointerId: 2,
+			pointerType: "touch",
+			clientX: 300,
+			clientY: 100,
+		});
+		const pinchedScale = Number(SCALE_RE.exec(img.style.transform)?.[1]);
+		expect(pinchedScale).toBeGreaterThan(1.5);
+
+		fireEvent.doubleClick(stage, { clientX: 100, clientY: 100 });
+		expect(img.style.transform).toContain("scale(1)");
+		fireEvent.doubleClick(stage, { clientX: 100, clientY: 100 });
+		expect(Number(SCALE_RE.exec(img.style.transform)?.[1])).toBeGreaterThan(
+			1.5,
+		);
 		vi.unstubAllGlobals();
 	});
 

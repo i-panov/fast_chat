@@ -9,7 +9,7 @@ import { MobileAvatar } from "../common/MobileAvatar.tsx";
 import { InlineKeyboard } from "./InlineKeyboard.tsx";
 import { MessageAttachment } from "./MessageAttachment.tsx";
 import { OsmMiniMap } from "./OsmMap.tsx";
-import { ImageLightbox } from "./parts/ImageLightbox.tsx";
+import { ImageLightbox } from "./parts/image/ImageLightbox.tsx";
 import { MessageText } from "./parts/markdown/MessageText.tsx";
 
 interface MessageBubbleProps {

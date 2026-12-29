@@ -1,16 +1,16 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
 	Dimensions,
 	FlatList,
-	Image,
 	Modal,
 	Pressable,
 	StyleSheet,
 	Text,
 	View,
 } from "react-native";
-import { useI18n } from "../../../i18n/store.ts";
+import { useI18n } from "../../../../i18n/store.ts";
+import { ZoomablePhoto } from "./ZoomablePhoto.tsx";
 
 export interface LightboxPhoto {
 	id: string;
@@ -36,6 +36,13 @@ export function ImageLightbox({
 		photos.findIndex((photo) => photo.id === startId),
 	);
 	const [current, setCurrent] = useState(initialIndex);
+	const [zoomedId, setZoomedId] = useState<string | null>(null);
+	const handleZoomChange = useCallback((id: string, zoomed: boolean) => {
+		setZoomedId((currentZoomed) => {
+			if (zoomed) return id;
+			return currentZoomed === id ? null : currentZoomed;
+		});
+	}, []);
 	if (startId === null || photos.length === 0) return null;
 
 	return (
@@ -46,6 +53,8 @@ export function ImageLightbox({
 					keyExtractor={(photo) => photo.id}
 					horizontal
 					pagingEnabled
+					scrollEnabled={zoomedId === null}
+					extraData={current}
 					showsHorizontalScrollIndicator={false}
 					initialScrollIndex={initialIndex}
 					getItemLayout={(_, index) => ({
@@ -59,13 +68,13 @@ export function ImageLightbox({
 						);
 						setCurrent(Math.max(0, Math.min(photos.length - 1, index)));
 					}}
-					renderItem={({ item }) => (
+					renderItem={({ item, index }) => (
 						<View style={styles.page}>
-							<Image
-								source={{ uri: item.uri }}
-								style={styles.image}
-								resizeMode="contain"
-								resizeMethod="resize"
+							<ZoomablePhoto
+								id={item.id}
+								uri={item.uri}
+								active={index === current}
+								onZoomChange={handleZoomChange}
 							/>
 						</View>
 					)}
@@ -102,7 +111,6 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		padding: 12,
 	},
-	image: { width: SCREEN_WIDTH - 24, height: "80%" },
 	closeButton: {
 		position: "absolute",
 		top: 42,
