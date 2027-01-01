@@ -19,6 +19,7 @@
 		"@expo/fingerprint": {
 			"minimatch": "11.0.25"
 		},
+		"glob": "15.0.14",
 		"plist": "6.0.1"
 	}
 }
